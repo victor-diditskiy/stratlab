@@ -13,7 +13,7 @@ import (
 var (
 	fromDate = "2015-01-01T00:00:00Z"
 	toDate   = "2025-09-09T00:00:00Z"
-	ticker   = "ENPG"
+	ticker   = "LKOH"
 )
 
 func main() {
