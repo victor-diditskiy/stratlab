@@ -1,0 +1,50 @@
+package collector
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/pkg/errors"
+	"github.com/victor-diditskiy/finam-downloader/internal/consts"
+	"github.com/victor-diditskiy/finam-downloader/internal/exporter"
+)
+
+func Collect(ticker string, from, to time.Time) ([][]string, error) {
+	var dataset [][]string
+	for {
+		time.Sleep(250 * time.Millisecond)
+		localFrom := to.AddDate(0, 0, -consts.DayInterval)
+		if localFrom.Before(from) {
+			localFrom = from
+		}
+
+		data, err := exporter.ExportData(ticker, localFrom, to)
+		if err != nil {
+			return nil, errors.Wrapf(err, "failed to export data for internal from %s until %s", from.Format(consts.DateFormat), from.Format(consts.DateFormat))
+		}
+
+		rows := strings.Split(string(data), "\r\n")
+
+		// Если нет котировок за запрошенный интервал
+		if len(rows) == 1 {
+			break
+		}
+
+		// Исключаем первую строку с заголовками
+		// последняя строка в выгрузке - пустая
+		rows = rows[1 : len(rows)-1]
+		println(fmt.Sprintf("%s - from: %s, to: %s; num rows: %d", ticker, localFrom.Format(consts.DateFormat), to.Format(consts.DateFormat), len(rows)))
+
+		dataset = append(dataset, rows)
+
+		// Если достигли дата начала выборки
+		if localFrom == from {
+			break
+		}
+
+		to = localFrom.AddDate(0, 0, -1)
+	}
+
+	return dataset, nil
+}
