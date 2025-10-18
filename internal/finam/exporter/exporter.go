@@ -13,8 +13,12 @@ import (
 func ExportData(ticker string, from, to time.Time) ([]byte, error) {
 	baseParams := buildBaseParams(ticker)
 	generatedDateParams := buildDataParams(from, to)
+	em, ok := consts.FinamEM[ticker]
+	if !ok {
+		return nil, fmt.Errorf("failed to find ticker %s at FinamEM map", ticker)
+	}
 
-	finamURL := fmt.Sprintf("%s?%s&%s&token=%s", consts.FinamURL, baseParams, generatedDateParams, consts.FinamToken)
+	finamURL := fmt.Sprintf("%s?%s&%s&em=%d&token=%s", consts.FinamURL, baseParams, generatedDateParams, em, consts.FinamToken)
 	resp, err := http.Get(finamURL)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to export data")

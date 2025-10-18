@@ -2,12 +2,12 @@ package collector
 
 import (
 	"fmt"
+	"github.com/victor-diditskiy/finam-downloader/internal/finam/exporter"
 	"strings"
 	"time"
 
 	"github.com/pkg/errors"
 	"github.com/victor-diditskiy/finam-downloader/internal/consts"
-	"github.com/victor-diditskiy/finam-downloader/internal/exporter"
 )
 
 func Collect(ticker string, from, to time.Time) ([][]string, error) {

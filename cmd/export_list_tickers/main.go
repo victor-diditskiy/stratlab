@@ -15,7 +15,7 @@ import (
 var (
 	fromDate = "2015-01-01T00:00:00Z"
 	toDate   = "2025-09-09T00:00:00Z"
-	tickers  = []string{
+	_        = []string{
 		"LKOH",
 		"GAZP",
 		"SBER",
@@ -64,6 +64,12 @@ var (
 		"MGNT",
 		"X5",
 	}
+	tickers = []string{
+		"ROSN",
+		"IRAO",
+		"HEAD",
+		"ALRS",
+	}
 )
 
 func main() {
@@ -88,7 +94,7 @@ func main() {
 			}
 
 			filename := fmt.Sprintf("%s-%s-%s.txt", ticker, from.Format(consts.DateFormat), to.Format(consts.DateFormat))
-			err = saver.SaveToFile(filename, consts.SharesDir, dataset)
+			err = saver.SaveToFile(filename, consts.SharesDir, consts.TitleRow, dataset)
 			if err != nil {
 				return errors.Wrapf(err, "failed to save data to file %s", ticker)
 			}
