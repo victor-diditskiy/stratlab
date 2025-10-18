@@ -1,3 +1,4 @@
 .idea
-./daily_prices
-./shares/
+.DS_Store
+daily_prices
+shares/
