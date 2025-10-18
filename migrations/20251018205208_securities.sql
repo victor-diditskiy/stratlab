@@ -8,7 +8,7 @@ CREATE TABLE public.securities (
                                         supertype varchar(50) NULL,
                                         instrument_type text NULL,
                                         instrument_category text NULL,
-                                        trade_code varchar(50) NULL,
+                                        trade_code varchar(50) NULL ,
                                         isin varchar(50) NULL,
                                         registry_number text NULL,
                                         emitent_full_name text NULL,
@@ -19,7 +19,7 @@ CREATE TABLE public.securities (
 );
 
 create index idx_securities_supertype on public.securities (supertype);
-create index idx_securities_trade_code on public.securities (trade_code);
+create unique index idx_securities_trade_code on public.securities (trade_code);
 
 -- +goose StatementEnd
 
