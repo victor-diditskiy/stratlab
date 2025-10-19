@@ -10,12 +10,14 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/consts"
 )
 
+var UndefinedTicker = errors.New("undefined ticker")
+
 func ExportData(ticker string, from, to time.Time) ([]byte, error) {
 	baseParams := buildBaseParams(ticker)
 	generatedDateParams := buildDataParams(from, to)
 	em, ok := consts.FinamEM[ticker]
 	if !ok {
-		return nil, fmt.Errorf("failed to find ticker %s at FinamEM map", ticker)
+		return nil, errors.Wrapf(UndefinedTicker, "failed to find ticker %s at FinamEM map", ticker)
 	}
 
 	finamURL := fmt.Sprintf("%s?%s&%s&em=%d&token=%s", consts.FinamURL, baseParams, generatedDateParams, em, consts.FinamToken)

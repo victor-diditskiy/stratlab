@@ -6,7 +6,7 @@ SELECT 'up SQL query';
 create table raw_prices_1m (
     id bigserial primary key,
     ticker text not null references securities(trade_code),
-    datetime timestamp not null,
+    datetime timestamp with time zone not null,
     open float not null,
     high float not null,
     low float not null,
@@ -14,7 +14,8 @@ create table raw_prices_1m (
     volume bigint not null
 );
 
-create index id_raw_prices_1m on raw_prices_1m (datetime);
+create index id_raw_prices_1m_datetime on raw_prices_1m (datetime);
+create unique index id_raw_prices_1m_ticker_and_datetime on raw_prices_1m (ticker, datetime);
 
 -- +goose Down
 -- +goose StatementBegin

@@ -41,7 +41,7 @@ func ScanFile(dir, filename string) ([]*finam.ExportRow, error) {
 
 		line := scanner.Text()
 
-		finamRow, err := parseRow(scanner.Bytes())
+		finamRow, err := ParseRow(scanner.Bytes())
 		if err != nil {
 			return nil, fmt.Errorf("failed to parse row %s: %s", line, err)
 		}
@@ -59,7 +59,7 @@ func ScanFile(dir, filename string) ([]*finam.ExportRow, error) {
 	return rows, nil
 }
 
-func parseRow(row []byte) (*finam.ExportRow, error) {
+func ParseRow(row []byte) (*finam.ExportRow, error) {
 	parts := strings.Split(string(row), ",")
 
 	if len(parts) != 9 {
