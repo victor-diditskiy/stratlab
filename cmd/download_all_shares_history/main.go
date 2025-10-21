@@ -7,15 +7,18 @@ import (
 	_ "github.com/lib/pq"
 	"github.com/pkg/errors"
 	"github.com/victor-diditskiy/finam-downloader/internal/collector"
+	"github.com/victor-diditskiy/finam-downloader/internal/finam"
 	"github.com/victor-diditskiy/finam-downloader/internal/finam/exporter"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"log"
+	"sync"
 	"time"
 )
 
 var (
-	fromDate = "2025-01-01T00:00:00Z"
-	toDate   = "2025-07-31T23:59:59Z"
+	fromDate  = "2025-01-01T00:00:00+03:00"
+	toDate    = "2025-10-19T23:59:59+03:00"
+	batchSize = 1000
 )
 
 func main() {
@@ -41,38 +44,90 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+
+	wg := sync.WaitGroup{}
+	wg.Add(len(shares))
 	for _, share := range shares {
-		dataset, err := collector.CollectV2(share.TradeCode, from, to)
-		if err != nil {
-			if errors.Is(err, exporter.UndefinedTicker) {
-				println(fmt.Sprintf("%s: undefined ticker", share.TradeCode))
-				continue
-			}
-			panic(errors.Wrapf(err, "failed to collect by ticker %s", share.TradeCode))
-		}
+		println(fmt.Sprintf("%s: start handling", share.TradeCode))
+		go func(share *store.Security) {
+			defer wg.Done()
 
-		price, err := rawPriceStore.GetLatestPriceBeforeDate(ctx, share.TradeCode, to)
-		if err != nil {
-			log.Fatal(err)
-		}
-
-		var updatedPrices int64
-		for _, finamRow := range dataset {
-			if price != nil {
-				if price.Ticker == finamRow.Ticker && (finamRow.Datetime.Before(price.Datetime) || finamRow.Datetime.Equal(price.Datetime)) {
-					continue
+			// Collect prices
+			dataset, err := collector.CollectV2(share.TradeCode, from, to)
+			if err != nil {
+				if errors.Is(err, exporter.UndefinedTicker) {
+					println(fmt.Sprintf("%s: undefined ticker", share.TradeCode))
+					return
 				}
+				panic(errors.Wrapf(err, "failed to collect by ticker %s", share.TradeCode))
 			}
 
-			updatedPrices++
-			err = rawPriceStore.SavePrice(ctx, finamRow)
+			price, err := rawPriceStore.GetLatestPriceBeforeDate(ctx, share.TradeCode, to)
 			if err != nil {
 				log.Fatal(err)
 			}
-		}
 
-		println(fmt.Sprintf("%s: %d prices updated", share.TradeCode, updatedPrices))
+			var updatedPrices int64
+			price1mBatches := [][]*finam.ExportRow{}
+			batchInc := 0
+			var batch []*finam.ExportRow
+			for i, finamRow := range dataset {
+				if price != nil {
+					if price.Ticker == finamRow.Ticker && (finamRow.Datetime.Before(price.Datetime) || finamRow.Datetime.Equal(price.Datetime)) {
+						continue
+					}
+				}
+				batchInc++
+
+				batch = append(batch, finamRow)
+
+				if len(dataset) == i || batchInc == batchSize {
+					price1mBatches = append(price1mBatches, batch)
+					batchInc = 0
+					batch = []*finam.ExportRow{}
+				}
+
+				updatedPrices++
+			}
+
+			if len(batch) != 0 {
+				price1mBatches = append(price1mBatches, batch)
+			}
+
+			// Save 1m prices by batches
+			for _, price1mBatch := range price1mBatches {
+				err = rawPriceStore.SavePrices1m(ctx, price1mBatch)
+				if err != nil {
+					log.Fatal(errors.Wrap(err, "failed to save batch of 1m prices"))
+				}
+			}
+
+			// Calculate and save daily prices
+			var dailyPricesBatch []*store.Price
+			for i, finamRow := range dataset {
+
+				if len(dataset) == i+1 || (i+1 < len(dataset) && dataset[i+1].Datetime.Day() != dataset[i].Datetime.Day()) {
+					var dailyPrice *store.Price
+					dailyPrice, err = rawPriceStore.CalculateDailyPrice(ctx, share.TradeCode, finamRow.Datetime)
+					if err != nil {
+						log.Fatal(errors.Wrap(err, "failed to calculate daily price"))
+					}
+
+					dailyPricesBatch = append(dailyPricesBatch, dailyPrice)
+
+				}
+			}
+
+			err = rawPriceStore.SaveDailyPrices(ctx, dailyPricesBatch)
+			if err != nil {
+				log.Fatal(errors.Wrap(err, "failed to save daily prices"))
+			}
+
+			println(fmt.Sprintf("%s: %d prices updated", share.TradeCode, updatedPrices))
+		}(share)
 	}
+
+	wg.Wait()
 
 	println("Done!")
 }

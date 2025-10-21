@@ -3,8 +3,10 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"github.com/pkg/errors"
 	"github.com/victor-diditskiy/finam-downloader/internal/finam"
+	"strings"
 	"time"
 )
 
@@ -20,7 +22,7 @@ func NewRawPrice(db *sql.DB) *RawPrice1MStore {
 	}
 }
 
-func (s *RawPrice1MStore) SavePrice(ctx context.Context, row *finam.ExportRow) error {
+func (s *RawPrice1MStore) SavePrice1m(ctx context.Context, row *finam.ExportRow) error {
 	query := "INSERT INTO raw_prices_1m (ticker, datetime, open, high, low, close, volume) values ($1, $2, $3, $4, $5, $6, $7)"
 
 	_, err := s.db.ExecContext(ctx, query, row.Ticker, row.Datetime, row.Open, row.High, row.Low, row.Close, row.Vol)
@@ -31,16 +33,37 @@ func (s *RawPrice1MStore) SavePrice(ctx context.Context, row *finam.ExportRow) e
 	return nil
 }
 
-func (s *RawPrice1MStore) GetLatestPriceBeforeDate(ctx context.Context, ticker string, maxDate time.Time) (*Price1m, error) {
+func (s *RawPrice1MStore) SavePrices1m(ctx context.Context, rows []*finam.ExportRow) error {
+	query := "INSERT INTO raw_prices_1m (ticker, datetime, open, high, low, close, volume) values "
+
+	var values []string
+	var args []interface{}
+	for i, row := range rows {
+		values = append(values, fmt.Sprintf("($%d, $%d, $%d, $%d, $%d, $%d, $%d)", 7*i+1, 7*i+2, 7*i+3, 7*i+4, 7*i+5, 7*i+6, 7*i+7))
+		args = append(args, row.Ticker, row.Datetime, row.Open, row.High, row.Low, row.Close, row.Vol)
+	}
+
+	query += strings.Join(values, ",")
+
+	_, err := s.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return errors.Wrap(err, "failed to save price")
+	}
+
+	return nil
+}
+
+func (s *RawPrice1MStore) GetLatestPriceBeforeDate(ctx context.Context, ticker string, maxDate time.Time) (*Price, error) {
 	query := "select * from public.raw_prices_1m where ticker = $1 and datetime < $2 order by datetime desc limit 1"
 
 	rows, err := s.db.QueryContext(ctx, query, ticker, maxDate)
 	if err != nil {
 		return nil, errors.Wrapf(err, "failed to get latest price for ticker %s", ticker)
 	}
+	defer rows.Close()
 
 	if rows.Next() {
-		price := &Price1m{}
+		price := &Price{}
 		err = rows.Scan(
 			&price.ID,
 			&price.Ticker,
@@ -59,4 +82,97 @@ func (s *RawPrice1MStore) GetLatestPriceBeforeDate(ctx context.Context, ticker s
 	}
 
 	return nil, nil
+}
+
+func (s *RawPrice1MStore) CalculateDailyPrice(ctx context.Context, ticker string, date time.Time) (*Price, error) {
+	query := `
+with daily_price as (
+	select rpm.ticker, to_char(rpm.datetime, 'yyyy-mm-dd') as price_date, max(rpm.datetime) as datetime,  min(low) as low, max(high) as high
+	from raw_prices_1m rpm 
+	where rpm.ticker = $1 and to_char(rpm.datetime, 'yyyy-mm-dd') = $2
+	group by rpm.ticker, to_char(rpm.datetime, 'yyyy-mm-dd')
+	)
+select d.ticker, d.datetime, low, high, (
+				select r1.open 
+				from raw_prices_1m as r1 
+				where r1.ticker = d.ticker 
+					and (r1.datetime between d.price_date::date and d.price_date::date + interval '1 day')
+				order by r1.datetime asc
+				limit 1
+			) as open,
+			(
+				select r1.close 
+				from raw_prices_1m as r1 
+				where r1.ticker = d.ticker 
+					and (r1.datetime between d.price_date::date and d.price_date::date + interval '1 day')
+				order by r1.datetime desc
+				limit 1
+			) as close,
+			(
+				select sum(r1.volume)
+				from raw_prices_1m as r1 
+				where r1.ticker = d.ticker 
+					and (r1.datetime between d.price_date::date and d.price_date::date + interval '1 day')
+			) as volume
+from daily_price as d
+`
+
+	dailyDate := date.Format(time.DateOnly)
+	rows, err := s.db.QueryContext(ctx, query, ticker, dailyDate)
+	if err != nil {
+		return nil, errors.Wrapf(err, "failed to get daily price for ticker %s", ticker)
+	}
+	defer rows.Close()
+
+	if rows.Next() {
+		price := &Price{}
+		err = rows.Scan(
+			&price.Ticker,
+			&price.Datetime,
+			&price.Low,
+			&price.High,
+			&price.Open,
+			&price.Close,
+			&price.Vol,
+		)
+		if err != nil {
+			return nil, errors.Wrapf(err, "failed to scan price for ticker %s", ticker)
+		}
+
+		price.Liquidity = float64(price.Vol) * price.Close
+		return price, nil
+	}
+
+	return nil, fmt.Errorf("no daily price for ticker %s and date %s", ticker, dailyDate)
+}
+
+func (s *RawPrice1MStore) SaveDailyPrice(ctx context.Context, row *Price) error {
+	query := "INSERT INTO daily_prices (ticker, datetime, open, high, low, close, volume, liquidity) values ($1, $2, $3, $4, $5, $6, $7, $8)"
+
+	_, err := s.db.ExecContext(ctx, query, row.Ticker, row.Datetime, row.Open, row.High, row.Low, row.Close, row.Vol, row.Liquidity)
+	if err != nil {
+		return errors.Wrap(err, "failed to save daily price")
+	}
+
+	return nil
+}
+
+func (s *RawPrice1MStore) SaveDailyPrices(ctx context.Context, prices []*Price) error {
+	query := "INSERT INTO daily_prices (ticker, datetime, open, high, low, close, volume, liquidity) values "
+
+	var values []string
+	var args []interface{}
+	for i, price := range prices {
+		values = append(values, fmt.Sprintf("($%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d)", 8*i+1, 8*i+2, 8*i+3, 8*i+4, 8*i+5, 8*i+6, 8*i+7, 8*i+8))
+		args = append(args, price.Ticker, price.Datetime, price.Open, price.High, price.Low, price.Close, price.Vol, price.Liquidity)
+	}
+
+	query += strings.Join(values, ",")
+
+	_, err := s.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return errors.Wrap(err, "failed to save daily prices")
+	}
+
+	return nil
 }

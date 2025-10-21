@@ -40,7 +40,7 @@ func main() {
 		panic(errors.Wrapf(err, "failed to collect by ticker %s", ticker))
 	}
 
-	price, err := rawPriceStore.GetLatestPriceBeforeDate(ctx, ticker)
+	price, err := rawPriceStore.GetLatestPriceBeforeDate(ctx, ticker, time.Now())
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func main() {
 			}
 		}
 
-		err = rawPriceStore.SavePrice(ctx, finamRow)
+		err = rawPriceStore.SavePrice1m(ctx, finamRow)
 		if err != nil {
 			log.Fatal(err)
 		}
