@@ -80,7 +80,7 @@ select dp.ticker, dp.datetime,
         )
     ) as sma200
 from daily_prices dp
-order by dp.datetime desc;
+order by dp.ticker, dp.datetime desc;
 
 CREATE INDEX prices_sma_ticker
     ON prices_sma (ticker);
