@@ -103,7 +103,9 @@ func ParseRow(row []byte) (*finam.ExportRow, error) {
 
 	vol, err := strconv.ParseInt(parts[8], 10, 64)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to parse  value")
+		vol = 0
+		// skip vol parsing error
+		//return nil, errors.Wrap(err, "failed to parse vol value")
 	}
 
 	return &finam.ExportRow{

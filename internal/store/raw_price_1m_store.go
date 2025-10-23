@@ -57,10 +57,10 @@ func (s *RawPrice1MStore) GetLatestPriceBeforeDate(ctx context.Context, ticker s
 	query := "select * from public.raw_prices_1m where ticker = $1 and datetime < $2 order by datetime desc limit 1"
 
 	rows, err := s.db.QueryContext(ctx, query, ticker, maxDate)
+	defer rows.Close()
 	if err != nil {
 		return nil, errors.Wrapf(err, "failed to get latest price for ticker %s", ticker)
 	}
-	defer rows.Close()
 
 	if rows.Next() {
 		price := &Price{}
@@ -119,10 +119,10 @@ from daily_price as d
 
 	dailyDate := date.Format(time.DateOnly)
 	rows, err := s.db.QueryContext(ctx, query, ticker, dailyDate)
+	defer rows.Close()
 	if err != nil {
 		return nil, errors.Wrapf(err, "failed to get daily price for ticker %s", ticker)
 	}
-	defer rows.Close()
 
 	if rows.Next() {
 		price := &Price{}

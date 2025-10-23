@@ -54,7 +54,7 @@ func Collect(ticker string, from, to time.Time) ([][]string, error) {
 func CollectV2(ticker string, from, to time.Time) ([]*finam.ExportRow, error) {
 	var dataset []*finam.ExportRow
 	for {
-		time.Sleep(250 * time.Millisecond)
+		time.Sleep(100 * time.Millisecond)
 		localFrom := to.AddDate(0, 0, -consts.DayInterval)
 		if localFrom.Before(from) {
 			localFrom = from

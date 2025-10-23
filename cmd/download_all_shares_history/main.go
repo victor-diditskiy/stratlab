@@ -16,8 +16,8 @@ import (
 )
 
 var (
-	fromDate  = "2025-01-01T00:00:00+03:00"
-	toDate    = "2025-10-19T23:59:59+03:00"
+	fromDate  = "2024-06-01T00:00:00+03:00"
+	toDate    = "2024-09-30T23:59:59+03:00"
 	batchSize = 1000
 )
 
@@ -103,7 +103,7 @@ func main() {
 			}
 
 			// Calculate and save daily prices
-			var dailyPricesBatch []*store.Price
+			//var dailyPricesBatch []*store.Price
 			for i, finamRow := range dataset {
 
 				if len(dataset) == i+1 || (i+1 < len(dataset) && dataset[i+1].Datetime.Day() != dataset[i].Datetime.Day()) {
@@ -113,15 +113,19 @@ func main() {
 						log.Fatal(errors.Wrap(err, "failed to calculate daily price"))
 					}
 
-					dailyPricesBatch = append(dailyPricesBatch, dailyPrice)
-
+					err = rawPriceStore.SaveDailyPrice(ctx, dailyPrice)
+					if err != nil {
+						log.Fatal(errors.Wrap(err, "failed to save daily prices"))
+					}
 				}
 			}
 
+			/**
 			err = rawPriceStore.SaveDailyPrices(ctx, dailyPricesBatch)
 			if err != nil {
 				log.Fatal(errors.Wrap(err, "failed to save daily prices"))
 			}
+			*/
 
 			println(fmt.Sprintf("%s: %d prices updated", share.TradeCode, updatedPrices))
 		}(share)
