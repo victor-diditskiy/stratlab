@@ -91,7 +91,7 @@ func (s *RawPrice1MStore) GetLatestPriceBeforeDate(ctx context.Context, ticker s
 	rows, err := s.db.QueryContext(ctx, query, ticker, maxDate)
 	defer rows.Close()
 	if err != nil {
-		return nil, errors.Wrapf(err, "fyyailed to get latest price for ticker %s", ticker)
+		return nil, errors.Wrapf(err, "failed to get latest price for ticker %s", ticker)
 	}
 
 	if rows.Next() {
