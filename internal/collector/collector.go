@@ -77,7 +77,7 @@ func CollectV2(ticker string, from, to time.Time) ([]*finam.ExportRow, error) {
 		rows = rows[1 : len(rows)-1]
 
 		for _, row := range rows {
-			finamRow, err := scanner.ParseRow([]byte(row))
+			finamRow, err := scanner.ParseFinamRow([]byte(row))
 			if err != nil {
 				return nil, errors.Wrap(err, "failed to parse row to finam row struct")
 			}

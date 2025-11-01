@@ -7,8 +7,8 @@ select ps.ticker,
        round(CAST(float8 ((ps.sma10-ps.sma100)/ps.sma10*100) as numeric), 2) as "10/100",
        round(CAST(float8 ((ps.sma20-ps.sma200)/ps.sma20*100) as numeric), 2) as "20/200"
 from prices_sma ps
-         left join shares_median_liquidity sml on sml.ticker  = ps.ticker
-where sml.liquidity > 25000000;
+         left join shares_daily_median_value smv on smv.ticker  = ps.ticker
+where smv.value > 25000000;
 
 create index idx_momentum_date on momentum(datetime)
 

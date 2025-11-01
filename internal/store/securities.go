@@ -49,3 +49,14 @@ func (s *SecuritiesStore) GetShares(ctx context.Context) ([]*Security, error) {
 
 	return shares, nil
 }
+
+func (s *SecuritiesStore) RefreshViews(ctx context.Context, viewName string) error {
+	query := "refresh materialized view $1"
+
+	_, err := s.db.ExecContext(ctx, query, viewName)
+	if err != nil {
+		return errors.Wrapf(err, "failed to refres view %s", viewName)
+	}
+
+	return nil
+}

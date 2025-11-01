@@ -22,7 +22,7 @@ func NewRawPrice(db *sql.DB) *RawPrice1MStore {
 	}
 }
 
-func (s *RawPrice1MStore) SavePrice1m(ctx context.Context, row *finam.ExportRow) error {
+func (s *RawPrice1MStore) SaveFinamPriceToPrice1m(ctx context.Context, row *finam.ExportRow) error {
 	query := "INSERT INTO raw_prices_1m (ticker, datetime, open, high, low, close, volume) values ($1, $2, $3, $4, $5, $6, $7)"
 
 	_, err := s.db.ExecContext(ctx, query, row.Ticker, row.Datetime, row.Open, row.High, row.Low, row.Close, row.Vol)
@@ -33,17 +33,49 @@ func (s *RawPrice1MStore) SavePrice1m(ctx context.Context, row *finam.ExportRow)
 	return nil
 }
 
-func (s *RawPrice1MStore) SavePrices1m(ctx context.Context, rows []*finam.ExportRow) error {
+func (s *RawPrice1MStore) SavePrice1m(ctx context.Context, price *Price) error {
+	query := "INSERT INTO raw_prices_1m (ticker, datetime, open, high, low, close, volume, value) values ($1, $2, $3, $4, $5, $6, $7, $8) on conflict do nothing"
+
+	_, err := s.db.ExecContext(ctx, query, price.Ticker, price.Datetime, price.Open, price.High, price.Low, price.Close, price.Vol, price.Liquidity)
+	if err != nil {
+		return errors.Wrap(err, "failed to save price")
+	}
+
+	return nil
+}
+
+func (s *RawPrice1MStore) SaveFinamToPrices1m(ctx context.Context, rows []*finam.ExportRow) error {
 	query := "INSERT INTO raw_prices_1m (ticker, datetime, open, high, low, close, volume) values "
 
 	var values []string
 	var args []interface{}
 	for i, row := range rows {
-		values = append(values, fmt.Sprintf("($%d, $%d, $%d, $%d, $%d, $%d, $%d)", 7*i+1, 7*i+2, 7*i+3, 7*i+4, 7*i+5, 7*i+6, 7*i+7))
+		values = append(values, fmt.Sprintf("($%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d)", 7*i+1, 7*i+2, 7*i+3, 7*i+4, 7*i+5, 7*i+6, 7*i+7))
 		args = append(args, row.Ticker, row.Datetime, row.Open, row.High, row.Low, row.Close, row.Vol)
 	}
 
 	query += strings.Join(values, ",")
+
+	_, err := s.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return errors.Wrap(err, "failed to save price")
+	}
+
+	return nil
+}
+
+func (s *RawPrice1MStore) SavePrices1m(ctx context.Context, price []*Price) error {
+	query := "INSERT INTO raw_prices_1m (ticker, datetime, open, high, low, close, volume, value) values "
+
+	var values []string
+	var args []interface{}
+	for i, row := range price {
+		values = append(values, fmt.Sprintf("($%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d)", 8*i+1, 8*i+2, 8*i+3, 8*i+4, 8*i+5, 8*i+6, 8*i+7, 8*i+8))
+		args = append(args, row.Ticker, row.Datetime, row.Open, row.High, row.Low, row.Close, row.Vol, row.Liquidity)
+	}
+
+	query += strings.Join(values, ",")
+	query += " on conflict do nothing"
 
 	_, err := s.db.ExecContext(ctx, query, args...)
 	if err != nil {
@@ -59,7 +91,7 @@ func (s *RawPrice1MStore) GetLatestPriceBeforeDate(ctx context.Context, ticker s
 	rows, err := s.db.QueryContext(ctx, query, ticker, maxDate)
 	defer rows.Close()
 	if err != nil {
-		return nil, errors.Wrapf(err, "failed to get latest price for ticker %s", ticker)
+		return nil, errors.Wrapf(err, "fyyailed to get latest price for ticker %s", ticker)
 	}
 
 	if rows.Next() {

@@ -18,6 +18,11 @@ const (
 	TitleDailyPricesRow = "DATE,TICKER,OPEN,CLOSE,LOW,HIGH,DAILY_VOLUME,LIQUIDITY\r\n"
 )
 
+const (
+	MoexEntriesBatch = 500
+	MoexCandlesURL   = "http://iss.moex.com/iss/engines/stock/markets/shares/securities/%s/candles.json"
+)
+
 var (
 	// FinamEM - параметр непонятного назначения, который влияет на цены в выборке
 	FinamEM = map[string]int64{

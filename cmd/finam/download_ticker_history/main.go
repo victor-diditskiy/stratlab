@@ -52,7 +52,7 @@ func main() {
 			}
 		}
 
-		err = rawPriceStore.SavePrice1m(ctx, finamRow)
+		err = rawPriceStore.SaveFinamPriceToPrice1m(ctx, finamRow)
 		if err != nil {
 			log.Fatal(err)
 		}

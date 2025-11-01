@@ -96,7 +96,7 @@ func main() {
 
 			// Save 1m prices by batches
 			for _, price1mBatch := range price1mBatches {
-				err = rawPriceStore.SavePrices1m(ctx, price1mBatch)
+				err = rawPriceStore.SaveFinamToPrices1m(ctx, price1mBatch)
 				if err != nil {
 					log.Fatal(errors.Wrap(err, "failed to save batch of 1m prices"))
 				}
@@ -132,6 +132,23 @@ func main() {
 	}
 
 	wg.Wait()
+
+	err = securitiesStore.RefreshViews(ctx, "daily_prices")
+	if err != nil {
+		log.Fatal(err)
+	}
+	err = securitiesStore.RefreshViews(ctx, "prices_sma")
+	if err != nil {
+		log.Fatal(err)
+	}
+	err = securitiesStore.RefreshViews(ctx, "shares_median_liquidity")
+	if err != nil {
+		log.Fatal(err)
+	}
+	err = securitiesStore.RefreshViews(ctx, "momentum")
+	if err != nil {
+		log.Fatal(err)
+	}
 
 	println("Done!")
 }
