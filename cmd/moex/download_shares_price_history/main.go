@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	fromDate = "2025-01-11T00:00:00+03:00"
-	toDate   = "2025-10-26T23:59:59+03:00"
+	fromDate = "2025-10-25T00:00:00+03:00"
+	toDate   = "2025-11-01T23:59:59+03:00"
 )
 
 func main() {
@@ -81,6 +81,32 @@ func main() {
 
 	wg.Wait()
 	close(storePriceChan)
+	println("Prices downloaded")
+
+	println("Start updating views")
+	err = securitiesStore.RefreshViews(ctx, "daily_prices")
+	if err != nil {
+		log.Fatal(err)
+	}
+	println("daily_prices updated!")
+
+	err = securitiesStore.RefreshViews(ctx, "prices_sma")
+	if err != nil {
+		log.Fatal(err)
+	}
+	println("prices_sma updated!")
+
+	err = securitiesStore.RefreshViews(ctx, "shares_median_liquidity")
+	if err != nil {
+		log.Fatal(err)
+	}
+	println("shares_median_liquidity updated!")
+
+	err = securitiesStore.RefreshViews(ctx, "momentum")
+	if err != nil {
+		log.Fatal(err)
+	}
+	println("momentum updated!")
 
 	println("done!")
 }
