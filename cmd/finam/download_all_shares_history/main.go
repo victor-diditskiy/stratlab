@@ -8,7 +8,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/victor-diditskiy/finam-downloader/internal/collector"
 	"github.com/victor-diditskiy/finam-downloader/internal/finam"
-	"github.com/victor-diditskiy/finam-downloader/internal/finam/exporter"
+	"github.com/victor-diditskiy/finam-downloader/internal/finam/downloader"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"log"
 	"sync"
@@ -55,7 +55,7 @@ func main() {
 			// Collect prices
 			dataset, err := collector.CollectV2(share.TradeCode, from, to)
 			if err != nil {
-				if errors.Is(err, exporter.UndefinedTicker) {
+				if errors.Is(err, downloader.UndefinedTicker) {
 					println(fmt.Sprintf("%s: undefined ticker", share.TradeCode))
 					return
 				}

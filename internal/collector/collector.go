@@ -3,7 +3,7 @@ package collector
 import (
 	"fmt"
 	"github.com/victor-diditskiy/finam-downloader/internal/finam"
-	"github.com/victor-diditskiy/finam-downloader/internal/finam/exporter"
+	"github.com/victor-diditskiy/finam-downloader/internal/finam/downloader"
 	"github.com/victor-diditskiy/finam-downloader/internal/finam/scanner"
 	"strings"
 	"time"
@@ -21,7 +21,7 @@ func Collect(ticker string, from, to time.Time) ([][]string, error) {
 			localFrom = from
 		}
 
-		data, err := exporter.ExportData(ticker, localFrom, to)
+		data, err := downloader.DownloadData(ticker, localFrom, to)
 		if err != nil {
 			return nil, errors.Wrapf(err, "failed to export data for internal from %s until %s", from.Format(consts.DateFormat), from.Format(consts.DateFormat))
 		}
@@ -60,7 +60,7 @@ func CollectV2(ticker string, from, to time.Time) ([]*finam.ExportRow, error) {
 			localFrom = from
 		}
 
-		data, err := exporter.ExportData(ticker, localFrom, to)
+		data, err := downloader.DownloadData(ticker, localFrom, to)
 		if err != nil {
 			return nil, errors.Wrapf(err, "failed to export data for internal from %s until %s", from.Format(consts.DateFormat), from.Format(consts.DateFormat))
 		}

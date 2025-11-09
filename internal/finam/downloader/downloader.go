@@ -1,4 +1,4 @@
-package exporter
+package downloader
 
 import (
 	"fmt"
@@ -12,7 +12,7 @@ import (
 
 var UndefinedTicker = errors.New("undefined ticker")
 
-func ExportData(ticker string, from, to time.Time) ([]byte, error) {
+func DownloadData(ticker string, from, to time.Time) ([]byte, error) {
 	baseParams := buildBaseParams(ticker)
 	generatedDateParams := buildDataParams(from, to)
 	em, ok := consts.FinamEM[ticker]
