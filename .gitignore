@@ -2,4 +2,5 @@
 .DS_Store
 daily_prices
 shares/
+files/
 vendor/

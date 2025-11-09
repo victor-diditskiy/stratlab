@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	_ "github.com/lib/pq"
 	"github.com/pkg/errors"
+	finamExporter "github.com/victor-diditskiy/finam-downloader/internal/finam/exporter"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"log"
 	"sort"
@@ -25,6 +27,8 @@ func main() {
 	rawPriceStore := store.NewRawPrice(db)
 	securitiesStore := store.NewSecurities(db)
 
+	exporter := finamExporter.NewExporter()
+
 	futures, err := securitiesStore.GetSecurities(ctx, "Фьючерсы")
 	if err != nil {
 		log.Fatal(err)
@@ -42,12 +46,14 @@ func main() {
 		return futures[i].LastDayOfAppeal.Before(*futures[j].LastDayOfAppeal)
 	})
 
+	var from, to time.Time
 	var history []*store.Price
 	var startDate *time.Time
 	for _, future := range futures {
 		if startDate == nil {
 			date := future.LastDayOfAppeal.Add(-90 * 24 * time.Hour)
 			startDate = &date
+			from = date
 		}
 
 		prices, err := rawPriceStore.GetPrices(ctx, future.TradeCode)
@@ -69,12 +75,21 @@ func main() {
 		}
 
 		startDate = future.LastDayOfAppeal
-		println(len(history))
-
-		l := []*store.Price{history[len(history)-2], history[len(history)-1]}
-		println(len(l))
 	}
 
-	// TODO: сделать экспорт в финамовском формате
-	println(len(futures))
+	println("Start writing to file")
+
+	to = history[len(history)-1].Datetime
+	filename := fmt.Sprintf("CNY-%s-%s", from.Format(time.DateOnly), to.Format(time.DateOnly))
+	err = exporter.ExportToFile(
+		ctx,
+		"CNY",
+		history,
+		filename,
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	println("DONE!", len(futures))
 }
