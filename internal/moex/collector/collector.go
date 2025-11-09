@@ -11,13 +11,13 @@ import (
 	"time"
 )
 
-func Collect(ctx context.Context, ticker string, from, to time.Time, priceChan chan<- []*store.Price) error {
+func Collect(ctx context.Context, securityType exporter.SecurityType, ticker string, from, to time.Time, priceChan chan<- []*store.Price) error {
 	priceMap := make(map[string]*store.Price)
 	curDate := from
 	for curDate.Before(to) {
 		offset := 0
 		for {
-			requestPrices, err := requestPricesWithRetry(ticker, curDate.Format(time.DateOnly), offset)
+			requestPrices, err := requestPricesWithRetry(securityType, ticker, curDate.Format(time.DateOnly), offset)
 			if err != nil {
 				return errors.Wrapf(err, "failed to get data for ticker %s in ranges %s and %s", ticker, from.Format(time.DateOnly), to.Format(time.DateOnly))
 			}
@@ -48,11 +48,11 @@ func Collect(ctx context.Context, ticker string, from, to time.Time, priceChan c
 	return nil
 }
 
-func requestPricesWithRetry(ticker string, date string, offset int) ([]*store.Price, error) {
+func requestPricesWithRetry(securityType exporter.SecurityType, ticker string, date string, offset int) ([]*store.Price, error) {
 	var err error
 
 	for i := 0; i < 10; i++ {
-		prices, intErr := requestPrices(ticker, date, offset)
+		prices, intErr := requestPrices(securityType, ticker, date, offset)
 		if intErr != nil {
 			if err != nil {
 				err = errors.Wrap(intErr, err.Error())
@@ -69,10 +69,10 @@ func requestPricesWithRetry(ticker string, date string, offset int) ([]*store.Pr
 	return nil, errors.Wrap(err, "failed to retry prices request")
 }
 
-func requestPrices(ticker string, date string, offset int) ([]*store.Price, error) {
+func requestPrices(securityType exporter.SecurityType, ticker string, date string, offset int) ([]*store.Price, error) {
 	var prices []*store.Price
 
-	moexRes, err := exporter.ExportData(ticker, date, offset)
+	moexRes, err := exporter.ExportData(securityType, ticker, date, offset)
 	if err != nil {
 		return nil, errors.Wrapf(err, "failed to get data for ticker %s for date %s", ticker, date)
 	}

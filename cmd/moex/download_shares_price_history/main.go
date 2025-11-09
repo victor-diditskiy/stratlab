@@ -7,6 +7,7 @@ import (
 	_ "github.com/lib/pq"
 	"github.com/pkg/errors"
 	"github.com/victor-diditskiy/finam-downloader/internal/moex/collector"
+	"github.com/victor-diditskiy/finam-downloader/internal/moex/exporter"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"log"
 	"sync"
@@ -34,18 +35,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	tradingDateStore := store.NewTradingDateStore(db)
 	rawPriceStore := store.NewRawPrice(db)
 	securitiesStore := store.NewSecurities(db)
 
-	//tradingDatesChan := make(chan time.Time)
-	tradingDatesContainer, err := tradingDateStore.GetTradingDates(ctx)
-	if err != nil {
-		log.Fatal(errors.Wrapf(err, "failed to get trading_dates"))
-	}
-	println(len(tradingDatesContainer.DatesList))
-
-	shares, err := securitiesStore.GetShares(ctx)
+	shares, err := securitiesStore.GetSecurities(ctx, "Акции")
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -70,7 +63,7 @@ func main() {
 			defer wg.Done()
 			println(fmt.Sprintf("%s start collecting prices", ticker))
 
-			err = collector.Collect(ctx, ticker, from, to, storePriceChan)
+			err = collector.Collect(ctx, exporter.Shares, ticker, from, to, storePriceChan)
 			if err != nil {
 				log.Fatal(errors.Wrapf(err, "failed to collect prices for ticker %s", ticker))
 			}

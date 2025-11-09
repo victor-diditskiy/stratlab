@@ -40,7 +40,7 @@ func main() {
 		panic(errors.Wrapf(err, "failed to parse to date"))
 	}
 
-	shares, err := securitiesStore.GetShares(ctx)
+	shares, err := securitiesStore.GetSecurities(ctx, "Акции")
 	if err != nil {
 		log.Fatal(err)
 	}

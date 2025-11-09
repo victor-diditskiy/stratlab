@@ -79,7 +79,7 @@ func main() {
 	st := store.NewStore(db)
 	securitiesStore := store.NewSecurities(db)
 
-	shares, err := securitiesStore.GetShares(ctx)
+	shares, err := securitiesStore.GetSecurities(ctx, "Акции")
 	if err != nil {
 		log.Fatal(err)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"github.com/pkg/errors"
+	"time"
 )
 
 type SecuritiesStore struct {
@@ -12,9 +13,10 @@ type SecuritiesStore struct {
 
 type Security struct {
 	ID              int64
-	Supertype       string // Тип бумаги
-	TradeCode       string // Тикер,
-	EmitentFullName string // Название
+	Supertype       string     // Тип бумаги
+	TradeCode       string     // Тикер,
+	EmitentFullName *string    // Название
+	LastDayOfAppeal *time.Time // Название
 }
 
 func NewSecurities(db *sql.DB) *SecuritiesStore {
@@ -23,10 +25,10 @@ func NewSecurities(db *sql.DB) *SecuritiesStore {
 	}
 }
 
-func (s *SecuritiesStore) GetShares(ctx context.Context) ([]*Security, error) {
-	query := "select id, supertype, trade_code, emitent_full_name from securities where supertype = $1"
+func (s *SecuritiesStore) GetSecurities(ctx context.Context, supertype string) ([]*Security, error) {
+	query := "select id, supertype, trade_code, emitent_full_name, last_day_of_appeal from securities where supertype = $1"
 
-	rows, err := s.db.QueryContext(ctx, query, "Акции")
+	rows, err := s.db.QueryContext(ctx, query, supertype)
 	if err != nil {
 		return nil, errors.Wrapf(err, "failed to get securities")
 	}
@@ -39,6 +41,7 @@ func (s *SecuritiesStore) GetShares(ctx context.Context) ([]*Security, error) {
 			&security.Supertype,
 			&security.TradeCode,
 			&security.EmitentFullName,
+			&security.LastDayOfAppeal,
 		)
 		if err != nil {
 			return nil, errors.Wrapf(err, "failed to scan security")

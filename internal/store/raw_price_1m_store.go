@@ -116,6 +116,39 @@ func (s *RawPrice1MStore) GetLatestPriceBeforeDate(ctx context.Context, ticker s
 	return nil, nil
 }
 
+func (s *RawPrice1MStore) GetPrices(ctx context.Context, ticker string) ([]*Price, error) {
+	query := "select * from public.raw_prices_1m where ticker = $1 order by datetime asc"
+
+	rows, err := s.db.QueryContext(ctx, query, ticker)
+	defer rows.Close()
+	if err != nil {
+		return nil, errors.Wrapf(err, "failed to get latest price for ticker %s", ticker)
+	}
+
+	var prices []*Price
+	for rows.Next() {
+		price := &Price{}
+		err = rows.Scan(
+			&price.ID,
+			&price.Ticker,
+			&price.Datetime,
+			&price.Open,
+			&price.Close,
+			&price.Low,
+			&price.High,
+			&price.Vol,
+			&price.Liquidity,
+		)
+		if err != nil {
+			return nil, errors.Wrapf(err, "failed to scan price for ticker %s", ticker)
+		}
+
+		prices = append(prices, price)
+	}
+
+	return prices, nil
+}
+
 func (s *RawPrice1MStore) CalculateDailyPrice(ctx context.Context, ticker string, date time.Time) (*Price, error) {
 	query := `
 with daily_price as (

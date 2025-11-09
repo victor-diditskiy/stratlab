@@ -20,7 +20,11 @@ const (
 
 const (
 	MoexEntriesBatch = 500
-	MoexCandlesURL   = "http://iss.moex.com/iss/engines/stock/markets/shares/securities/%s/candles.json"
+	// MoexCandlesURL
+	// Examples:
+	//   shares: http://iss.moex.com/iss/engines/stock/markets/shares/securities/LKOH/candles.xml?from=2025-01-03&till=2025-01-03&interval=1&start=600
+	//   futures: http://iss.moex.com/iss/engines/futures/markets/forts/securities/CRZ5/candles.xml?interval=1&from=2025-01-10&till=2025-12-11&start=18000
+	MoexCandlesURL = "http://iss.moex.com/iss/engines/%s/markets/%s/securities/%s/candles.json"
 )
 
 var (

@@ -10,15 +10,28 @@ import (
 	"net/http"
 )
 
+type SecurityType int
 type MoexCandlesResponse struct {
 	Candles struct {
 		Data []interface{}
 	}
 }
 
-func ExportData(ticker string, date string, offset int) (*MoexCandlesResponse, error) {
+var (
+	Shares  SecurityType = 1
+	Futures SecurityType = 2
+)
+
+func ExportData(securityType SecurityType, ticker string, date string, offset int) (*MoexCandlesResponse, error) {
+	var tickerCandlesURL string
+	switch securityType {
+	case Futures:
+		tickerCandlesURL = fmt.Sprintf(consts.MoexCandlesURL, "futures", "forts", ticker)
+	default:
+		tickerCandlesURL = fmt.Sprintf(consts.MoexCandlesURL, "stock", "shares", ticker)
+	}
+
 	params := fmt.Sprintf("from=%s&till=%s&interval=1&start=%d", date, date, offset)
-	tickerCandlesURL := fmt.Sprintf(consts.MoexCandlesURL, ticker)
 	tickerCandlesURL = fmt.Sprintf("%s?%s", tickerCandlesURL, params)
 	resp, err := http.Get(tickerCandlesURL)
 	if err != nil {
