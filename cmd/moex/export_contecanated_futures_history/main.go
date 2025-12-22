@@ -15,7 +15,7 @@ import (
 
 const (
 	futuresHistoryPeriod = 24 * 203 * time.Hour
-	rawStartDate         = "2025-07-01"
+	rawStartDate         = "2020-01-01"
 )
 
 func main() {
@@ -54,12 +54,30 @@ func main() {
 	}
 	from = &tmpDate
 
-	var history []*store.Price
-	var startDate *time.Time
+	futuresHistory := map[string][]*store.Price{}
+	futuresDate := map[string]struct {
+		From, StartDate, To *time.Time
+	}{}
 	for _, future := range futures {
-		if startDate == nil {
+		_, ok := futuresDate[future.InstrumentType]
+		if !ok {
+			futuresDate[future.InstrumentType] = struct {
+				From, StartDate, To *time.Time
+			}{
+				From: from,
+			}
+		}
+	}
+
+	for _, future := range futures {
+		futureDate, ok := futuresDate[future.InstrumentType]
+		if !ok {
+			log.Fatal(errors.Wrapf(err, "failed to get dates for %s", future.TradeCode))
+		}
+
+		if futureDate.StartDate == nil {
 			date := future.LastDayOfAppeal.Add(-90 * 24 * time.Hour)
-			startDate = &date
+			futureDate.StartDate = &date
 
 			if from == nil {
 				from = &date
@@ -72,7 +90,7 @@ func main() {
 		}
 
 		for _, price := range prices {
-			if price.Datetime.Before(*from) || price.Datetime.Before(*startDate) {
+			if price.Datetime.Before(*from) || price.Datetime.Before(*futureDate.StartDate) {
 				continue
 			}
 
@@ -81,24 +99,26 @@ func main() {
 				continue
 			}
 
-			history = append(history, price)
+			futuresHistory[future.InstrumentType] = append(futuresHistory[future.InstrumentType], price)
 		}
 
-		startDate = future.LastDayOfAppeal
+		futureDate.StartDate = future.LastDayOfAppeal
 	}
 
 	println("Start writing to file")
 
-	to = &history[len(history)-1].Datetime
-	filename := fmt.Sprintf("CNY-%s-%s", from.Format(time.DateOnly), to.Format(time.DateOnly))
-	err = exporter.ExportToFile(
-		ctx,
-		"CNY",
-		history,
-		filename,
-	)
-	if err != nil {
-		log.Fatal(err)
+	for instrumentType, history := range futuresHistory {
+		to = &history[len(history)-1].Datetime
+		filename := fmt.Sprintf("%s-%s-%s", instrumentType, from.Format(time.DateOnly), to.Format(time.DateOnly))
+		err = exporter.ExportToFile(
+			ctx,
+			instrumentType,
+			history,
+			filename,
+		)
+		if err != nil {
+			log.Fatal(err)
+		}
 	}
 
 	println("DONE!", len(futures))

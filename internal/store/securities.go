@@ -15,6 +15,7 @@ type SecuritiesStore struct {
 type Security struct {
 	ID              int64
 	Supertype       string     // Тип бумаги
+	InstrumentType  string     // Тип инструмента
 	TradeCode       string     // Тикер,
 	EmitentFullName *string    // Название
 	LastDayOfAppeal *time.Time // Название
@@ -27,7 +28,7 @@ func NewSecurities(db *sql.DB) *SecuritiesStore {
 }
 
 func (s *SecuritiesStore) GetSecurities(ctx context.Context, supertype string) ([]*Security, error) {
-	query := "select id, supertype, trade_code, emitent_full_name, last_day_of_appeal from securities where supertype = $1"
+	query := "select id, supertype, instrument_type, trade_code, emitent_full_name, last_day_of_appeal from securities where supertype = $1"
 
 	rows, err := s.db.QueryContext(ctx, query, supertype)
 	if err != nil {
@@ -40,6 +41,7 @@ func (s *SecuritiesStore) GetSecurities(ctx context.Context, supertype string) (
 		err = rows.Scan(
 			&security.ID,
 			&security.Supertype,
+			&security.InstrumentType,
 			&security.TradeCode,
 			&security.EmitentFullName,
 			&security.LastDayOfAppeal,
