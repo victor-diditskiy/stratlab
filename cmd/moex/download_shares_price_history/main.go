@@ -15,8 +15,8 @@ import (
 )
 
 const (
-	fromDate = "2025-10-25T00:00:00+03:00"
-	toDate   = "2025-11-01T23:59:59+03:00"
+	fromDate = "2020-01-01T00:00:00+03:00"
+	toDate   = "2023-12-12T23:59:59+03:00"
 )
 
 func main() {
@@ -65,7 +65,8 @@ func main() {
 
 			err = collector.Collect(ctx, exporter.Shares, ticker, from, to, storePriceChan)
 			if err != nil {
-				log.Fatal(errors.Wrapf(err, "failed to collect prices for ticker %s", ticker))
+				println(errors.Wrapf(err, "failed to collect prices for ticker %s", ticker).Error())
+				//log.Fatal(errors.Wrapf(err, "failed to collect prices for ticker %s", ticker))
 			}
 
 			println(fmt.Sprintf("%s collecting finished", ticker))
@@ -89,11 +90,11 @@ func main() {
 	}
 	println("prices_sma updated!")
 
-	err = securitiesStore.RefreshViews(ctx, "shares_median_liquidity")
+	err = securitiesStore.RefreshViews(ctx, "shares_daily_median_value")
 	if err != nil {
 		log.Fatal(err)
 	}
-	println("shares_median_liquidity updated!")
+	println("shares_daily_median_value updated!")
 
 	err = securitiesStore.RefreshViews(ctx, "momentum")
 	if err != nil {

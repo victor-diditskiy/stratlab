@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"github.com/pkg/errors"
 	"time"
 )
@@ -54,11 +55,11 @@ func (s *SecuritiesStore) GetSecurities(ctx context.Context, supertype string) (
 }
 
 func (s *SecuritiesStore) RefreshViews(ctx context.Context, viewName string) error {
-	query := "refresh materialized view $1"
+	query := fmt.Sprintf("refresh materialized view %s", viewName)
 
-	_, err := s.db.ExecContext(ctx, query, viewName)
+	_, err := s.db.ExecContext(ctx, query)
 	if err != nil {
-		return errors.Wrapf(err, "failed to refres view %s", viewName)
+		return errors.Wrapf(err, "failed to refresh view %s", viewName)
 	}
 
 	return nil

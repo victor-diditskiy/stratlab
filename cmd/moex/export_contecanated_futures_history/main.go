@@ -15,6 +15,7 @@ import (
 
 const (
 	futuresHistoryPeriod = 24 * 203 * time.Hour
+	rawStartDate         = "2025-07-01"
 )
 
 func main() {
@@ -46,14 +47,23 @@ func main() {
 		return futures[i].LastDayOfAppeal.Before(*futures[j].LastDayOfAppeal)
 	})
 
-	var from, to time.Time
+	var from, to *time.Time
+	tmpDate, err := time.Parse(time.DateOnly, rawStartDate)
+	if err != nil {
+		log.Fatal(err)
+	}
+	from = &tmpDate
+
 	var history []*store.Price
 	var startDate *time.Time
 	for _, future := range futures {
 		if startDate == nil {
 			date := future.LastDayOfAppeal.Add(-90 * 24 * time.Hour)
 			startDate = &date
-			from = date
+
+			if from == nil {
+				from = &date
+			}
 		}
 
 		prices, err := rawPriceStore.GetPrices(ctx, future.TradeCode)
@@ -62,7 +72,7 @@ func main() {
 		}
 
 		for _, price := range prices {
-			if price.Datetime.Before(*startDate) {
+			if price.Datetime.Before(*from) || price.Datetime.Before(*startDate) {
 				continue
 			}
 
@@ -79,7 +89,7 @@ func main() {
 
 	println("Start writing to file")
 
-	to = history[len(history)-1].Datetime
+	to = &history[len(history)-1].Datetime
 	filename := fmt.Sprintf("CNY-%s-%s", from.Format(time.DateOnly), to.Format(time.DateOnly))
 	err = exporter.ExportToFile(
 		ctx,

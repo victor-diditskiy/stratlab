@@ -34,7 +34,7 @@ func (e *Exporter) ExportToFile(ctx context.Context, ticker string, prices []*st
 	}
 
 	for _, price := range prices {
-		row := fmt.Sprintf("%s, %d, %s, %s, %f, %f, %f, %f, %d",
+		row := fmt.Sprintf("%s,%d,%s,%s,%f,%f,%f,%f,%d",
 			ticker,
 			1,
 			price.Datetime.Format("060102"),
