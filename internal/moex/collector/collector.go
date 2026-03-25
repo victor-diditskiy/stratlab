@@ -12,7 +12,7 @@ import (
 )
 
 func Collect(ctx context.Context, securityType exporter.SecurityType, ticker string, from, to time.Time, priceChan chan<- []*store.Price) error {
-	priceMap := make(map[string]*store.Price)
+	duplicatedPriceMap := make(map[string]*store.Price)
 	curDate := from
 	for curDate.Before(to) {
 		offset := 0
@@ -29,12 +29,12 @@ func Collect(ctx context.Context, securityType exporter.SecurityType, ticker str
 			var pricesToSave []*store.Price
 			for _, requestPrice := range requestPrices {
 				datetime := requestPrice.Datetime.Format(time.RFC3339)
-				_, ok := priceMap[datetime]
+				_, ok := duplicatedPriceMap[datetime]
 				if ok {
 					continue
 				}
 
-				priceMap[datetime] = requestPrice
+				duplicatedPriceMap[datetime] = requestPrice
 				pricesToSave = append(pricesToSave, requestPrice)
 			}
 

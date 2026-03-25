@@ -138,6 +138,7 @@ func (s *RawPrice1MStore) GetPrices(ctx context.Context, ticker string) ([]*Pric
 			&price.High,
 			&price.Vol,
 			&price.Liquidity,
+			&price.CandleNum,
 		)
 		if err != nil {
 			return nil, errors.Wrapf(err, "failed to scan price for ticker %s", ticker)
@@ -147,6 +148,42 @@ func (s *RawPrice1MStore) GetPrices(ctx context.Context, ticker string) ([]*Pric
 	}
 
 	return prices, nil
+}
+
+func (s *RawPrice1MStore) UpdatePriceCandleNum(ctx context.Context, price *Price) error {
+	if price.ID == 0 {
+		return fmt.Errorf("no price id for ticker %s and date %s", price.Ticker, price.Datetime.Format(time.RFC3339))
+	}
+
+	query := "update raw_prices_1m set candle_num = $1 where id = $2"
+	_, err := s.db.ExecContext(ctx, query, price.CandleNum, price.ID)
+	if err != nil {
+		return errors.Wrapf(err, "failed to update price %d", price.ID)
+	}
+
+	return nil
+}
+
+func (s *RawPrice1MStore) UpdatePriceCandles(ctx context.Context, prices []*Price) error {
+	if len(prices) == 0 {
+		return fmt.Errorf("no prices passed to update in db")
+	}
+
+	q := "update raw_prices_1m set candle_num = $%d where id = $%d"
+
+	var multiQuery string
+	var params []interface{}
+	for _, price := range prices {
+		multiQuery += fmt.Sprintf(q, len(params)+1, len(params)+2)
+		params = append(params, price.CandleNum, price.ID)
+	}
+
+	_, err := s.db.ExecContext(ctx, multiQuery, params)
+	if err != nil {
+		return errors.Wrap(err, "failed to execute updating prices query")
+	}
+
+	return nil
 }
 
 func (s *RawPrice1MStore) CalculateDailyPrice(ctx context.Context, ticker string, date time.Time) (*Price, error) {
