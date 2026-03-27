@@ -1,423 +1,624 @@
 package deals
 
 import (
+	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"testing"
 	"time"
-
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
-func TestNewFactory(t *testing.T) {
+func TestDealFactory_LongPositionWithRelativeCommission(t *testing.T) {
 	factory := NewFactory()
-	require.NotNil(t, factory, "NewFactory() returned nil")
 
-	// Verify all fields are nil
-	assert.Nil(t, factory.commissionRate, "commissionRate should be nil")
-	assert.Nil(t, factory.absoluteCommission, "absoluteCommission should be nil")
-	assert.Nil(t, factory.inDate, "inDate should be nil")
-	assert.Nil(t, factory.inPrice, "inPrice should be nil")
-	assert.Nil(t, factory.outDate, "outDate should be nil")
-	assert.Nil(t, factory.outPrice, "outPrice should be nil")
-	assert.Nil(t, factory.size, "size should be nil")
+	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
+	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
+
+	deal, err := factory.
+		WithInPrice(inDate, 100.0).
+		WithOutPrice(outDate, 150.0).
+		WithSize(100).
+		WithRelatedCommission(0.001). // 0.1% commission
+		MakeDeal("AAPL", LongType)
+
+	if err != nil {
+		t.Fatalf("Failed to create deal: %v", err)
+	}
+
+	// Expected calculations
+	expectedGrossProfit := (150.0 - 100.0) * 100                           // $5000
+	expectedCommission := 100.0 * 0.001 * (100.0 + 150.0)                  // $25
+	expectedProfit := expectedGrossProfit - expectedCommission             // $4975
+	expectedProfitSingle := (150.0 - 100.0) - (expectedCommission / 100.0) // $49.75
+	expectedProfitRel := (expectedProfit / (100.0 * 100.0)) * 100          // 49.75%
+
+	if deal.Profit != expectedProfit {
+		t.Errorf("Expected profit $%.2f, got $%.2f", expectedProfit, deal.Profit)
+	}
+
+	if deal.ProfitSingle != expectedProfitSingle {
+		t.Errorf("Expected profit single $%.2f, got $%.2f", expectedProfitSingle, deal.ProfitSingle)
+	}
+
+	if deal.ProfitRel != expectedProfitRel {
+		t.Errorf("Expected profit rel %.2f%%, got %.2f%%", expectedProfitRel, deal.ProfitRel)
+	}
+
+	if deal.Commission != expectedCommission {
+		t.Errorf("Expected commission $%.2f, got $%.2f", expectedCommission, deal.Commission)
+	}
+
+	if deal.Ticker != "AAPL" {
+		t.Errorf("Expected ticker AAPL, got %s", deal.Ticker)
+	}
+
+	if deal.Type != LongType {
+		t.Errorf("Expected type Long, got %s", deal.Type)
+	}
+
+	if deal.Size != 100 {
+		t.Errorf("Expected size 100, got %d", deal.Size)
+	}
 }
 
-func TestWithRelatedCommission(t *testing.T) {
+func TestDealFactory_LongPositionWithAbsoluteCommission(t *testing.T) {
 	factory := NewFactory()
-	rate := 0.05
 
-	result := factory.WithRelatedCommission(rate)
+	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
+	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
 
-	// Test return value for chaining
-	assert.Equal(t, factory, result, "WithRelatedCommission() should return the factory for chaining")
+	deal, err := factory.
+		WithInPrice(inDate, 100.0).
+		WithOutPrice(outDate, 150.0).
+		WithSize(100).
+		WithAbsoluteCommission(0.15). // $0.15 per share
+		MakeDeal("AAPL", LongType)
 
-	// Test value was set
-	require.NotNil(t, factory.commissionRate, "commissionRate should not be nil")
-	assert.Equal(t, rate, *factory.commissionRate, "commissionRate value mismatch")
+	if err != nil {
+		t.Fatalf("Failed to create deal: %v", err)
+	}
+
+	// Expected calculations
+	expectedGrossProfit := (150.0 - 100.0) * 100                  // $5000
+	expectedCommission := 0.15 * 100                              // $15
+	expectedProfit := expectedGrossProfit - expectedCommission    // $4985
+	expectedProfitSingle := (150.0 - 100.0) - 0.15                // $49.85
+	expectedProfitRel := (expectedProfit / (100.0 * 100.0)) * 100 // 49.85%
+
+	if deal.Profit != expectedProfit {
+		t.Errorf("Expected profit $%.2f, got $%.2f", expectedProfit, deal.Profit)
+	}
+
+	if deal.ProfitSingle != expectedProfitSingle {
+		t.Errorf("Expected profit single $%.2f, got $%.2f", expectedProfitSingle, deal.ProfitSingle)
+	}
+
+	if deal.ProfitRel != expectedProfitRel {
+		t.Errorf("Expected profit rel %.2f%%, got %.2f%%", expectedProfitRel, deal.ProfitRel)
+	}
+
+	if deal.Commission != expectedCommission {
+		t.Errorf("Expected commission $%.2f, got $%.2f", expectedCommission, deal.Commission)
+	}
 }
 
-func TestWithAbsoluteCommission(t *testing.T) {
+func TestDealFactory_ShortPositionWithRelativeCommission(t *testing.T) {
 	factory := NewFactory()
-	commission := 10.50
 
-	result := factory.WithAbsoluteCommission(commission)
+	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
+	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
 
-	assert.Equal(t, factory, result, "WithAbsoluteCommission() should return the factory for chaining")
+	deal, err := factory.
+		WithInPrice(inDate, 200.0).
+		WithOutPrice(outDate, 150.0).
+		WithSize(50).
+		WithRelatedCommission(0.001).
+		MakeDeal("GOOGL", ShortType)
 
-	require.NotNil(t, factory.absoluteCommission, "absoluteCommission should not be nil")
-	assert.Equal(t, commission, *factory.absoluteCommission, "absoluteCommission value mismatch")
+	if err != nil {
+		t.Fatalf("Failed to create deal: %v", err)
+	}
+
+	// Expected calculations for short position
+	expectedGrossProfit := (200.0 - 150.0) * 50                           // $2500
+	expectedCommission := 50.0 * 0.001 * (200.0 + 150.0)                  // $17.5
+	expectedProfit := expectedGrossProfit - expectedCommission            // $2482.5
+	expectedProfitSingle := (200.0 - 150.0) - (expectedCommission / 50.0) // $49.65
+	expectedProfitRel := (expectedProfit / (200.0 * 50.0)) * 100          // 24.825%
+
+	if deal.Profit != expectedProfit {
+		t.Errorf("Expected profit $%.2f, got $%.2f", expectedProfit, deal.Profit)
+	}
+
+	if deal.ProfitSingle != expectedProfitSingle {
+		t.Errorf("Expected profit single $%.2f, got $%.2f", expectedProfitSingle, deal.ProfitSingle)
+	}
+
+	if deal.ProfitRel != expectedProfitRel {
+		t.Errorf("Expected profit rel %.2f%%, got %.2f%%", expectedProfitRel, deal.ProfitRel)
+	}
 }
 
-func TestWithInPrice(t *testing.T) {
+func TestDealFactory_ShortPositionWithAbsoluteCommission(t *testing.T) {
 	factory := NewFactory()
-	date := time.Now()
-	price := 100.50
 
-	result := factory.WithInPrice(date, price)
+	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
+	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
 
-	assert.Equal(t, factory, result, "WithInPrice() should return the factory for chaining")
+	deal, err := factory.
+		WithInPrice(inDate, 200.0).
+		WithOutPrice(outDate, 150.0).
+		WithSize(50).
+		WithAbsoluteCommission(0.20).
+		MakeDeal("GOOGL", ShortType)
 
-	require.NotNil(t, factory.inDate, "inDate should not be nil")
-	assert.True(t, factory.inDate.Equal(date), "inDate = %v, want %v", *factory.inDate, date)
+	if err != nil {
+		t.Fatalf("Failed to create deal: %v", err)
+	}
 
-	require.NotNil(t, factory.inPrice, "inPrice should not be nil")
-	assert.Equal(t, price, *factory.inPrice, "inPrice value mismatch")
+	expectedGrossProfit := (200.0 - 150.0) * 50                  // $2500
+	expectedCommission := 0.20 * 50                              // $10
+	expectedProfit := expectedGrossProfit - expectedCommission   // $2490
+	expectedProfitSingle := (200.0 - 150.0) - 0.20               // $49.80
+	expectedProfitRel := (expectedProfit / (200.0 * 50.0)) * 100 // 24.9%
+
+	if deal.Profit != expectedProfit {
+		t.Errorf("Expected profit $%.2f, got $%.2f", expectedProfit, deal.Profit)
+	}
+
+	if deal.ProfitSingle != expectedProfitSingle {
+		t.Errorf("Expected profit single $%.2f, got $%.2f", expectedProfitSingle, deal.ProfitSingle)
+	}
+
+	if deal.ProfitRel != expectedProfitRel {
+		t.Errorf("Expected profit rel %.2f%%, got %.2f%%", expectedProfitRel, deal.ProfitRel)
+	}
 }
 
-func TestWithOutPrice(t *testing.T) {
-	factory := NewFactory()
-	date := time.Now()
-	price := 150.75
+func TestDealFactory_MissingRequiredFields(t *testing.T) {
+	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
+	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
 
-	result := factory.WithOutPrice(date, price)
-
-	assert.Equal(t, factory, result, "WithOutPrice() should return the factory for chaining")
-
-	require.NotNil(t, factory.outDate, "outDate should not be nil")
-	assert.True(t, factory.outDate.Equal(date), "outDate = %v, want %v", *factory.outDate, date)
-
-	require.NotNil(t, factory.outPrice, "outPrice should not be nil")
-	assert.Equal(t, price, *factory.outPrice, "outPrice value mismatch")
-}
-
-func TestWithSize(t *testing.T) {
-	factory := NewFactory()
-	size := int64(1000)
-
-	result := factory.WithSize(size)
-
-	assert.Equal(t, factory, result, "WithSize() should return the factory for chaining")
-
-	require.NotNil(t, factory.size, "size should not be nil")
-	assert.Equal(t, size, *factory.size, "size value mismatch")
-}
-
-func TestMakeDeal_ValidationErrors(t *testing.T) {
 	tests := []struct {
-		name        string
-		setup       func(*DealFactory)
-		ticker      string
-		dealType    DealType
-		expectedErr string
+		name    string
+		setup   func(DealFactory) DealFactory
+		wantErr string
 	}{
 		{
-			name:        "empty ticker",
-			setup:       func(f *DealFactory) {},
-			ticker:      "",
-			dealType:    LongType,
-			expectedErr: "no ticker passed",
+			name: "missing in price",
+			setup: func(f DealFactory) DealFactory {
+				return f.WithOutPrice(outDate, 150.0).WithSize(100)
+			},
+			wantErr: "no in date or price passed",
 		},
 		{
-			name: "missing in date and price",
-			setup: func(f *DealFactory) {
-				f.WithOutPrice(time.Now(), 100.0)
-				f.WithSize(1000)
-				f.WithRelatedCommission(0.01)
+			name: "missing out price",
+			setup: func(f DealFactory) DealFactory {
+				return f.WithInPrice(inDate, 100.0).WithSize(100)
 			},
-			ticker:      "AAPL",
-			dealType:    LongType,
-			expectedErr: "no in date or price passed",
-		},
-		{
-			name: "missing out date and price",
-			setup: func(f *DealFactory) {
-				f.WithInPrice(time.Now(), 100.0)
-				f.WithSize(1000)
-				f.WithRelatedCommission(0.01)
-			},
-			ticker:      "AAPL",
-			dealType:    LongType,
-			expectedErr: "no out date or price passed",
+			wantErr: "no out date or price passed",
 		},
 		{
 			name: "missing size",
-			setup: func(f *DealFactory) {
-				f.WithInPrice(time.Now(), 100.0)
-				f.WithOutPrice(time.Now(), 110.0)
-				f.WithRelatedCommission(0.01)
+			setup: func(f DealFactory) DealFactory {
+				return f.WithInPrice(inDate, 100.0).WithOutPrice(outDate, 150.0)
 			},
-			ticker:      "AAPL",
-			dealType:    LongType,
-			expectedErr: "no size passed",
+			wantErr: "no size passed",
 		},
 		{
-			name: "negative size",
-			setup: func(f *DealFactory) {
-				f.WithInPrice(time.Now(), 100.0)
-				f.WithOutPrice(time.Now(), 110.0)
-				f.WithSize(-100)
-				f.WithRelatedCommission(0.01)
+			name: "invalid size - zero",
+			setup: func(f DealFactory) DealFactory {
+				return f.WithInPrice(inDate, 100.0).WithOutPrice(outDate, 150.0).WithSize(0)
 			},
-			ticker:      "AAPL",
-			dealType:    LongType,
-			expectedErr: "size should be more 0",
+			wantErr: "size should be greater than 0, got 0",
+		},
+		{
+			name: "invalid size - negative",
+			setup: func(f DealFactory) DealFactory {
+				return f.WithInPrice(inDate, 100.0).WithOutPrice(outDate, 150.0).WithSize(-10)
+			},
+			wantErr: "size should be greater than 0, got -10",
+		},
+		{
+			name: "missing ticker",
+			setup: func(f DealFactory) DealFactory {
+				return f.WithInPrice(inDate, 100.0).WithOutPrice(outDate, 150.0).WithSize(100)
+			},
+			wantErr: "no ticker passed",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			factory := NewFactory()
-			tt.setup(factory)
+			f := tt.setup(factory)
 
-			deal, err := factory.MakeDeal(tt.ticker, tt.dealType)
+			var deal *Deal
+			var err error
 
-			require.Error(t, err, "expected error")
-			assert.Equal(t, tt.expectedErr, err.Error())
-			assert.Nil(t, deal, "deal should be nil on error")
+			if tt.name == "missing ticker" {
+				deal, err = f.MakeDeal("", LongType)
+			} else {
+				deal, err = f.MakeDeal("AAPL", LongType)
+			}
+
+			if err == nil {
+				t.Fatalf("Expected error, got nil")
+			}
+
+			if err.Error() != tt.wantErr {
+				t.Errorf("Expected error '%s', got '%s'", tt.wantErr, err.Error())
+			}
+
+			if deal != nil {
+				t.Error("Expected nil deal on error")
+			}
 		})
 	}
 }
 
-func TestMakeDeal_CommissionCalculation(t *testing.T) {
-	inDate := time.Now()
-	outDate := inDate.Add(time.Hour)
+func TestDealFactory_InvalidPrices(t *testing.T) {
+	factory := NewFactory()
+	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
+	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
 
 	tests := []struct {
-		name               string
-		setup              func(*DealFactory)
-		expectedCommission float64
+		name     string
+		inPrice  float64
+		outPrice float64
+		wantErr  string
 	}{
 		{
-			name: "absolute commission",
-			setup: func(f *DealFactory) {
-				f.WithInPrice(inDate, 100.0)
-				f.WithOutPrice(outDate, 110.0)
-				f.WithSize(1000)
-				f.WithAbsoluteCommission(15.50)
-			},
-			expectedCommission: 15.50,
+			name:     "zero in price",
+			inPrice:  0,
+			outPrice: 150.0,
+			wantErr:  "invalid in price: 0.00, must be greater than 0",
 		},
 		{
-			name: "relative commission",
-			setup: func(f *DealFactory) {
-				f.WithInPrice(inDate, 100.0)
-				f.WithOutPrice(outDate, 110.0)
-				f.WithSize(1000)
-				f.WithRelatedCommission(0.01) // 1%
-			},
-			// size * rate * (inPrice + outPrice) = 1000 * 0.01 * (100 + 110) = 2100
-			expectedCommission: 2100.0,
+			name:     "negative in price",
+			inPrice:  -100.0,
+			outPrice: 150.0,
+			wantErr:  "invalid in price: -100.00, must be greater than 0",
 		},
 		{
-			name: "zero commission rate",
-			setup: func(f *DealFactory) {
-				f.WithInPrice(inDate, 100.0)
-				f.WithOutPrice(outDate, 110.0)
-				f.WithSize(1000)
-				f.WithRelatedCommission(0.0)
-			},
-			expectedCommission: 0.0,
+			name:     "zero out price",
+			inPrice:  100.0,
+			outPrice: 0,
+			wantErr:  "invalid out price: 0.00, must be greater than 0",
 		},
 		{
-			name: "large size with small commission",
-			setup: func(f *DealFactory) {
-				f.WithInPrice(inDate, 0.01)
-				f.WithOutPrice(outDate, 0.02)
-				f.WithSize(1000000)
-				f.WithRelatedCommission(0.0001) // 0.01%
-			},
-			// 1,000,000 * 0.0001 * (0.01 + 0.02) = 3.0
-			expectedCommission: 3.0,
+			name:     "negative out price",
+			inPrice:  100.0,
+			outPrice: -150.0,
+			wantErr:  "invalid out price: -150.00, must be greater than 0",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			factory := NewFactory()
-			tt.setup(factory)
+			deal, err := factory.
+				WithInPrice(inDate, tt.inPrice).
+				WithOutPrice(outDate, tt.outPrice).
+				WithSize(100).
+				MakeDeal("AAPL", LongType)
 
-			deal, err := factory.MakeDeal("AAPL", LongType)
-			require.NoError(t, err, "unexpected error")
-			require.NotNil(t, deal)
+			if err == nil {
+				t.Fatal("Expected error, got nil")
+			}
 
-			assert.Equal(t, tt.expectedCommission, deal.Commission, "Commission mismatch")
+			if err.Error() != tt.wantErr {
+				t.Errorf("Expected error '%s', got '%s'", tt.wantErr, err.Error())
+			}
+
+			if deal != nil {
+				t.Error("Expected nil deal on error")
+			}
 		})
 	}
 }
 
-func TestMakeDeal_SuccessfulDealCreation(t *testing.T) {
-	inDate := time.Now().UTC()
-	outDate := inDate.Add(24 * time.Hour)
-	inPrice := 100.50
-	outPrice := 110.75
-	size := int64(500)
-	ticker := "AAPL"
-	dealType := ShortType
-
+func TestDealFactory_WithMFEAndMAE(t *testing.T) {
 	factory := NewFactory()
-	factory.
-		WithInPrice(inDate, inPrice).
-		WithOutPrice(outDate, outPrice).
-		WithSize(size).
-		WithAbsoluteCommission(5.99)
 
-	deal, err := factory.MakeDeal(ticker, dealType)
+	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
+	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
 
-	require.NoError(t, err, "unexpected error")
-	require.NotNil(t, deal, "deal should not be nil")
+	prices := []store.Price{
+		{Datetime: time.Date(2023, 2, 1, 0, 0, 0, 0, time.UTC), High: 110.0, Low: 95.0, Close: 105.0},
+		{Datetime: time.Date(2023, 3, 1, 0, 0, 0, 0, time.UTC), High: 120.0, Low: 105.0, Close: 115.0},
+		{Datetime: time.Date(2023, 4, 1, 0, 0, 0, 0, time.UTC), High: 115.0, Low: 90.0, Close: 95.0},
+		{Datetime: time.Date(2023, 5, 1, 0, 0, 0, 0, time.UTC), High: 100.0, Low: 85.0, Close: 88.0},
+	}
 
-	// Verify all fields
-	assert.Equal(t, ticker, deal.Ticker, "Ticker mismatch")
-	assert.Equal(t, dealType, deal.Type, "Type mismatch")
-	assert.True(t, deal.InDate.Equal(inDate), "InDate = %v, want %v", deal.InDate, inDate)
-	assert.True(t, deal.OutDate.Equal(outDate), "OutDate = %v, want %v", deal.OutDate, outDate)
-	assert.Equal(t, inPrice, deal.InPrice, "InPrice mismatch")
-	assert.Equal(t, outPrice, deal.OutPrice, "OutPrice mismatch")
-	assert.Equal(t, 5.99, deal.Commission, "Commission mismatch")
-	assert.Equal(t, size, deal.Size, "Size mismatch")
-
-	// Verify default values for calculated fields
-	assert.Zero(t, deal.ProfitSingle, "ProfitSingle should be 0")
-	assert.Zero(t, deal.Profit, "Profit should be 0")
-	assert.Zero(t, deal.ProfitRel, "ProfitRel should be 0")
-	assert.Zero(t, deal.MFE, "MFE should be 0")
-	assert.Zero(t, deal.MFERel, "MFERel should be 0")
-}
-
-func TestMakeDeal_Chaining(t *testing.T) {
-	// Test that methods can be chained and work correctly
-	inDate := time.Now()
-	outDate := inDate.Add(time.Hour)
-
-	deal, err := NewFactory().
+	deal, err := factory.
 		WithInPrice(inDate, 100.0).
-		WithOutPrice(outDate, 110.0).
-		WithSize(1000).
-		WithAbsoluteCommission(10.0).
+		WithOutPrice(outDate, 150.0).
+		WithSize(100).
+		WithRelatedCommission(0.001).
+		WithPositionPrices(prices).
 		MakeDeal("AAPL", LongType)
 
-	require.NoError(t, err, "unexpected error")
-	require.NotNil(t, deal)
-	assert.Equal(t, 10.0, deal.Commission, "Commission mismatch")
-}
+	if err != nil {
+		t.Fatalf("Failed to create deal: %v", err)
+	}
 
-func TestMakeDeal_EdgeCases(t *testing.T) {
-	inDate := time.Now()
-	outDate := inDate.Add(time.Hour)
+	// For long position: MFE = highest price - entry price, MAE = entry price - lowest price
+	expectedMFE := 120.0 - 100.0           // $20
+	expectedMFERel := (20.0 / 100.0) * 100 // 20%
+	expectedMAE := 100.0 - 85.0            // $15
+	expectedMAERel := (15.0 / 100.0) * 100 // 15%
 
-	t.Run("minimum positive size", func(t *testing.T) {
-		factory := NewFactory()
-		factory.WithInPrice(inDate, 100.0)
-		factory.WithOutPrice(outDate, 110.0)
-		factory.WithSize(1)
-		factory.WithAbsoluteCommission(0.01)
+	if deal.MFE != expectedMFE {
+		t.Errorf("Expected MFE $%.2f, got $%.2f", expectedMFE, deal.MFE)
+	}
 
-		deal, err := factory.MakeDeal("AAPL", LongType)
-		require.NoError(t, err, "unexpected error")
-		require.NotNil(t, deal)
-		assert.Equal(t, int64(1), deal.Size, "Size mismatch")
-	})
+	if deal.MFERel != expectedMFERel {
+		t.Errorf("Expected MFERel %.2f%%, got %.2f%%", expectedMFERel, deal.MFERel)
+	}
 
-	t.Run("zero price", func(t *testing.T) {
-		factory := NewFactory()
-		factory.WithInPrice(inDate, 0.0)
-		factory.WithOutPrice(outDate, 110.0)
-		factory.WithSize(100)
-		factory.WithAbsoluteCommission(5.0)
+	if deal.MAE != expectedMAE {
+		t.Errorf("Expected MAE $%.2f, got $%.2f", expectedMAE, deal.MAE)
+	}
 
-		deal, err := factory.MakeDeal("AAPL", LongType)
-		require.NoError(t, err, "unexpected error")
-		require.NotNil(t, deal)
-		assert.Equal(t, 0.0, deal.InPrice, "InPrice should be 0")
-	})
-
-	t.Run("future dates", func(t *testing.T) {
-		futureDate := time.Now().Add(365 * 24 * time.Hour)
-		factory := NewFactory()
-		factory.WithInPrice(futureDate, 100.0)
-		factory.WithOutPrice(futureDate.Add(time.Hour), 110.0)
-		factory.WithSize(100)
-		factory.WithAbsoluteCommission(5.0)
-
-		deal, err := factory.MakeDeal("AAPL", LongType)
-		require.NoError(t, err, "unexpected error")
-		require.NotNil(t, deal)
-		assert.True(t, deal.InDate.Equal(futureDate), "InDate mismatch")
-	})
-}
-
-func TestMakeDeal_AllDealTypes(t *testing.T) {
-	inDate := time.Now()
-	outDate := inDate.Add(time.Hour)
-	dealTypes := []DealType{LongType, ShortType}
-
-	for _, dealType := range dealTypes {
-		t.Run(dealType.String(), func(t *testing.T) {
-			factory := NewFactory()
-			factory.WithInPrice(inDate, 100.0)
-			factory.WithOutPrice(outDate, 110.0)
-			factory.WithSize(1000)
-			factory.WithAbsoluteCommission(10.0)
-
-			deal, err := factory.MakeDeal("AAPL", dealType)
-			require.NoError(t, err, "unexpected error")
-			require.NotNil(t, deal)
-			assert.Equal(t, dealType, deal.Type, "Type mismatch")
-		})
+	if deal.MAERel != expectedMAERel {
+		t.Errorf("Expected MAERel %.2f%%, got %.2f%%", expectedMAERel, deal.MAERel)
 	}
 }
 
-func TestMakeDeal_BothCommissionTypes(t *testing.T) {
-	// Test that having both commission types doesn't cause issues
-	// (original code doesn't prevent this)
-	inDate := time.Now()
-	outDate := inDate.Add(time.Hour)
-
+func TestDealFactory_ShortPositionWithMFEAndMAE(t *testing.T) {
 	factory := NewFactory()
-	factory.WithInPrice(inDate, 100.0)
-	factory.WithOutPrice(outDate, 110.0)
-	factory.WithSize(1000)
-	factory.WithAbsoluteCommission(10.0)
-	factory.WithRelatedCommission(0.01)
 
-	deal, err := factory.MakeDeal("AAPL", LongType)
-	require.NoError(t, err, "unexpected error")
-	require.NotNil(t, deal)
+	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
+	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
 
-	// Original logic uses absolute commission if both are set
-	assert.Equal(t, 10.0, deal.Commission, "Commission should use absolute when both are set")
+	prices := []store.Price{
+		{Datetime: time.Date(2023, 2, 1, 0, 0, 0, 0, time.UTC), High: 210.0, Low: 190.0, Close: 195.0},
+		{Datetime: time.Date(2023, 3, 1, 0, 0, 0, 0, time.UTC), High: 205.0, Low: 180.0, Close: 185.0},
+		{Datetime: time.Date(2023, 4, 1, 0, 0, 0, 0, time.UTC), High: 195.0, Low: 170.0, Close: 175.0},
+		{Datetime: time.Date(2023, 5, 1, 0, 0, 0, 0, time.UTC), High: 220.0, Low: 165.0, Close: 210.0},
+	}
+
+	deal, err := factory.
+		WithInPrice(inDate, 200.0).
+		WithOutPrice(outDate, 150.0).
+		WithSize(50).
+		WithAbsoluteCommission(0.15).
+		WithPositionPrices(prices).
+		MakeDeal("GOOGL", ShortType)
+
+	if err != nil {
+		t.Fatalf("Failed to create deal: %v", err)
+	}
+
+	// For short position: MFE = entry price - lowest price, MAE = highest price - entry price
+	expectedMFE := 200.0 - 165.0           // $35
+	expectedMFERel := (35.0 / 200.0) * 100 // 17.5%
+	expectedMAE := 220.0 - 200.0           // $20
+	expectedMAERel := (20.0 / 200.0) * 100 // 10%
+
+	if deal.MFE != expectedMFE {
+		t.Errorf("Expected MFE $%.2f, got $%.2f", expectedMFE, deal.MFE)
+	}
+
+	if deal.MFERel != expectedMFERel {
+		t.Errorf("Expected MFERel %.2f%%, got %.2f%%", expectedMFERel, deal.MFERel)
+	}
+
+	if deal.MAE != expectedMAE {
+		t.Errorf("Expected MAE $%.2f, got $%.2f", expectedMAE, deal.MAE)
+	}
+
+	if deal.MAERel != expectedMAERel {
+		t.Errorf("Expected MAERel %.2f%%, got %.2f%%", expectedMAERel, deal.MAERel)
+	}
 }
 
-func TestMakeDeal_NoCommission(t *testing.T) {
-	// Test behavior when no commission is set
-	inDate := time.Now()
-	outDate := inDate.Add(time.Hour)
-
+func TestDealFactory_Reset(t *testing.T) {
 	factory := NewFactory()
-	factory.WithInPrice(inDate, 100.0)
-	factory.WithOutPrice(outDate, 110.0)
-	factory.WithSize(1000)
-	// No commission set
 
+	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
+	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
+
+	// Configure factory
+	factory.
+		WithInPrice(inDate, 100.0).
+		WithOutPrice(outDate, 150.0).
+		WithSize(100).
+		WithRelatedCommission(0.001)
+
+	// Reset factory
+	factory.Reset()
+
+	// Try to create deal without configuration
 	deal, err := factory.MakeDeal("AAPL", LongType)
-	require.NoError(t, err, "unexpected error")
-	require.NotNil(t, deal)
 
-	// Original code defaults to 0 commission
-	assert.Equal(t, 0.0, deal.Commission, "Commission should be 0 when not set")
+	if err == nil {
+		t.Fatal("Expected error after reset, got nil")
+	}
+
+	if deal != nil {
+		t.Error("Expected nil deal after reset")
+	}
+
+	// Verify factory can be reconfigured
+	deal, err = factory.
+		WithInPrice(inDate, 200.0).
+		WithOutPrice(outDate, 250.0).
+		WithSize(50).
+		MakeDeal("AAPL", LongType)
+
+	if err != nil {
+		t.Fatalf("Failed to recreate deal after reset: %v", err)
+	}
+
+	if deal.InPrice != 200.0 {
+		t.Errorf("Expected in price 200.0, got %.2f", deal.InPrice)
+	}
+
+	if deal.Size != 50 {
+		t.Errorf("Expected size 50, got %d", deal.Size)
+	}
 }
 
-func TestMakeDeal_LongTypeVsShortType(t *testing.T) {
-	inDate := time.Now()
-	outDate := inDate.Add(time.Hour)
-
+func TestDealFactory_Clone(t *testing.T) {
 	factory := NewFactory()
-	factory.WithInPrice(inDate, 100.0)
-	factory.WithOutPrice(outDate, 110.0)
-	factory.WithSize(1000)
-	factory.WithAbsoluteCommission(10.0)
 
-	t.Run("LongType deal", func(t *testing.T) {
-		deal, err := factory.MakeDeal("AAPL", LongType)
-		require.NoError(t, err)
-		require.NotNil(t, deal)
-		assert.Equal(t, LongType, deal.Type)
-	})
+	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
+	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
 
-	t.Run("ShortType deal", func(t *testing.T) {
-		deal, err := factory.MakeDeal("AAPL", ShortType)
-		require.NoError(t, err)
-		require.NotNil(t, deal)
-		assert.Equal(t, ShortType, deal.Type)
-	})
+	// Configure original factory
+	original := factory.
+		WithInPrice(inDate, 100.0).
+		WithOutPrice(outDate, 150.0).
+		WithSize(100).
+		WithRelatedCommission(0.001)
+
+	// Clone the factory
+	cloned := original.Clone()
+
+	// Create deals from both factories
+	originalDeal, err := original.MakeDeal("AAPL", LongType)
+	if err != nil {
+		t.Fatalf("Failed to create original deal: %v", err)
+	}
+
+	clonedDeal, err := cloned.MakeDeal("AAPL", LongType)
+	if err != nil {
+		t.Fatalf("Failed to create cloned deal: %v", err)
+	}
+
+	// Verify both deals are identical
+	if originalDeal.Profit != clonedDeal.Profit {
+		t.Errorf("Expected same profit, original: $%.2f, cloned: $%.2f", originalDeal.Profit, clonedDeal.Profit)
+	}
+
+	if originalDeal.Commission != clonedDeal.Commission {
+		t.Errorf("Expected same commission, original: $%.2f, cloned: $%.2f", originalDeal.Commission, clonedDeal.Commission)
+	}
+
+	// Modify cloned factory and verify original remains unchanged
+	cloned.WithSize(200)
+	clonedDeal, _ = cloned.MakeDeal("AAPL", LongType)
+
+	if originalDeal.Size == clonedDeal.Size {
+		t.Error("Expected different sizes after modifying clone")
+	}
+}
+
+func TestDealFactory_NoCommission(t *testing.T) {
+	factory := NewFactory()
+
+	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
+	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
+
+	deal, err := factory.
+		WithInPrice(inDate, 100.0).
+		WithOutPrice(outDate, 150.0).
+		WithSize(100).
+		MakeDeal("AAPL", LongType)
+
+	if err != nil {
+		t.Fatalf("Failed to create deal: %v", err)
+	}
+
+	expectedProfit := (150.0 - 100.0) * 100 // $5000
+
+	if deal.Commission != 0 {
+		t.Errorf("Expected commission 0, got $%.2f", deal.Commission)
+	}
+
+	if deal.Profit != expectedProfit {
+		t.Errorf("Expected profit $%.2f, got $%.2f", expectedProfit, deal.Profit)
+	}
+
+	if deal.ProfitSingle != 50.0 {
+		t.Errorf("Expected profit single $50.00, got $%.2f", deal.ProfitSingle)
+	}
+}
+
+func TestDealFactory_LossPosition(t *testing.T) {
+	factory := NewFactory()
+
+	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
+	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
+
+	deal, err := factory.
+		WithInPrice(inDate, 100.0).
+		WithOutPrice(outDate, 80.0).
+		WithSize(100).
+		WithRelatedCommission(0.001).
+		MakeDeal("AAPL", LongType)
+
+	if err != nil {
+		t.Fatalf("Failed to create deal: %v", err)
+	}
+
+	expectedGrossProfit := (80.0 - 100.0) * 100                // -$2000
+	expectedCommission := 100.0 * 0.001 * (100.0 + 80.0)       // $18
+	expectedProfit := expectedGrossProfit - expectedCommission // -$2018
+
+	if deal.Profit != expectedProfit {
+		t.Errorf("Expected profit $%.2f, got $%.2f", expectedProfit, deal.Profit)
+	}
+
+	if deal.Profit >= 0 {
+		t.Error("Expected negative profit for loss position")
+	}
+
+	if deal.ProfitRel >= 0 {
+		t.Error("Expected negative profit percentage for loss position")
+	}
+}
+
+func TestDealFactory_EmptyPricesSlice(t *testing.T) {
+	factory := NewFactory()
+
+	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
+	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
+
+	emptyPrices := []store.Price{}
+
+	deal, err := factory.
+		WithInPrice(inDate, 100.0).
+		WithOutPrice(outDate, 150.0).
+		WithSize(100).
+		WithPositionPrices(emptyPrices).
+		MakeDeal("AAPL", LongType)
+
+	if err != nil {
+		t.Fatalf("Failed to create deal with empty prices: %v", err)
+	}
+
+	// MFE and MAE should be 0 for empty price history
+	if deal.MFE != 0 {
+		t.Errorf("Expected MFE 0, got $%.2f", deal.MFE)
+	}
+
+	if deal.MAE != 0 {
+		t.Errorf("Expected MAE 0, got $%.2f", deal.MAE)
+	}
+}
+
+func TestDealFactory_WithPositionPricesNil(t *testing.T) {
+	factory := NewFactory()
+
+	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
+	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
+
+	deal, err := factory.
+		WithInPrice(inDate, 100.0).
+		WithOutPrice(outDate, 150.0).
+		WithSize(100).
+		MakeDeal("AAPL", LongType)
+
+	if err != nil {
+		t.Fatalf("Failed to create deal: %v", err)
+	}
+
+	// MFE and MAE should be 0 when no prices provided
+	if deal.MFE != 0 {
+		t.Errorf("Expected MFE 0, got $%.2f", deal.MFE)
+	}
+
+	if deal.MAE != 0 {
+		t.Errorf("Expected MAE 0, got $%.2f", deal.MAE)
+	}
 }
