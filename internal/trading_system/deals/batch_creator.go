@@ -21,10 +21,7 @@ func NewBatchDealCreator() *BatchDealCreator {
 }
 
 // AddDeal adds a deal to the batch with automatic profit calculation
-func (b *BatchDealCreator) AddDeal(ticker string, dealType DealType,
-	inDate, outDate time.Time, inPrice, outPrice float64,
-	size int64, commissionRate, absoluteCommissionPerShare *float64,
-	prices []store.Price) error {
+func (b *BatchDealCreator) AddDeal(ticker string, dealType DealType, inDate, outDate time.Time, inPrice, outPrice float64, size int64, commissionRate, absoluteCommissionPerShare *float64, prices []*store.Price) error {
 
 	// Reset factory
 	b.factory.Reset()
@@ -160,12 +157,12 @@ func ExampleBatchUsage() {
 	absoluteCommission := 0.15
 
 	// Create price histories for different deals
-	prices1 := []store.Price{
+	prices1 := []*store.Price{
 		{Datetime: time.Date(2023, 2, 1, 0, 0, 0, 0, time.UTC), High: 110.0, Low: 95.0, Close: 105.0},
 		{Datetime: time.Date(2023, 3, 1, 0, 0, 0, 0, time.UTC), High: 120.0, Low: 105.0, Close: 115.0},
 	}
 
-	prices2 := []store.Price{
+	prices2 := []*store.Price{
 		{Datetime: time.Date(2023, 2, 1, 0, 0, 0, 0, time.UTC), High: 190.0, Low: 170.0, Close: 180.0},
 		{Datetime: time.Date(2023, 3, 1, 0, 0, 0, 0, time.UTC), High: 185.0, Low: 160.0, Close: 170.0},
 	}

@@ -3,3 +3,162 @@
 
 // Package mock_deals is a generated GoMock package.
 package mock_deals
+
+import (
+	reflect "reflect"
+	time "time"
+
+	gomock "github.com/golang/mock/gomock"
+	store "github.com/victor-diditskiy/finam-downloader/internal/store"
+	deals "github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
+)
+
+// MockDealFactory is a mock of DealFactory interface.
+type MockDealFactory struct {
+	ctrl     *gomock.Controller
+	recorder *MockDealFactoryMockRecorder
+}
+
+// MockDealFactoryMockRecorder is the mock recorder for MockDealFactory.
+type MockDealFactoryMockRecorder struct {
+	mock *MockDealFactory
+}
+
+// NewMockDealFactory creates a new mock instance.
+func NewMockDealFactory(ctrl *gomock.Controller) *MockDealFactory {
+	mock := &MockDealFactory{ctrl: ctrl}
+	mock.recorder = &MockDealFactoryMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockDealFactory) EXPECT() *MockDealFactoryMockRecorder {
+	return m.recorder
+}
+
+// Clone mocks base method.
+func (m *MockDealFactory) Clone() deals.DealFactory {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Clone")
+	ret0, _ := ret[0].(deals.DealFactory)
+	return ret0
+}
+
+// Clone indicates an expected call of Clone.
+func (mr *MockDealFactoryMockRecorder) Clone() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Clone", reflect.TypeOf((*MockDealFactory)(nil).Clone))
+}
+
+// MakeDeal mocks base method.
+func (m *MockDealFactory) MakeDeal(ticker string, dealType deals.DealType) (*deals.Deal, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "MakeDeal", ticker, dealType)
+	ret0, _ := ret[0].(*deals.Deal)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// MakeDeal indicates an expected call of MakeDeal.
+func (mr *MockDealFactoryMockRecorder) MakeDeal(ticker, dealType interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MakeDeal", reflect.TypeOf((*MockDealFactory)(nil).MakeDeal), ticker, dealType)
+}
+
+// Reset mocks base method.
+func (m *MockDealFactory) Reset() deals.DealFactory {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Reset")
+	ret0, _ := ret[0].(deals.DealFactory)
+	return ret0
+}
+
+// Reset indicates an expected call of Reset.
+func (mr *MockDealFactoryMockRecorder) Reset() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Reset", reflect.TypeOf((*MockDealFactory)(nil).Reset))
+}
+
+// WithAbsoluteCommission mocks base method.
+func (m *MockDealFactory) WithAbsoluteCommission(commission float64) deals.DealFactory {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "WithAbsoluteCommission", commission)
+	ret0, _ := ret[0].(deals.DealFactory)
+	return ret0
+}
+
+// WithAbsoluteCommission indicates an expected call of WithAbsoluteCommission.
+func (mr *MockDealFactoryMockRecorder) WithAbsoluteCommission(commission interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithAbsoluteCommission", reflect.TypeOf((*MockDealFactory)(nil).WithAbsoluteCommission), commission)
+}
+
+// WithInPrice mocks base method.
+func (m *MockDealFactory) WithInPrice(date time.Time, price float64) deals.DealFactory {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "WithInPrice", date, price)
+	ret0, _ := ret[0].(deals.DealFactory)
+	return ret0
+}
+
+// WithInPrice indicates an expected call of WithInPrice.
+func (mr *MockDealFactoryMockRecorder) WithInPrice(date, price interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithInPrice", reflect.TypeOf((*MockDealFactory)(nil).WithInPrice), date, price)
+}
+
+// WithOutPrice mocks base method.
+func (m *MockDealFactory) WithOutPrice(date time.Time, price float64) deals.DealFactory {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "WithOutPrice", date, price)
+	ret0, _ := ret[0].(deals.DealFactory)
+	return ret0
+}
+
+// WithOutPrice indicates an expected call of WithOutPrice.
+func (mr *MockDealFactoryMockRecorder) WithOutPrice(date, price interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithOutPrice", reflect.TypeOf((*MockDealFactory)(nil).WithOutPrice), date, price)
+}
+
+// WithPositionPrices mocks base method.
+func (m *MockDealFactory) WithPositionPrices(prices []store.Price) deals.DealFactory {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "WithPositionPrices", prices)
+	ret0, _ := ret[0].(deals.DealFactory)
+	return ret0
+}
+
+// WithPositionPrices indicates an expected call of WithPositionPrices.
+func (mr *MockDealFactoryMockRecorder) WithPositionPrices(prices interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithPositionPrices", reflect.TypeOf((*MockDealFactory)(nil).WithPositionPrices), prices)
+}
+
+// WithRelatedCommission mocks base method.
+func (m *MockDealFactory) WithRelatedCommission(rate float64) deals.DealFactory {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "WithRelatedCommission", rate)
+	ret0, _ := ret[0].(deals.DealFactory)
+	return ret0
+}
+
+// WithRelatedCommission indicates an expected call of WithRelatedCommission.
+func (mr *MockDealFactoryMockRecorder) WithRelatedCommission(rate interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithRelatedCommission", reflect.TypeOf((*MockDealFactory)(nil).WithRelatedCommission), rate)
+}
+
+// WithSize mocks base method.
+func (m *MockDealFactory) WithSize(size int64) deals.DealFactory {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "WithSize", size)
+	ret0, _ := ret[0].(deals.DealFactory)
+	return ret0
+}
+
+// WithSize indicates an expected call of WithSize.
+func (mr *MockDealFactoryMockRecorder) WithSize(size interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithSize", reflect.TypeOf((*MockDealFactory)(nil).WithSize), size)
+}

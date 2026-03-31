@@ -123,7 +123,7 @@ func TestBatchDealCreator_WithMFEAndMAE(t *testing.T) {
 	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
 	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
 
-	prices := []store.Price{
+	prices := []*store.Price{
 		{Datetime: time.Date(2023, 2, 1, 0, 0, 0, 0, time.UTC), High: 110.0, Low: 95.0, Close: 105.0},
 		{Datetime: time.Date(2023, 3, 1, 0, 0, 0, 0, time.UTC), High: 120.0, Low: 105.0, Close: 115.0},
 	}
@@ -165,12 +165,12 @@ func TestBatchDealCreator_RiskMetricsSummary(t *testing.T) {
 	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
 	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
 
-	prices1 := []store.Price{
+	prices1 := []*store.Price{
 		{Datetime: time.Date(2023, 2, 1, 0, 0, 0, 0, time.UTC), High: 110.0, Low: 95.0},
 		{Datetime: time.Date(2023, 3, 1, 0, 0, 0, 0, time.UTC), High: 120.0, Low: 105.0},
 	}
 
-	prices2 := []store.Price{
+	prices2 := []*store.Price{
 		{Datetime: time.Date(2023, 2, 1, 0, 0, 0, 0, time.UTC), High: 210.0, Low: 190.0},
 		{Datetime: time.Date(2023, 3, 1, 0, 0, 0, 0, time.UTC), High: 205.0, Low: 180.0},
 	}
@@ -420,7 +420,7 @@ func TestBatchDealCreator_RiskMetricsWithMixedData(t *testing.T) {
 	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
 
 	// Deal with price data
-	pricesWithData := []store.Price{
+	pricesWithData := []*store.Price{
 		{Datetime: time.Date(2023, 2, 1, 0, 0, 0, 0, time.UTC), High: 110.0, Low: 95.0},
 		{Datetime: time.Date(2023, 3, 1, 0, 0, 0, 0, time.UTC), High: 120.0, Low: 105.0},
 	}

@@ -19,7 +19,7 @@ type DealFactory interface {
 	// WithSize sets position size
 	WithSize(size int64) DealFactory
 	// WithPositionPrices sets the price history between entry and exit
-	WithPositionPrices(prices []store.Price) DealFactory
+	WithPositionPrices(prices []*store.Price) DealFactory
 	// MakeDeal creates a new Deal with all configured parameters
 	MakeDeal(ticker string, dealType DealType) (*Deal, error)
 	// Reset resets all configured parameters to create a new deal
@@ -37,13 +37,13 @@ type dealFactory struct {
 	outDate            *time.Time
 	outPrice           *float64
 	size               *int64
-	prices             []store.Price // Price history between entry and exit
+	prices             []*store.Price // Price history between entry and exit
 }
 
 // NewFactory creates a new DealFactory instance
 func NewFactory() DealFactory {
 	return &dealFactory{
-		prices: make([]store.Price, 0),
+		prices: make([]*store.Price, 0),
 	}
 }
 
@@ -80,7 +80,7 @@ func (f *dealFactory) WithSize(size int64) DealFactory {
 }
 
 // WithPositionPrices sets the price history between entry and exit
-func (f *dealFactory) WithPositionPrices(prices []store.Price) DealFactory {
+func (f *dealFactory) WithPositionPrices(prices []*store.Price) DealFactory {
 	f.prices = prices
 	return f
 }
@@ -94,14 +94,14 @@ func (f *dealFactory) Reset() DealFactory {
 	f.outDate = nil
 	f.outPrice = nil
 	f.size = nil
-	f.prices = make([]store.Price, 0)
+	f.prices = make([]*store.Price, 0)
 	return f
 }
 
 // Clone creates a copy of the factory with all current settings
 func (f *dealFactory) Clone() DealFactory {
 	clone := &dealFactory{
-		prices: make([]store.Price, len(f.prices)),
+		prices: make([]*store.Price, len(f.prices)),
 	}
 
 	if f.commissionRate != nil {
@@ -384,7 +384,7 @@ func ExampleUsage() {
 	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
 
 	// Create price history between entry and exit
-	prices := []store.Price{
+	prices := []*store.Price{
 		{Datetime: time.Date(2023, 1, 15, 0, 0, 0, 0, time.UTC), High: 105.0, Low: 98.0, Close: 102.0},
 		{Datetime: time.Date(2023, 2, 1, 0, 0, 0, 0, time.UTC), High: 110.0, Low: 101.0, Close: 108.0},
 		{Datetime: time.Date(2023, 2, 15, 0, 0, 0, 0, time.UTC), High: 115.0, Low: 107.0, Close: 112.0},
@@ -426,7 +426,7 @@ func ExampleUsage() {
 	fmt.Println("\n=== Example 2: Short Position with MFE/MAE Calculation ===")
 	factory.Reset()
 
-	shortPrices := []store.Price{
+	shortPrices := []*store.Price{
 		{Datetime: time.Date(2023, 1, 15, 0, 0, 0, 0, time.UTC), High: 205.0, Low: 195.0, Close: 198.0},
 		{Datetime: time.Date(2023, 2, 1, 0, 0, 0, 0, time.UTC), High: 210.0, Low: 190.0, Close: 195.0},
 		{Datetime: time.Date(2023, 2, 15, 0, 0, 0, 0, time.UTC), High: 198.0, Low: 180.0, Close: 185.0},
@@ -465,7 +465,7 @@ func ExampleUsage() {
 	fmt.Println("\n=== Example 3: Long Position with Volatile Price History ===")
 	factory.Reset()
 
-	volatilePrices := []store.Price{
+	volatilePrices := []*store.Price{
 		{Datetime: time.Date(2023, 1, 15, 0, 0, 0, 0, time.UTC), High: 110.0, Low: 95.0, Close: 102.0},
 		{Datetime: time.Date(2023, 2, 1, 0, 0, 0, 0, time.UTC), High: 108.0, Low: 85.0, Close: 90.0},
 		{Datetime: time.Date(2023, 2, 15, 0, 0, 0, 0, time.UTC), High: 95.0, Low: 80.0, Close: 85.0},
