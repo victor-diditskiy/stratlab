@@ -14,16 +14,16 @@ var DuplicateError = errors.New("duplicate price error")
 
 type RawPrice1MStore interface {
 	SaveFinamPriceToPrice1m(ctx context.Context, row *finam.ExportRow) error
-	SavePrice1m(ctx context.Context, price *Price) error
+	SavePrice1m(ctx context.Context, price *Price1m) error
 	SaveFinamToPrices1m(ctx context.Context, rows []*finam.ExportRow) error
-	SavePrices1m(ctx context.Context, price []*Price) error
-	GetLatestPriceBeforeDate(ctx context.Context, ticker string, maxDate time.Time) (*Price, error)
-	GetPrices(ctx context.Context, ticker string) ([]*Price, error)
-	GetPricesByFilter(ctx context.Context, filter *PriceFilter) ([]*Price, error)
-	GetPricesInRange(ctx context.Context, ticker string, from, to time.Time) ([]*Price, error)
-	CalculateDailyPrice(ctx context.Context, ticker string, date time.Time) (*Price, error)
-	SaveDailyPrice(ctx context.Context, row *Price) error
-	SaveDailyPrices(ctx context.Context, prices []*Price) error
+	SavePrices1m(ctx context.Context, price []*Price1m) error
+	GetLatestPriceBeforeDate(ctx context.Context, ticker string, maxDate time.Time) (*Price1m, error)
+	GetPrices(ctx context.Context, ticker string) ([]*Price1m, error)
+	GetPricesByFilter(ctx context.Context, filter *PriceFilter) ([]*Price1m, error)
+	GetPricesInRange(ctx context.Context, ticker string, from, to time.Time) ([]*Price1m, error)
+	CalculateDailyPrice(ctx context.Context, ticker string, date time.Time) (*Price1m, error)
+	SaveDailyPrice(ctx context.Context, row *Price1m) error
+	SaveDailyPrices(ctx context.Context, prices []*Price1m) error
 }
 
 type rawPrice1MStore struct {
@@ -47,7 +47,7 @@ func (s *rawPrice1MStore) SaveFinamPriceToPrice1m(ctx context.Context, row *fina
 	return nil
 }
 
-func (s *rawPrice1MStore) SavePrice1m(ctx context.Context, price *Price) error {
+func (s *rawPrice1MStore) SavePrice1m(ctx context.Context, price *Price1m) error {
 	query := "INSERT INTO raw_prices_1m (ticker, datetime, open, high, low, close, volume, value) values ($1, $2, $3, $4, $5, $6, $7, $8) on conflict do nothing"
 
 	_, err := s.db.ExecContext(ctx, query, price.Ticker, price.Datetime, price.Open, price.High, price.Low, price.Close, price.Vol, price.Liquidity)
@@ -64,7 +64,7 @@ func (s *rawPrice1MStore) SaveFinamToPrices1m(ctx context.Context, rows []*finam
 	var values []string
 	var args []interface{}
 	for i, row := range rows {
-		values = append(values, fmt.Sprintf("($%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d)", 7*i+1, 7*i+2, 7*i+3, 7*i+4, 7*i+5, 7*i+6, 7*i+7))
+		values = append(values, fmt.Sprintf("($%d, $%d, $%d, $%d, $%d, $%d, $%d)", 7*i+1, 7*i+2, 7*i+3, 7*i+4, 7*i+5, 7*i+6, 7*i+7))
 		args = append(args, row.Ticker, row.Datetime, row.Open, row.High, row.Low, row.Close, row.Vol)
 	}
 
@@ -78,7 +78,7 @@ func (s *rawPrice1MStore) SaveFinamToPrices1m(ctx context.Context, rows []*finam
 	return nil
 }
 
-func (s *rawPrice1MStore) SavePrices1m(ctx context.Context, price []*Price) error {
+func (s *rawPrice1MStore) SavePrices1m(ctx context.Context, price []*Price1m) error {
 	query := "INSERT INTO raw_prices_1m (ticker, datetime, open, high, low, close, volume, value) values "
 
 	var values []string
@@ -99,7 +99,7 @@ func (s *rawPrice1MStore) SavePrices1m(ctx context.Context, price []*Price) erro
 	return nil
 }
 
-func (s *rawPrice1MStore) GetLatestPriceBeforeDate(ctx context.Context, ticker string, maxDate time.Time) (*Price, error) {
+func (s *rawPrice1MStore) GetLatestPriceBeforeDate(ctx context.Context, ticker string, maxDate time.Time) (*Price1m, error) {
 	query := "select * from public.raw_prices_1m where ticker = $1 and datetime < $2 order by datetime desc limit 1"
 
 	rows, err := s.db.QueryContext(ctx, query, ticker, maxDate)
@@ -109,7 +109,7 @@ func (s *rawPrice1MStore) GetLatestPriceBeforeDate(ctx context.Context, ticker s
 	}
 
 	if rows.Next() {
-		price := &Price{}
+		price := &Price1m{}
 		err = rows.Scan(
 			&price.ID,
 			&price.Ticker,
@@ -130,7 +130,7 @@ func (s *rawPrice1MStore) GetLatestPriceBeforeDate(ctx context.Context, ticker s
 	return nil, nil
 }
 
-func (s *rawPrice1MStore) GetPrices(ctx context.Context, ticker string) ([]*Price, error) {
+func (s *rawPrice1MStore) GetPrices(ctx context.Context, ticker string) ([]*Price1m, error) {
 	query := "select * from public.raw_prices_1m where ticker = $1 order by datetime asc"
 
 	rows, err := s.db.QueryContext(ctx, query, ticker)
@@ -139,9 +139,9 @@ func (s *rawPrice1MStore) GetPrices(ctx context.Context, ticker string) ([]*Pric
 		return nil, errors.Wrapf(err, "failed to get latest price for ticker %s", ticker)
 	}
 
-	var prices []*Price
+	var prices []*Price1m
 	for rows.Next() {
-		price := &Price{}
+		price := &Price1m{}
 		err = rows.Scan(
 			&price.ID,
 			&price.Ticker,
@@ -165,7 +165,7 @@ func (s *rawPrice1MStore) GetPrices(ctx context.Context, ticker string) ([]*Pric
 }
 
 // GetPricesByFilter retrieves prices based on the provided filter
-func (s *rawPrice1MStore) GetPricesByFilter(ctx context.Context, filter *PriceFilter) ([]*Price, error) {
+func (s *rawPrice1MStore) GetPricesByFilter(ctx context.Context, filter *PriceFilter) ([]*Price1m, error) {
 	if filter == nil {
 		filter = NewPriceFilter()
 	}
@@ -215,9 +215,9 @@ func (s *rawPrice1MStore) GetPricesByFilter(ctx context.Context, filter *PriceFi
 	}
 	defer rows.Close()
 
-	var prices []*Price
+	var prices []*Price1m
 	for rows.Next() {
-		price := &Price{}
+		price := &Price1m{}
 		err = rows.Scan(
 			&price.ID,
 			&price.Ticker,
@@ -242,7 +242,7 @@ func (s *rawPrice1MStore) GetPricesByFilter(ctx context.Context, filter *PriceFi
 	return prices, nil
 }
 
-func (s *rawPrice1MStore) CalculateDailyPrice(ctx context.Context, ticker string, date time.Time) (*Price, error) {
+func (s *rawPrice1MStore) CalculateDailyPrice(ctx context.Context, ticker string, date time.Time) (*Price1m, error) {
 	query := `
 with daily_price as (
 	select rpm.ticker, to_char(rpm.datetime, 'yyyy-mm-dd') as price_date, max(rpm.datetime) as datetime,  min(low) as low, max(high) as high
@@ -283,7 +283,7 @@ from daily_price as d
 	}
 
 	if rows.Next() {
-		price := &Price{}
+		price := &Price1m{}
 		err = rows.Scan(
 			&price.Ticker,
 			&price.Datetime,
@@ -304,7 +304,7 @@ from daily_price as d
 	return nil, fmt.Errorf("no daily price for ticker %s and date %s", ticker, dailyDate)
 }
 
-func (s *rawPrice1MStore) SaveDailyPrice(ctx context.Context, row *Price) error {
+func (s *rawPrice1MStore) SaveDailyPrice(ctx context.Context, row *Price1m) error {
 	query := "INSERT INTO daily_prices (ticker, datetime, open, high, low, close, volume, liquidity) values ($1, $2, $3, $4, $5, $6, $7, $8)"
 
 	_, err := s.db.ExecContext(ctx, query, row.Ticker, row.Datetime, row.Open, row.High, row.Low, row.Close, row.Vol, row.Liquidity)
@@ -315,7 +315,7 @@ func (s *rawPrice1MStore) SaveDailyPrice(ctx context.Context, row *Price) error 
 	return nil
 }
 
-func (s *rawPrice1MStore) SaveDailyPrices(ctx context.Context, prices []*Price) error {
+func (s *rawPrice1MStore) SaveDailyPrices(ctx context.Context, prices []*Price1m) error {
 	query := "INSERT INTO daily_prices (ticker, datetime, open, high, low, close, volume, liquidity) values "
 
 	var values []string

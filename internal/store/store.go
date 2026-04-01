@@ -82,7 +82,7 @@ func (s *Store) GetMomentumKoefs(ctx context.Context, ticker string) ([]*Momentu
 	return koefs, nil
 }
 
-func (s *Store) GetDailyPricesForTicker(ctx context.Context, ticker string) ([]*Price, error) {
+func (s *Store) GetDailyPricesForTicker(ctx context.Context, ticker string) ([]*Price1m, error) {
 	query := "select id, ticker, datetime, open, close, min, max, volume, value from daily_prices where ticker = $1 order by datetime asc"
 
 	rows, err := s.db.QueryContext(ctx, query, ticker)
@@ -91,9 +91,9 @@ func (s *Store) GetDailyPricesForTicker(ctx context.Context, ticker string) ([]*
 	}
 	defer rows.Close()
 
-	var prices []*Price
+	var prices []*Price1m
 	for rows.Next() {
-		price := &Price{}
+		price := &Price1m{}
 		err = rows.Scan(
 			&price.ID,
 			&price.Ticker,

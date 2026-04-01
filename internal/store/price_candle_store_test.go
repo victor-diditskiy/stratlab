@@ -1,0 +1,676 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"os"
+	"testing"
+	"time"
+
+	_ "github.com/lib/pq"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// Test fixtures
+var (
+	testTime = time.Date(2024, 1, 15, 10, 30, 0, 0, time.UTC)
+
+	// Insert test securities with all required fields
+	securities = []struct {
+		id        int64
+		tradeCode string
+		isin      string
+		fullName  string
+	}{
+		{id: 1, tradeCode: "AAPL", isin: "US0378331005", fullName: "Apple Inc."},
+		{id: 2, tradeCode: "GOOGL", isin: "US02079K3059", fullName: "Alphabet Inc."},
+		{id: 3, tradeCode: "MSFT", isin: "US5949181045", fullName: "Microsoft Corporation"},
+	}
+
+	testCandles = []PriceCandle{
+		{
+			Timeframe: Timeframe1h,
+			Ticker:    "AAPL",
+			Datetime:  testTime,
+			Date:      testTime.Format("2006-01-02"),
+			Open:      150.0,
+			High:      152.0,
+			Low:       149.0,
+			Close:     151.5,
+			Vol:       1000000,
+			Liquidity: 151500000,
+		},
+		{
+			Timeframe: Timeframe1h,
+			Ticker:    "AAPL",
+			Datetime:  testTime.Add(1 * time.Hour),
+			Date:      testTime.Add(1 * time.Hour).Format("2006-01-02"),
+			Open:      151.5,
+			High:      153.0,
+			Low:       151.0,
+			Close:     152.8,
+			Vol:       1200000,
+			Liquidity: 183360000,
+		},
+		{
+			Timeframe: Timeframe1h,
+			Ticker:    "AAPL",
+			Datetime:  testTime.Add(2 * time.Hour),
+			Date:      testTime.Add(2 * time.Hour).Format("2006-01-02"),
+			Open:      152.8,
+			High:      154.0,
+			Low:       152.5,
+			Close:     153.5,
+			Vol:       1100000,
+			Liquidity: 168850000,
+		},
+		{
+			Timeframe: Timeframe1d,
+			Ticker:    "AAPL",
+			Datetime:  testTime.Add(3 * time.Hour),
+			Date:      testTime.Format("2006-01-02"),
+			Open:      149.0,
+			High:      154.0,
+			Low:       148.0,
+			Close:     153.5,
+			Vol:       5000000,
+			Liquidity: 767500000,
+		},
+		{
+			Timeframe: Timeframe1h,
+			Ticker:    "GOOGL",
+			Datetime:  testTime,
+			Date:      testTime.Format("2006-01-02"),
+			Open:      140.0,
+			High:      142.0,
+			Low:       139.0,
+			Close:     141.5,
+			Vol:       800000,
+			Liquidity: 113200000,
+		},
+	}
+)
+
+// setupTestDB creates a test database connection and prepares test data
+func setupTestDB(t *testing.T) (*sql.DB, func()) {
+	// Get DSN from environment variable
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Fatal("TEST_DATABASE_URL environment variable is not set")
+	}
+
+	db, err := sql.Open("postgres", dsn)
+	require.NoError(t, err, "Failed to connect to test database")
+
+	// Verify connection
+	err = db.Ping()
+	require.NoError(t, err, "Failed to ping test database")
+
+	for _, sec := range securities {
+		_, err := db.Exec(`
+            INSERT INTO securities (id, trade_code, isin, emitent_full_name, list_section, npp, supertype, instrument_type, instrument_category, registry_number, nominal, currency, issue_amount)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+            ON CONFLICT (trade_code) DO NOTHING
+        `, sec.id, sec.tradeCode, sec.isin, sec.fullName,
+			"MAIN", 1, "common", "stock", "equity", "REG123", "1000", "USD", 1000000)
+		require.NoError(t, err, "Failed to insert test security")
+	}
+
+	// Cleanup function
+	cleanup := func() {
+		// Delete in correct order to respect foreign key constraints
+		_, err := db.Exec("DELETE FROM price_candles")
+		if err != nil {
+			t.Logf("Warning: Failed to delete price_candles: %v", err)
+		}
+
+		_, err = db.Exec("DELETE FROM securities")
+		if err != nil {
+			t.Logf("Warning: Failed to delete securities: %v", err)
+		}
+
+		db.Close()
+	}
+
+	return db, cleanup
+}
+
+// TestAddOne tests adding a single price candle
+func TestAddOne(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	store := NewPriceCandleStore(db)
+	ctx := context.Background()
+
+	testCandle := PriceCandle{
+		Timeframe: Timeframe1h,
+		Ticker:    "MSFT",
+		Datetime:  testTime,
+		Date:      testTime.Format("2006-01-02"),
+		Open:      100.0,
+		High:      105.0,
+		Low:       99.0,
+		Close:     102.5,
+		Vol:       500000,
+		Liquidity: 51250000,
+	}
+
+	// Test adding candle
+	err := store.AddOne(ctx, &testCandle)
+	assert.NoError(t, err)
+	assert.NotZero(t, testCandle.ID)
+
+	// Verify candle was inserted
+	inserted, err := store.GetByID(ctx, testCandle.ID)
+	assert.NoError(t, err)
+	assert.NotNil(t, inserted)
+	assert.Equal(t, testCandle.Ticker, inserted.Ticker)
+	assert.Equal(t, testCandle.Close, inserted.Close)
+	assert.Equal(t, testCandle.Timeframe, inserted.Timeframe)
+}
+
+// TestAddOneWithNonExistentTicker tests foreign key constraint
+func TestAddOneWithNonExistentTicker(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	store := NewPriceCandleStore(db)
+	ctx := context.Background()
+
+	testCandle := PriceCandle{
+		Timeframe: Timeframe1h,
+		Ticker:    "NONEXISTENT",
+		Datetime:  testTime,
+		Date:      testTime.Format("2006-01-02"),
+		Open:      100.0,
+		High:      105.0,
+		Low:       99.0,
+		Close:     102.5,
+		Vol:       500000,
+		Liquidity: 51250000,
+	}
+
+	// Test adding candle with non-existent ticker should fail
+	err := store.AddOne(ctx, &testCandle)
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "foreign key")
+}
+
+// TestAddBatch tests adding multiple price candles in batch
+func TestAddBatch(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	store := NewPriceCandleStore(db)
+	ctx := context.Background()
+
+	// Test adding batch
+	err := store.AddBatch(ctx, testCandles)
+	assert.NoError(t, err)
+
+	// Verify all candles were inserted
+	count, err := store.CountBy(ctx, PriceCandleFilter{})
+	assert.NoError(t, err)
+	assert.Equal(t, int64(len(testCandles)), count)
+
+	// Verify each candle
+	for _, expected := range testCandles {
+		filter := PriceCandleFilter{
+			Ticker:    &expected.Ticker,
+			Timeframe: &expected.Timeframe,
+		}
+		candles, err := store.FindBy(ctx, filter)
+		assert.NoError(t, err)
+		assert.NotEmpty(t, candles)
+
+		// Find matching candle by datetime
+		found := false
+		for _, actual := range candles {
+			if actual.Datetime.Equal(expected.Datetime) {
+				found = true
+				assert.Equal(t, expected.Open, actual.Open)
+				assert.Equal(t, expected.High, actual.High)
+				assert.Equal(t, expected.Low, actual.Low)
+				assert.Equal(t, expected.Close, actual.Close)
+				assert.Equal(t, expected.Vol, actual.Vol)
+				assert.Equal(t, expected.Liquidity, actual.Liquidity)
+				break
+			}
+		}
+		assert.True(t, found, "Candle not found for ticker %s at time %v", expected.Ticker, expected.Datetime)
+	}
+}
+
+// TestAddBatchWithInvalidTicker tests batch insert with invalid ticker
+func TestAddBatchWithInvalidTicker(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	store := NewPriceCandleStore(db)
+	ctx := context.Background()
+
+	invalidCandles := []PriceCandle{
+		{
+			Timeframe: Timeframe1h,
+			Ticker:    "INVALID",
+			Datetime:  testTime,
+			Date:      testTime.Format("2006-01-02"),
+			Open:      100.0,
+			High:      105.0,
+			Low:       99.0,
+			Close:     102.5,
+			Vol:       500000,
+			Liquidity: 51250000,
+		},
+	}
+
+	// Test adding batch with invalid ticker should fail
+	err := store.AddBatch(ctx, invalidCandles)
+	assert.Error(t, err)
+	assert.Contains(t, err.Error(), "foreign key")
+}
+
+// TestAddBatchEmpty tests adding empty batch
+func TestAddBatchEmpty(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	store := NewPriceCandleStore(db)
+	ctx := context.Background()
+
+	err := store.AddBatch(ctx, []PriceCandle{})
+	assert.NoError(t, err)
+
+	count, err := store.CountBy(ctx, PriceCandleFilter{})
+	assert.NoError(t, err)
+	assert.Equal(t, int64(0), count)
+}
+
+// TestFindBy tests finding candles with various filters
+func TestFindBy(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	store := NewPriceCandleStore(db)
+	ctx := context.Background()
+
+	// Insert test data
+	err := store.AddBatch(ctx, testCandles)
+	require.NoError(t, err)
+
+	tests := []struct {
+		name     string
+		filter   PriceCandleFilter
+		expected int
+		validate func(t *testing.T, candles []PriceCandle)
+	}{
+		{
+			name: "Find by ticker",
+			filter: PriceCandleFilter{
+				Ticker: stringPtr("AAPL"),
+			},
+			expected: 4, // 3 from 1h + 1 from 1d
+			validate: func(t *testing.T, candles []PriceCandle) {
+				for _, c := range candles {
+					assert.Equal(t, "AAPL", c.Ticker)
+				}
+			},
+		},
+		{
+			name: "Find by timeframe",
+			filter: PriceCandleFilter{
+				Timeframe: timeframePtr(Timeframe1h),
+			},
+			expected: 4, // 3 AAPL + 1 GOOGL
+			validate: func(t *testing.T, candles []PriceCandle) {
+				for _, c := range candles {
+					assert.Equal(t, Timeframe1h, c.Timeframe)
+				}
+			},
+		},
+		{
+			name: "Find by ticker and timeframe",
+			filter: PriceCandleFilter{
+				Ticker:    stringPtr("AAPL"),
+				Timeframe: timeframePtr(Timeframe1h),
+			},
+			expected: 3,
+			validate: func(t *testing.T, candles []PriceCandle) {
+				for _, c := range candles {
+					assert.Equal(t, "AAPL", c.Ticker)
+					assert.Equal(t, Timeframe1h, c.Timeframe)
+				}
+			},
+		},
+		{
+			name: "Find by date range",
+			filter: PriceCandleFilter{
+				FromDate: &testTime,
+				ToDate:   timePtr(testTime.Add(2 * time.Hour)),
+			},
+			expected: 5, // All candles on same day
+			validate: func(t *testing.T, candles []PriceCandle) {
+				for _, c := range candles {
+					assert.Equal(t, testTime.Format("2006-01-02"), c.Date)
+				}
+			},
+		},
+		{
+			name: "Find by datetime range",
+			filter: PriceCandleFilter{
+				FromDatetime: &testTime,
+				ToDatetime:   timePtr(testTime.Add(1 * time.Hour)),
+			},
+			expected: 3, // AAPL 1h and GOOGL 1h at 10:30 AAPL 1h at 11:30
+			validate: func(t *testing.T, candles []PriceCandle) {
+				for _, c := range candles {
+					assert.True(t, c.Datetime.After(testTime.Add(-1*time.Second)))
+					assert.True(t, c.Datetime.Before(testTime.Add(1*time.Hour+1*time.Second)))
+				}
+			},
+		},
+		{
+			name: "Find with limit",
+			filter: PriceCandleFilter{
+				Ticker: stringPtr("AAPL"),
+				Limit:  2,
+			},
+			expected: 2,
+		},
+		{
+			name: "Find with offset",
+			filter: PriceCandleFilter{
+				Ticker: stringPtr("AAPL"),
+				Offset: 2,
+				Limit:  10,
+			},
+			expected: 2, // 4 total - 2 offset = 2 remaining
+		},
+		{
+			name: "Find with order by",
+			filter: PriceCandleFilter{
+				Ticker:  stringPtr("AAPL"),
+				OrderBy: "datetime ASC",
+			},
+			expected: 4,
+			validate: func(t *testing.T, candles []PriceCandle) {
+				for i := 1; i < len(candles); i++ {
+					assert.True(t, candles[i-1].Datetime.Before(candles[i].Datetime) ||
+						candles[i-1].Datetime.Equal(candles[i].Datetime))
+				}
+			},
+		},
+		{
+			name: "Find with no results",
+			filter: PriceCandleFilter{
+				Ticker: stringPtr("NONEXISTENT"),
+			},
+			expected: 0,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			candles, err := store.FindBy(ctx, tt.filter)
+			assert.NoError(t, err)
+			assert.Len(t, candles, tt.expected)
+
+			if tt.validate != nil {
+				tt.validate(t, candles)
+			}
+		})
+	}
+}
+
+// TestCountBy tests counting candles with various filters
+func TestCountBy(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	store := NewPriceCandleStore(db)
+	ctx := context.Background()
+
+	// Insert test data
+	err := store.AddBatch(ctx, testCandles)
+	require.NoError(t, err)
+
+	tests := []struct {
+		name     string
+		filter   PriceCandleFilter
+		expected int64
+	}{
+		{
+			name:     "Count all",
+			filter:   PriceCandleFilter{},
+			expected: 5,
+		},
+		{
+			name: "Count by ticker",
+			filter: PriceCandleFilter{
+				Ticker: stringPtr("AAPL"),
+			},
+			expected: 4,
+		},
+		{
+			name: "Count by timeframe",
+			filter: PriceCandleFilter{
+				Timeframe: timeframePtr(Timeframe1h),
+			},
+			expected: 4,
+		},
+		{
+			name: "Count by ticker and timeframe",
+			filter: PriceCandleFilter{
+				Ticker:    stringPtr("AAPL"),
+				Timeframe: timeframePtr(Timeframe1h),
+			},
+			expected: 3,
+		},
+		{
+			name: "Count by date range",
+			filter: PriceCandleFilter{
+				FromDate: &testTime,
+				ToDate:   timePtr(testTime.Add(2 * time.Hour)),
+			},
+			expected: 5,
+		},
+		{
+			name: "Count with no results",
+			filter: PriceCandleFilter{
+				Ticker: stringPtr("NONEXISTENT"),
+			},
+			expected: 0,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			count, err := store.CountBy(ctx, tt.filter)
+			assert.NoError(t, err)
+			assert.Equal(t, tt.expected, count)
+		})
+	}
+}
+
+// TestGetByID tests retrieving a candle by ID
+func TestGetByID(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	store := NewPriceCandleStore(db)
+	ctx := context.Background()
+
+	// Insert test data
+	testCandle := testCandles[0]
+	err := store.AddOne(ctx, &testCandle)
+	require.NoError(t, err)
+	require.NotZero(t, testCandle.ID)
+
+	// Test get existing candle
+	found, err := store.GetByID(ctx, testCandle.ID)
+	assert.NoError(t, err)
+	assert.NotNil(t, found)
+	assert.Equal(t, testCandle.ID, found.ID)
+	assert.Equal(t, testCandle.Ticker, found.Ticker)
+	assert.Equal(t, testCandle.Timeframe, found.Timeframe)
+	assert.Equal(t, testCandle.Open, found.Open)
+	assert.Equal(t, testCandle.High, found.High)
+	assert.Equal(t, testCandle.Low, found.Low)
+	assert.Equal(t, testCandle.Close, found.Close)
+	assert.Equal(t, testCandle.Vol, found.Vol)
+	assert.Equal(t, testCandle.Liquidity, found.Liquidity)
+	assert.True(t, testCandle.Datetime.Equal(found.Datetime))
+
+	// Test get non-existent candle
+	notFound, err := store.GetByID(ctx, 99999)
+	assert.NoError(t, err)
+	assert.Nil(t, notFound)
+}
+
+// TestDeleteByFilter tests deleting candles by filter
+func TestDeleteByFilter(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	store := NewPriceCandleStore(db)
+	ctx := context.Background()
+
+	// Insert test data
+	err := store.AddBatch(ctx, testCandles)
+	require.NoError(t, err)
+
+	// Verify initial count
+	initialCount, err := store.CountBy(ctx, PriceCandleFilter{})
+	require.NoError(t, err)
+	require.Equal(t, int64(5), initialCount)
+
+	tests := []struct {
+		name        string
+		filter      PriceCandleFilter
+		expectedDel int64
+		expectedRem int64
+	}{
+		{
+			name: "Delete by ticker",
+			filter: PriceCandleFilter{
+				Ticker: stringPtr("AAPL"),
+			},
+			expectedDel: 4,
+			expectedRem: 1,
+		},
+		{
+			name: "Delete by timeframe",
+			filter: PriceCandleFilter{
+				Timeframe: timeframePtr(Timeframe1h),
+			},
+			expectedDel: 4,
+			expectedRem: 1,
+		},
+		{
+			name: "Delete by date range",
+			filter: PriceCandleFilter{
+				FromDate: &testTime,
+				ToDate:   timePtr(testTime),
+			},
+			expectedDel: 5,
+			expectedRem: 0,
+		},
+		{
+			name: "Delete with no matches",
+			filter: PriceCandleFilter{
+				Ticker: stringPtr("NONEXISTENT"),
+			},
+			expectedDel: 0,
+			expectedRem: 5,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Reset data for each test
+			_, err := db.Exec("DELETE FROM price_candles")
+			require.NoError(t, err)
+
+			err = store.AddBatch(ctx, testCandles)
+			require.NoError(t, err)
+
+			// Perform deletion
+			deleted, err := store.DeleteByFilter(ctx, tt.filter)
+			assert.NoError(t, err)
+			assert.Equal(t, tt.expectedDel, deleted)
+
+			// Verify remaining count
+			remaining, err := store.CountBy(ctx, PriceCandleFilter{})
+			assert.NoError(t, err)
+			assert.Equal(t, tt.expectedRem, remaining)
+		})
+	}
+}
+
+// TestConcurrentOperations tests concurrent access to the store
+func TestConcurrentOperations(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	store := NewPriceCandleStore(db)
+	ctx := context.Background()
+
+	// Test concurrent batch inserts
+	const numGoroutines = 10
+	const candlesPerGoroutine = 10
+
+	errChan := make(chan error, numGoroutines)
+
+	for i := 0; i < numGoroutines; i++ {
+		go func(goroutineID int) {
+			candles := make([]PriceCandle, candlesPerGoroutine)
+			baseTime := time.Now()
+
+			for j := 0; j < candlesPerGoroutine; j++ {
+				// Create unique datetime for each candle using goroutine ID and index
+				uniqueDatetime := baseTime.Add(time.Duration(goroutineID*candlesPerGoroutine+j) * time.Second)
+
+				candles[j] = PriceCandle{
+					Timeframe: Timeframe1m,
+					Ticker:    "MSFT", // Use existing ticker
+					Datetime:  uniqueDatetime,
+					Date:      uniqueDatetime.Format("2006-01-02"),
+					Open:      float64(j),
+					High:      float64(j + 1),
+					Low:       float64(j - 1),
+					Close:     float64(j),
+					Vol:       int64(j * 1000),
+					Liquidity: float64(j * 1000),
+				}
+			}
+			errChan <- store.AddBatch(ctx, candles)
+		}(i)
+	}
+
+	// Wait for all goroutines
+	for i := 0; i < numGoroutines; i++ {
+		err := <-errChan
+		assert.NoError(t, err)
+	}
+
+	// Verify total count
+	total, err := store.CountBy(ctx, PriceCandleFilter{})
+	assert.NoError(t, err)
+	expectedTotal := int64(numGoroutines * candlesPerGoroutine)
+	assert.Equal(t, expectedTotal, total, "Expected %d candles, got %d", expectedTotal, total)
+}
+
+// Helper functions
+func stringPtr(s string) *string {
+	return &s
+}
+
+func timeframePtr(t Timeframe) *Timeframe {
+	return &t
+}
+
+func timePtr(t time.Time) *time.Time {
+	return &t
+}

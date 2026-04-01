@@ -8,11 +8,32 @@ import (
 	"time"
 )
 
-type Price struct {
+type Timeframe string
+
+const (
+	Timeframe1m  Timeframe = "1s"
+	Timeframe5m  Timeframe = "5m"
+	Timeframe15m Timeframe = "15m"
+	Timeframe1h  Timeframe = "1h"
+	Timeframe1d  Timeframe = "1d"
+)
+
+type Price1m struct {
 	ID                     int64
 	Ticker                 string
 	Datetime               time.Time
 	CandleNum              int32
+	Open, High, Low, Close float64
+	Vol                    int64
+	Liquidity              float64
+}
+
+type PriceCandle struct {
+	ID                     int64
+	Timeframe              Timeframe
+	Ticker                 string
+	Datetime               time.Time
+	Date                   string
 	Open, High, Low, Close float64
 	Vol                    int64
 	Liquidity              float64
@@ -55,7 +76,7 @@ func (f *PriceFilter) WithPagination(limit, offset int) *PriceFilter {
 }
 
 // GetPriceAtTime gets the nearest price to a specific time with time shift
-func (s *rawPrice1MStore) GetPriceAtTime(ctx context.Context, ticker string, targetTime time.Time, timeShift time.Duration) (*Price, error) {
+func (s *rawPrice1MStore) GetPriceAtTime(ctx context.Context, ticker string, targetTime time.Time, timeShift time.Duration) (*Price1m, error) {
 	// Apply time shift
 	adjustedTime := targetTime.Add(timeShift)
 
@@ -68,7 +89,7 @@ func (s *rawPrice1MStore) GetPriceAtTime(ctx context.Context, ticker string, tar
 		LIMIT 1
 	`
 
-	var price Price
+	var price Price1m
 	err := s.db.QueryRowContext(ctx, query, ticker, adjustedTime).Scan(
 		&price.ID,
 		&price.Ticker,
@@ -92,7 +113,7 @@ func (s *rawPrice1MStore) GetPriceAtTime(ctx context.Context, ticker string, tar
 }
 
 // GetPricesInRange gets all prices between from and to dates
-func (s *rawPrice1MStore) GetPricesInRange(ctx context.Context, ticker string, from, to time.Time) ([]*Price, error) {
+func (s *rawPrice1MStore) GetPricesInRange(ctx context.Context, ticker string, from, to time.Time) ([]*Price1m, error) {
 	filter := NewPriceFilter().
 		WithTicker(ticker).
 		WithDateRange(from, to)

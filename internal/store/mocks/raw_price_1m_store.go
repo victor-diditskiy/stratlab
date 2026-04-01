@@ -38,10 +38,10 @@ func (m *MockRawPrice1MStore) EXPECT() *MockRawPrice1MStoreMockRecorder {
 }
 
 // CalculateDailyPrice mocks base method.
-func (m *MockRawPrice1MStore) CalculateDailyPrice(ctx context.Context, ticker string, date time.Time) (*store.Price, error) {
+func (m *MockRawPrice1MStore) CalculateDailyPrice(ctx context.Context, ticker string, date time.Time) (*store.Price1m, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "CalculateDailyPrice", ctx, ticker, date)
-	ret0, _ := ret[0].(*store.Price)
+	ret0, _ := ret[0].(*store.Price1m)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
@@ -53,10 +53,10 @@ func (mr *MockRawPrice1MStoreMockRecorder) CalculateDailyPrice(ctx, ticker, date
 }
 
 // GetLatestPriceBeforeDate mocks base method.
-func (m *MockRawPrice1MStore) GetLatestPriceBeforeDate(ctx context.Context, ticker string, maxDate time.Time) (*store.Price, error) {
+func (m *MockRawPrice1MStore) GetLatestPriceBeforeDate(ctx context.Context, ticker string, maxDate time.Time) (*store.Price1m, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "GetLatestPriceBeforeDate", ctx, ticker, maxDate)
-	ret0, _ := ret[0].(*store.Price)
+	ret0, _ := ret[0].(*store.Price1m)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
@@ -68,10 +68,10 @@ func (mr *MockRawPrice1MStoreMockRecorder) GetLatestPriceBeforeDate(ctx, ticker,
 }
 
 // GetPrices mocks base method.
-func (m *MockRawPrice1MStore) GetPrices(ctx context.Context, ticker string) ([]*store.Price, error) {
+func (m *MockRawPrice1MStore) GetPrices(ctx context.Context, ticker string) ([]*store.Price1m, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "GetPrices", ctx, ticker)
-	ret0, _ := ret[0].([]*store.Price)
+	ret0, _ := ret[0].([]*store.Price1m)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
@@ -83,7 +83,7 @@ func (mr *MockRawPrice1MStoreMockRecorder) GetPrices(ctx, ticker interface{}) *g
 }
 
 // SaveDailyPrice mocks base method.
-func (m *MockRawPrice1MStore) SaveDailyPrice(ctx context.Context, row *store.Price) error {
+func (m *MockRawPrice1MStore) SaveDailyPrice(ctx context.Context, row *store.Price1m) error {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "SaveDailyPrice", ctx, row)
 	ret0, _ := ret[0].(error)
@@ -97,7 +97,7 @@ func (mr *MockRawPrice1MStoreMockRecorder) SaveDailyPrice(ctx, row interface{}) 
 }
 
 // SaveDailyPrices mocks base method.
-func (m *MockRawPrice1MStore) SaveDailyPrices(ctx context.Context, prices []*store.Price) error {
+func (m *MockRawPrice1MStore) SaveDailyPrices(ctx context.Context, prices []*store.Price1m) error {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "SaveDailyPrices", ctx, prices)
 	ret0, _ := ret[0].(error)
@@ -139,7 +139,7 @@ func (mr *MockRawPrice1MStoreMockRecorder) SaveFinamToPrices1m(ctx, rows interfa
 }
 
 // SavePrice1m mocks base method.
-func (m *MockRawPrice1MStore) SavePrice1m(ctx context.Context, price *store.Price) error {
+func (m *MockRawPrice1MStore) SavePrice1m(ctx context.Context, price *store.Price1m) error {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "SavePrice1m", ctx, price)
 	ret0, _ := ret[0].(error)
@@ -153,7 +153,7 @@ func (mr *MockRawPrice1MStoreMockRecorder) SavePrice1m(ctx, price interface{}) *
 }
 
 // SavePrices1m mocks base method.
-func (m *MockRawPrice1MStore) SavePrices1m(ctx context.Context, price []*store.Price) error {
+func (m *MockRawPrice1MStore) SavePrices1m(ctx context.Context, price []*store.Price1m) error {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "SavePrices1m", ctx, price)
 	ret0, _ := ret[0].(error)
