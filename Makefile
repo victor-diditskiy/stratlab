@@ -12,6 +12,8 @@ mock:
 	$(GOPATH)/bin/mockgen -source=internal/store/price_candle_store.go -destination=internal/store/mocks/price_candle_store_mock.go -package=mock_store
 	$(GOPATH)/bin/mockgen -source=internal/store/trading_date_store.go -destination=internal/store/mocks/trading_date_store_mock.go -package=mock_store
 	$(GOPATH)/bin/mockgen -source=internal/store/sma_store.go -destination=internal/store/mocks/sma_store_mock.go -package=mock_store
+	$(GOPATH)/bin/mockgen -source internal/trading_system/deals/deal_factory.go -destination=internal/trading_system/deals/mocks/deal_factory.go internal/trading_system/deals/deal_factory.go DealFactoryinterface
+	$(GOPATH)/bin/mockgen -source internal/trading_system/trading_system.go -destination=internal/trading_system/mocks/trading_system.go internal/trading_system/interface.go TradingSystem
 
 create-migration:
 ifndef NAME
