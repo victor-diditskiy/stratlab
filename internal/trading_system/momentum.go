@@ -156,7 +156,7 @@ func (mts *MomentumTS) getExitDate(entryDate time.Time, interval time.Duration, 
 }
 
 // getEntryPrice gets the entry price for a ticker at a specific date using GetPricesByFilter
-func (mts *MomentumTS) getEntryPrice(ctx context.Context, ticker string, entryDate time.Time) (*store.Price, error) {
+func (mts *MomentumTS) getEntryPrice(ctx context.Context, ticker string, entryDate time.Time) (*store.Price1m, error) {
 	filter := store.NewPriceFilter().
 		WithTicker(ticker).
 		WithDateRange(entryDate, entryDate).
@@ -175,7 +175,7 @@ func (mts *MomentumTS) getEntryPrice(ctx context.Context, ticker string, entryDa
 }
 
 // getExitPrice gets the exit price for a ticker at a specific date with fallback using GetPricesByFilter
-func (mts *MomentumTS) getExitPrice(ctx context.Context, ticker string, exitDate, entryDate time.Time) (*store.Price, error) {
+func (mts *MomentumTS) getExitPrice(ctx context.Context, ticker string, exitDate, entryDate time.Time) (*store.Price1m, error) {
 	// Try to get price at exit date
 	filter := store.NewPriceFilter().
 		WithTicker(ticker).
@@ -212,8 +212,8 @@ func (mts *MomentumTS) getExitPrice(ctx context.Context, ticker string, exitDate
 	return nil, fmt.Errorf("no exit price found for %s between %v and %v", ticker, entryDate, exitDate)
 }
 
-// getPriceHistoryForPeriod gets all prices between entry and exit dates returning []*store.Price
-func (mts *MomentumTS) getPriceHistoryForPeriod(ctx context.Context, ticker string, entryDate, exitDate time.Time) ([]*store.Price, error) {
+// getPriceHistoryForPeriod gets all prices between entry and exit dates returning []*store.Price1m
+func (mts *MomentumTS) getPriceHistoryForPeriod(ctx context.Context, ticker string, entryDate, exitDate time.Time) ([]*store.Price1m, error) {
 	prices, err := mts.priceStore.GetPricesInRange(ctx, ticker, entryDate, exitDate)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get price history for %s: %w", ticker, err)
