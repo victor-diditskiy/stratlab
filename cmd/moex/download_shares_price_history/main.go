@@ -15,8 +15,8 @@ import (
 )
 
 const (
-	fromDate = "2026-02-17T00:00:00+03:00"
-	toDate   = "2026-03-20T23:59:59+03:00"
+	fromDate = "2026-01-01T00:00:00+03:00"
+	toDate   = "2026-03-26T23:59:59+03:00"
 )
 
 func main() {
@@ -43,7 +43,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	storePriceChan := make(chan []*store.Price)
+	storePriceChan := make(chan []*store.Price1m)
 
 	go func() {
 		for prices := range storePriceChan {

@@ -103,11 +103,11 @@ func main() {
 			}
 
 			// Calculate and save daily prices
-			//var dailyPricesBatch []*store.Price
+			//var dailyPricesBatch []*store.Price1m
 			for i, finamRow := range dataset {
 
 				if len(dataset) == i+1 || (i+1 < len(dataset) && dataset[i+1].Datetime.Day() != dataset[i].Datetime.Day()) {
-					var dailyPrice *store.Price
+					var dailyPrice *store.Price1m
 					dailyPrice, err = rawPriceStore.CalculateDailyPrice(ctx, share.TradeCode, finamRow.Datetime)
 					if err != nil {
 						log.Fatal(errors.Wrap(err, "failed to calculate daily price"))

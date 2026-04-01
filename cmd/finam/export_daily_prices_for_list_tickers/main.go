@@ -2,10 +2,10 @@ package main
 
 import (
 	"fmt"
+	"github.com/victor-diditskiy/finam-downloader/internal/finam/exporter/daily_prices"
 	"log"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/consts"
-	"github.com/victor-diditskiy/finam-downloader/internal/daily_prices"
 	"github.com/victor-diditskiy/finam-downloader/internal/finam/scanner"
 	"github.com/victor-diditskiy/finam-downloader/internal/saver"
 )

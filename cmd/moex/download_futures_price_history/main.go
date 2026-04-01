@@ -33,7 +33,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	storePriceChan := make(chan []*store.Price)
+	storePriceChan := make(chan []*store.Price1m)
 
 	go func() {
 		for prices := range storePriceChan {

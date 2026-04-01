@@ -54,7 +54,7 @@ func main() {
 	}
 	from = &tmpDate
 
-	futuresHistory := map[string][]*store.Price{}
+	futuresHistory := map[string][]*store.Price1m{}
 	futuresDate := map[string]struct {
 		From, StartDate, To *time.Time
 	}{}

@@ -11,8 +11,8 @@ import (
 	"time"
 )
 
-func Collect(ctx context.Context, securityType exporter.SecurityType, ticker string, from, to time.Time, priceChan chan<- []*store.Price) error {
-	duplicatedPriceMap := make(map[string]*store.Price)
+func Collect(ctx context.Context, securityType exporter.SecurityType, ticker string, from, to time.Time, priceChan chan<- []*store.Price1m) error {
+	duplicatedPriceMap := make(map[string]*store.Price1m)
 	curDate := from
 	for curDate.Before(to) {
 		offset := 0
@@ -26,7 +26,7 @@ func Collect(ctx context.Context, securityType exporter.SecurityType, ticker str
 				break
 			}
 
-			var pricesToSave []*store.Price
+			var pricesToSave []*store.Price1m
 			for _, requestPrice := range requestPrices {
 				datetime := requestPrice.Datetime.Format(time.RFC3339)
 				_, ok := duplicatedPriceMap[datetime]
@@ -48,7 +48,7 @@ func Collect(ctx context.Context, securityType exporter.SecurityType, ticker str
 	return nil
 }
 
-func requestPricesWithRetry(securityType exporter.SecurityType, ticker string, date string, offset int) ([]*store.Price, error) {
+func requestPricesWithRetry(securityType exporter.SecurityType, ticker string, date string, offset int) ([]*store.Price1m, error) {
 	var err error
 
 	for i := 0; i < 10; i++ {
@@ -69,8 +69,8 @@ func requestPricesWithRetry(securityType exporter.SecurityType, ticker string, d
 	return nil, errors.Wrap(err, "failed to retry prices request")
 }
 
-func requestPrices(securityType exporter.SecurityType, ticker string, date string, offset int) ([]*store.Price, error) {
-	var prices []*store.Price
+func requestPrices(securityType exporter.SecurityType, ticker string, date string, offset int) ([]*store.Price1m, error) {
+	var prices []*store.Price1m
 
 	moexRes, err := exporter.ExportData(securityType, ticker, date, offset)
 	if err != nil {

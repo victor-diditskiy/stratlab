@@ -111,7 +111,7 @@ func calculateMomentumProfit(ctx context.Context, ticker string, st *store.Store
 		return momentumKoef.Date, momentumKoef
 	})
 
-	dailyPriceMap := lo.SliceToMap(dailyPrices, func(price *store.Price) (string, *store.Price) {
+	dailyPriceMap := lo.SliceToMap(dailyPrices, func(price *store.Price1m) (string, *store.Price1m) {
 		return price.Datetime.Format(time.DateOnly), price
 	})
 

@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-func ParseMoexRow(ticker string, row []interface{}) (*store.Price, error) {
+func ParseMoexRow(ticker string, row []interface{}) (*store.Price1m, error) {
 	if len(row) != 8 {
 		// В исходных данных есть ошибка скливания датасетов, пример:
 		// LKOH,1,150318,184900,140.25,140.25,140.25,140.25,480LKOH,1,150319,100000,141.14,142.43,141.14,141.76,461460
@@ -53,7 +53,7 @@ func ParseMoexRow(ticker string, row []interface{}) (*store.Price, error) {
 		return nil, errors.Wrap(err, "failed to parse open price")
 	}
 
-	return &store.Price{
+	return &store.Price1m{
 		Ticker:    ticker,
 		Datetime:  datetime,
 		Open:      open,

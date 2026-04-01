@@ -18,7 +18,7 @@ func NewExporter() *Exporter {
 	return &Exporter{}
 }
 
-func (e *Exporter) ExportToFile(ctx context.Context, ticker string, prices []*store.Price, targetFile string) error {
+func (e *Exporter) ExportToFile(ctx context.Context, ticker string, prices []*store.Price1m, targetFile string) error {
 	file, err := os.OpenFile(fmt.Sprintf("%s/%s.%d.txt", consts.FinamExportDir, targetFile, time.Now().Unix()), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 	if err != nil {
 		log.Fatalf("failed opening file: %s", err)
