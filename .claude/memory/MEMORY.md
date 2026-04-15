@@ -1,0 +1,6 @@
+# Память
+
+- [always-read-relevant-skills](always-read-relevant-skills.md) — Читать релевантные скилы перед работой с доменом
+- [feedback_fixes-and-updates-stops](feedback_fixes-and-updates-stops.md) — обязательные остановки в инструкции fixes-and-updates
+- [dont-do-make-generate.md](dont-do-make-generate.md) — ЗАПРЕЩЕНО выполнять make generate
+- [task-execution-phases](task-execution-phases.md) — спрашивать подтверждение перед переходом к следующей фазе

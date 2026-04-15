@@ -1,0 +1,82 @@
+plan:
+  name: "Компонент расчета ценовых свечей для таймфреймов"
+  jira_id: "t-1"
+  service: "finam-downloader"
+  spec_dir: "spec/t-1. calc-price-candles"
+  phases:
+    - id: phase-1
+      name: "Реализация с покрытием тестами"
+      description: "Создать пакет candle_calculator с функцией CalculateCandlesForTimeframe и unit-тестами"
+      tasks:
+        - id: task-1.1
+          name: "Создать структуру пакета и базовую функцию"
+          description: "Создать директорию internal/price/candle_calculator/, файл candle_calculator.go с сигнатурой функции и пустую реализацию"
+          artifact: "internal/price/candle_calculator/candle_calculator.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage: []
+          validation: "Директория создана, файл компилируется"
+        - id: task-1.2
+          name: "Валидация входных данных + тесты"
+          description: "Реализовать проверки: nil вход, пустой срез, tf=1m на входе, поддерживаемые tf на выходе. Добавить тесты AC-ERR.1-3, AC-EDGE.3"
+          artifact: "internal/price/candle_calculator/candle_calculator.go"
+          depends_on: ["task-1.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: low
+          ac_coverage:
+            - "AC-ERR.1"
+            - "AC-ERR.2"
+            - "AC-ERR.3"
+            - "AC-EDGE.3"
+          validation: "Функция возвращает ошибки, тесты проходят"
+        - id: task-1.3
+          name: "Сортировка + тесты"
+          description: "Реализовать сортировку PriceCandle по Datetime. Добавить тест AC-HAPPY.5"
+          artifact: "internal/price/candle_calculator/candle_calculator.go"
+          depends_on: ["task-1.2"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.5"
+          validation: "go test проходит, сортировка работает"
+        - id: task-1.4
+          name: "Агрегация OHLCV для 5m, 15m, 1h + тесты"
+          description: "Реализовать агрегацию: Open, High, Low, Close, Vol, Liquidity. Добавить тесты AC-HAPPY.1-3, AC-HAPPY.6, AC-EDGE.1-2"
+          artifact: "internal/price/candle_calculator/candle_calculator.go"
+          depends_on: ["task-1.3"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.3"
+            - "AC-HAPPY.6"
+            - "AC-EDGE.1"
+            - "AC-EDGE.2"
+          validation: "go test проходит для 5m, 15m, 1h"
+        - id: task-1.5
+          name: "Агрегация для 1d + тесты"
+          description: "Реализовать дневной таймфрейм: Date в формате 2006-01-02T15:04:05Z07:00. Добавить тест AC-HAPPY.4"
+          artifact: "internal/price/candle_calculator/candle_calculator.go"
+          depends_on: ["task-1.4"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.4"
+          validation: "go test проходит, дневные свечи корректны"
+      checkpoint:
+        description: "Функция реализована, все 12 AC покрыты тестами"
+        criteria:
+          - "go test -v ./internal/price/candle_calculator/... проходит"
+          - "Все AC имеют соответствующие тесты"
+          - "Функция не паникует на некорректных входных данных"
