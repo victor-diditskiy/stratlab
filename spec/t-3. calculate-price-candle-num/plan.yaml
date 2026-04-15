@@ -1,0 +1,66 @@
+plan:
+  name: "Расчет внутридневного номера свечи"
+  jira_id: "t-3"
+  service: "finam-downloader"
+  spec_dir: "spec/t-3. calculate-price-candle-num"
+  phases:
+    - id: phase-1
+      name: "Подготовка структуры данных"
+      description: "Добавить поле CandleNum в структуру и создать миграцию"
+      tasks:
+        - id: task-1.1
+          name: "Добавить поле CandleNum в PriceCandle"
+          description: "Добавить поле CandleNum типа int32 в структуру PriceCandle в internal/store/struct.go"
+          artifact: "internal/store/struct.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: low
+          ac_coverage: []
+          validation: "Код компилируется, поле добавлено"
+        - id: task-1.2
+          name: "Создать миграцию для добавления колонки"
+          description: "Создать SQL миграцию для добавления колонки candle_num в таблицу price_candles и индекса idx_price_candles_ticker_timeframe_candle_num"
+          artifact: "migrations/"
+          depends_on: ["task-1.1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "FR-7"
+            - "FR-8"
+          validation: "Миграция создана корректно"
+
+    - id: phase-2
+      name: "Реализация и тестирование"
+      description: "Создать компонент Calculator и unit тесты к нему"
+      tasks:
+        - id: task-2.1
+          name: "Реализовать Calculator с тестами"
+          description: "Создать internal/price/candle_num_calculator/calculator.go с реализацией интерфейса CandleNumCalculator и файл calculator_test.go с unit тестами. Группировка по ticker, timeframe, date. Нумерация с 1 для каждой группы."
+          artifact: "internal/price/candle_num_calculator/"
+          depends_on: ["task-1.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.3"
+            - "AC-HAPPY.4"
+            - "AC-HAPPY.5"
+            - "AC-EDGE.1"
+            - "AC-EDGE.2"
+            - "AC-ERR.1"
+            - "AC-ERR.2"
+          validation: "Код компилируется, все тесты проходят"
+
+  checkpoint:
+    description: "Проверка готовности задачи t-3"
+    criteria:
+      - "Код компилируется без ошибок"
+      - "Все unit тесты проходят"
+      - "Миграция создана"
+      - "Поле CandleNum добавлено в структуру"

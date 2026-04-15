@@ -37,6 +37,7 @@ type PriceCandle struct {
 	Open, High, Low, Close float64
 	Vol                    int64
 	Liquidity              float64
+	CandleNum              int32
 }
 
 // PriceFilter represents filter parameters for querying price data

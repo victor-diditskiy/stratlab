@@ -1,0 +1,12 @@
+phase: phase-2
+name: "Реализация и тестирование"
+status: completed
+tasks:
+  - id: task-2.1
+    name: "Реализовать Calculator с тестами"
+    status: completed
+    changes: |
+      Создан internal/price/candle_num_calculator/calculator.go с реализацией интерфейса CandleNumCalculator.
+      Группировка по ticker, timeframe, date. Нумерация с 1 для каждой группы.
+      Создан calculator_test.go с 9 unit тестами (все AC покрыты).
+      Все тесты проходят.

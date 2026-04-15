@@ -1,0 +1,12 @@
+phase: phase-1
+name: "Подготовка структуры данных"
+status: completed
+tasks:
+  - id: task-1.1
+    name: "Добавить поле CandleNum в PriceCandle"
+    status: completed
+    changes: "Добавлено поле CandleNum типа int32 в структуру PriceCandle в internal/store/struct.go"
+  - id: task-1.2
+    name: "Создать миграцию для добавления колонки"
+    status: completed
+    changes: "Создана миграция migrations/20260415180000_add_candle_num_to_price_candles.sql с колонкой candle_num и индексом idx_price_candles_ticker_timeframe_candle_num"
