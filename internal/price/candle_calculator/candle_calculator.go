@@ -76,19 +76,18 @@ func CalculateCandlesForTimeframe(ctx context.Context, prices []store.PriceCandl
 				// No gap if the difference is exactly one interval, otherwise skip incomplete candle
 				hadGap := periodStart.Sub(prevPeriodStart) > interval
 				if !hadGap {
-					// Only add if currentCandle is not empty (wasn't from a skipped gap period)
+					// No gap - save the completed candle
 					if currentCandle.Ticker != "" {
 						candles = append(candles, currentCandle)
 					}
-				} else {
-					// Gap detected - skip this period, but allow next periods to be created
-					currentCandle = store.PriceCandle{}
-					prevPeriodStart = periodStart
-					continue // skip the period where gap starts (incomplete data before gap)
+				}
+				// Gap detected - skip incomplete candle before gap (don't save)
+			} else {
+				// First candle - only add if not empty
+				if currentCandle.Ticker != "" {
+					candles = append(candles, currentCandle)
 				}
 			}
-
-			lastCandleHadGap = false
 
 			prevPeriodStart = periodStart
 

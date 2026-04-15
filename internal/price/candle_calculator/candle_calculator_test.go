@@ -9,6 +9,12 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 )
 
+// Тестирует обработку ошибок и граничные случаи:
+//   - AC-ERR.1: при передаче nil вместо среза цен возвращается ошибка ErrNilInput
+//   - AC-ERR.2: при неверном timeframe на входе (не 1m) возвращается ошибка ErrInvalidInputTF
+//   - AC-ERR.3: при неподдерживаемом timeframe на выходе возвращается ошибка ErrUnsupportedTF
+//   - AC-EDGE.3: при передаче пустого среза возвращается пустой срез без ошибки
+//   - AC-HAPPY.5: входные данные автоматически сортируются по полю Datetime
 func TestCalculateCandlesForTimeframe_Errors(t *testing.T) {
 	ctx := context.Background()
 
@@ -70,6 +76,16 @@ func TestCalculateCandlesForTimeframe_Errors(t *testing.T) {
 	})
 }
 
+// Тестирует основной сценарий (happy path) для всех поддерживаемых таймфреймов:
+//   - AC-HAPPY.1: расчет 5-минутных свечей (5m) — каждая свеча покрывает 5 минут
+//   - AC-HAPPY.2: расчет 15-минутных свечей (15m) — каждая свеча покрывает 15 минут
+//   - AC-HAPPY.3: расчет часовых свечей (1h) — каждая свеча покрывает 1 час
+//
+// Проверяет:
+//   - Правильность расчета OHLC: Open=цена первой минуты, High=макс, Low=мин, Close=цена последней минуты
+//   - Агрегацию Vol: сумма Vol всех минут в периоде
+//   - Агрегацию Liquidity: сумма (Close * Vol) всех минут в периоде
+//   - Корректность временных границ свечей
 func TestCalculateCandlesForTimeframe_AllTimeframes_5Candles(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -139,6 +155,13 @@ func TestCalculateCandlesForTimeframe_AllTimeframes_5Candles(t *testing.T) {
 	}
 }
 
+// Тестирует агрегацию полей Vol и Liquidity:
+//   - AC-HAPPY.6: Vol = сумма Vol всех минутных свечей в периоде
+//   - AC-HAPPY.6: Liquidity = сумма (Close * Vol) всех минутных свечей в периоде
+//
+// Проверяет, что при объединении минутных свечей в 5-минутные:
+//   - Vol правильно суммируется
+//   - Liquidity правильно суммируется с учетом цены закрытия каждой минуты
 func TestCalculateCandlesForTimeframe_VolAndLiquidity(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2024, 1, 1, 10, 0, 0, 0, time.UTC)
@@ -171,6 +194,11 @@ func TestCalculateCandlesForTimeframe_VolAndLiquidity(t *testing.T) {
 	require.Equal(t, float64(expectedLiquidity2), c2.Liquidity, "candle 2: Liquidity")
 }
 
+// Тестирует обработку неполного последнего периода:
+//   - AC-EDGE.1: когда данных меньше, чем интервал свечи, создается свеча из того, что есть
+//
+// Создает 13 минутных свечей и запрашивает 5-минутные.
+// Ожидается 3 свечи: две полные (0-4 и 5-9 минуты) и одна неполная (10-12 минуты).
 func TestCalculateCandlesForTimeframe_IncompleteLastPeriod(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2024, 1, 1, 10, 0, 0, 0, time.UTC)
@@ -198,6 +226,11 @@ func TestCalculateCandlesForTimeframe_IncompleteLastPeriod(t *testing.T) {
 	require.Equal(t, float64(115), c3.Close, "incomplete candle: Close")
 }
 
+// Тестирует обработку гэпов (пропусков) в данных:
+//   - AC-EDGE.2: при наличии пропусков в минутных данных, периоды без данных пропускаются
+//
+// Создает данные: минуты 0-9, затем пропуск (10-14), затем минуты 15-24.
+// Ожидается 3 свечи: на 0, 15 и 20 минутах. Свеча на период 10:05-10:10 НЕ создается.
 func TestCalculateCandlesForTimeframe_GapsSkipped(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2024, 1, 1, 10, 0, 0, 0, time.UTC)
@@ -233,10 +266,20 @@ func TestCalculateCandlesForTimeframe_GapsSkipped(t *testing.T) {
 	require.Equal(t, 3, len(candles), "expected 3 candles (gap between 10:05 and 10:15 is skipped)")
 
 	require.Equal(t, 0, candles[0].Datetime.Minute(), "first candle should start at minute 0")
-	require.Equal(t, 5, candles[1].Datetime.Minute(), "second candle should start at minute 5")
-	require.Equal(t, 15, candles[2].Datetime.Minute(), "third candle should start at minute 15")
+	// Gap between 10:05-10:14 - no candle for this period (AC-EDGE.2)
+	require.Equal(t, 15, candles[1].Datetime.Minute(), "second candle should start at minute 15 (gap is skipped)")
+	require.Equal(t, 20, candles[2].Datetime.Minute(), "third candle should start at minute 20")
 }
 
+// Тестирует расчет дневных свечей:
+//   - AC-HAPPY.4: расчет 1-дневных свечей (1d)
+//   - Дата в формате "2006-01-02T15:04:05Z07:00" (используется время первой свечи дня 00:00:00)
+//
+// Проверяет:
+//   - Правильность расчета OHLC для дневных свечей
+//   - Агрегацию Vol за полный торговый день
+//   - Агрегацию Liquidity за полный торговый день
+//   - Формирование Date по первой минуте дня
 func TestCalculateCandlesForTimeframe_1d(t *testing.T) {
 	ctx := context.Background()
 
