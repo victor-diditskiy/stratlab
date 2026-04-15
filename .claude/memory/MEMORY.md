@@ -4,3 +4,4 @@
 - [feedback_fixes-and-updates-stops](feedback_fixes-and-updates-stops.md) — обязательные остановки в инструкции fixes-and-updates
 - [dont-do-make-generate.md](dont-do-make-generate.md) — ЗАПРЕЩЕНО выполнять make generate
 - [task-execution-phases](task-execution-phases.md) — спрашивать подтверждение перед переходом к следующей фазе
+- [task-flow-stop-after-each-stage](task-flow-stop-after-each-stage.md) — останавливаться после каждого этапа в task_flow.md

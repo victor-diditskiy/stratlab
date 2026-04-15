@@ -1,0 +1,171 @@
+plan:
+  name: "Получение 1-минутных цен с MOEX"
+  jira_id: "t-2"
+  service: "finam-downloader"
+  spec_dir: "spec/t-2. get-1m-prices"
+  phases:
+    - id: phase-1
+      name: "Базовая структура и валидация"
+      description: "Создать пакет provider, экспортировать функцию Get1MPrices с валидацией входных параметров и unit тестами"
+      tasks:
+        - id: task-1.1
+          name: "Создать пакет internal/price/provider с валидацией и unit тестами"
+          description: "Создать директорию internal/price/provider и файл provider.go с сигнатурой Get1MPrices, реализовать валидацию ticker != '' и from < to, написать unit тесты на валидацию"
+          artifact: "internal/price/provider/provider.go, internal/price/provider/provider_test.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.5"
+            - "AC-ERR.4"
+            - "AC-ERR.5"
+          validation: "Компиляция, unit тесты проходят"
+      checkpoint:
+        description: "Функция Get1MPrices существует и валидирует входные параметры"
+        criteria:
+          - "Get1MPrices возвращает ошибку при пустом ticker"
+          - "Get1MPrices возвращает ошибку при from >= to"
+          - "Код компилируется"
+          - "Unit тесты проходят"
+
+    - id: phase-2
+      name: "Интеграция с MOEX API"
+      description: "Реализовать запросы к MOEX ISS API с retry логикой"
+      tasks:
+        - id: task-2.1
+          name: "Добавить запрос к MOEX с retry"
+          description: "Использовать существующий moex/exporter для запроса данных с interval=1, добавить retry до 10 раз при сетевых ошибках"
+          artifact: "internal/price/provider/provider.go"
+          depends_on: ["task-1.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/moex"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.7"
+          validation: "Интеграционный тест с реальным MOEX API"
+      checkpoint:
+        description: "Get1MPrices делает запрос к MOEX API и обрабатывает ошибки сети"
+        criteria:
+          - "Запрос к MOEX с правильными параметрами (engine, market, interval=1)"
+          - "Retry работает при временных ошибках"
+
+    - id: phase-3
+      name: "Обработка пагинации"
+      description: "Реализовать получение всех данных с обработкой пагинации (batch=500)"
+      tasks:
+        - id: task-3.1
+          name: "Добавить цикл пагинации"
+          description: "Реализовать цикл по offset с шагом 500 до получения всех данных"
+          artifact: "internal/price/provider/provider.go"
+          depends_on: ["task-2.1"]
+          skills_to_load:
+            - "domain/moex"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.3"
+          validation: "go build ./..., unit тест с mock-данными (цикл делает 2+ итерации)"
+      checkpoint:
+        description: "Пагинация работает корректно"
+        criteria:
+          - "Выполняются несколько запросов при >500 записей"
+          - "Данные объединяются в один срез"
+
+    - id: phase-3b
+      name: "Обработка диапазона дат"
+      description: "Реализовать цикл по дням from..to, объединять результаты"
+      tasks:
+        - id: task-3b.1
+          name: "Добавить цикл по дням"
+          description: "Добавить цикл for по каждому дню от from до to, для каждого дня делать запрос, объединять результаты"
+          artifact: "internal/price/provider/provider.go"
+          depends_on: ["task-3.1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.8"
+          validation: "go build, unit тест с диапазоном 2+ дней"
+      checkpoint:
+        description: "Диапазон дат обрабатывается корректно"
+        criteria:
+          - "Запросы выполняются для каждого дня в диапазоне"
+          - "Результаты объединяются в один срез"
+
+    - id: phase-4
+      name: "Конвертация и фильтрация"
+      description: "Конвертировать ответ API в PriceCandle, фильтровать дубликаты, сортировать"
+      tasks:
+        - id: task-4.1
+          name: "Создать конвертер в PriceCandle"
+          description: "Создать converter.go с маппингом MoexCandlesResponse в []store.PriceCandle"
+          artifact: "internal/price/provider/converter.go"
+          depends_on: ["task-3.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.4"
+            - "AC-EDGE.4"
+          validation: "Корректный маппинг полей"
+        - id: task-4.2
+          name: "Фильтрация дубликатов"
+          description: "Добавить фильтрацию дубликатов по datetime с использованием map"
+          artifact: "internal/price/provider/provider.go"
+          depends_on: ["task-4.1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-EDGE.3"
+          validation: "Нет дубликатов в результате"
+        - id: task-4.3
+          name: "Сортировка по Datetime"
+          description: "Отсортировать результат по Datetime по возрастанию"
+          artifact: "internal/price/provider/provider.go"
+          depends_on: ["task-4.2"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.6"
+          validation: "Результат отсортирован"
+      checkpoint:
+        description: "Конвертация, фильтрация и сортировка работают корректно"
+        criteria:
+          - "PriceCandle содержит все нужные поля (OHLC, Vol, Timeframe=1m, Date)"
+          - "Нет дубликатов по datetime"
+          - "Срез отсортирован по возрастанию"
+
+    - id: phase-5
+      name: "Интеграционное тестирование"
+      description: "Написать интеграционные тесты с реальным MOEX API"
+      tasks:
+        - id: task-5.1
+          name: "Написать интеграционные тесты"
+          description: "Написать интеграционные тесты с реальным MOEX API для основных AC"
+          artifact: "internal/price/provider/provider_test.go"
+          depends_on: ["task-4.3"]
+          skills_to_load:
+            - "core/testing"
+            - "domain/moex"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.3"
+            - "AC-EDGE.1"
+            - "AC-EDGE.2"
+          validation: "Интеграционные тесты проходят"
+      checkpoint:
+        description: "Интеграционные тесты написаны и проходят"
+        criteria:
+          - "Тест на получение цен акций проходит"
+          - "Тест на получение цен фьючерсов проходит"
+          - "Тест на пагинацию проходит"
+          - "Тест на пустой результат проходит"
