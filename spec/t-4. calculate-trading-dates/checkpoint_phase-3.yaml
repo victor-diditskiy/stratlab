@@ -1,0 +1,32 @@
+phase: phase-3
+name: "Реализация AddTradingDates"
+status: completed
+
+tasks:
+  - id: task-3.1
+    name: "Реализовать AddTradingDates"
+    status: completed
+    artifact: "internal/store/trading_date_store.go"
+    changes: |
+      - Batch insert с множеством VALUES
+      - ON CONFLICT DO NOTHING для idempotency
+      - Сохранение в date и string_date (формат yyyy-mm-dd)
+      - Удаление дубликатов из входных данных
+
+  - id: task-3.2
+    name: "Написать тесты AddTradingDates"
+    status: completed
+    artifact: "internal/store/trading_date_store_test.go"
+    changes: |
+      - AC-HAPPY.1: добавление дат
+      - AC-HAPPY.3: idempotency (без дубликатов)
+      - AC-HAPPY.4: два формата (date и string_date)
+      - AC-EDGE.1: пустой слайс
+
+checkpoint:
+  status: passed
+  criteria_checked:
+    - "Один INSERT с множеством VALUES"
+    - "Нет дубликатов при повторном вызове"
+    - "Сохраняется и date, и string_date"
+    - "Тесты проходят"

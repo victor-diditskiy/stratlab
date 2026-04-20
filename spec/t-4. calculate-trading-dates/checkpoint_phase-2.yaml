@@ -1,0 +1,31 @@
+phase: phase-2
+name: "Структура TradingDates и GetTradingDates"
+status: completed
+
+tasks:
+  - id: task-2.1
+    name: "Реализовать GetTradingDates"
+    status: completed
+    artifact: "internal/store/trading_date_store.go"
+    changes: |
+      - Изменена структура TradingDatesContainer на TradingDates
+      - DatesMap теперь map[time.Time]struct{} для O(1) поиска
+      - Реализован GetTradingDates с сортировкой по возрастанию
+      - Запрос: SELECT date, string_date FROM trading_dates ORDER BY date ASC
+
+  - id: task-2.2
+    name: "Написать тесты GetTradingDates"
+    status: completed
+    artifact: "internal/store/trading_date_store_test.go"
+    changes: |
+      - AC-HAPPY.2: тест возврата отсортированного списка и map
+      - AC-EDGE.2: тест пустой таблицы
+      - AC-ERR.2: требует отдельной реализации (закрытие db)
+
+checkpoint:
+  status: passed
+  criteria_checked:
+    - "Возвращает *TradingDates"
+    - "DatesList отсортирован по возрастанию"
+    - "DatesMap позволяет O(1) поиск"
+    - "Тесты проходят"

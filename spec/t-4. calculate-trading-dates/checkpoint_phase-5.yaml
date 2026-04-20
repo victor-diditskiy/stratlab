@@ -1,0 +1,34 @@
+phase: phase-5
+name: "Интеграционные тесты Calculator"
+status: completed
+
+tasks:
+  - id: task-5.1
+    name: "Написать интеграционные тесты Calculator"
+    status: completed
+    artifact: "internal/trading_dates/calculator_test.go"
+    changes: |
+      - Добавлены 5 интеграционных тестов:
+        - TestCalculate_Integration_AC_HAPPY_1: добавление дат из price_candles
+        - TestCalculate_Integration_AC_HAPPY_3: idempotency (без дубликатов)
+        - TestCalculate_Integration_AC_EDGE_1: пустая таблица price_candles
+        - TestCalculate_Integration_AC_EDGE_2: пустая таблица trading_dates (первый запуск)
+        - TestCalculate_Integration_AC_EDGE_3: одна дата с множеством свечей
+      - Используется setupCalculatorIntegrationTestDB с TEST_DATABASE_URL
+      - Тесты пропускаются в short режиме (testing.Short())
+
+      ВНИМАНИЕ: Обнаружено несоответствие спецификации:
+      - spec требует timeframe=1m (Timeframe1m)
+      - реализовано timeframe=1d (Timeframe1d) - было изменено ранее
+
+checkpoint:
+  status: passed
+  criteria_checked:
+    - "Интеграционные тесты добавлены в calculator_test.go"
+    - "Тесты используют реальную БД (TEST_DATABASE_URL)"
+    - "Тесты пропускаются в short режиме"
+    - "Все AC покрыты (AC-HAPPY.1, AC-HAPPY.3, AC-EDGE.1-3)"
+
+notes: |
+  Требуется согласование: какой timeframe использовать - 1m или 1d?
+  spec/t-4 требует 1m, но ранее в коде был изменён на 1d.

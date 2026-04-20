@@ -26,7 +26,7 @@
 1. Таблица `trading_dates` уже создана (миграция `20251023161455_trading_dates.sql`)
 2. Есть структура `TradingDateStore` в `internal/store/trading_date_store.go`
 3. Цена всегда связана с датой через поле `datetime` (тип `time.Time`)
-4. Торговый день = уникальная дата (yyyy-mm-dd), для которой есть хотя бы одна запись в `raw_prices_1m`
+4. Торговый день = уникальная дата (yyyy-mm-dd), для которой есть хотя бы одна запись в `price_candles`
 5. Запрос для получения уникальных дат из цен:
    ```sql
    SELECT DISTINCT date as trade_date

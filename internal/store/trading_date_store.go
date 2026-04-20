@@ -3,14 +3,16 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"github.com/pkg/errors"
+	"sort"
+	"strings"
 	"time"
 )
 
-type TradingDatesContainer struct {
+type TradingDates struct {
 	DatesList []time.Time
-	DatesMap  map[time.Time]int
-	NewDates  []time.Time
+	DatesMap  map[time.Time]struct{}
 }
 
 type TradingDateStore struct {
@@ -24,31 +26,80 @@ func NewTradingDateStore(db *sql.DB) *TradingDateStore {
 }
 
 func (s *TradingDateStore) AddTradingDates(ctx context.Context, dates []time.Time) error {
+	if len(dates) == 0 {
+		return nil
+	}
+
+	// Удаляем дубликаты из входных данных
+	uniqueDates := make(map[time.Time]struct{})
+	for _, d := range dates {
+		normalized := time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, time.UTC)
+		uniqueDates[normalized] = struct{}{}
+	}
+
+	// Формируем batch insert
+	valueStrings := make([]string, 0, len(uniqueDates))
+	valueArgs := make([]interface{}, 0, len(uniqueDates)*2)
+
+	argNum := 1
+	for date := range uniqueDates {
+		valueStrings = append(valueStrings, fmt.Sprintf("($%d, $%d)", argNum, argNum+1))
+		valueArgs = append(valueArgs, date, date.Format("2006-01-02"))
+		argNum += 2
+	}
+
+	query := fmt.Sprintf(
+		"INSERT INTO trading_dates (date, string_date) VALUES %s ON CONFLICT (date) DO NOTHING",
+		strings.Join(valueStrings, ", "),
+	)
+
+	_, err := s.db.ExecContext(ctx, query, valueArgs...)
+	if err != nil {
+		return errors.Wrap(err, "failed to add trading dates")
+	}
+
 	return nil
 }
 
-func (s *TradingDateStore) GetTradingDates(ctx context.Context) (*TradingDatesContainer, error) {
-	query := "select * from trading_dates"
+//go:generate mockgen -destination=mocks/trading_date_store_mock.go -package=mocks -source=$GOFILE
+type TradingDateStoreInterface interface {
+	GetTradingDates(ctx context.Context) (*TradingDates, error)
+	AddTradingDates(ctx context.Context, dates []time.Time) error
+}
+
+func (s *TradingDateStore) GetTradingDates(ctx context.Context) (*TradingDates, error) {
+	query := "SELECT date, string_date FROM trading_dates ORDER BY date ASC"
 
 	rows, err := s.db.QueryContext(ctx, query)
-	defer rows.Close()
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to get trading dates")
 	}
+	defer rows.Close()
 
-	cont := &TradingDatesContainer{
-		DatesMap: make(map[time.Time]int),
+	result := &TradingDates{
+		DatesMap: make(map[time.Time]struct{}),
 	}
+
 	for rows.Next() {
-		var date *time.Time
-		err = rows.Scan(date)
+		var date time.Time
+		var stringDate string
+
+		err = rows.Scan(&date, &stringDate)
 		if err != nil {
-			return nil, errors.Wrap(err, "failed to scan date")
+			return nil, errors.Wrap(err, "failed to scan trading date")
 		}
 
-		cont.DatesList = append(cont.DatesList)
-		cont.DatesMap[*date] = len(cont.DatesList) - 1
+		result.DatesList = append(result.DatesList, date)
+		result.DatesMap[date] = struct{}{}
 	}
 
-	return cont, nil
+	if err = rows.Err(); err != nil {
+		return nil, errors.Wrap(err, "failed to iterate trading dates")
+	}
+
+	sort.Slice(result.DatesList, func(i, j int) bool {
+		return result.DatesList[i].Before(result.DatesList[j])
+	})
+
+	return result, nil
 }

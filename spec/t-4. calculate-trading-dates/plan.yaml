@@ -1,0 +1,177 @@
+plan:
+  name: "Расчет торговых дней"
+  jira_id: "t-4"
+  service: "finam-downloader"
+  spec_dir: "spec/t-4. calculate-trading-dates"
+  phases:
+    - id: phase-1
+      name: "Миграция для string_date"
+      description: "Добавить колонку string_date VARCHAR(10) и индекс в trading_dates"
+      tasks:
+        - id: task-1.1
+          name: "Создать миграцию string_date"
+          description: "Создать файл миграции для добавления колонки string_date VARCHAR(10) и индекса в таблицу trading_dates"
+          artifact: "migrations/YYYYMMDDHHMMSS_trading_dates_string_date.sql"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.4"
+          validation: "Запустить миграцию, проверить что колонка добавлена"
+      checkpoint:
+        description: "Проверить структуру таблицы"
+        criteria:
+          - "Колонка string_date существует"
+          - "Индекс на string_date создан"
+    - id: phase-2
+      name: "Структура TradingDates и GetTradingDates"
+      description: "Реализовать структуру TradingDates и метод GetTradingDates + тесты"
+      tasks:
+        - id: task-2.1
+          name: "Реализовать GetTradingDates"
+          description: "Изменить структуру TradingDatesContainer на TradingDates с DatesList ([]time.Time) и DatesMap (map[time.Time]struct{}). Реализовать GetTradingDates"
+          artifact: "internal/store/trading_date_store.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.2"
+          validation: "Проверить что метод возвращает отсортированный список и map для O(1)"
+        - id: task-2.2
+          name: "Написать тесты GetTradingDates"
+          description: "Написать интеграционные тесты для GetTradingDates: AC-HAPPY.2, AC-ERR.2"
+          artifact: "internal/store/trading_date_store_test.go"
+          depends_on:
+            - "task-2.1"
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/store"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.2"
+            - "AC-ERR.2"
+          validation: "Запустить тесты, проверить покрытие AC"
+      checkpoint:
+          description: "Проверить сигнатуру метода и тесты"
+          criteria:
+            - "Возвращает *TradingDates"
+            - "DatesList отсортирован по возрастанию"
+            - "DatesMap позволяет O(1) поиск"
+            - "Тесты проходят"
+    - id: phase-3
+      name: "Реализация AddTradingDates"
+      description: "Реализовать метод AddTradingDates с batch insert и тесты"
+      tasks:
+        - id: task-3.1
+          name: "Реализовать AddTradingDates"
+          description: "Реализовать метод AddTradingDates с batch insert (много VALUES в одном INSERT), использовать ON CONFLICT DO NOTHING для idempotency"
+          artifact: "internal/store/trading_date_store.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.3"
+            - "AC-HAPPY.4"
+          validation: "Вызвать метод дважды с одинаковыми датами, проверить отсутствие дубликатов"
+        - id: task-3.2
+          name: "Написать тесты AddTradingDates"
+          description: "Написать интеграционные тесты для AddTradingDates: AC-HAPPY.1, AC-HAPPY.3, AC-HAPPY.4, AC-ERR.1"
+          artifact: "internal/store/trading_date_store_test.go"
+          depends_on:
+            - "task-3.1"
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/store"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.3"
+            - "AC-HAPPY.4"
+            - "AC-ERR.1"
+          validation: "Запустить тесты, проверить покрытие AC"
+      checkpoint:
+          description: "Проверить batch insert и тесты"
+          criteria:
+            - "Один INSERT с множеством VALUES"
+            - "Нет дубликатов при повторном вызове"
+            - "Сохраняется и date, и string_date"
+            - "Тесты проходят"
+    - id: phase-4
+      name: "Компонент Calculator"
+      description: "Создать компонент Calculator в internal/trading_dates с методом Calculate()"
+      tasks:
+        - id: task-4.1
+          name: "Создать структуру Calculator"
+          description: "Создать пакет internal/trading_dates с компонентом Calculator, структура содержит интерфейсы для работы с БД, метод Calculate() извлекает уникальные даты из price_candles (DISTINCT, timeframe=1m), получает существующие через GetTradingDates, добавляет новые через AddTradingDates"
+          artifact: "internal/trading_dates/calculator.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.3"
+          validation: "Запустить расчёт, проверить что даты добавлены"
+        - id: task-4.2
+          name: "Написать юнит тесты Calculator"
+          description: "Написать юнит тесты для Calculator с моками store: AC-HAPPY.1, AC-HAPPY.3, AC-EDGE.1, AC-EDGE.2, AC-EDGE.3"
+          artifact: "internal/trading_dates/calculator_test.go"
+          depends_on:
+            - "task-4.1"
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.3"
+            - "AC-EDGE.1"
+            - "AC-EDGE.2"
+            - "AC-EDGE.3"
+          validation: "Запустить юнит тесты, проверить покрытие AC"
+      checkpoint:
+          description: "Проверить компонент и тесты"
+          criteria:
+            - "Компонент Calculator в internal/trading_dates"
+            - "Публичный метод Calculate()"
+            - "SQL запрос с DISTINCT"
+            - "Фильтр по timeframe=1m"
+            - "Юнит тесты с моками проходят"
+    - id: phase-5
+      name: "Интеграционные тесты Calculator"
+      description: "Написать интеграционные тесты для Calculator"
+      tasks:
+        - id: task-5.1
+          name: "Написать интеграционные тесты Calculator"
+          description: "Написать интеграционные тесты для Calculator: AC-HAPPY.1, AC-HAPPY.3, AC-EDGE.1, AC-EDGE.2, AC-EDGE.3"
+          artifact: "internal/trading_dates/calculator_test.go"
+          depends_on:
+            - "task-4.2"
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/store"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.3"
+            - "AC-EDGE.1"
+            - "AC-EDGE.2"
+            - "AC-EDGE.3"
+          validation: "Запустить интеграционные тесты, все должны пройти"
+      checkpoint:
+          description: "Все тесты проходят"
+          criteria:
+            - "Интеграционные тесты запускаются с реальной БД"
+            - "Тесты покрывают все AC"

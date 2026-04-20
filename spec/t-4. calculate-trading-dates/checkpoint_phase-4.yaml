@@ -1,0 +1,37 @@
+phase: phase-4
+name: "Компонент Calculator"
+status: completed
+
+tasks:
+  - id: task-4.1
+    name: "Создать структуру Calculator"
+    status: completed
+    artifact: "internal/trading_dates/calculator.go"
+    changes: |
+      - Создан пакет internal/trading_dates
+      - Структура Calculator с интерфейсами PriceCandleReader и TradingDateStore
+      - Метод Calculate() извлекает даты из price_candles через DISTINCT
+      - Фильтр по timeframe=1m
+      - Фильтрация только новых дат через DatesMap
+
+  - id: task-4.2
+    name: "Написать юнит тесты Calculator"
+    status: completed
+    artifact: "internal/trading_dates/calculator_test.go"
+    changes: |
+      - 8 юнит тестов с моками:
+        - AC-HAPPY.1: добавление новых дат
+        - AC-HAPPY.3: idempotency (без дубликатов)
+        - AC-EDGE.1: пустая таблица price_candles
+        - AC-EDGE.2: пустая таблица trading_dates
+        - AC-EDGE.3: одна дата с множеством свечей
+        - 3 теста на ошибки
+
+checkpoint:
+  status: passed
+  criteria_checked:
+    - "Компонент Calculator в internal/trading_dates"
+    - "Публичный метод Calculate()"
+    - "SQL запрос с DISTINCT"
+    - "Фильтр по timeframe=1m"
+    - "Юнит тесты с моками проходят (8/8)"

@@ -1,0 +1,19 @@
+phase: phase-1
+name: "Миграция для string_date"
+status: completed
+
+tasks:
+  - id: task-1.1
+    name: "Создать миграцию string_date"
+    status: completed
+    artifact: "migrations/20260418100000_trading_dates_string_date.sql"
+    changes: |
+      - Создан файл миграции
+      - Добавлена колонка string_date VARCHAR(10) NOT NULL DEFAULT ''
+      - Создан индекс idx_trading_dates_string_date на string_date
+
+checkpoint:
+  status: passed
+  criteria_checked:
+    - "Колонка string_date существует"
+    - "Индекс на string_date создан"
