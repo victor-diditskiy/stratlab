@@ -94,10 +94,15 @@ var (
 
 // setupTestDB creates a test database connection and prepares test data
 func setupTestDB(t *testing.T) (*sql.DB, func()) {
+	// Skip integration tests in short mode
+	if testing.Short() {
+		t.Skip("skipping integration test in short mode")
+	}
+
 	// Get DSN from environment variable
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {
-		t.Fatal("TEST_DATABASE_URL environment variable is not set")
+		t.Skip("TEST_DATABASE_URL environment variable is not set")
 	}
 
 	db, err := sql.Open("postgres", dsn)
@@ -673,4 +678,181 @@ func timeframePtr(t Timeframe) *Timeframe {
 
 func timePtr(t time.Time) *time.Time {
 	return &t
+}
+
+// TestGetUniqueDatesFromPriceCandles_HappyPath tests getting unique dates from price_candles
+func TestGetUniqueDatesFromPriceCandles_HappyPath(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	store := NewPriceCandleStore(db)
+	ctx := context.Background()
+
+	// Insert test candles with different dates
+	candles := []PriceCandle{
+		{
+			Timeframe: Timeframe1m,
+			Ticker:    "AAPL",
+			Datetime:  time.Date(2024, 1, 15, 10, 0, 0, 0, time.UTC),
+			Date:      "2024-01-15",
+			Open:      150.0,
+			High:      152.0,
+			Low:       149.0,
+			Close:     151.5,
+			Vol:       1000000,
+			Liquidity: 151500000,
+		},
+		{
+			Timeframe: Timeframe1m,
+			Ticker:    "AAPL",
+			Datetime:  time.Date(2024, 1, 15, 11, 0, 0, 0, time.UTC),
+			Date:      "2024-01-15",
+			Open:      151.5,
+			High:      153.0,
+			Low:       151.0,
+			Close:     152.5,
+			Vol:       1100000,
+			Liquidity: 167750000,
+		},
+		{
+			Timeframe: Timeframe1m,
+			Ticker:    "AAPL",
+			Datetime:  time.Date(2024, 1, 16, 10, 0, 0, 0, time.UTC),
+			Date:      "2024-01-16",
+			Open:      152.5,
+			High:      154.0,
+			Low:       152.0,
+			Close:     153.5,
+			Vol:       1200000,
+			Liquidity: 184200000,
+		},
+		{
+			Timeframe: Timeframe1h, // Different timeframe
+			Ticker:    "AAPL",
+			Datetime:  time.Date(2024, 1, 17, 10, 0, 0, 0, time.UTC),
+			Date:      "2024-01-17",
+			Open:      153.5,
+			High:      155.0,
+			Low:       153.0,
+			Close:     154.5,
+			Vol:       1300000,
+			Liquidity: 200850000,
+		},
+	}
+
+	err := store.AddBatch(ctx, candles)
+	require.NoError(t, err)
+
+	// Get unique dates for 1m timeframe
+	dates, err := store.GetUniqueDatesFromPriceCandles(ctx, Timeframe1m)
+	assert.NoError(t, err)
+	assert.Len(t, dates, 2)
+
+	// Verify dates are sorted
+	if len(dates) >= 2 {
+		assert.True(t, dates[0].Before(dates[1]) || dates[0].Equal(dates[1]))
+	}
+}
+
+// TestGetUniqueDatesFromPriceCandles_EmptyTable tests when price_candles is empty
+func TestGetUniqueDatesFromPriceCandles_EmptyTable(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	store := NewPriceCandleStore(db)
+	ctx := context.Background()
+
+	dates, err := store.GetUniqueDatesFromPriceCandles(ctx, Timeframe1m)
+	assert.NoError(t, err)
+	assert.Empty(t, dates)
+}
+
+// TestGetUniqueDatesFromPriceCandles_NoMatchingTimeframe tests when no candles match the timeframe
+func TestGetUniqueDatesFromPriceCandles_NoMatchingTimeframe(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	store := NewPriceCandleStore(db)
+	ctx := context.Background()
+
+	// Insert candles with different timeframe
+	candles := []PriceCandle{
+		{
+			Timeframe: Timeframe1h,
+			Ticker:    "AAPL",
+			Datetime:  time.Date(2024, 1, 15, 10, 0, 0, 0, time.UTC),
+			Date:      "2024-01-15",
+			Open:      150.0,
+			High:      152.0,
+			Low:       149.0,
+			Close:     151.5,
+			Vol:       1000000,
+			Liquidity: 151500000,
+		},
+	}
+
+	err := store.AddBatch(ctx, candles)
+	require.NoError(t, err)
+
+	// Try to get dates for different timeframe
+	dates, err := store.GetUniqueDatesFromPriceCandles(ctx, Timeframe1m)
+	assert.NoError(t, err)
+	assert.Empty(t, dates)
+}
+
+// TestGetUniqueDatesFromPriceCandles_SingleDate tests when all candles are on the same date
+func TestGetUniqueDatesFromPriceCandles_SingleDate(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	store := NewPriceCandleStore(db)
+	ctx := context.Background()
+
+	// Insert multiple candles on the same date
+	candles := []PriceCandle{
+		{
+			Timeframe: Timeframe1m,
+			Ticker:    "AAPL",
+			Datetime:  time.Date(2024, 1, 15, 9, 0, 0, 0, time.UTC),
+			Date:      "2024-01-15",
+			Open:      150.0,
+			High:      152.0,
+			Low:       149.0,
+			Close:     151.5,
+			Vol:       1000000,
+			Liquidity: 151500000,
+		},
+		{
+			Timeframe: Timeframe1m,
+			Ticker:    "AAPL",
+			Datetime:  time.Date(2024, 1, 15, 10, 0, 0, 0, time.UTC),
+			Date:      "2024-01-15",
+			Open:      151.5,
+			High:      153.0,
+			Low:       151.0,
+			Close:     152.5,
+			Vol:       1100000,
+			Liquidity: 167750000,
+		},
+		{
+			Timeframe: Timeframe1m,
+			Ticker:    "GOOGL",
+			Datetime:  time.Date(2024, 1, 15, 11, 0, 0, 0, time.UTC),
+			Date:      "2024-01-15",
+			Open:      140.0,
+			High:      142.0,
+			Low:       139.0,
+			Close:     141.5,
+			Vol:       800000,
+			Liquidity: 113200000,
+		},
+	}
+
+	err := store.AddBatch(ctx, candles)
+	require.NoError(t, err)
+
+	// Get unique dates - should be only one
+	dates, err := store.GetUniqueDatesFromPriceCandles(ctx, Timeframe1m)
+	assert.NoError(t, err)
+	assert.Len(t, dates, 1)
 }

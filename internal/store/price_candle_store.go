@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/lib/pq"
@@ -23,12 +24,21 @@ type PriceCandleFilter struct {
 }
 
 // PriceCandleStore defines the interface for price candle storage
-type PriceCandleStore interface {
+//
+//go:generate mockgen -destination=mocks/price_candle_store_mock.go -package=mocks -source=$GOFILE
+// PriceCandleStoreInterface определяет интерфейс для работы с price_candles
+type PriceCandleStoreInterface interface {
 	// AddOne adds a single price candle
 	AddOne(ctx context.Context, candle *PriceCandle) error
 
 	// AddBatch adds multiple price candles in batch
 	AddBatch(ctx context.Context, candles []PriceCandle) error
+
+	// AddBatchIgnoreDuplicates adds multiple price candles, skipping duplicates
+	AddBatchIgnoreDuplicates(ctx context.Context, candles []PriceCandle) error
+
+	// GetPriceMaxDate returns the maximum datetime in price_candles
+	GetPriceMaxDate(ctx context.Context) (*time.Time, error)
 
 	// FindBy finds price candles based on filter criteria
 	FindBy(ctx context.Context, filter PriceCandleFilter) ([]PriceCandle, error)
@@ -41,7 +51,13 @@ type PriceCandleStore interface {
 
 	// DeleteByFilter deletes candles matching filter criteria
 	DeleteByFilter(ctx context.Context, filter PriceCandleFilter) (int64, error)
+
+	// GetUniqueDatesFromPriceCandles returns unique dates from price_candles for the specified timeframe
+	GetUniqueDatesFromPriceCandles(ctx context.Context, timeframe Timeframe) ([]time.Time, error)
 }
+
+// PriceCandleStore is an alias for PriceCandleStoreInterface
+type PriceCandleStore = PriceCandleStoreInterface
 
 // PriceCandleStore implements PriceCandleStore for PostgreSQL
 type priceCandleStore struct {
@@ -127,6 +143,49 @@ func (s *priceCandleStore) AddBatch(ctx context.Context, candles []PriceCandle) 
 	}
 
 	return nil
+}
+
+// AddBatchIgnoreDuplicates adds multiple price candles, skipping duplicates
+// Uses single INSERT with multiple VALUES for better performance
+func (s *priceCandleStore) AddBatchIgnoreDuplicates(ctx context.Context, candles []PriceCandle) error {
+	if len(candles) == 0 {
+		return nil
+	}
+
+	// Build single INSERT with multiple VALUES
+	query := "INSERT INTO price_candles (timeframe, ticker, datetime, date, open, high, low, close, vol, liquidity, candle_num) VALUES "
+
+	var args []interface{}
+	var placeholders []string
+
+	for i, c := range candles {
+		offset := i * 11
+		placeholders = append(placeholders, fmt.Sprintf("($%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d, $%d)",
+			offset+1, offset+2, offset+3, offset+4, offset+5, offset+6, offset+7, offset+8, offset+9, offset+10, offset+11))
+		args = append(args, c.Timeframe, c.Ticker, c.Datetime, c.Date, c.Open, c.High, c.Low, c.Close, c.Vol, c.Liquidity, c.CandleNum)
+	}
+
+	query += strings.Join(placeholders, ", ") + " ON CONFLICT DO NOTHING"
+
+	_, err := s.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return fmt.Errorf("failed to insert candles: %w", err)
+	}
+
+	return nil
+}
+
+// GetPriceMaxDate returns the maximum datetime in price_candles
+func (s *priceCandleStore) GetPriceMaxDate(ctx context.Context) (*time.Time, error) {
+	query := "SELECT MAX(datetime) FROM price_candles"
+
+	var result *time.Time
+	err := s.db.QueryRowContext(ctx, query).Scan(&result)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get max date: %w", err)
+	}
+
+	return result, nil
 }
 
 func (s *priceCandleStore) FindBy(ctx context.Context, filter PriceCandleFilter) ([]PriceCandle, error) {
@@ -222,6 +281,37 @@ func (s *priceCandleStore) DeleteByFilter(ctx context.Context, filter PriceCandl
 	}
 
 	return rowsAffected, nil
+}
+
+// GetUniqueDatesFromPriceCandles returns unique dates from price_candles for the specified timeframe
+func (s *priceCandleStore) GetUniqueDatesFromPriceCandles(ctx context.Context, timeframe Timeframe) ([]time.Time, error) {
+	query := `
+		SELECT DISTINCT DATE(datetime AT TIME ZONE 'Europe/Moscow') as trade_date
+		FROM price_candles
+		WHERE timeframe = $1
+		ORDER BY trade_date ASC
+	`
+
+	rows, err := s.db.QueryContext(ctx, query, timeframe)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get unique dates from price_candles: %w", err)
+	}
+	defer rows.Close()
+
+	var dates []time.Time
+	for rows.Next() {
+		var date time.Time
+		if err := rows.Scan(&date); err != nil {
+			return nil, fmt.Errorf("failed to scan date: %w", err)
+		}
+		dates = append(dates, date)
+	}
+
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("failed to iterate dates: %w", err)
+	}
+
+	return dates, nil
 }
 
 // buildFindQuery builds the SELECT query with filters

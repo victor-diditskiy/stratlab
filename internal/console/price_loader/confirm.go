@@ -1,0 +1,116 @@
+package priceloader
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/charmbracelet/bubbles/key"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+)
+
+// ConfirmScreen экран подтверждения запуска загрузки
+type ConfirmScreen struct {
+	model    *Model
+	selected int // 0 = Да, 1 = Нет
+	options  []string
+}
+
+// NewConfirmScreen создаёт экран подтверждения
+func NewConfirmScreen(m *Model) *ConfirmScreen {
+	options := []string{
+		"Да",
+		"Нет",
+	}
+	return &ConfirmScreen{
+		model:    m,
+		selected: 0,
+		options:  options,
+	}
+}
+
+// Update обновление
+func (s *ConfirmScreen) Update(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch {
+	case key.Matches(msg, Keys.Enter):
+		return s.handleEnter()
+	case key.Matches(msg, Keys.Up):
+		s.selected = max(0, s.selected-1)
+	case key.Matches(msg, Keys.Down):
+		s.selected = min(len(s.options)-1, s.selected+1)
+	case key.Matches(msg, Keys.Back):
+		s.model.Screen = ScreenDates
+	}
+	return s.model, nil
+}
+
+// handleEnter обработка Enter
+func (s *ConfirmScreen) handleEnter() (tea.Model, tea.Cmd) {
+	switch s.selected {
+	case 0: // Да - запускаем загрузку
+		return s.startLoading()
+	case 1: // Нет - возвращаемся к выбору дат
+		s.model.Screen = ScreenDates
+	}
+	return s.model, nil
+}
+
+// startLoading запускает загрузку
+func (s *ConfirmScreen) startLoading() (tea.Model, tea.Cmd) {
+	if s.model.Loader == nil || len(s.model.SelectedTickers) == 0 {
+		s.model.Screen = ScreenResult
+		return s.model, nil
+	}
+
+	from, to := s.model.From, s.model.To
+	if from == nil || to == nil {
+		s.model.Screen = ScreenResult
+		return s.model, nil
+	}
+
+	// Создаём экран прогресса
+	s.model.ProgressScreen = NewProgressScreen(s.model.Loader, s.model.SelectedTickers)
+
+	// Запускаем загрузку
+	s.model.LoadStartTime = now()
+	go func() {
+		ctx := context.Background()
+		_ = s.model.Loader.Load(ctx, s.model.SelectedTickers, *from, *to)
+	}()
+
+	// Переходим на экран прогресса
+	s.model.Screen = ScreenProgress
+	return s.model, s.model.watchProgress()
+}
+
+// View отображение
+func (s *ConfirmScreen) View() string {
+	header := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("86")).Render("Подтверждение запуска")
+	help := lipgloss.NewStyle().Foreground(lipgloss.Color("240")).Render("↑↓ выбор, Enter подтвердить, B/Q назад")
+
+	var options []string
+	for i, opt := range s.options {
+		if i == s.selected {
+			options = append(options, selectedDateStyle.Render(fmt.Sprintf("▶ %s", opt)))
+		} else {
+			options = append(options, inactiveDateStyle.Render(fmt.Sprintf("  %s", opt)))
+		}
+	}
+
+	// Формируем информацию о загрузке
+	info := ""
+	if s.model.From != nil && s.model.To != nil {
+		info = fmt.Sprintf("Загрузка: %d тикеров\nПериод: %s - %s",
+			len(s.model.SelectedTickers),
+			s.model.From.Format("2006-01-02"),
+			s.model.To.Format("2006-01-02"))
+	}
+
+	return fmt.Sprintf("%s\n\n%s\n\n%s\n\n%s",
+		header,
+		info,
+		strings.Join(options, "\n"),
+		help,
+	)
+}

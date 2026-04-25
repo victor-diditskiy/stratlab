@@ -312,7 +312,7 @@ func TestCalculateCandlesForTimeframe_1d(t *testing.T) {
 		dayStart := dayIdx * minutesPerDay
 		dayEnd := dayStart + minutesPerDay - 1
 
-		expectedDate := now.Add(time.Duration(dayStart) * time.Minute).Format("2006-01-02T15:04:05Z07:00")
+		expectedDate := now.Add(time.Duration(dayStart) * time.Minute).Format("2006-01-02")
 		require.Equal(t, expectedDate, c.Date, "day %d: Date", dayIdx+1)
 
 		expectedOpen := 100 + float64(dayStart%60)

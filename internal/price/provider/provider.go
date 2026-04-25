@@ -7,6 +7,7 @@ import (
 
 	"github.com/pkg/errors"
 	"github.com/victor-diditskiy/finam-downloader/internal/consts"
+	"github.com/victor-diditskiy/finam-downloader/internal/debug"
 	"github.com/victor-diditskiy/finam-downloader/internal/moex/exporter"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 )
@@ -18,7 +19,47 @@ var (
 	ErrInvalidDateRange = errors.New("from must be before to")
 )
 
-// moexProvider 提供 MOEX 1分钟价格数据
+// ProviderProgress содержит информацию о прогрессе загрузки
+type ProviderProgress struct {
+	Ticker         string
+	Progress       int    // 0-100 процентов
+	ExportedPrices int    // количество обработанных цен
+	CurrentDate    string // текущая дата в формате YYYY-MM-DD
+	TotalDays      int    // всего дней в диапазоне
+	ProcessedDays  int    // обработано дней
+}
+
+// ProviderUpdate содержит обновление от провайдера: прогресс, результат или ошибку
+type ProviderUpdate struct {
+	Progress *ProviderProgress    // прогресс загрузки
+	Candles  []*store.PriceCandle // результат (цены)
+	Error    error                // ошибка
+}
+
+// isProgress возвращает true если обновление содержит прогресс
+func (u *ProviderUpdate) isProgress() bool {
+	return u.Progress != nil
+}
+
+// isResult возвращает true если обновление содержит результат
+func (u *ProviderUpdate) isResult() bool {
+	return u.Candles != nil
+}
+
+// isError возвращает true если обновление содержит ошибку
+func (u *ProviderUpdate) isError() bool {
+	return u.Error != nil
+}
+
+// MoexProviderInterface определяет интерфейс для получения 1-минутных цен с MOEX
+//
+//go:generate mockgen -destination=mock/moex_provider_mock.go -package=mock -source=$GOFILE
+type MoexProviderInterface interface {
+	Get1MPrices(ctx context.Context, ticker string, from, to time.Time, securityType exporter.SecurityType) ([]*store.PriceCandle, error)
+	Get1MPricesWithProgress(ctx context.Context, ticker string, from, to time.Time, securityType exporter.SecurityType) <-chan ProviderUpdate
+}
+
+// moexProvider MOEX
 type moexProvider struct {
 	client    exporter.MoexClient
 	converter *Converter
@@ -68,6 +109,93 @@ func (p *moexProvider) Get1MPrices(ctx context.Context, ticker string, from, to 
 	SortByDatetime(allCandles)
 
 	return allCandles, nil
+}
+
+// Get1MPricesWithProgress получает 1-минутные цены с MOEX с отправкой прогресса.
+// Возвращает канал, в который отправляются обновления (прогресс, цены за итерацию или ошибка).
+// Канал закрывается после завершения загрузки.
+func (p *moexProvider) Get1MPricesWithProgress(ctx context.Context, ticker string, from, to time.Time, securityType exporter.SecurityType) <-chan ProviderUpdate {
+	updateCh := make(chan ProviderUpdate, 10)
+
+	if err := validateInput(ticker, from, to); err != nil {
+		updateCh <- ProviderUpdate{Error: err}
+		close(updateCh)
+		return updateCh
+	}
+
+	// Запускаем горутину для загрузки данных
+	go func() {
+		defer close(updateCh)
+
+		// Подсчёт общего количества дней
+		totalDays := int(to.Sub(from).Hours()/24) + 1
+		processedDays := 0
+
+		// Цикл по каждому дню в диапазоне
+		for d := from; !d.After(to); d = d.AddDate(0, 0, 1) {
+			date := d.Format(time.DateOnly)
+			offset := 0
+
+			// Собираем цены за один день
+			dayCandles := []*store.PriceCandle{}
+
+			for {
+				candles, err := p.requestPricesWithRetry(ctx, securityType, ticker, date, offset)
+				if err != nil {
+					updateCh <- ProviderUpdate{
+						Error: errors.Wrap(err, "failed to download prices for date "+date),
+					}
+					return
+				}
+
+				if len(candles) == 0 {
+					break
+				}
+
+				dayCandles = append(dayCandles, candles...)
+				offset += consts.MoexEntriesBatch
+			}
+
+			processedDays++
+
+			// Debug: логирование кол-ва цен за день
+			if debug.IsEnabled() {
+				debug.Log("Provider: Ticker: %s, Date: %s, Prices count: %d", ticker, date, len(dayCandles))
+			}
+
+			// Рассчитываем прогресс
+			progressPerc := (processedDays * 100) / totalDays
+
+			// Отправляем прогресс вместе с ценами (с таймаутом для детектирования блокировки)
+			update := ProviderUpdate{
+				Progress: &ProviderProgress{
+					Ticker:         ticker,
+					Progress:       progressPerc,
+					ExportedPrices: len(dayCandles),
+					CurrentDate:    date,
+					TotalDays:      totalDays,
+					ProcessedDays:  processedDays,
+				},
+				Candles: dayCandles,
+			}
+
+			// Debug: неблокирующая отправка с таймаутом 5 сек для детектирования блокировки
+			if debug.IsEnabled() {
+				select {
+				case updateCh <- update:
+					// Успешно отправлено
+				case <-time.After(5 * time.Second):
+					debug.Log("Provider: %s, %s, BLOCKER CHANNEL BLOCKED", ticker, date)
+					// Повторная попытка после алерта
+					updateCh <- update
+				}
+			} else {
+				updateCh <- update
+			}
+		}
+	}()
+
+	return updateCh
 }
 
 func (p *moexProvider) requestPricesWithRetry(ctx context.Context, securityType exporter.SecurityType, ticker string, date string, offset int) ([]*store.PriceCandle, error) {

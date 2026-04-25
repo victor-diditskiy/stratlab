@@ -9,7 +9,7 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 )
 
-const dateFormat = "2006-01-02T15:04:05Z07:00"
+const dateFormat = "2006-01-02"
 
 var (
 	ErrNilInput       = errors.New("input prices cannot be nil")
@@ -95,17 +95,13 @@ func CalculateCandlesForTimeframe(ctx context.Context, prices []store.PriceCandl
 				Timeframe: tf,
 				Ticker:    price.Ticker,
 				Datetime:  periodStart,
+				Date:      periodStart.Format(dateFormat),
 				Open:      price.Open,
 				High:      price.High,
 				Low:       price.Low,
 				Close:     price.Close,
 				Vol:       price.Vol,
 				Liquidity: price.Close * float64(price.Vol),
-			}
-
-			// Set Date field for 1d timeframe
-			if tf == store.Timeframe1d {
-				currentCandle.Date = periodStart.Format(dateFormat)
 			}
 		} else {
 			// Continue current candle (AC-EDGE.1 - incomplete period handled)

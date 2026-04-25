@@ -8,9 +8,21 @@ import (
 	"time"
 )
 
+// SecuritiesStoreInterface интерфейс для работы с таблицей securities
+//
+//go:generate mockgen -destination=mocks/securities_store_mock.go -package=mocks -source=$GOFILE
+type SecuritiesStoreInterface interface {
+	GetSecurities(ctx context.Context, supertype string) ([]*Security, error)
+	RefreshViews(ctx context.Context, viewName string) error
+}
+
+// SecuritiesStore хранилище для ценных бумаг
 type SecuritiesStore struct {
 	db *sql.DB
 }
+
+// Ensure SecuritiesStore реализует интерфейс
+var _ SecuritiesStoreInterface = (*SecuritiesStore)(nil)
 
 type Security struct {
 	ID              int64
