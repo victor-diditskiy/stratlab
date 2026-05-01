@@ -1,4 +1,4 @@
-package priceloader
+package matador
 
 import (
 	"context"
@@ -7,41 +7,20 @@ import (
 	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/victor-diditskiy/finam-downloader/internal/console/common"
+	"github.com/victor-diditskiy/finam-downloader/internal/console/menu"
+	"github.com/victor-diditskiy/finam-downloader/internal/console/price_loader"
+	"github.com/victor-diditskiy/finam-downloader/internal/console/sma"
 	"github.com/victor-diditskiy/finam-downloader/internal/debug"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/loader"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_dates"
 )
 
-// Screen тип экрана
-type Screen int
-
-const (
-	ScreenTickers Screen = iota
-	ScreenManualTickers
-	ScreenDates
-	ScreenManualDates
-	ScreenTradingDates
-	ScreenPriceLoadingConfirm
-	ScreenProgress
-	ScreenResult
-)
-
-// Status статус загрузки тикера
-type Status int
-
-const (
-	StatusWaiting Status = iota
-	StatusDownloadingPrices
-	StatusCalculatingCandles
-	StatusCalculatingCandleNum
-	StatusDone
-	StatusError
-)
-
 // Model состояние приложения
 type Model struct {
-	Screen             Screen
+	Screen             common.Screen
+	Command            common.Command
 	SelectedTickers    []string
 	From               *time.Time
 	To                 *time.Time
@@ -50,7 +29,8 @@ type Model struct {
 	Result             *LoadResult
 	Error              string
 	AllTickers         []string
-	TickerScreen       *TickerScreen
+	MainMenu           *menu.MainMenu
+	TickerScreen       *price_loader.TickerScreen
 	ManualTickerScreen *ManualTickerScreen
 	DatesScreen        *DatesScreen
 	ManualDatesScreen  *ManualDatesScreen
@@ -75,7 +55,7 @@ type TDCalcResult struct {
 
 // TickerProgress прогресс по тикеру
 type TickerProgress struct {
-	Status   Status
+	Stage    loader.LoaderStage
 	Progress int
 	Error    string
 }
@@ -91,11 +71,12 @@ type LoadResult struct {
 // NewModel создает новую модель
 func NewModel() *Model {
 	m := &Model{
-		Screen:     ScreenTickers,
+		Screen:     common.ScreenMainMenu,
 		Progress:   make(map[string]TickerProgress),
 		AllTickers: []string{},
 		debugCh:    make(chan string, 100),
 	}
+	m.MainMenu = menu.NewMainMenu()
 	m.TickerScreen = NewTickerScreen(m)
 	m.ManualTickerScreen = NewManualTickerScreen(m, m.AllTickers)
 	m.DatesScreen = NewDatesScreen(m)
@@ -107,12 +88,13 @@ func NewModel() *Model {
 // NewModelWithLoader создает модель с тикерами и loader
 func NewModelWithLoader(tickers []string, priceLoader *loader.PriceLoader) *Model {
 	m := &Model{
-		Screen:     ScreenTickers,
+		Screen:     common.ScreenMainMenu,
 		Progress:   make(map[string]TickerProgress),
 		AllTickers: tickers,
 		Loader:     priceLoader,
 		debugCh:    make(chan string, 100),
 	}
+	m.MainMenu = menu.NewMainMenu()
 	m.TickerScreen = NewTickerScreen(m)
 	m.ManualTickerScreen = NewManualTickerScreen(m, m.AllTickers)
 	m.DatesScreen = NewDatesScreen(m)
@@ -124,12 +106,13 @@ func NewModelWithLoader(tickers []string, priceLoader *loader.PriceLoader) *Mode
 // NewModelWithTradingDates создает модель с calculator для торговых дат
 func NewModelWithTradingDates(tickers []string, priceLoader *loader.PriceLoader, calc *trading_dates.Calculator) *Model {
 	m := &Model{
-		Screen:     ScreenTickers,
+		Screen:     common.ScreenMainMenu,
 		Progress:   make(map[string]TickerProgress),
 		AllTickers: tickers,
 		Loader:     priceLoader,
 		debugCh:    make(chan string, 100),
 	}
+	m.MainMenu = menu.NewMainMenu()
 	m.TickerScreen = NewTickerScreen(m)
 	m.ManualTickerScreen = NewManualTickerScreen(m, m.AllTickers)
 	m.DatesScreen = NewDatesScreen(m)
@@ -194,29 +177,46 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case TDCalcResult:
 		m.TDCalcResult = &msg
 		return m, nil
+	case sma.SMASelectedMsg:
+		// Показываем сообщение "В разработке" и остаёмся в главном меню
+		// Обработка в View
+		return m, nil
 	case tea.KeyMsg:
+		// Обработка Escape для возврата в главное меню (кроме главного меню, прогресса и результата)
+		if msg.Type == tea.KeyEscape && m.Screen != common.ScreenMainMenu && m.Screen != common.ScreenProgress && m.Screen != common.ScreenResult {
+			m.resetForNewLoad()
+			m.Screen = common.ScreenMainMenu
+			m.Command = common.CommandNone
+			return m, nil
+		}
 		switch m.Screen {
-		case ScreenTickers:
+		case common.ScreenMainMenu:
+			if m.MainMenu == nil {
+				m.MainMenu = menu.NewMainMenu()
+			}
+			cmd := m.MainMenu.Update(msg, m)
+			return m, cmd
+		case common.ScreenTickers:
 			return m.TickerScreen.Update(msg)
-		case ScreenManualTickers:
+		case common.ScreenManualTickers:
 			if m.ManualTickerScreen == nil || m.ManualTickerScreen.TickerCount() == 0 && len(m.AllTickers) > 0 {
 				m.ManualTickerScreen = NewManualTickerScreen(m, m.AllTickers)
 			}
 			return m.ManualTickerScreen.Update(msg)
-		case ScreenDates:
+		case common.ScreenDates:
 			return m.DatesScreen.Update(msg)
-		case ScreenManualDates:
+		case common.ScreenManualDates:
 			return m.ManualDatesScreen.Update(msg)
-		case ScreenTradingDates:
+		case common.ScreenTradingDates:
 			return m.TradingDatesScreen.Update(msg)
-		case ScreenPriceLoadingConfirm:
+		case common.ScreenPriceLoadingConfirm:
 			if m.ConfirmScreen == nil {
 				m.ConfirmScreen = NewConfirmScreen(m)
 			}
 			return m.ConfirmScreen.Update(msg)
-		case ScreenProgress:
+		case common.ScreenProgress:
 			return m.handleProgressScreenUpdate(msg)
-		case ScreenResult:
+		case common.ScreenResult:
 			return m.updateResult(msg)
 		}
 	}
@@ -227,29 +227,34 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m *Model) View() string {
 	var content string
 	switch m.Screen {
-	case ScreenTickers:
+	case common.ScreenMainMenu:
+		if m.MainMenu == nil {
+			m.MainMenu = menu.NewMainMenu()
+		}
+		content = m.MainMenu.View()
+	case common.ScreenTickers:
 		content = m.TickerScreen.View()
-	case ScreenManualTickers:
+	case common.ScreenManualTickers:
 		content = m.ManualTickerScreen.View()
-	case ScreenDates:
+	case common.ScreenDates:
 		content = m.DatesScreen.View()
-	case ScreenManualDates:
+	case common.ScreenManualDates:
 		content = m.ManualDatesScreen.View()
-	case ScreenTradingDates:
+	case common.ScreenTradingDates:
 		content = m.TradingDatesScreen.View()
-	case ScreenPriceLoadingConfirm:
+	case common.ScreenPriceLoadingConfirm:
 		if m.ConfirmScreen != nil {
 			content = m.ConfirmScreen.View()
 		} else {
 			content = "Подтверждение...\n"
 		}
-	case ScreenProgress:
+	case common.ScreenProgress:
 		if m.ProgressScreen != nil {
 			content = m.ProgressScreen.Render()
 		} else {
 			content = "Загрузка...\n"
 		}
-	case ScreenResult:
+	case common.ScreenResult:
 		if m.ResultScreen != nil {
 			content = m.ResultScreen.Render()
 		} else {
@@ -282,7 +287,7 @@ func (m *Model) updateProgress(msg loader.LoaderProgress) (tea.Model, tea.Cmd) {
 	}
 	// Проверяем завершение
 	if m.ProgressScreen != nil && m.ProgressScreen.IsComplete() {
-		m.Screen = ScreenResult
+		m.Screen = common.ScreenResult
 		m.createResultScreen()
 	}
 	return m, m.watchProgress()
@@ -300,8 +305,27 @@ func (m *Model) handleProgressScreenUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.Type == tea.KeyEscape {
 			return m, nil
 		}
+	case ProgressTickMsg:
+		// Таймер обновляет экран прогресса
+		// Проверяем завершение
+		if m.ProgressScreen != nil && m.ProgressScreen.IsComplete() {
+			m.Screen = common.ScreenResult
+			m.createResultScreen()
+			return m, nil
+		}
+		return m, tickEvery(100*time.Millisecond)
 	}
-	return m, m.watchProgress()
+	return m, tickEvery(100*time.Millisecond)
+}
+
+// ProgressTickMsg сообщение таймера для обновления прогресса
+type ProgressTickMsg struct{}
+
+// tickEvery возвращает команду для периодического тика
+func tickEvery(d time.Duration) tea.Cmd {
+	return tea.Every(d, func(t time.Time) tea.Msg {
+		return ProgressTickMsg{}
+	})
 }
 
 // watchProgress возвращает команду для мониторинга прогресса загрузки
@@ -310,29 +334,36 @@ func (m *Model) watchProgress() tea.Cmd {
 		return nil
 	}
 	return func() tea.Msg {
-		progress, ok := <-m.Loader.Progress()
-		if debug.IsEnabled() {
-			if !ok {
-				debug.Log("watchProgress: channel closed")
-			} else {
-				debug.Log("watchProgress: got progress for %s, stage=%s", progress.Ticker, progress.Stage)
+		// Неблокирующее чтение из канала прогресса
+		select {
+		case progress, ok := <-m.Loader.Progress():
+			if debug.IsEnabled() {
+				if !ok {
+					debug.Log("watchProgress: channel closed")
+				} else {
+					debug.Log("watchProgress: got progress for %s, stage=%s", progress.Ticker, progress.Stage)
+				}
 			}
-		}
-		if !ok {
-			// Канал закрыт - загрузка завершена
+			if !ok {
+				// Канал закрыт - загрузка завершена
+				return nil
+			}
+			return progress
+		default:
+			// Канал пуст, не блокируем
 			return nil
 		}
-		return progress
 	}
 }
 
 // updateResult обрабатывает обновления на экране результата
 func (m *Model) updateResult(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch {
-	case key.Matches(msg, Keys.Back):
-		// Возврат на главный экран
+	case key.Matches(msg, common.Keys.Back):
+		// Возврат в главное меню
 		m.resetForNewLoad()
-		m.Screen = ScreenTickers
+		m.Screen = common.ScreenMainMenu
+		m.Command = common.CommandNone
 	case msg.Type == tea.KeyEscape:
 		return m, tea.Quit
 	}
@@ -353,8 +384,8 @@ func (m *Model) resetForNewLoad() {
 	m.TDCalcResult = nil
 }
 
-// loadAllTickers загружает все тикеры из SecuritiesStore
-func (m *Model) loadAllTickers() ([]string, error) {
+// LoadAllTickers загружает все тикеры из SecuritiesStore
+func (m *Model) LoadAllTickers() ([]string, error) {
 	if m.SecuritiesStore == nil {
 		// Если store не доступен, используем AllTickers
 		return m.AllTickers, nil
@@ -370,6 +401,16 @@ func (m *Model) loadAllTickers() ([]string, error) {
 		tickers = append(tickers, s.TradeCode)
 	}
 	return tickers, nil
+}
+
+// SetScreen устанавливает текущий экран (реализует menu.ScreenSetter)
+func (m *Model) SetScreen(screen common.Screen) {
+	m.Screen = screen
+}
+
+// SetCommand устанавливает команду (реализует menu.ScreenSetter)
+func (m *Model) SetCommand(cmd common.Command) {
+	m.Command = cmd
 }
 
 // createResultScreen создаёт экран результатов

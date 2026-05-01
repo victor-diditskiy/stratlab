@@ -16,8 +16,8 @@ import (
 )
 
 var (
-	fromDate  = "2024-06-01T00:00:00+03:00"
-	toDate    = "2024-09-30T23:59:59+03:00"
+	fromDate  = "2026-04-01T00:00:00+03:00"
+	toDate    = "2026-04-23T23:59:59+03:00"
 	batchSize = 1000
 )
 
@@ -141,7 +141,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	err = securitiesStore.RefreshViews(ctx, "shares_median_liquidity")
+	err = securitiesStore.RefreshViews(ctx, "shares_daily_median_value")
 	if err != nil {
 		log.Fatal(err)
 	}

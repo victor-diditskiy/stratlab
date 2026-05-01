@@ -1,4 +1,4 @@
-package priceloader
+package matador
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/victor-diditskiy/finam-downloader/internal/console/common"
 )
 
 // TradingDatesScreen экран для расчёта торговых дат
@@ -29,20 +30,21 @@ func NewTradingDatesScreen(m *Model) *TradingDatesScreen {
 // Update обновление экрана
 func (s *TradingDatesScreen) Update(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch {
-	case key.Matches(msg, Keys.Up):
+	case key.Matches(msg, common.Keys.Up):
 		if s.selectedIdx > 0 {
 			s.selectedIdx--
 		}
-	case key.Matches(msg, Keys.Down):
+	case key.Matches(msg, common.Keys.Down):
 		if s.selectedIdx < len(s.buttons)-1 {
 			s.selectedIdx++
 		}
-	case key.Matches(msg, Keys.Enter):
+	case key.Matches(msg, common.Keys.Enter):
 		return s.handleEnter()
-	case key.Matches(msg, Keys.Back):
-		// Сбрасываем состояние и возвращаемся
+	case key.Matches(msg, common.Keys.Back):
+		// Возврат в главное меню
 		s.isCalculated = false
-		s.model.Screen = ScreenTickers
+		s.model.Screen = common.ScreenMainMenu
+		s.model.Command = common.CommandNone
 	}
 	return s.model, nil
 }
@@ -53,9 +55,10 @@ func (s *TradingDatesScreen) handleEnter() (tea.Model, tea.Cmd) {
 		// Запуск расчёта торговых дат
 		return s.model, s.runCalculation()
 	}
-	// Назад к тикерам
+	// Возврат в главное меню
 	s.isCalculated = false
-	s.model.Screen = ScreenTickers
+	s.model.Screen = common.ScreenMainMenu
+	s.model.Command = common.CommandNone
 	return s.model, nil
 }
 
@@ -73,9 +76,9 @@ func (s *TradingDatesScreen) View() string {
 	var options []string
 	for i, opt := range s.buttons {
 		if i == s.selectedIdx {
-			options = append(options, selectedStyle.Render(fmt.Sprintf("▶ %s", opt)))
+			options = append(options, common.SelectedStyle.Render(fmt.Sprintf("▶ %s", opt)))
 		} else {
-			options = append(options, inactiveStyle.Render(fmt.Sprintf("  %s", opt)))
+			options = append(options, common.InactiveStyle.Render(fmt.Sprintf("  %s", opt)))
 		}
 	}
 

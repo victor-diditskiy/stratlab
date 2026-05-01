@@ -4,7 +4,7 @@
 
 ### AC-HAPPY.1 Добавление торговых дат из price_candles
 КОГДА вызывается Calculate() на компоненте Calculator
-ТОГДА компонент извлекает все уникальные даты из price_candles (только таймфрейм 1m, из колонки datetime)
+ТОГДА компонент извлекает все уникальные даты из price_candles (только таймфрейм 1d, из колонки datetime)
 ДОЛЖЕН сохранить их в таблицу trading_dates
 Тест: unit (мок store) + integration
 

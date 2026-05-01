@@ -1,4 +1,4 @@
-package priceloader
+package matador
 
 import (
 	"fmt"
@@ -7,6 +7,7 @@ import (
 	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/victor-diditskiy/finam-downloader/internal/console/common"
 )
 
 // ManualDatesScreen экран ручного ввода дат
@@ -31,15 +32,15 @@ func NewManualDatesScreen(m *Model) *ManualDatesScreen {
 // Update обновление
 func (s *ManualDatesScreen) Update(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch {
-	case key.Matches(msg, Keys.Back):
-		s.model.Screen = ScreenDates
+	case key.Matches(msg, common.Keys.Back):
+		s.model.Screen = common.ScreenDates
 		s.step = 0
 		s.input = ""
 		s.errorMsg = ""
-	case key.Matches(msg, Keys.Enter):
+	case key.Matches(msg, common.Keys.Enter):
 		s.errorMsg = ""
 		return s.handleEnter()
-	case key.Matches(msg, Keys.Backspace):
+	case key.Matches(msg, common.Keys.Backspace):
 		if len(s.input) > 0 {
 			s.input = s.input[:len(s.input)-1]
 		}
@@ -90,7 +91,7 @@ func (s *ManualDatesScreen) handleEnter() (tea.Model, tea.Cmd) {
 		to = to.AddDate(0, 0, 1).Add(-time.Second)
 		s.model.From = &from
 		s.model.To = &to
-		s.model.Screen = ScreenPriceLoadingConfirm
+		s.model.Screen = common.ScreenPriceLoadingConfirm
 		s.model.ConfirmScreen = NewConfirmScreen(s.model)
 	}
 	return s.model, nil

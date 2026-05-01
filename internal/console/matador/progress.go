@@ -1,4 +1,4 @@
-package priceloader
+package matador
 
 import (
 	"fmt"

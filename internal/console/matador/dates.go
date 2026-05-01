@@ -1,4 +1,4 @@
-package priceloader
+package matador
 
 import (
 	"fmt"
@@ -7,6 +7,7 @@ import (
 	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/victor-diditskiy/finam-downloader/internal/console/common"
 	"github.com/victor-diditskiy/finam-downloader/internal/debug"
 )
 
@@ -41,14 +42,14 @@ func NewDatesScreen(m *Model) *DatesScreen {
 // Update обновление
 func (s *DatesScreen) Update(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch {
-	case key.Matches(msg, Keys.Enter):
+	case key.Matches(msg, common.Keys.Enter):
 		return s.handleEnter()
-	case key.Matches(msg, Keys.Up):
+	case key.Matches(msg, common.Keys.Up):
 		s.selected = max(0, s.selected-1)
-	case key.Matches(msg, Keys.Down):
+	case key.Matches(msg, common.Keys.Down):
 		s.selected = min(len(s.options)-1, s.selected+1)
-	case key.Matches(msg, Keys.Back):
-		s.model.Screen = ScreenTickers
+	case key.Matches(msg, common.Keys.Back):
+		s.model.SetScreen(common.ScreenTickers)
 	}
 	return s.model, nil
 }
@@ -59,7 +60,7 @@ func (s *DatesScreen) handleEnter() (tea.Model, tea.Cmd) {
 	case 0, 1, 2, 3: // Все кроме "Ручной диапазон"
 		return s.proceedToConfirmation()
 	case 4: // Ручной диапазон
-		s.model.Screen = ScreenManualDates
+		s.model.SetScreen(common.ScreenManualDates)
 	}
 	return s.model, nil
 }
@@ -68,7 +69,7 @@ func (s *DatesScreen) handleEnter() (tea.Model, tea.Cmd) {
 func (s *DatesScreen) proceedToConfirmation() (tea.Model, tea.Cmd) {
 	// Проверяем наличие loader
 	if s.model.Loader == nil || len(s.model.SelectedTickers) == 0 {
-		s.model.Screen = ScreenResult
+		s.model.SetScreen(common.ScreenResult)
 		return s.model, nil
 	}
 
@@ -88,7 +89,7 @@ func (s *DatesScreen) proceedToConfirmation() (tea.Model, tea.Cmd) {
 	}
 
 	// Переходим на экран подтверждения
-	s.model.Screen = ScreenPriceLoadingConfirm
+	s.model.SetScreen(common.ScreenPriceLoadingConfirm)
 	s.model.ConfirmScreen = NewConfirmScreen(s.model)
 	return s.model, nil
 }

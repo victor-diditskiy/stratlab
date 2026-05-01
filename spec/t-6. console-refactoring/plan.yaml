@@ -1,0 +1,170 @@
+plan:
+  name: "Рефакторинг консольного приложения"
+  jira_id: "t-6"
+  service: "finam-downloader"
+  spec_dir: "spec/t-6. console-refactoring"
+  phases:
+    - id: phase-1
+      name: "Создание точки входа matador"
+      description: "Копирование точки входа и переименование в matador"
+      tasks:
+        - id: task-1.1
+          name: "Создать cmd/app/matador/main.go"
+          description: "Скопировать cmd/app/price_loader/main.go в cmd/app/matador/main.go, убрать флаг calc-trading-dates"
+          artifact: "cmd/app/matador/main.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.7"
+          validation: "go build -o matador cmd/app/matador/main.go && ./matador --help || true"
+      checkpoint:
+        description: "Проверка сборки нового бинарника"
+        criteria:
+          - "go build — успешная сборка"
+          - "Бинарник matador создаётся"
+    - id: phase-2
+      name: "Добавление Command enum и ScreenMainMenu"
+      description: "Расширение модели новыми типами"
+      tasks:
+        - id: task-2.1
+          name: "Добавить Command enum в model.go"
+          description: "Добавить тип Command и константы CommandNone, CommandPriceLoad, CommandSMA, CommandTradingDates"
+          artifact: "internal/console/price_loader/model.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "domain/console-app"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.5"
+          validation: "go build -o matador cmd/app/matador/main.go"
+        - id: task-2.2
+          name: "Добавить ScreenMainMenu в model.go"
+          description: "Добавить ScreenMainMenu в enum Screen, добавить поле Command в Model"
+          artifact: "internal/console/price_loader/model.go"
+          depends_on: ["task-2.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/console-app"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.3"
+            - "AC-HAPPY.4"
+          validation: "go build -o matador cmd/app/matador/main.go"
+      checkpoint:
+        description: "Проверка расширенной модели"
+        criteria:
+          - "Тип Command определён с четырьмя константами"
+          - "Тип Screen включает ScreenMainMenu"
+          - "Model содержит поле Command"
+    - id: phase-3
+      name: "Создание экрана главного меню"
+      description: "Реализация menu.go с экраном MainMenuScreen"
+      tasks:
+        - id: task-3.1
+          name: "Создать internal/console/price_loader/menu.go"
+          description: "Создать MainMenuScreen с методами Update/View, обработка клавиш вверх/вниз для выбора, Enter для подтверждения"
+          artifact: "internal/console/price_loader/menu.go"
+          depends_on: ["task-2.2"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/console-app"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.3"
+            - "AC-HAPPY.4"
+            - "AC-EDGE.2"
+          validation: "go build -o matador cmd/app/matador/main.go"
+      checkpoint:
+        description: "Проверка работы меню"
+        criteria:
+          - "Экран отображает три пункта меню"
+          - "Навигация стрелками работает"
+          - "Enter выбирает пункт и переходит"
+    - id: phase-4
+      name: "Интеграция меню в модель"
+      description: "Обновление Update/View для обработки ScreenMainMenu"
+      tasks:
+        - id: task-4.1
+          name: "Обновить Model.Update для ScreenMainMenu"
+          description: "Добавить case для ScreenMainMenu в Update, вызов MainMenuScreen.Update"
+          artifact: "internal/console/price_loader/model.go"
+          depends_on: ["task-3.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/console-app"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.3"
+            - "AC-HAPPY.4"
+          validation: "go build -o matador cmd/app/matador/main.go"
+        - id: task-4.2
+          name: "Обновить Model.View для ScreenMainMenu"
+          description: "Добавить case для ScreenMainMenu в View, вызов MainMenuScreen.View"
+          artifact: "internal/console/price_loader/model.go"
+          depends_on: ["task-4.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/console-app"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.3"
+            - "AC-HAPPY.4"
+          validation: "go build -o matador cmd/app/matador/main.go"
+        - id: task-4.3
+          name: "Добавить обработку Escape для возврата в меню"
+          description: "При нажатии Escape на любом экране (кроме главного меню) — переход в ScreenMainMenu"
+          artifact: "internal/console/price_loader/model.go"
+          depends_on: ["task-4.2"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/console-app"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.6"
+          validation: "go build -o matador cmd/app/matador/main.go"
+      checkpoint:
+        description: "Полная интеграция меню"
+        criteria:
+          - "Главное меню отображается при запуске"
+          - "Переход по Escape работает на всех экранах"
+          - "Выбор пункта меню переходит на соответствующий экран"
+    - id: phase-5
+      name: "Финальная проверка"
+      description: "Верификация всех AC"
+      tasks:
+        - id: task-5.1
+          name: "Финальная сборка и проверка"
+          description: "Собрать бинарник, проверить все AC вручную"
+          artifact: "cmd/app/matador/main.go"
+          depends_on: ["task-4.3"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.3"
+            - "AC-HAPPY.4"
+            - "AC-HAPPY.5"
+            - "AC-HAPPY.6"
+            - "AC-HAPPY.7"
+            - "AC-EDGE.1"
+            - "AC-EDGE.2"
+            - "AC-EDGE.3"
+            - "AC-ERR.1"
+            - "AC-ERR.2"
+          validation: "go build -o matador cmd/app/matador/main.go && go vet ./... && Ручной запуск"
+      checkpoint:
+        description: "Финальная верификация"
+        criteria:
+          - "Все AC пройдены"
+          - "go vet — без предупреждений"
+          - "Приложение запускается и работает корректно"

@@ -1,4 +1,4 @@
-package priceloader
+package matador
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/victor-diditskiy/finam-downloader/internal/console/common"
 )
 
 // ConfirmScreen экран подтверждения запуска загрузки
@@ -33,14 +34,17 @@ func NewConfirmScreen(m *Model) *ConfirmScreen {
 // Update обновление
 func (s *ConfirmScreen) Update(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch {
-	case key.Matches(msg, Keys.Enter):
+	case key.Matches(msg, common.Keys.Enter):
 		return s.handleEnter()
-	case key.Matches(msg, Keys.Up):
+	case key.Matches(msg, common.Keys.Up):
 		s.selected = max(0, s.selected-1)
-	case key.Matches(msg, Keys.Down):
+	case key.Matches(msg, common.Keys.Down):
 		s.selected = min(len(s.options)-1, s.selected+1)
-	case key.Matches(msg, Keys.Back):
-		s.model.Screen = ScreenDates
+	case key.Matches(msg, common.Keys.Back):
+		// Возврат в главное меню
+		s.model.resetForNewLoad()
+		s.model.Screen = common.ScreenMainMenu
+		s.model.Command = common.CommandNone
 	}
 	return s.model, nil
 }
@@ -50,8 +54,10 @@ func (s *ConfirmScreen) handleEnter() (tea.Model, tea.Cmd) {
 	switch s.selected {
 	case 0: // Да - запускаем загрузку
 		return s.startLoading()
-	case 1: // Нет - возвращаемся к выбору дат
-		s.model.Screen = ScreenDates
+	case 1: // Нет - возврат в главное меню
+		s.model.resetForNewLoad()
+		s.model.Screen = common.ScreenMainMenu
+		s.model.Command = common.CommandNone
 	}
 	return s.model, nil
 }
@@ -59,13 +65,13 @@ func (s *ConfirmScreen) handleEnter() (tea.Model, tea.Cmd) {
 // startLoading запускает загрузку
 func (s *ConfirmScreen) startLoading() (tea.Model, tea.Cmd) {
 	if s.model.Loader == nil || len(s.model.SelectedTickers) == 0 {
-		s.model.Screen = ScreenResult
+		s.model.Screen = common.ScreenResult
 		return s.model, nil
 	}
 
 	from, to := s.model.From, s.model.To
 	if from == nil || to == nil {
-		s.model.Screen = ScreenResult
+		s.model.Screen = common.ScreenResult
 		return s.model, nil
 	}
 
@@ -80,7 +86,7 @@ func (s *ConfirmScreen) startLoading() (tea.Model, tea.Cmd) {
 	}()
 
 	// Переходим на экран прогресса
-	s.model.Screen = ScreenProgress
+	s.model.Screen = common.ScreenProgress
 	return s.model, s.model.watchProgress()
 }
 

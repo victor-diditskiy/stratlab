@@ -1,4 +1,4 @@
-package priceloader
+package matador
 
 import (
 	"fmt"
@@ -7,6 +7,7 @@ import (
 	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/victor-diditskiy/finam-downloader/internal/console/common"
 )
 
 // ManualTickerScreen экран ручного выбора тикеров
@@ -44,22 +45,22 @@ func (s *ManualTickerScreen) SetHeight(h int) {
 // Update обновление
 func (s *ManualTickerScreen) Update(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch {
-	case key.Matches(msg, Keys.Back):
+	case key.Matches(msg, common.Keys.Back):
 		// Возврат на экран тикеров
-		s.model.Screen = ScreenTickers
-	case key.Matches(msg, Keys.Enter):
+		s.model.Screen = common.ScreenTickers
+	case key.Matches(msg, common.Keys.Enter):
 		return s.handleEnter()
-	case key.Matches(msg, Keys.Up):
+	case key.Matches(msg, common.Keys.Up):
 		s.cursor = max(0, s.cursor-1)
 		if s.cursor < s.scroll {
 			s.scroll = s.cursor
 		}
-	case key.Matches(msg, Keys.Down):
+	case key.Matches(msg, common.Keys.Down):
 		s.cursor = min(len(s.tickers)-1, s.cursor+1)
 		if s.cursor >= s.scroll+s.height {
 			s.scroll = s.cursor - s.height + 1
 		}
-	case key.Matches(msg, Keys.Toggle):
+	case key.Matches(msg, common.Keys.Toggle):
 		// Переключение выбора
 		if s.cursor < len(s.tickers) {
 			ticker := s.tickers[s.cursor]
@@ -88,7 +89,7 @@ func (s *ManualTickerScreen) handleEnter() (tea.Model, tea.Cmd) {
 	s.model.SelectedTickers = selected
 
 	// Переход на экран дат
-	s.model.Screen = ScreenDates
+	s.model.Screen = common.ScreenDates
 	return s.model, nil
 }
 
@@ -114,9 +115,9 @@ func (s *ManualTickerScreen) View() string {
 
 		var line string
 		if isSelected {
-			line = selectedStyle.Render(fmt.Sprintf("● %s", ticker))
+			line = common.SelectedStyle.Render(fmt.Sprintf("● %s", ticker))
 		} else {
-			line = inactiveStyle.Render(fmt.Sprintf("○ %s", ticker))
+			line = common.InactiveStyle.Render(fmt.Sprintf("○ %s", ticker))
 		}
 
 		if isCursor {

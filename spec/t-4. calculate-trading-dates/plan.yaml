@@ -111,7 +111,7 @@ plan:
       tasks:
         - id: task-4.1
           name: "Создать структуру Calculator"
-          description: "Создать пакет internal/trading_dates с компонентом Calculator, структура содержит интерфейсы для работы с БД, метод Calculate() извлекает уникальные даты из price_candles (DISTINCT, timeframe=1m), получает существующие через GetTradingDates, добавляет новые через AddTradingDates"
+          description: "Создать пакет internal/trading_dates с компонентом Calculator, структура содержит интерфейсы для работы с БД, метод Calculate() извлекает уникальные даты из price_candles (DISTINCT, timeframe=1d), получает существующие через GetTradingDates, добавляет новые через AddTradingDates"
           artifact: "internal/trading_dates/calculator.go"
           depends_on: []
           skills_to_load:
@@ -146,7 +146,7 @@ plan:
             - "Компонент Calculator в internal/trading_dates"
             - "Публичный метод Calculate()"
             - "SQL запрос с DISTINCT"
-            - "Фильтр по timeframe=1m"
+            - "Фильтр по timeframe=1d"
             - "Юнит тесты с моками проходят"
     - id: phase-5
       name: "Интеграционные тесты Calculator"
@@ -175,3 +175,31 @@ plan:
           criteria:
             - "Интеграционные тесты запускаются с реальной БД"
             - "Тесты покрывают все AC"
+    - id: phase-6
+      name: "Подключение к консольному приложению"
+      description: "Подключить Calculator к cmd/app/price_loader/main.go, добавить экран в UI"
+      tasks:
+        - id: task-6.1
+          name: "Добавить флаг CLI для расчёта торговых дат"
+          description: "Добавить флаг --calc-trading-dates в cmd/app/price_loader/main.go, при указании запускается расчёт и приложение завершается"
+          artifact: "cmd/app/price_loader/main.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          validation: "Запустить с флагом --calc-trading-dates, проверить расчёт"
+        - id: task-6.2
+          name: "Создать экран TradingDatesScreen"
+          description: "Создать новый экран в internal/console/price_loader для запуска расчёта торговых дат из UI, добавить пункт в главное меню"
+          artifact: "internal/console/price_loader/trading_dates.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          validation: "Запустить приложение, проверить переход на экран"
+      checkpoint:
+          description: "Проверить CLI и UI"
+          criteria:
+            - "Флаг --calc-trading-dates работает"
+            - "Экран торговых дат доступен из меню"
+            - "Тесты проходят"

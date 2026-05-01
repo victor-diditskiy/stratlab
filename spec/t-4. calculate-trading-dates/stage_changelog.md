@@ -11,4 +11,4 @@
 | 5. Verification | ✅ done | 2026-04-18 |
 | 6. Plan (task list) | ✅ done | 2026-04-18, 5 фаз, 10 задач |
 | 7. Implementation | ✅ done | phase-5, 8 юнит-тестов, 5 интеграционных тестов |
-| 8. Fixes | ⏳ pending | - |
+| 8. Fixes | ✅ done | 2026-04-20, build + tests + linter OK |
