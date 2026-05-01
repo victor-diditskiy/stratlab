@@ -1,0 +1,167 @@
+plan:
+  name: "Расчет SMA"
+  jira_id: "t-7"
+  service: "finam-downloader"
+  spec_dir: "spec/t-7. sma"
+  phases:
+    - id: phase-1
+      name: "Инфраструктура"
+      description: "Миграция БД и структуры данных"
+      tasks:
+        - id: task-1.1
+          name: "Миграция таблицы sma"
+          description: "Создать миграцию для таблицы sma с полями: id, ticker_id, timeframe_id, period, value, created_at, updated_at. Индексы: unique(ticker_id, timeframe_id, period)"
+          artifact: "migrations/XXX_sma_table.sql"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.1"
+          validation: "Миграция применяется без ошибок"
+        - id: task-1.2
+          name: "Тип Period и структура Sma"
+          description: "Добавить в internal/store/struct.go: type Period string, структура Sma{Ticker, Timeframe, Period, Value, Date}"
+          artifact: "internal/store/struct.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: low
+          ac_coverage:
+            - "AC-ARCH.1"
+            - "AC-EDGE.3"
+          validation: "Код компилируется, тесты проходят"
+      checkpoint:
+        description: "Проверить что миграция создаёт таблицу sma"
+        criteria:
+          - "Таблица sma существует в БД"
+          - "Тип Period определен в struct.go"
+
+    - id: phase-2
+      name: "SMAStore"
+      description: "Repository для сохранения и получения SMA"
+      tasks:
+        - id: task-2.1
+          name: "SMAStore интерфейс и реализация"
+          description: "Создать internal/store/sma_store.go с методами: SaveBatch(smas []Sma) error, GetPricesByTicker(ticker string) ([]PriceCandle, error), GetLastDate(ticker, timeframe, period string) (string, error)"
+          artifact: "internal/store/sma_store.go"
+          depends_on:
+            - "task-1.1"
+            - "task-1.2"
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.6"
+            - "AC-ERR.1"
+          validation: "Методы работают с БД корректно"
+      checkpoint:
+        description: "Проверить сохранение и получение SMA"
+        criteria:
+          - "SaveBatch сохраняет батчами по 10000"
+          - "GetPricesByTicker возвращает цены тикера"
+
+    - id: phase-3
+      name: "SMACalculator"
+      description: "Компонент расчёта SMA"
+      tasks:
+        - id: task-3.1
+          name: "Компонент расчёта SMA"
+          description: "Создать internal/sma/calculator.go: SMACalculator с методом Calculate(tickers []string, tfs []string, periods []Period) (Statistic, error). Логика: мапа идемпотентности, параллельная обработка тикеров, UPSERT"
+          artifact: "internal/sma/calculator.go"
+          depends_on:
+            - "task-2.1"
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.3"
+            - "AC-HAPPY.5"
+            - "AC-EDGE.1"
+            - "AC-EDGE.2"
+            - "AC-ERR.1"
+            - "AC-ERR.2"
+          validation: "Расчёт SMA работает корректно"
+      checkpoint:
+        description: "Проверить расчёт SMA"
+        criteria:
+          - "SMA рассчитывается для всех периодов"
+          - "Идемпотентность работает"
+          - "Параллельная обработка тикеров"
+
+    - id: phase-4
+      name: "Интеграция в консоль"
+      description: "Экран SMA в консольном приложении"
+      tasks:
+        - id: task-4.1
+          name: "SMAScreen"
+          description: "Создать internal/console/matador/sma_screen.go: экран с подтверждением расчёта, вызов SMACalculator, отображение статистики"
+          artifact: "internal/console/matador/sma_screen.go"
+          depends_on:
+            - "task-3.1"
+          skills_to_load:
+            - "core/code-style"
+            - "domain/console-app"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.4"
+            - "AC-ERR.3"
+          validation: "Экран отображается и работает"
+        - id: task-4.2
+          name: "Интеграция в menu и model"
+          description: "Изменить internal/console/matador/menu.go и model.go: добавить ScreenSMACalculate, переход на SMAScreen"
+          artifact: "internal/console/matador/model.go, menu.go"
+          depends_on:
+            - "task-4.1"
+          skills_to_load:
+            - "core/code-style"
+            - "domain/console-app"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.4"
+          validation: "Навигация работает"
+      checkpoint:
+        description: "Проверить работу экрана SMA"
+        criteria:
+          - "Экран отображает статистику"
+          - "Кнопка Назад работает"
+
+    - id: phase-5
+      name: "Доменный скилл и финальные тесты"
+      description: "Создание скилла и финальная валидация"
+      tasks:
+        - id: task-5.1
+          name: "Доменный скилл SMA"
+          description: "Создать .claude/skills/domain/sma.md с документацией по домену"
+          artifact: ".claude/skills/domain/sma.md"
+          depends_on: []
+          skills_to_load: []
+          context_budget: low
+          ac_coverage:
+            - "AC-ARCH.2"
+          validation: "Скилл создан"
+        - id: task-5.2
+          name: "Финальная валидация"
+          description: "Запустить e2e тест: выбор SMA в меню → расчёт → результат"
+          artifact: "-"
+          depends_on:
+            - "task-4.2"
+            - "task-5.1"
+          skills_to_load:
+            - "core/testing"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.4"
+          validation: "E2E тест проходит"
+      checkpoint:
+        description: "Финальная проверка"
+        criteria:
+          - "Все AC покрыты тестами"
+          - "Приложение компилируется"
