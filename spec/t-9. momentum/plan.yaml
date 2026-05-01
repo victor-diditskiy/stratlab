@@ -1,0 +1,245 @@
+plan:
+  name: "Расчёт и сохранение momentum"
+  jira_id: "t-9"
+  service: "finam-downloader"
+  spec_dir: "spec/t-9. momentum"
+  notes: |
+    Рефакторинг: сущность Momentum, интерфейс MomentumStoreInterface и мок
+    реализованы в рамках другой работы. Phase-1 отмечен как выполненный.
+  phases:
+    - id: phase-1
+      name: "Подготовка (инфраструктура)"
+      description: "Миграция, сущность, мок (ВЫПОЛНЕНО через рефакторинг)"
+      status: completed
+      tasks:
+        - id: task-1.1
+          name: "Миграция таблицы momentum"
+          description: "Создать migrations/20260428103000_momentums_table.sql. Поля: id (bigint, PK), ticker (varchar), datetime (timestamp), date (date), key (varchar), value (float8). Индекс: unique на (ticker, datetime, key). FK: ticker → securities(trade_code)"
+          artifact: "migrations/20260428103000_momentums_table.sql"
+          status: completed
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: low
+          ac_coverage:
+            - "AC-ERR.2"
+          validation: "Применить миграцию, проверить структуру таблицы"
+        - id: task-1.2
+          name: "Сущность Momentum"
+          description: "Добавить структуру Momentum  в internal/store/struct.go и интерфейс MomentumStoreInterface в internal/store/momentum.go"
+          artifact: "internal/store/struct.go"
+          status: completed
+          depends_on:
+            - "task-1.1"
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.2"
+          validation: "Скомпилировать, проверить интерфейс"
+        - id: task-1.3
+          name: "Мок для тестов"
+          description: "Создать MockMomentumStoreInterface в internal/store/mocks/momentum.go"
+          artifact: "internal/store/mocks/momentum.go"
+          status: completed
+          depends_on:
+            - "task-1.2"
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: low
+          validation: "Сгенерировать мок, проверить что компилируется"
+      checkpoint:
+        description: "Проверить инфраструктуру"
+        criteria:
+          - "Таблица momentums создана"
+          - "Сущность Momentum + интерфейс MomentumStoreInterface в struct.go"
+          - "Мок MockMomentumStoreInterface сгенерирован"
+    - id: phase-2
+      name: "Интеграция с БД"
+      description: "Реализация MomentumStore и тесты"
+      tasks:
+        - id: task-2.1
+          name: "Реализация MomentumStore"
+          description: "Создать internal/store/momentum_store.go, реализовать интерфейс с методами SaveMomentumBatch, GetExistingKeys. Тикеры получать через SMAStore."
+          artifact: "internal/store/momentum_store.go"
+          depends_on:
+            - "task-1.2"
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.3"
+          validation: "Скомпилировать, проверить методы"
+        - id: task-2.2
+          name: "Интеграционные тесты MomentumStore"
+          description: "Создать internal/store/momentum_store_test.go с интеграционными тестами. Покрыть: сохранение, идемпотентность, получение ключей"
+          artifact: "internal/store/momentum_store_test.go"
+          depends_on:
+            - "task-2.1"
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.3"
+            - "AC-EDGE.1"
+            - "AC-EDGE.2"
+          validation: "Запустить интеграционные тесты, проверить покрытие"
+      checkpoint:
+        description: "Проверить store"
+        criteria:
+          - "MomentumStore реализован"
+          - "Тесты проходят"
+    - id: phase-3
+      name: "Компонент расчёта (Core)"
+      description: "Конфигурация и калькулятор momentum"
+      tasks:
+        - id: task-3.1
+          name: "Конфигурация"
+          description: "Создать internal/momentum/config.go с хардкодом: SMAPeriods = []int{5, 10, 20, 50, 100, 200}, MomentumPairs = [][2]int{{5, 50}, {10, 100}, {20, 200}}"
+          artifact: "internal/momentum/config.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          validation: "Проверить что константы доступны"
+        - id: task-3.2
+          name: "Калькулятор momentum"
+          description: "Создать internal/momentum/calculator.go с функцией CalculateMomentum(ticker string, smaData []SMA) ([]Momentum, error). Логика: сгруппировать SMA по датам, для каждой даты проверить наличие обоих SMA в паре, рассчитать momentum = short / long"
+          artifact: "internal/momentum/calculator.go"
+          depends_on:
+            - "task-3.1"
+            - "task-2.1"
+          skills_to_load:
+            - "core/code-style"
+            - "domain/momentum"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.5"
+          validation: "Проверить расчёт для типичных данных"
+        - id: task-3.3
+          name: "Юнит тесты калькулятора"
+          description: "Создать internal/momentum/calculator_test.go. Покрыть: группировка SMA по датам, расчёт momentum для всех трёх пар, edge cases (недостаточно данных, деление на ноль)"
+          artifact: "internal/momentum/calculator_test.go"
+          depends_on:
+            - "task-3.2"
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.5"
+            - "AC-EDGE.1"
+            - "AC-EDGE.2"
+          validation: "Запустить тесты, проверить покрытие"
+        - id: task-3.4
+          name: "Интерфейс калькулятора"
+          description: "Добавить интерфейс MomentumCalculatorInterface в internal/momentum/calculator.go для возможности мокирования"
+          artifact: "internal/momentum/calculator.go"
+          depends_on:
+            - "task-3.2"
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          validation: "Интерфейс определён"
+        - id: task-3.5
+          name: "Мок gomock для калькулятора"
+          description: "Создать internal/momentum/mocks/momentum_calculator_mock.go с помощью gomock"
+          artifact: "internal/momentum/mocks/momentum_calculator_mock.go"
+          depends_on:
+            - "task-3.4"
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: low
+          validation: "Мок сгенерирован и компилируется"
+      checkpoint:
+        description: "Проверить компонент расчёта"
+        criteria:
+          - "Конфигурация с периодами"
+          - "Калькулятор рассчитывает momentum"
+          - "Юнит тесты проходят"
+    - id: phase-4
+      name: "Консольное приложение"
+      description: "Экран Momentum и интеграция в меню"
+      tasks:
+        - id: task-4.1
+          name: "Экран Momentum"
+          description: "Создать internal/console/momentum/screen.go, реализовать интерфейс Screen с методами Render(), HandleInput()"
+          artifact: "internal/console/momentum/screen.go"
+          depends_on:
+            - "task-2.1"
+            - "task-3.2"
+          skills_to_load:
+            - "core/code-style"
+            - "domain/console-app"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.4"
+          validation: "Проверить рендер экрана"
+        - id: task-4.2
+          name: "Интеграция в меню"
+          description: "Добавить пункт 'Momentum' в internal/console/menu/menu.go, вывод: 'Запущен расчёт momentum...', затем статистика"
+          artifact: "internal/console/menu/menu.go"
+          depends_on:
+            - "task-4.1"
+          skills_to_load:
+            - "core/code-style"
+            - "domain/console-app"
+          context_budget: low
+          validation: "Проверить пункт меню"
+        - id: task-4.3
+          name: "Точка входа"
+          description: "Добавить экран в cmd/app/matador/main.go"
+          artifact: "cmd/app/matador/main.go"
+          depends_on:
+            - "task-4.2"
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          validation: "Скомпилировать приложение"
+      checkpoint:
+        description: "Проверить консоль"
+        criteria:
+          - "Экран Momentum работает"
+          - "Пункт меню добавлен"
+          - "Приложение запускается"
+    - id: phase-5
+      name: "Документация"
+      description: "Доменный скилл и консольная документация"
+      tasks:
+        - id: task-5.1
+          name: "Доменный скилл"
+          description: "Создать .claude/skills/domain/momentum.md с описанием домена, сущности, формулы, usecase-ы"
+          artifact: ".claude/skills/domain/momentum.md"
+          depends_on: []
+          skills_to_load: []
+          context_budget: low
+          ac_coverage:
+            - "AC-DOC.1"
+          validation: "Проверить файл создан"
+        - id: task-5.2
+          name: "Консольная документация"
+          description: "Обновить CONSOLE.md — добавить описание экрана Momentum"
+          artifact: "CONSOLE.md"
+          depends_on:
+            - "task-5.1"
+          skills_to_load: []
+          context_budget: low
+          ac_coverage:
+            - "AC-DOC.2"
+          validation: "Проверить обновление"
+      checkpoint:
+        description: "Документация готова"
+        criteria:
+          - "Доменный скилл создан"
+          - "CONSOLE.md обновлён"

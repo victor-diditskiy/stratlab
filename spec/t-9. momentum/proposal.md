@@ -6,8 +6,10 @@
 
 1. Экран Momentum для консольного приложения
 2. Компонент расчета моментума, пакет internal/momentum
-3. MomentumStore, реализация в internal/store/momentum_store.go, сущность в internal/store/struct, мок через gomock
-4. Миграция для таблицы momentum
+3. MomentumStore, реализация в internal/store/momentum_store.go
+4. Сущность (Momentum) и интерфейс (MomentumStoreInterface) — internal/store/struct.go
+5. Мок — internal/store/mocks/momentum.go
+6. Миграция для таблицы momentums
    1. primary-key: "{ticker}-{date}-{sma1.period}/{sma2.period}"
    2. ticker string, fk to securities.trade_code
    3. datetime, timestamp
@@ -45,12 +47,13 @@
 
 ### Алгоритм расчета моментума
 
-Для расчета моментума на конкретную дату необходимо взять 2 sma, 
+Для расчёта моментума на конкретную дату:
+1. Взять два SMA (short_period и long_period)
+2. Рассчитать отношение: `momentum = SMA(short) / SMA(long)`
 
-###
+Захардкоженые параметры для расчёта:
 
-Захардкоженые параметры для расчета SMA:
-
-1. Тикеры: все из securities
-2. Таймфреймы цен: 1d
+1. Тикеры: только с SMA нужных периодов (5, 10, 20, 50, 100, 200)
+2. Таймфрейм цен: 1d
 3. Периоды: 5, 10, 20, 50, 100, 200
+4. Пары: 5/50, 10/100, 20/200
