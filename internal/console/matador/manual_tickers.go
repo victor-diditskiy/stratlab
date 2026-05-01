@@ -95,6 +95,23 @@ func (s *ManualTickerScreen) handleEnter() (tea.Model, tea.Cmd) {
 
 // View отображение
 func (s *ManualTickerScreen) View() string {
+	// Ленивая загрузка тикеров при первом отображении
+	if len(s.tickers) == 0 && s.model != nil {
+		tickers, err := s.model.LoadAllTickers()
+		if err != nil {
+			return fmt.Sprintf("%s\n\n%s\n\n%s",
+				lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("86")).Render("Выберите тикеры"),
+				lipgloss.NewStyle().Foreground(lipgloss.Color("red")).Render(fmt.Sprintf("Ошибка загрузки тикеров: %v", err)),
+				lipgloss.NewStyle().Foreground(lipgloss.Color("240")).Render("B/Q назад"))
+		}
+		if len(tickers) > 0 {
+			sorted := make([]string, len(tickers))
+			copy(sorted, tickers)
+			sort.Strings(sorted)
+			s.tickers = sorted
+		}
+	}
+
 	header := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("86")).Render("Выберите тикеры (пробел — выбор, Enter — подтвердить)")
 	help := lipgloss.NewStyle().Foreground(lipgloss.Color("240")).Render("↑↓ выбор, X/S — вкл/выкл, Enter — подтвердить, B/Q — назад")
 

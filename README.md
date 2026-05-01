@@ -89,59 +89,13 @@ make test-db-reset         # Пересоздать тестовую БД
 cmd/app/price_loader/     # Точка входа
 internal/
 ├── console/price_loader/ # TUI-интерфейс
-│   ├── model.go          # Модель состояния
-│   ├── tickers.go        # Экран выбора тикеров
-│   ├── dates.go          # Экран выбора дат
-│   ├── confirm.go        # Экран подтверждения
-│   ├── progress.go       # Экран прогресса
-│   └── result.go         # Экран результата
-├── price/
-│   ├── loader/           # Загрузчик цен
-│   │   └── loader.go
-│   └── provider/         # Провайдер данных (MOEX)
-├── store/                # Работа с БД
-└── trading_dates/        # Расчёт торговых дат
 ```
+
+Подробнее о консольном приложении: [CONSOLE.md](CONSOLE.md)
 
 ## Архитектура
 
-Приложение построено на BubbleTea — библиотеке для создания TUI на Go.
-
-### Screen-driven навигация
-
-Модель содержит текущий экран и переключает обработчики:
-
-```go
-switch m.Screen {
-case ScreenTickers:
-    return m.TickerScreen.Update(msg)
-case ScreenDates:
-    return m.DatesScreen.Update(msg)
-// ...
-}
-```
-
-### Паттерн экрана
-
-Каждый экран реализует интерфейс:
-- `Update(msg tea.Msg) (tea.Model, tea.Cmd)` — обработка событий
-- `View() string` — рендеринг
-
-### Прогресс
-
-Loader отправляет обновления через канал. Model мониторит его через `watchProgress()`:
-
-```go
-func (m *Model) watchProgress() tea.Cmd {
-    return func() tea.Msg {
-        progress, ok := <-m.Loader.Progress()
-        if !ok {
-            return nil
-        }
-        return progress
-    }
-}
-```
+Приложение построено на BubbleTea. Подробнее см. [CONSOLE.md](CONSOLE.md).
 
 ## Лицензия
 

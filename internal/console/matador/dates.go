@@ -80,7 +80,8 @@ func (s *DatesScreen) proceedToConfirmation() (tea.Model, tea.Cmd) {
 
 	// Debug: логирование начала загрузки
 	if debug.IsEnabled() {
-		if len(s.model.SelectedTickers) == len(s.model.AllTickers) {
+		allTickers, _ := s.model.LoadAllTickers()
+		if len(s.model.SelectedTickers) == len(allTickers) {
 			debug.Log("ALL TICKERS SELECTED")
 		} else {
 			debug.Log("Selected tickers: %v", s.model.SelectedTickers)

@@ -11,6 +11,7 @@ mock:
 	$(GOPATH)/bin/mockgen -source=internal/store/securities.go -destination=internal/store/mocks/securities_store_mock.go -package=mock_store
 	$(GOPATH)/bin/mockgen -source=internal/store/price_candle_store.go -destination=internal/store/mocks/price_candle_store_mock.go -package=mock_store
 	$(GOPATH)/bin/mockgen -source=internal/store/trading_date_store.go -destination=internal/store/mocks/trading_date_store_mock.go -package=mock_store
+	$(GOPATH)/bin/mockgen -source=internal/store/sma_store.go -destination=internal/store/mocks/sma_store_mock.go -package=mock_store
 
 create-migration:
 ifndef NAME

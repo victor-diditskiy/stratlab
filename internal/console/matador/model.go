@@ -9,10 +9,12 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/victor-diditskiy/finam-downloader/internal/console/common"
 	"github.com/victor-diditskiy/finam-downloader/internal/console/menu"
-	"github.com/victor-diditskiy/finam-downloader/internal/console/price_loader"
-	"github.com/victor-diditskiy/finam-downloader/internal/console/sma"
+	momentumconsole "github.com/victor-diditskiy/finam-downloader/internal/console/momentum"
+	smaconsole "github.com/victor-diditskiy/finam-downloader/internal/console/sma"
 	"github.com/victor-diditskiy/finam-downloader/internal/debug"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/loader"
+	momentumapp "github.com/victor-diditskiy/finam-downloader/internal/momentum"
+	smaapp "github.com/victor-diditskiy/finam-downloader/internal/sma"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_dates"
 )
@@ -28,13 +30,14 @@ type Model struct {
 	Progress           map[string]TickerProgress
 	Result             *LoadResult
 	Error              string
-	AllTickers         []string
 	MainMenu           *menu.MainMenu
-	TickerScreen       *price_loader.TickerScreen
+	TickerScreen       *TickerScreen
 	ManualTickerScreen *ManualTickerScreen
 	DatesScreen        *DatesScreen
 	ManualDatesScreen  *ManualDatesScreen
 	TradingDatesScreen *TradingDatesScreen
+	SMAScreen          *SMAScreen
+	MomentumScreen     *momentumconsole.MomentumScreen
 	ConfirmScreen      *ConfirmScreen
 	ProgressScreen     *ProgressScreen
 	ResultScreen       *ResultScreen
@@ -45,6 +48,10 @@ type Model struct {
 	DebugMessages      []string
 	debugCh            chan string
 	TDCalcResult       *TDCalcResult // результат расчёта торговых дат
+	SMACalculator      *smaapp.SMACalculator
+	SMACalcResult      *SMACalcResult
+	MomentumCalculator momentumapp.MomentumCalculatorInterface
+	MomentumCalcResult *momentumconsole.MomentumCalcResult
 }
 
 // TDCalcResult результат расчёта торговых дат
@@ -68,64 +75,32 @@ type LoadResult struct {
 	Errors           map[string]error
 }
 
-// NewModel создает новую модель
-func NewModel() *Model {
+// NewModel создает новую модель со всеми зависимостями
+func NewModel(
+	priceLoader *loader.PriceLoader,
+	tradingDateCalc *trading_dates.Calculator,
+	securitiesStore store.SecuritiesStoreInterface,
+	smaCalculator *smaapp.SMACalculator,
+	momentumCalculator momentumapp.MomentumCalculatorInterface,
+) *Model {
 	m := &Model{
-		Screen:     common.ScreenMainMenu,
-		Progress:   make(map[string]TickerProgress),
-		AllTickers: []string{},
-		debugCh:    make(chan string, 100),
+		Screen:             common.ScreenMainMenu,
+		Progress:           make(map[string]TickerProgress),
+		Loader:             priceLoader,
+		SecuritiesStore:    securitiesStore,
+		TradingDateCalc:    tradingDateCalc,
+		SMACalculator:      smaCalculator,
+		MomentumCalculator: momentumCalculator,
+		debugCh:            make(chan string, 100),
 	}
 	m.MainMenu = menu.NewMainMenu()
 	m.TickerScreen = NewTickerScreen(m)
-	m.ManualTickerScreen = NewManualTickerScreen(m, m.AllTickers)
+	m.ManualTickerScreen = NewManualTickerScreen(m, nil) // тикеры загрузятся при открытии экрана
 	m.DatesScreen = NewDatesScreen(m)
 	m.ManualDatesScreen = NewManualDatesScreen(m)
 	m.TradingDatesScreen = NewTradingDatesScreen(m)
-	return m
-}
-
-// NewModelWithLoader создает модель с тикерами и loader
-func NewModelWithLoader(tickers []string, priceLoader *loader.PriceLoader) *Model {
-	m := &Model{
-		Screen:     common.ScreenMainMenu,
-		Progress:   make(map[string]TickerProgress),
-		AllTickers: tickers,
-		Loader:     priceLoader,
-		debugCh:    make(chan string, 100),
-	}
-	m.MainMenu = menu.NewMainMenu()
-	m.TickerScreen = NewTickerScreen(m)
-	m.ManualTickerScreen = NewManualTickerScreen(m, m.AllTickers)
-	m.DatesScreen = NewDatesScreen(m)
-	m.ManualDatesScreen = NewManualDatesScreen(m)
-	m.TradingDatesScreen = NewTradingDatesScreen(m)
-	return m
-}
-
-// NewModelWithTradingDates создает модель с calculator для торговых дат
-func NewModelWithTradingDates(tickers []string, priceLoader *loader.PriceLoader, calc *trading_dates.Calculator) *Model {
-	m := &Model{
-		Screen:     common.ScreenMainMenu,
-		Progress:   make(map[string]TickerProgress),
-		AllTickers: tickers,
-		Loader:     priceLoader,
-		debugCh:    make(chan string, 100),
-	}
-	m.MainMenu = menu.NewMainMenu()
-	m.TickerScreen = NewTickerScreen(m)
-	m.ManualTickerScreen = NewManualTickerScreen(m, m.AllTickers)
-	m.DatesScreen = NewDatesScreen(m)
-	m.ManualDatesScreen = NewManualDatesScreen(m)
-	m.TradingDatesScreen = NewTradingDatesScreen(m)
-	m.TradingDateCalc = calc
-	return m
-}
-
-// NewModelWithSecuritiesStore создает модель с securities store для загрузки тикеров
-func NewModelWithSecuritiesStore(tickers []string, priceLoader *loader.PriceLoader, calc *trading_dates.Calculator, securitiesStore store.SecuritiesStoreInterface) *Model {
-	m := NewModelWithTradingDates(tickers, priceLoader, calc)
-	m.SecuritiesStore = securitiesStore
+	m.SMAScreen = NewSMAScreen(m)
+	m.MomentumScreen = momentumconsole.NewMomentumScreen(m)
 	return m
 }
 
@@ -177,9 +152,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case TDCalcResult:
 		m.TDCalcResult = &msg
 		return m, nil
-	case sma.SMASelectedMsg:
-		// Показываем сообщение "В разработке" и остаёмся в главном меню
-		// Обработка в View
+	case smaconsole.SMASelectedMsg:
+		// Переход на экран SMA
+		m.Screen = common.ScreenSMA
+		return m, nil
+	case SMACalcResult:
+		m.SMACalcResult = &msg
 		return m, nil
 	case tea.KeyMsg:
 		// Обработка Escape для возврата в главное меню (кроме главного меню, прогресса и результата)
@@ -199,8 +177,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case common.ScreenTickers:
 			return m.TickerScreen.Update(msg)
 		case common.ScreenManualTickers:
-			if m.ManualTickerScreen == nil || m.ManualTickerScreen.TickerCount() == 0 && len(m.AllTickers) > 0 {
-				m.ManualTickerScreen = NewManualTickerScreen(m, m.AllTickers)
+			if m.ManualTickerScreen == nil || m.ManualTickerScreen.TickerCount() == 0 {
+				// Ленивая загрузка тикеров при первом обращении
+				tickers, _ := m.LoadAllTickers()
+				m.ManualTickerScreen = NewManualTickerScreen(m, tickers)
 			}
 			return m.ManualTickerScreen.Update(msg)
 		case common.ScreenDates:
@@ -209,6 +189,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.ManualDatesScreen.Update(msg)
 		case common.ScreenTradingDates:
 			return m.TradingDatesScreen.Update(msg)
+		case common.ScreenSMA:
+			return m.SMAScreen.Update(msg)
+		case common.ScreenMomentum:
+			return m.MomentumScreen.Update(msg)
 		case common.ScreenPriceLoadingConfirm:
 			if m.ConfirmScreen == nil {
 				m.ConfirmScreen = NewConfirmScreen(m)
@@ -242,6 +226,18 @@ func (m *Model) View() string {
 		content = m.ManualDatesScreen.View()
 	case common.ScreenTradingDates:
 		content = m.TradingDatesScreen.View()
+	case common.ScreenSMA:
+		if m.SMAScreen != nil {
+			content = m.SMAScreen.View()
+		} else {
+			content = "Загрузка SMA...\n"
+		}
+	case common.ScreenMomentum:
+		if m.MomentumScreen != nil {
+			content = m.MomentumScreen.View()
+		} else {
+			content = "Загрузка Momentum...\n"
+		}
 	case common.ScreenPriceLoadingConfirm:
 		if m.ConfirmScreen != nil {
 			content = m.ConfirmScreen.View()
@@ -313,9 +309,9 @@ func (m *Model) handleProgressScreenUpdate(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.createResultScreen()
 			return m, nil
 		}
-		return m, tickEvery(100*time.Millisecond)
+		return m, tickEvery(100 * time.Millisecond)
 	}
-	return m, tickEvery(100*time.Millisecond)
+	return m, tickEvery(100 * time.Millisecond)
 }
 
 // ProgressTickMsg сообщение таймера для обновления прогресса
@@ -334,25 +330,20 @@ func (m *Model) watchProgress() tea.Cmd {
 		return nil
 	}
 	return func() tea.Msg {
-		// Неблокирующее чтение из канала прогресса
-		select {
-		case progress, ok := <-m.Loader.Progress():
-			if debug.IsEnabled() {
-				if !ok {
-					debug.Log("watchProgress: channel closed")
-				} else {
-					debug.Log("watchProgress: got progress for %s, stage=%s", progress.Ticker, progress.Stage)
-				}
-			}
+		// Блокирующее чтение — ждём данных из канала
+		progress, ok := <-m.Loader.Progress()
+		if debug.IsEnabled() {
 			if !ok {
-				// Канал закрыт - загрузка завершена
-				return nil
+				debug.Log("watchProgress: channel closed")
+			} else {
+				debug.Log("watchProgress: got progress for %s, stage=%s", progress.Ticker, progress.Stage)
 			}
-			return progress
-		default:
-			// Канал пуст, не блокируем
+		}
+		if !ok {
+			// Канал закрыт — загрузка завершена
 			return nil
 		}
+		return progress
 	}
 }
 
@@ -382,13 +373,13 @@ func (m *Model) resetForNewLoad() {
 	m.ResultScreen = nil
 	m.ConfirmScreen = nil
 	m.TDCalcResult = nil
+	m.SMACalcResult = nil
 }
 
 // LoadAllTickers загружает все тикеры из SecuritiesStore
 func (m *Model) LoadAllTickers() ([]string, error) {
 	if m.SecuritiesStore == nil {
-		// Если store не доступен, используем AllTickers
-		return m.AllTickers, nil
+		return nil, nil
 	}
 
 	securities, err := m.SecuritiesStore.GetSecurities(context.Background(), "Акции")
@@ -411,6 +402,11 @@ func (m *Model) SetScreen(screen common.Screen) {
 // SetCommand устанавливает команду (реализует menu.ScreenSetter)
 func (m *Model) SetCommand(cmd common.Command) {
 	m.Command = cmd
+}
+
+// GetMomentumCalculator возвращает калькулятор momentum
+func (m *Model) GetMomentumCalculator() momentumapp.MomentumCalculatorInterface {
+	return m.MomentumCalculator
 }
 
 // createResultScreen создаёт экран результатов

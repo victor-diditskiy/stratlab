@@ -69,3 +69,18 @@ func (mr *MockSecuritiesStoreInterfaceMockRecorder) RefreshViews(ctx, viewName a
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RefreshViews", reflect.TypeOf((*MockSecuritiesStoreInterface)(nil).RefreshViews), ctx, viewName)
 }
+
+// GetAllTickers mocks base method.
+func (m *MockSecuritiesStoreInterface) GetAllTickers(ctx context.Context) ([]string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetAllTickers", ctx)
+	ret0, _ := ret[0].([]string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetAllTickers indicates an expected call of GetAllTickers.
+func (mr *MockSecuritiesStoreInterfaceMockRecorder) GetAllTickers(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetAllTickers", reflect.TypeOf((*MockSecuritiesStoreInterface)(nil).GetAllTickers), ctx)
+}

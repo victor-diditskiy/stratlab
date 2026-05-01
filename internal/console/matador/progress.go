@@ -148,43 +148,64 @@ func (p *ProgressScreen) Render() string {
 		p.overallProgress.ViewAs(float64(p.completedCount)/float64(p.totalTickers)))
 
 	// Разделяем тикеров на 3 группы
-	successTickers := make([]string, 0)    // Успешно (есть цены)
-	processingTickers := make([]string, 0) // В процессе
-	errorTickers := make([]string, 0)      // Ошибки или нет данных
+	successTickers := make([]string, 0)
+	processingTickers := make([]string, 0)
+	errorTickers := make([]string, 0)
+
+	// Проверяем завершена ли загрузка
+	isComplete := p.IsComplete()
 
 	for ticker := range p.tickerStates {
 		state := p.tickerStates[ticker]
+
+		// Распределяем по статусу
 		switch {
 		case state.Stage == loader.StageDone && state.LoadedCandles > 0:
+			// Успешно загружено — только в success
 			successTickers = append(successTickers, ticker)
 		case state.Stage == loader.StageDone && state.LoadedCandles == 0:
-			errorTickers = append(errorTickers, ticker) // Нет данных
-		case state.Stage == loader.StageError:
+			// Нет данных — только в errors
 			errorTickers = append(errorTickers, ticker)
-		case state.Stage == loader.StageWaiting:
+		case state.Stage == loader.StageError:
+			// Ошибка — только в errors
+			errorTickers = append(errorTickers, ticker)
+		case state.Stage == loader.StageWaiting, state.Stage == loader.StageDownloadingPrices,
+			state.Stage == loader.StageCalculatingCandles, state.Stage == loader.StageCalculatingCandleNum:
+			// В процессе — только в processing
 			processingTickers = append(processingTickers, ticker)
 		default:
+			// Любой другой статус — в processin
 			processingTickers = append(processingTickers, ticker)
+		}
+
+		// Если загрузка завершена — показываем ВСЕХ во ВСЕХ колонках
+		if isComplete {
+			successTickers = append(successTickers, ticker)
+			processingTickers = append(processingTickers, ticker)
+			errorTickers = append(errorTickers, ticker)
 		}
 	}
 
-	// Сортируем каждую группу
+	// Сортируем
 	sort.Strings(successTickers)
 	sort.Strings(processingTickers)
 	sort.Strings(errorTickers)
 
-	// Формируем 3 колонки: успешно, ошибки, в процессе (последняя шире в 2 раза)
+	// Всегда убираем дубликаты
+	successTickers = uniqueStrings(successTickers)
+	processingTickers = uniqueStrings(processingTickers)
+	errorTickers = uniqueStrings(errorTickers)
+
+	// 3 колонки
 	colWidth := 35
 	processingWidth := colWidth * 2
 	successCol := p.renderColumn("✓ Загружено", successTickers, ProgressBarCompleteStyle)
 	errorCol := p.renderColumn("✗ Ошибки/Нет данных", errorTickers, ErrorStyle)
 	processingCol := p.renderColumn("⟳ В процессе", processingTickers, StageStyle)
 
-	// Объединяем колонки (последняя с другой шириной)
 	content := p.joinColumnsWithWidths([]string{successCol, errorCol, processingCol}, []int{colWidth, colWidth, processingWidth})
 
-	p.viewport.SetContent(header + content)
-	return p.viewport.View()
+	return header + content
 }
 
 // renderColumn рендерит одну колонку
@@ -337,4 +358,17 @@ func (p *ProgressScreen) TickerStates() map[string]*TickerState {
 // LoaderErrors возвращает ошибки загрузчика
 func (p *ProgressScreen) LoaderErrors() []loader.LoaderError {
 	return p.loader.Errors()
+}
+
+// uniqueStrings убирает дубликаты из среза
+func uniqueStrings(s []string) []string {
+	seen := make(map[string]bool)
+	result := make([]string, 0, len(s))
+	for _, v := range s {
+		if !seen[v] {
+			seen[v] = true
+			result = append(result, v)
+		}
+	}
+	return result
 }

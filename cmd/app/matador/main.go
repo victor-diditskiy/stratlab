@@ -14,11 +14,13 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	_ "github.com/lib/pq"
-	pl "github.com/victor-diditskiy/finam-downloader/internal/console/matador"
+	"github.com/victor-diditskiy/finam-downloader/internal/console/matador"
 	"github.com/victor-diditskiy/finam-downloader/internal/debug"
 	"github.com/victor-diditskiy/finam-downloader/internal/moex/exporter"
+	"github.com/victor-diditskiy/finam-downloader/internal/momentum"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/loader"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/provider"
+	"github.com/victor-diditskiy/finam-downloader/internal/sma"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_dates"
 )
@@ -70,8 +72,9 @@ func main() {
 	}
 
 	// Инициализация store
-	securitiesStore := store.NewSecurities(db)
+	var securitiesStore store.SecuritiesStoreInterface = store.NewSecurities(db)
 	priceCandleStore := store.NewPriceCandleStore(db)
+	smaStore := store.NewSMAStore(db)
 
 	// Инициализация calculator для торговых дат
 	tradingDateCalc := trading_dates.NewCalculator(db)
@@ -95,8 +98,15 @@ func main() {
 		tickers = append(tickers, s.TradeCode)
 	}
 
+	// Инициализация SMA калькулятора
+	smaCalculator := sma.NewSMACalculator(smaStore)
+
+	// Инициализация Momentum калькулятора
+	momentumStore := store.NewMomentumStore(db)
+	momentumCalculator := momentum.NewMomentumCalculator(smaStore, securitiesStore, momentumStore)
+
 	// Создание модели
-	model := pl.NewModelWithSecuritiesStore(tickers, priceLoader, tradingDateCalc, securitiesStore)
+	model := matador.NewModel(priceLoader, tradingDateCalc, securitiesStore, smaCalculator, momentumCalculator)
 
 	p := tea.NewProgram(model)
 	if _, err := p.Run(); err != nil {

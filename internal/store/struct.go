@@ -18,6 +18,9 @@ const (
 	Timeframe1d  Timeframe = "1d"
 )
 
+// Period represents SMA period (5, 10, 20, 50, 100, 200)
+type Period int
+
 // AllTimeframes returns all supported timeframes
 var AllTimeframes = []Timeframe{
 	Timeframe1m,
@@ -25,64 +28,6 @@ var AllTimeframes = []Timeframe{
 	Timeframe15m,
 	Timeframe1h,
 	Timeframe1d,
-}
-
-type Price1m struct {
-	ID                     int64
-	Ticker                 string
-	Datetime               time.Time
-	CandleNum              int32
-	Open, High, Low, Close float64
-	Vol                    int64
-	Liquidity              float64
-}
-
-type PriceCandle struct {
-	ID                     int64
-	Timeframe              Timeframe
-	Ticker                 string
-	Datetime               time.Time
-	Date                   string
-	Open, High, Low, Close float64
-	Vol                    int64
-	Liquidity              float64
-	CandleNum              int32
-}
-
-// PriceFilter represents filter parameters for querying price data
-type PriceFilter struct {
-	Ticker   string
-	FromDate *time.Time
-	ToDate   *time.Time
-	Limit    int
-	Offset   int
-}
-
-// NewPriceFilter creates a new price filter with default values
-func NewPriceFilter() *PriceFilter {
-	return &PriceFilter{
-		Limit: 1000,
-	}
-}
-
-// WithTicker sets the ticker filter
-func (f *PriceFilter) WithTicker(ticker string) *PriceFilter {
-	f.Ticker = ticker
-	return f
-}
-
-// WithDateRange sets the date range filter
-func (f *PriceFilter) WithDateRange(from, to time.Time) *PriceFilter {
-	f.FromDate = &from
-	f.ToDate = &to
-	return f
-}
-
-// WithPagination sets pagination parameters
-func (f *PriceFilter) WithPagination(limit, offset int) *PriceFilter {
-	f.Limit = limit
-	f.Offset = offset
-	return f
 }
 
 // GetPriceAtTime gets the nearest price to a specific time with time shift

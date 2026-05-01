@@ -1,40 +1,48 @@
 # Domain skill: Momentum стратегия
-_Для AI-агента. Обновлено: 2026-04-08_
+_Для AI-агента. Обновлено: 2026-05-01_
 
 ## Суть домена
-Расчёт momentum-коэффициентов и сигналов для торговой стратегии на основе SMA (Simple Moving Average).
+Расчёт momentum-коэффициентов для торговой стратегии на основе SMA (Simple Moving Average).
+Momentum = (SMA(short_period) - SMA(long_period)) / SMA(long_period) * 100 (в процентах)
 
 ## Ключевые сущности
 
-### MomentumKoefs
-- SMA5to50: отношение SMA 5 дней к SMA 50 дней
-- SMA10to100: отношение SMA 10 дней к SMA 100 дней
-- SMA20to200: отношение SMA 20 дней к SMA 200 дней (ключевой)
-- KoefSma5ToSma20: отношение SMA 5 к SMA 20
+### Momentum (таблица БД)
+- TickerID: тикер
+- Date: дата
+- Code: код периода (5/50, 10/100, 20/200)
+- Value: значение momentum
 
-### MomentumPrice
-- Расчёт profit для периодов: 7d, 14d, 30d, 90d, 180d
-- Поля: OpeningDate, OpenPrice, ClosePrice, Profit
+### Периоды SMA
+- Короткие: 5, 10, 20 дней
+- Длинные: 50, 100, 200 дней
+- Пары momentum: 5/50, 10/100, 20/200
 
 ## Формулы
 ```go
-// SMA — Simple Moving Average
-// Коэффициент = SMA(short) / SMA(long)
-// Buy сигнал: SMA20 > SMA200 (коэффициент > 1)
+// Momentum = (SMA(short_period) - SMA(long_period)) / SMA(long_period) * 100
+// Результат в процентах
+// 5/50 = (SMA(5) - SMA(50)) / SMA(50) * 100
+// 10/100 = (SMA(10) - SMA(100)) / SMA(100) * 100
+// 20/200 = (SMA(20) - SMA(200)) / SMA(200) * 100
 ```
 
-## Usecase-ы
-| Usecase | Что делает | Ограничение |
-|---------|-----------|-------------|
-| CalculateKoefs | Расчёт коэффициентов SMA | Требует historical prices |
-| CalculatePrices | Расчёт profit по периодам | После сигнала buy |
-| SaveResults | Сохранение в БД | Требует БД |
+## Интерфейс
+```go
+type MomentumCalculatorInterface interface {
+    CalculateMomentum(ctx context.Context) (MomentumStatistic, error)
+}
+```
 
 ## Где живёт код
-- Store: internal/store/momentum.go, store.go
-- Точка входа: cmd/momentum/classic/main.go
+- Калькулятор: internal/momentum/calculator.go
+- Тесты: internal/momentum/calculator_test.go
+- Интерфейс: internal/momentum/calculator.go
+- Мок: internal/momentum/mocks/momentum_calculator_mock.go
+- Store: internal/store/momentum_store.go
+- Консоль: internal/console/momentum/screen.go
 
 ## Грабли
-- Данные должны быть отсортированы по datetime ASC
-- Пропускать записи с nil SMA (недостаточно данных)
-- Периоды отсчитываются от даты сигнала
+- Если нет данных SMA для нужных периодов — momentum не рассчитывается
+- Деление на ноль, если SMA(long) = 0 — проверка внутри calculateMomentumForDates
+- Требует предварительного расчёта SMA (через SMA калькулятор)

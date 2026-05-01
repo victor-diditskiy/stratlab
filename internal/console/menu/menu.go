@@ -46,6 +46,7 @@ func NewMainMenu() *MainMenu {
 		items: []MainMenuItem{
 			{Label: "Загрузка цен", Command: common.CommandPriceLoad},
 			{Label: "Расчёт SMA", Command: common.CommandSMA},
+			{Label: "Расчёт Momentum", Command: common.CommandMomentum},
 			{Label: "Расчёт торговых дат", Command: common.CommandTradingDates},
 		},
 	}
@@ -74,6 +75,8 @@ func (m *MainMenu) Update(msg tea.Msg, setter ScreenSetter) tea.Cmd {
 			case common.CommandSMA:
 				// Заглушка - показываем сообщение
 				return func() tea.Msg { return sma.SMASelectedMsg{} }
+			case common.CommandMomentum:
+				setter.SetScreen(common.ScreenMomentum)
 			case common.CommandTradingDates:
 				setter.SetScreen(common.ScreenTradingDates)
 			}

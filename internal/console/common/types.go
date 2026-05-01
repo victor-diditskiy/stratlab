@@ -15,6 +15,8 @@ const (
 	ScreenDates                  // Выбор дат
 	ScreenManualDates            // Ручной выбор дат
 	ScreenTradingDates           // Расчёт торговых дат
+	ScreenSMA                    // Расчёт SMA
+	ScreenMomentum               // Расчёт Momentum
 	ScreenPriceLoadingConfirm    // Подтверждение загрузки цен
 	ScreenProgress               // Экран прогресса загрузки
 	ScreenResult                 // Экран результата загрузки
@@ -27,6 +29,7 @@ const (
 	CommandNone Command = iota
 	CommandPriceLoad
 	CommandSMA
+	CommandMomentum
 	CommandTradingDates
 )
 

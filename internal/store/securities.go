@@ -14,6 +14,7 @@ import (
 type SecuritiesStoreInterface interface {
 	GetSecurities(ctx context.Context, supertype string) ([]*Security, error)
 	RefreshViews(ctx context.Context, viewName string) error
+	GetAllTickers(ctx context.Context) ([]string, error)
 }
 
 // SecuritiesStore хранилище для ценных бумаг
@@ -77,4 +78,26 @@ func (s *SecuritiesStore) RefreshViews(ctx context.Context, viewName string) err
 	}
 
 	return nil
+}
+
+// GetAllTickers возвращает все тикеры из securities
+func (s *SecuritiesStore) GetAllTickers(ctx context.Context) ([]string, error) {
+	query := `SELECT trade_code FROM securities WHERE trade_code IS NOT NULL`
+
+	rows, err := s.db.QueryContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var tickers []string
+	for rows.Next() {
+		var ticker string
+		if err := rows.Scan(&ticker); err != nil {
+			return nil, err
+		}
+		tickers = append(tickers, ticker)
+	}
+
+	return tickers, rows.Err()
 }
