@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/victor-diditskiy/finam-downloader/internal/console/common"
 	"github.com/victor-diditskiy/finam-downloader/internal/console/menu"
+	dividendsconsole "github.com/victor-diditskiy/finam-downloader/internal/console/dividends"
 	momentumconsole "github.com/victor-diditskiy/finam-downloader/internal/console/momentum"
 	smaconsole "github.com/victor-diditskiy/finam-downloader/internal/console/sma"
 	"github.com/victor-diditskiy/finam-downloader/internal/debug"
@@ -38,12 +39,15 @@ type Model struct {
 	TradingDatesScreen *TradingDatesScreen
 	SMAScreen          *SMAScreen
 	MomentumScreen     *momentumconsole.MomentumScreen
+	DividendScreen     *dividendsconsole.Screen
+	DividendResult     *dividendsconsole.Result
 	ConfirmScreen      *ConfirmScreen
 	ProgressScreen     *ProgressScreen
 	ResultScreen       *ResultScreen
 	Loader             *loader.PriceLoader
 	TradingDateCalc    *trading_dates.Calculator
 	SecuritiesStore    store.SecuritiesStoreInterface
+	DividendStore      store.DividendStore
 	LoadStartTime      time.Time
 	DebugMessages      []string
 	debugCh            chan string
@@ -82,12 +86,14 @@ func NewModel(
 	securitiesStore store.SecuritiesStoreInterface,
 	smaCalculator *smaapp.SMACalculator,
 	momentumCalculator momentumapp.MomentumCalculatorInterface,
+	dividendStore store.DividendStore,
 ) *Model {
 	m := &Model{
 		Screen:             common.ScreenMainMenu,
 		Progress:           make(map[string]TickerProgress),
 		Loader:             priceLoader,
 		SecuritiesStore:    securitiesStore,
+		DividendStore:      dividendStore,
 		TradingDateCalc:    tradingDateCalc,
 		SMACalculator:      smaCalculator,
 		MomentumCalculator: momentumCalculator,
@@ -101,6 +107,10 @@ func NewModel(
 	m.TradingDatesScreen = NewTradingDatesScreen(m)
 	m.SMAScreen = NewSMAScreen(m)
 	m.MomentumScreen = momentumconsole.NewMomentumScreen(m)
+	m.DividendScreen = dividendsconsole.NewScreen(&dividendsconsole.Model{
+		DividendStore: dividendStore,
+		Securities:    securitiesStore,
+	})
 	return m
 }
 
@@ -159,6 +169,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case SMACalcResult:
 		m.SMACalcResult = &msg
 		return m, nil
+	case dividendsconsole.Result:
+		// Сохраняем результат в модель и обновляем экран (как SMACalcResult)
+		m.DividendResult = &msg
+		if m.DividendScreen != nil {
+			m.DividendScreen.SetResult(&msg)
+		}
+		return m, nil
 	case tea.KeyMsg:
 		// Обработка Escape для возврата в главное меню (кроме главного меню, прогресса и результата)
 		if msg.Type == tea.KeyEscape && m.Screen != common.ScreenMainMenu && m.Screen != common.ScreenProgress && m.Screen != common.ScreenResult {
@@ -193,6 +210,15 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.SMAScreen.Update(msg)
 		case common.ScreenMomentum:
 			return m.MomentumScreen.Update(msg)
+		case common.ScreenDividends:
+			if m.DividendScreen == nil {
+				m.DividendScreen = dividendsconsole.NewScreen(&dividendsconsole.Model{
+					DividendStore: m.DividendStore,
+					Securities:    m.SecuritiesStore,
+				})
+			}
+			// Проксируем все сообщения на экран дивидендов
+			return m.DividendScreen.Update(msg)
 		case common.ScreenPriceLoadingConfirm:
 			if m.ConfirmScreen == nil {
 				m.ConfirmScreen = NewConfirmScreen(m)
@@ -237,6 +263,12 @@ func (m *Model) View() string {
 			content = m.MomentumScreen.View()
 		} else {
 			content = "Загрузка Momentum...\n"
+		}
+	case common.ScreenDividends:
+		if m.DividendScreen != nil {
+			content = m.DividendScreen.View()
+		} else {
+			content = "Загрузка дивидендов...\n"
 		}
 	case common.ScreenPriceLoadingConfirm:
 		if m.ConfirmScreen != nil {

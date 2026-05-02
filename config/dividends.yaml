@@ -1,0 +1,3 @@
+url: "https://smart-lab.ru/dividends/index/order_by_cut_off_date/asc/?&quarter=&with_dates=1"
+timeout_seconds: 10
+retry_count: 3

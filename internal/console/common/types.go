@@ -20,6 +20,7 @@ const (
 	ScreenPriceLoadingConfirm    // Подтверждение загрузки цен
 	ScreenProgress               // Экран прогресса загрузки
 	ScreenResult                 // Экран результата загрузки
+	ScreenDividends              // Загрузка дивидендов
 )
 
 // Command команда, выбранная в главном меню
@@ -31,6 +32,7 @@ const (
 	CommandSMA
 	CommandMomentum
 	CommandTradingDates
+	CommandLoadPlannedDividends
 )
 
 // Keys клавиши

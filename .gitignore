@@ -4,3 +4,6 @@ daily_prices
 shares/
 files/
 vendor/
+logs/
+*.pprof
+matador

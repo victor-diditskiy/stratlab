@@ -48,6 +48,7 @@ func NewMainMenu() *MainMenu {
 			{Label: "Расчёт SMA", Command: common.CommandSMA},
 			{Label: "Расчёт Momentum", Command: common.CommandMomentum},
 			{Label: "Расчёт торговых дат", Command: common.CommandTradingDates},
+			{Label: "Загрузка дивидендов", Command: common.CommandLoadPlannedDividends},
 		},
 	}
 }
@@ -79,6 +80,8 @@ func (m *MainMenu) Update(msg tea.Msg, setter ScreenSetter) tea.Cmd {
 				setter.SetScreen(common.ScreenMomentum)
 			case common.CommandTradingDates:
 				setter.SetScreen(common.ScreenTradingDates)
+			case common.CommandLoadPlannedDividends:
+				setter.SetScreen(common.ScreenDividends)
 			}
 		case msg.Type == tea.KeyEscape:
 			return tea.Quit

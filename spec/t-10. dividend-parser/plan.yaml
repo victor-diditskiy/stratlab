@@ -1,0 +1,214 @@
+plan:
+  name: "Загрузка дивидендов с smart-lab.ru"
+  jira_id: "t-10"
+  service: "finam-downloader"
+  spec_dir: "spec/t-10. dividend-parser"
+  phases:
+    - id: phase-1
+      name: "Инфраструктура"
+      description: "Создание миграции, конфига и структур данных"
+      tasks:
+        - id: task-1.1
+          name: "Миграция planned_dividends"
+          description: "Создать миграцию для таблицы planned_dividends с полями: ticker, company_name, amount, currency, cut_off_date, payment_date, last_trading_date, quarter"
+          artifact: "migrations/YYYYMMDDHHMMSS_planned_dividends.sql"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.3"
+          validation: "Проверить синтаксис SQL, соответствие полей структуре Dividend"
+        - id: task-1.2
+          name: "Конфиг dividends.yaml"
+          description: "Создать config/dividends.yaml с полями: url, timeout_seconds, retry_count"
+          artifact: "config/dividends.yaml"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-ERR.1"
+          validation: "Проверить JSON синтаксис"
+        - id: task-1.3
+          name: "Структура Dividend в store"
+          description: "Добавить структуру Dividend в internal/store/struct.go"
+          artifact: "internal/store/struct.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.1"
+          validation: "Проверить компиляцию"
+
+    - id: phase-2
+      name: "Store слой"
+      description: "Реализация методов для работы с дивидендами"
+      tasks:
+        - id: task-2.1
+          name: "Интерфейс DividendStore"
+          description: "Создать интерфейс DividendStore с методами SaveDividends, GetDividendsByTicker, GetUpcomingDividends в internal/store/dividend.go"
+          artifact: "internal/store/dividend.go"
+          depends_on:
+            - "task-1.1"
+            - "task-1.3"
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.3"
+          validation: "Проверить компиляцию"
+        - id: task-2.2
+          name: "Мок через gomock"
+          description: "Создать мок для DividendStore с помощью gomock в internal/store/mocks/dividend_store_mock.go"
+          artifact: "internal/store/mocks/dividend_store_mock.go"
+          depends_on:
+            - "task-2.1"
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.1"
+          validation: "Проверить генерацию мока"
+        - id: task-2.3
+          name: "Реализация DividendStore"
+          description: "Реализовать методы SaveDividends, GetDividendsByTicker, GetUpcomingDividends в internal/store/dividend_store.go"
+          artifact: "internal/store/dividend_store.go"
+          depends_on:
+            - "task-2.1"
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.3"
+            - "AC-ERR.3"
+          validation: "Проверить компиляцию"
+        - id: task-2.4
+          name: "Интеграционные тесты Store"
+          description: "Написать интеграционные тесты для DividendStore с реальной БД в internal/store/dividend_store_test.go"
+          artifact: "internal/store/dividend_store_test.go"
+          depends_on:
+            - "task-2.3"
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.3"
+            - "AC-ERR.3"
+          validation: "Запустить интеграционные тесты"
+
+    - id: phase-3
+      name: "Парсер и загрузчик"
+      description: "Реализация HTTP-загрузки и парсинга HTML"
+      tasks:
+        - id: task-3.1
+          name: "HTTP loader + интеграционный тест"
+          description: "Реализовать загрузку HTML страницы с retry и timeout в internal/dividend/planner/loader.go. Написать интеграционный тест internal/dividend/planner/loader_test.go с тестовым HTTP-сервером (testdata/ тестовый HTML)"
+          artifact: "internal/dividend/planner/loader.go, internal/dividend/planner/loader_test.go"
+          depends_on:
+            - "task-1.2"
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-ERR.1"
+          validation: "Проверить компиляцию, запустить интеграционный тест"
+        - id: task-3.2
+          name: "HTML parser + интерфейс + unit тест"
+          description: "Создать интерфейс DividendParser в internal/dividend/planner/parser.go. Реализовать парсинг таблицы дивидендов. CSS селекторы: table.simple-little-table.trades-table, извлечение тикера из href, преобразование дат и чисел. Написать unit тест internal/dividend/planner/parser_test.go с тестовым файлом testdata/dividends.html"
+          artifact: "internal/dividend/planner/parser.go, internal/dividend/planner/parser_test.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-EDGE.1"
+            - "AC-EDGE.2"
+            - "AC-EDGE.3"
+            - "AC-EDGE.4"
+            - "AC-ERR.2"
+            - "AC-ERR.2.1"
+          validation: "Проверить компиляцию, запустить unit тесты"
+        - id: task-3.2.1
+          name: "Мок парсера через gomock"
+          description: "Создать мок для DividendParser с помощью gomock в internal/dividend/planner/mocks/parser_mock.go"
+          artifact: "internal/dividend/planner/mocks/parser_mock.go"
+          depends_on:
+            - "task-3.2"
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.1"
+          validation: "Проверить генерацию мока"
+        - id: task-3.3
+          name: "Orchestrator planner + unit тест"
+          description: "Создать оркестратор в internal/dividend/planner/planner.go - загрузка, парсинг, валидация тикера в securities, upsert в БД. Написать unit тест internal/dividend/planner/planner_test.go с моком парсера (task-3.2.1)"
+          artifact: "internal/dividend/planner/planner.go, internal/dividend/planner/planner_test.go"
+          depends_on:
+            - "task-3.1"
+            - "task-3.2"
+            - "task-3.2.1"
+            - "task-2.3"
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.3"
+            - "AC-EDGE.5"
+            - "AC-EDGE.6"
+          validation: "Проверить компиляцию, запустить unit тесты"
+
+    - id: phase-4
+      name: "Консольное приложение"
+      description: "Интеграция в консольное приложение"
+      tasks:
+        - id: task-4.1
+          name: "Пункт меню Дивиденды"
+          description: "Добавить пункт 'Загрузка дивидендов' в главное меню internal/console/menu/menu.go и CommandLoadPlannedDividends в internal/console/common/types.go"
+          artifact: "internal/console/menu/menu.go, internal/console/common/types.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "domain/console-app"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.4"
+          validation: "Проверить компиляцию"
+        - id: task-4.2
+          name: "Экран загрузки дивидендов"
+          description: "Создать экран в internal/console/dividends/ для запуска загрузки дивидендов"
+          artifact: "internal/console/dividends/*.go"
+          depends_on:
+            - "task-4.1"
+            - "task-3.3"
+          skills_to_load:
+            - "core/code-style"
+            - "domain/console-app"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.4"
+          validation: "Проверить компиляцию, запустить вручную"
+

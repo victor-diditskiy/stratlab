@@ -102,11 +102,14 @@ func main() {
 	smaCalculator := sma.NewSMACalculator(smaStore)
 
 	// Инициализация Momentum калькулятора
-	momentumStore := store.NewMomentumStore(db)
+	var momentumStore store.MomentumStoreInterface = store.NewMomentumStore(db)
 	momentumCalculator := momentum.NewMomentumCalculator(smaStore, securitiesStore, momentumStore)
 
+	// Инициализация DividendStore
+	dividendStore := store.NewDividendStore(db)
+
 	// Создание модели
-	model := matador.NewModel(priceLoader, tradingDateCalc, securitiesStore, smaCalculator, momentumCalculator)
+	model := matador.NewModel(priceLoader, tradingDateCalc, securitiesStore, smaCalculator, momentumCalculator, dividendStore)
 
 	p := tea.NewProgram(model)
 	if _, err := p.Run(); err != nil {
