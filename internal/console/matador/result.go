@@ -11,13 +11,15 @@ import (
 
 // ResultScreen отображает экран результатов загрузки
 type ResultScreen struct {
-	completedCount  int
-	errorCount      int
-	totalCount      int
-	errors          []loader.LoaderError
-	tickerStates    map[string]*TickerState
-	duration        time.Duration
-	lastCandles1m   int
+	completedCount    int
+	errorCount        int
+	totalCount        int
+	errors            []loader.LoaderError
+	tickerStates      map[string]*TickerState
+	duration          time.Duration
+	lastCandles1m     int
+	totalRequestCount int // общее кол-во HTTP-запросов
+	totalSkippedDays  int // общее кол-во пропущенных дней
 }
 
 // ResultScreenStyle стили для экрана результатов
@@ -54,15 +56,19 @@ func NewResultScreen(
 	tickerStates map[string]*TickerState,
 	duration time.Duration,
 	lastCandles1m int,
+	totalRequestCount int,
+	totalSkippedDays int,
 ) *ResultScreen {
 	return &ResultScreen{
-		completedCount:  completedCount,
-		errorCount:      errorCount,
-		totalCount:      totalCount,
-		errors:          errors,
-		tickerStates:    tickerStates,
-		duration:        duration,
-		lastCandles1m:   lastCandles1m,
+		completedCount:    completedCount,
+		errorCount:        errorCount,
+		totalCount:        totalCount,
+		errors:            errors,
+		tickerStates:      tickerStates,
+		duration:          duration,
+		lastCandles1m:     lastCandles1m,
+		totalRequestCount: totalRequestCount,
+		totalSkippedDays:  totalSkippedDays,
 	}
 }
 
@@ -111,13 +117,17 @@ func (r *ResultScreen) renderStats() string {
   Успешно: %d/%d (%d%%)
   Ошибки: %d
   Время: %s
-  Свечей 1m: %d`,
+  Свечей 1m: %d
+  Запросов: %d
+  Пропущено дней: %d`,
 		successCount,
 		r.totalCount,
 		successPercent,
 		r.errorCount,
 		r.duration.Round(time.Second),
 		r.lastCandles1m,
+		r.totalRequestCount,
+		r.totalSkippedDays,
 	)
 
 	return stats

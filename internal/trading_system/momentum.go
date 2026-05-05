@@ -3,6 +3,7 @@ package trading_system
 import (
 	"context"
 	"fmt"
+	"github.com/pkg/errors"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
 	"sort"
@@ -17,19 +18,25 @@ type TickerMomentum struct {
 
 // MomentumTS implements the TradingSystem interface
 type MomentumTS struct {
-	name         TradingSystemName
-	momentumRepo store.MomentumRepository
-	priceStore   store.RawPrice1MStore
-	dealFactory  deals.DealFactory
+	name              TradingSystemName
+	tradingDatesStore store.TradingDateStoreInterface
+	momentumStore     store.MomentumStoreInterface
+	priceStore        store.PriceCandleStoreInterface
+	dealFactory       deals.DealFactory
 }
 
 // NewMomentumTS creates a new momentum trading system
-func NewMomentumTS(momentumRepo store.MomentumRepository, priceStore store.RawPrice1MStore) *MomentumTS {
+func NewMomentumTS(
+	momentumStore store.MomentumStoreInterface,
+	priceStore store.PriceCandleStoreInterface,
+	tradingDatesStore store.TradingDateStoreInterface,
+) *MomentumTS {
 	return &MomentumTS{
-		name:         MomentumSystem,
-		momentumRepo: momentumRepo,
-		priceStore:   priceStore,
-		dealFactory:  deals.NewFactory(),
+		name:              MomentumSystem,
+		momentumStore:     momentumStore,
+		priceStore:        priceStore,
+		tradingDatesStore: tradingDatesStore,
+		dealFactory:       deals.NewFactory(),
 	}
 }
 
@@ -52,64 +59,87 @@ func (mts *MomentumTS) Execute(ctx context.Context, tickers []string, from, to t
 	// Configure deal factory with commission settings
 	mts.configureDealFactory(config)
 
-	// Get rebalance dates based on the date range and interval
-	rebalanceDates := mts.getRebalanceDates(from, to, config.RebalanceInterval)
-
 	allDeals := make([]*deals.Deal, 0)
 
-	// Process each rebalance date
-	for _, rebalanceDate := range rebalanceDates {
+	tradingDates, err := mts.tradingDatesStore.GetTradingDates(ctx)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to get trading dates")
+	}
+
+	capital := *config.StartCapital
+	rebalanceDate := from
+	for {
 		// Get top momentum stocks for the start of interval
 		topTickers, err := mts.GetTopMomentumStocks(ctx, rebalanceDate, config)
 		if err != nil {
-			fmt.Printf("Warning: Could not get top momentum stocks for %s: %v\n", rebalanceDate.Format("2006-01-02"), err)
-			continue
+			return nil, fmt.Errorf("Warning: Could not get top momentum stocks for %s: %v\n", rebalanceDate.Format("2006-01-02"), err)
 		}
 
 		if len(topTickers) == 0 {
+			rebalanceDate = rebalanceDate.Add(24 * time.Hour)
+
+			if rebalanceDate.Equal(to) || rebalanceDate.After(to) {
+				break
+			}
+
 			continue
 		}
 
 		// Calculate exit date for this rebalance period
-		exitDate := mts.getExitDate(rebalanceDate, config.RebalanceInterval, to)
+		exitDate := mts.getExitDate(rebalanceDate, config.RebalanceDays, to)
+		if exitDate == nil {
+			break
+		}
+
+		var profit float64
 
 		// Create deals for top tickers
 		for _, ticker := range topTickers {
+			capitalPerPosition := capital / float64(config.TopN)
+
 			// Get entry price
 			entryPrice, err := mts.getEntryPrice(ctx, ticker, rebalanceDate)
 			if err != nil {
-				fmt.Printf("Warning: Could not get entry price for %s: %v\n", ticker, err)
-				continue
+				return nil, fmt.Errorf("Warning: Could not get entry price for %s: %v\n", ticker, err)
 			}
 
 			// Get exit price (with fallback to previous days if not found)
-			exitPrice, err := mts.getExitPrice(ctx, ticker, exitDate, entryPrice.Datetime)
+			exitPrice, err := mts.getExitPrice(ctx, ticker, *exitDate, entryPrice.Datetime)
 			if err != nil {
-				fmt.Printf("Warning: Could not get exit price for %s: %v\n", ticker, err)
-				continue
+				return nil, fmt.Errorf("Warning: Could not get exit price for %s: %v\n", ticker, err)
 			}
 
 			// Get price history for MFE/MAE calculation
 			priceHistory, err := mts.getPriceHistoryForPeriod(ctx, ticker, entryPrice.Datetime, exitPrice.Datetime)
 			if err != nil {
-				fmt.Printf("Warning: Could not get price history for %s: %v\n", ticker, err)
-				continue
+				return nil, fmt.Errorf("Warning: Could not get price history for %s: %v\n", ticker, err)
 			}
+
+			// Calculate size
+			size := int64(capitalPerPosition / entryPrice.Close)
 
 			// Create deal (MFE and MAE will be calculated by MakeDeal using price history)
 			deal, err := mts.dealFactory.
 				WithInPrice(entryPrice.Datetime, entryPrice.Close).
 				WithOutPrice(exitPrice.Datetime, exitPrice.Close).
-				WithSize(config.Size).
+				WithSize(size).
 				WithPositionPrices(priceHistory).
 				MakeDeal(ticker, config.DealType)
 
 			if err != nil {
-				fmt.Printf("Warning: Failed to create deal for %s: %v\n", ticker, err)
-				continue
+				return nil, fmt.Errorf("Warning: Failed to create deal for %s: %v\n", ticker, err)
 			}
 
+			profit += deal.Profit
 			allDeals = append(allDeals, deal)
+		}
+
+		capital += profit
+
+		rebalanceDate = mts.getNextRebalanceDate(tradingDates, config.RebalanceDays, rebalanceDate, to)
+
+		if rebalanceDate.Equal(to) || rebalanceDate.After(to) {
+			break
 		}
 	}
 
@@ -119,6 +149,22 @@ func (mts *MomentumTS) Execute(ctx context.Context, tickers []string, from, to t
 	})
 
 	return allDeals, nil
+}
+
+func (mts *MomentumTS) getNextRebalanceDate(tradingDates *store.TradingDates, rebalanceInterval int, curDate, to time.Time) time.Time {
+	rebalanceDate := curDate.Add(time.Duration(rebalanceInterval) * 24 * time.Hour)
+	for {
+		_, ok := tradingDates.DatesMap[rebalanceDate.Format(time.RFC3339)]
+		if ok {
+			return rebalanceDate
+		}
+
+		rebalanceDate = rebalanceDate.Add(24 * time.Hour)
+
+		if rebalanceDate.After(to) {
+			return to
+		}
+	}
 }
 
 // configureDealFactory sets up the deal factory with commission settings
@@ -133,58 +179,53 @@ func (mts *MomentumTS) configureDealFactory(config *TradingConfig) {
 	}
 }
 
-// getRebalanceDates returns a list of rebalance dates between from and to dates
-func (mts *MomentumTS) getRebalanceDates(from, to time.Time, interval time.Duration) []time.Time {
-	var dates []time.Time
-
-	current := from
-	for current.Before(to) || current.Equal(to) {
-		dates = append(dates, current)
-		current = current.Add(interval)
-	}
-
-	return dates
-}
-
 // getExitDate returns the exit date for a given entry date
-func (mts *MomentumTS) getExitDate(entryDate time.Time, interval time.Duration, maxDate time.Time) time.Time {
-	exitDate := entryDate.Add(interval)
+func (mts *MomentumTS) getExitDate(entryDate time.Time, intervalDays int, maxDate time.Time) *time.Time {
+	exitDate := entryDate.AddDate(0, 0, intervalDays)
 	if exitDate.After(maxDate) {
-		return maxDate
+		return nil
 	}
-	return exitDate
+	return &exitDate
 }
 
-// getEntryPrice gets the entry price for a ticker at a specific date using GetPricesByFilter
-func (mts *MomentumTS) getEntryPrice(ctx context.Context, ticker string, entryDate time.Time) (*store.Price1m, error) {
-	filter := store.NewPriceFilter().
-		WithTicker(ticker).
-		WithDateRange(entryDate, entryDate).
-		WithPagination(1, 0)
+// getEntryPrice gets the entry price for a ticker at a specific date using FindBy
+func (mts *MomentumTS) getEntryPrice(ctx context.Context, ticker string, entryDate time.Time) (*store.PriceCandle, error) {
+	tickerFilter := ticker
+	filter := store.PriceCandleFilter{
+		Ticker:   &tickerFilter,
+		FromDate: &entryDate,
+		ToDate:   &entryDate,
+		Limit:    1,
+		OrderBy:  "datetime ASC",
+	}
 
-	prices, err := mts.priceStore.GetPricesByFilter(ctx, filter)
+	candles, err := mts.priceStore.FindBy(ctx, filter)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get entry price for %s at %v: %w", ticker, entryDate, err)
 	}
 
-	if len(prices) == 0 {
+	if len(candles) == 0 {
 		return nil, fmt.Errorf("no price found for %s on %v", ticker, entryDate)
 	}
 
-	return prices[0], nil
+	return &candles[0], nil
 }
 
-// getExitPrice gets the exit price for a ticker at a specific date with fallback using GetPricesByFilter
-func (mts *MomentumTS) getExitPrice(ctx context.Context, ticker string, exitDate, entryDate time.Time) (*store.Price1m, error) {
+// getExitPrice gets the exit price for a ticker at a specific date with fallback using FindBy
+func (mts *MomentumTS) getExitPrice(ctx context.Context, ticker string, exitDate, entryDate time.Time) (*store.PriceCandle, error) {
 	// Try to get price at exit date
-	filter := store.NewPriceFilter().
-		WithTicker(ticker).
-		WithDateRange(exitDate, exitDate).
-		WithPagination(1, 0)
+	tickerFilter := ticker
+	filter := store.PriceCandleFilter{
+		Ticker:   &tickerFilter,
+		FromDate: &exitDate,
+		ToDate:   &exitDate,
+		Limit:    1,
+		OrderBy:  "datetime ASC",
+	}
 
-	prices, err := mts.priceStore.GetPricesByFilter(ctx, filter)
-	if err == nil && len(prices) > 0 {
-		return prices[0], nil
+	candles, err := mts.priceStore.FindBy(ctx, filter)
+	if err == nil && len(candles) > 0 {
+		return &candles[0], nil
 	}
 
 	// If no price found, iterate backwards up to 5 days
@@ -196,30 +237,47 @@ func (mts *MomentumTS) getExitPrice(ctx context.Context, ticker string, exitDate
 			break
 		}
 
-		filter = store.NewPriceFilter().
-			WithTicker(ticker).
-			WithDateRange(previousDate, previousDate).
-			WithPagination(1, 0)
+		filter = store.PriceCandleFilter{
+			Ticker:   &tickerFilter,
+			FromDate: &previousDate,
+			ToDate:   &previousDate,
+			Limit:    1,
+			OrderBy:  "datetime ASC",
+		}
 
-		prices, err = mts.priceStore.GetPricesByFilter(ctx, filter)
-		if err == nil && len(prices) > 0 {
+		candles, err = mts.priceStore.FindBy(ctx, filter)
+		if err == nil && len(candles) > 0 {
 			fmt.Printf("Info: Using price from %s instead of %s for exit of %s\n",
 				previousDate.Format("2006-01-02"), exitDate.Format("2006-01-02"), ticker)
-			return prices[0], nil
+			return &candles[0], nil
 		}
 	}
 
 	return nil, fmt.Errorf("no exit price found for %s between %v and %v", ticker, entryDate, exitDate)
 }
 
-// getPriceHistoryForPeriod gets all prices between entry and exit dates returning []*store.Price1m
-func (mts *MomentumTS) getPriceHistoryForPeriod(ctx context.Context, ticker string, entryDate, exitDate time.Time) ([]*store.Price1m, error) {
-	prices, err := mts.priceStore.GetPricesInRange(ctx, ticker, entryDate, exitDate)
+// getPriceHistoryForPeriod gets all prices between entry and exit dates returning []*store.PriceCandle
+func (mts *MomentumTS) getPriceHistoryForPeriod(ctx context.Context, ticker string, entryDate, exitDate time.Time) ([]*store.PriceCandle, error) {
+	tickerFilter := ticker
+	filter := store.PriceCandleFilter{
+		Ticker:   &tickerFilter,
+		FromDate: &entryDate,
+		ToDate:   &exitDate,
+		OrderBy:  "datetime ASC",
+	}
+
+	candles, err := mts.priceStore.FindBy(ctx, filter)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get price history for %s: %w", ticker, err)
 	}
 
-	return prices, nil
+	// Convert to pointers
+	result := make([]*store.PriceCandle, len(candles))
+	for i := range candles {
+		result[i] = &candles[i]
+	}
+
+	return result, nil
 }
 
 // GetTopMomentumStocks returns the top N stocks by momentum for the start date
@@ -231,33 +289,17 @@ func (mts *MomentumTS) GetTopMomentumStocks(ctx context.Context, date time.Time,
 	var allMomentums []*store.Momentum
 	var err error
 
-	// Try to get momentum data for the specific start date
-	filter := store.NewMomentumFilter().
-		WithDateRange(date, date)
+	// Convert config MomentumRatio to store.MomentumRatio
+	storeRatio := store.MomentumRatio(config.MomentumRatio)
 
-	allMomentums, err = mts.momentumRepo.Find(ctx, filter)
+	// Try to get momentum data for the specific start date with filter by Ratio
+	filter := store.NewMomentumFilter().
+		WithDateRange(date, date).
+		WithRatios([]store.MomentumRatio{storeRatio})
+
+	allMomentums, err = mts.momentumStore.GetBy(ctx, filter)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get momentum data for %s: %w", date.Format("2006-01-02"), err)
-	}
-
-	// If no data on exact date, iterate over next dates up to 5 days
-	if len(allMomentums) == 0 {
-		for i := 1; i <= 5; i++ {
-			nextDate := date.AddDate(0, 0, i)
-			filter = store.NewMomentumFilter().
-				WithDateRange(nextDate, nextDate)
-
-			allMomentums, err = mts.momentumRepo.Find(ctx, filter)
-			if err != nil {
-				continue
-			}
-
-			if len(allMomentums) > 0 {
-				fmt.Printf("Info: No momentum data on %s, using data from %s\n",
-					date.Format("2006-01-02"), nextDate.Format("2006-01-02"))
-				break
-			}
-		}
 	}
 
 	if len(allMomentums) == 0 {
@@ -305,31 +347,15 @@ func (mts *MomentumTS) buildTickerMomentumMap(momentums []*store.Momentum, confi
 	tickerMap := make(map[string]float64)
 
 	for _, momentum := range momentums {
-		var value *float64
+		// Use the Value field - ratio is already filtered in the query
+		momentumValue := momentum.Value
 
-		// Get the momentum value based on configured ratio
-		switch config.MomentumRatio {
-		case Ratio5_50:
-			value = momentum.Ratio5_50
-		case Ratio10_100:
-			value = momentum.Ratio10_100
-		case Ratio20_200:
-			value = momentum.Ratio20_200
-		default:
-			value = momentum.Ratio20_200
-		}
-
-		// Check if value exists and meets thresholds
-		if value != nil {
-			momentumValue := *value
-
-			// Check if momentum meets entry criteria
-			if momentumValue >= config.MinMomentumValue {
-				if config.MaxMomentumValue == nil || momentumValue <= *config.MaxMomentumValue {
-					// If ticker appears multiple times, take the latest value
-					if existing, exists := tickerMap[momentum.Ticker]; !exists || momentumValue > existing {
-						tickerMap[momentum.Ticker] = momentumValue
-					}
+		// Check if momentum meets entry criteria
+		if config.MinMomentumValue == nil || momentumValue >= *config.MinMomentumValue {
+			if config.MaxMomentumValue == nil || momentumValue <= *config.MaxMomentumValue {
+				// If ticker appears multiple times, take the latest value
+				if existing, exists := tickerMap[momentum.Ticker]; !exists || momentumValue > existing {
+					tickerMap[momentum.Ticker] = momentumValue
 				}
 			}
 		}
@@ -341,8 +367,8 @@ func (mts *MomentumTS) buildTickerMomentumMap(momentums []*store.Momentum, confi
 // GetMomentumHistory returns the momentum history for a ticker
 func (mts *MomentumTS) GetMomentumHistory(ctx context.Context, ticker string, from, to time.Time) ([]*store.Momentum, error) {
 	filter := store.NewMomentumFilter().
-		WithTickers(ticker).
+		WithTickers([]string{ticker}).
 		WithDateRange(from, to)
 
-	return mts.momentumRepo.Find(ctx, filter)
+	return mts.momentumStore.GetBy(ctx, filter)
 }

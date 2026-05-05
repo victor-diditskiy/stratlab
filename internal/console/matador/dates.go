@@ -67,16 +67,22 @@ func (s *DatesScreen) handleEnter() (tea.Model, tea.Cmd) {
 
 // proceedToConfirmation переходит к экрану подтверждения
 func (s *DatesScreen) proceedToConfirmation() (tea.Model, tea.Cmd) {
+	// Определяем диапазон дат и сохраняем в модель
+	from, to := s.getDateRange()
+	s.model.From = &from
+	s.model.To = &to
+
+	// Если выбрана команда ТС - переходим на экран подтверждения ТС
+	if s.model.Command == common.CommandTradingSystems {
+		s.model.SetScreen(common.ScreenTradingSystemsConfirm)
+		return s.model, nil
+	}
+
 	// Проверяем наличие loader
 	if s.model.Loader == nil || len(s.model.SelectedTickers) == 0 {
 		s.model.SetScreen(common.ScreenResult)
 		return s.model, nil
 	}
-
-	// Определяем диапазон дат и сохраняем в модель
-	from, to := s.getDateRange()
-	s.model.From = &from
-	s.model.To = &to
 
 	// Debug: логирование начала загрузки
 	if debug.IsEnabled() {

@@ -1,0 +1,66 @@
+package trading
+
+import (
+	"fmt"
+	"os"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
+)
+
+// TradingSystemsConfig is the root config structure
+type TradingSystemsConfig struct {
+	TradingSystems map[string]TradingSystemConfig `yaml:"trading_systems"`
+}
+
+// TradingSystemConfig describes a single trading system configuration
+type TradingSystemConfig struct {
+	ConfigFile string `yaml:"config_file"`
+	Type       string `yaml:"type"`
+}
+
+// LoadTradingSystemsConfig loads the main trading systems configuration
+func LoadTradingSystemsConfig(path string) (*TradingSystemsConfig, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read config file: %w", err)
+	}
+
+	var config TradingSystemsConfig
+	if err := yaml.Unmarshal(data, &config); err != nil {
+		return nil, fmt.Errorf("failed to parse config: %w", err)
+	}
+
+	return &config, nil
+}
+
+// LoadMomentumConfig loads MomentumConfig from file
+func LoadMomentumConfig(path string) (*trading_system.MomentumConfig, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read momentum config: %w", err)
+	}
+
+	var config trading_system.MomentumConfig
+	if err := yaml.Unmarshal(data, &config); err != nil {
+		return nil, fmt.Errorf("failed to parse momentum config: %w", err)
+	}
+
+	return &config, nil
+}
+
+// LoadSimpleConfig loads SimpleConfig from file
+func LoadSimpleConfig(path string) (*trading_system.SimpleConfig, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read simple config: %w", err)
+	}
+
+	var config trading_system.SimpleConfig
+	if err := yaml.Unmarshal(data, &config); err != nil {
+		return nil, fmt.Errorf("failed to parse simple config: %w", err)
+	}
+
+	return &config, nil
+}

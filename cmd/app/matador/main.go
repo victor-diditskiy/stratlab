@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	_ "github.com/lib/pq"
@@ -23,6 +24,8 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/sma"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_dates"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
+	tsfactory "github.com/victor-diditskiy/finam-downloader/internal/trading_system/factory"
 )
 
 func main() {
@@ -78,6 +81,7 @@ func main() {
 
 	// Инициализация calculator для торговых дат
 	tradingDateCalc := trading_dates.NewCalculator(db)
+	tradingDateStore := store.NewTradingDateStore(db)
 
 	// Инициализация провайдера
 	moexClient := exporter.NewDefaultMoexClient()
@@ -108,11 +112,35 @@ func main() {
 	// Инициализация DividendStore
 	dividendStore := store.NewDividendStore(db)
 
+	// Создание Factory для торговых систем
+	tsFactory := tsfactory.NewFactory(
+		trading_system.NewMomentumTS(momentumStore, priceCandleStore, tradingDateStore),
+		trading_system.NewSimpleTS(priceCandleStore),
+	)
+
 	// Создание модели
-	model := matador.NewModel(priceLoader, tradingDateCalc, securitiesStore, smaCalculator, momentumCalculator, dividendStore)
+	model := matador.NewModel(priceLoader, tradingDateCalc, securitiesStore, smaCalculator, momentumCalculator, dividendStore, tsFactory)
 
 	p := tea.NewProgram(model)
-	if _, err := p.Run(); err != nil {
-		fmt.Printf("Ошибка: %v", err)
-	}
+
+	// Канал для обработки сигналов завершения
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+
+	// Запуск программы в отдельной горутине для параллельной обработки сигналов
+	go func() {
+		if _, err := p.Run(); err != nil {
+			fmt.Printf("Ошибка: %v", err)
+		}
+	}()
+
+	// Ожидаем сигнал для корректного завершения
+	<-sigCh
+	signal.Stop(sigCh)
+
+	// Отправляем команду завершения в BubbleTea
+	p.Quit()
+
+	// Даём время на корректное завершение
+	time.Sleep(100 * time.Millisecond)
 }

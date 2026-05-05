@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	_ "github.com/lib/pq"
+	"github.com/lib/pq"
 	"github.com/pkg/errors"
 )
 
@@ -15,6 +15,7 @@ import (
 type MomentumStoreInterface interface {
 	SaveMomentumBatch(ctx context.Context, data []Momentum) error
 	GetExistingKeys(ctx context.Context, ticker string) (map[string]bool, error)
+	GetBy(ctx context.Context, filter *MomentumFilter) ([]*Momentum, error)
 }
 
 // MomentumStore реализует интерфейс MomentumStoreInterface
@@ -76,7 +77,7 @@ func (s *MomentumStore) saveBatchInternal(ctx context.Context, data []Momentum) 
 			m.Ticker,
 			m.Datetime,
 			date,
-			m.Code,
+			m.Ratio,
 			m.Value,
 			time.Now(),
 		)
@@ -124,4 +125,69 @@ func (s *MomentumStore) GetExistingKeys(ctx context.Context, ticker string) (map
 	}
 
 	return keys, nil
+}
+
+// GetBy returns momentum data filtered by the given filter
+func (s *MomentumStore) GetBy(ctx context.Context, filter *MomentumFilter) ([]*Momentum, error) {
+	query := `SELECT id, ticker, datetime, date, code, value FROM public.momentums WHERE 1=1`
+	var args []interface{}
+	argIdx := 1
+
+	if len(filter.Tickers) > 0 {
+		query += fmt.Sprintf(" AND ticker = ANY($%d)", argIdx)
+		args = append(args, pq.Array(filter.Tickers))
+		argIdx++
+	}
+
+	if filter.FromDate != nil {
+		query += fmt.Sprintf(" AND datetime >= $%d", argIdx)
+		args = append(args, *filter.FromDate)
+		argIdx++
+	}
+
+	if filter.ToDate != nil {
+		query += fmt.Sprintf(" AND datetime <= $%d", argIdx)
+		args = append(args, *filter.ToDate)
+		argIdx++
+	}
+
+	if len(filter.Ratios) > 0 {
+		query += fmt.Sprintf(" AND code = ANY($%d)", argIdx)
+		// Convert MomentumRatio to string slice
+		ratioStrs := make([]string, len(filter.Ratios))
+		for i, r := range filter.Ratios {
+			ratioStrs[i] = string(r)
+		}
+		args = append(args, pq.Array(ratioStrs))
+		argIdx++
+	}
+
+	if filter.Limit > 0 {
+		query += fmt.Sprintf(" LIMIT %d", filter.Limit)
+	}
+
+	if filter.Offset > 0 {
+		query += fmt.Sprintf(" OFFSET %d", filter.Offset)
+	}
+
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to query momentum data")
+	}
+	defer rows.Close()
+
+	var result []*Momentum
+	for rows.Next() {
+		var m Momentum
+		if err := rows.Scan(&m.ID, &m.Ticker, &m.Datetime, &m.Date, &m.Ratio, &m.Value); err != nil {
+			return nil, errors.Wrap(err, "failed to scan momentum")
+		}
+		result = append(result, &m)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, errors.Wrap(err, "error iterating momentum rows")
+	}
+
+	return result, nil
 }

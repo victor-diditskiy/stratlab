@@ -3,14 +3,14 @@ package trading_system
 import (
 	"context"
 	"fmt"
+	"github.com/samber/lo"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
 	"time"
 )
 
 // Available trading system names
 const (
-	SimpleTradingSystemName    TradingSystemName = "simple"
-	CrossoverTradingSystemName TradingSystemName = "crossover"
+	SimpleTradingSystemName TradingSystemName = "simple"
 )
 
 // TradingSystemName is a type for trading system identifiers
@@ -40,6 +40,7 @@ type TradingSystem interface {
 // TradingConfig holds configuration for the trading system
 type TradingConfig struct {
 	// Commission settings
+	StartCapital       *float64 // starting capital in RUB
 	CommissionRate     *float64 // relative commission in % (1.0 = 100%)
 	AbsoluteCommission *float64 // absolute commission per share
 	Size               int64    // position size in shares
@@ -47,11 +48,14 @@ type TradingConfig struct {
 	// Deal type
 	DealType deals.DealType // LongType or ShortType
 
+	// SimpleTS: tickers to trade
+	Tickers []string // List of tickers to trade (for SimpleTS)
+
 	// Momentum specific configuration
 	MomentumRatio       MomentumRatioType // Which ratio to use: "5/50", "10/100", or "20/200"
-	MinMomentumValue    float64           // Minimum momentum value to enter a position
+	MinMomentumValue    *float64          // Minimum momentum value to enter a position
 	MaxMomentumValue    *float64          // Maximum momentum value (optional)
-	RebalanceInterval   time.Duration     // Rebalancing interval (default: 2 months)
+	RebalanceDays       int               // Rebalancing interval in days (default: 60)
 	TopN                int               // Number of top momentum stocks to select (0 = all)
 	UseVolatilityFilter bool              // Whether to filter by volatility
 	MinVolume           int64             // Minimum volume requirement
@@ -70,9 +74,9 @@ func DefaultTradingConfig() *TradingConfig {
 		Size:                100,
 		DealType:            deals.LongType,
 		MomentumRatio:       Ratio20_200,
-		MinMomentumValue:    0.05, // 5% minimum momentum
+		MinMomentumValue:    lo.ToPtr(0.05), // 5% minimum momentum
 		MaxMomentumValue:    &maxMomentum,
-		RebalanceInterval:   60 * 24 * time.Hour, // 2 months in hours
+		RebalanceDays:       60, // 60 days
 		TopN:                5,
 		UseVolatilityFilter: true,
 		MinVolume:           1000000,         // 1 million shares minimum volume
@@ -86,19 +90,15 @@ func (c *TradingConfig) Validate() error {
 		return fmt.Errorf("trading config is nil")
 	}
 
-	if c.RebalanceInterval == 0 {
-		return fmt.Errorf("rebalance interval cannot be zero")
+	if c.RebalanceDays <= 0 {
+		return fmt.Errorf("rebalance days must be greater than 0")
 	}
 
 	if c.Size <= 0 {
 		return fmt.Errorf("position size must be greater than 0")
 	}
 
-	if c.MinMomentumValue < 0 {
-		return fmt.Errorf("minimum momentum value cannot be negative")
-	}
-
-	if c.MaxMomentumValue != nil && *c.MaxMomentumValue < c.MinMomentumValue {
+	if c.MaxMomentumValue != nil && *c.MaxMomentumValue < *c.MinMomentumValue {
 		return fmt.Errorf("maximum momentum value cannot be less than minimum momentum value")
 	}
 

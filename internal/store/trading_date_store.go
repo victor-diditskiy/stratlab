@@ -12,7 +12,7 @@ import (
 
 type TradingDates struct {
 	DatesList []time.Time
-	DatesMap  map[time.Time]struct{}
+	DatesMap  map[string]struct{}
 }
 
 type TradingDateStore struct {
@@ -77,7 +77,7 @@ func (s *TradingDateStore) GetTradingDates(ctx context.Context) (*TradingDates, 
 	defer rows.Close()
 
 	result := &TradingDates{
-		DatesMap: make(map[time.Time]struct{}),
+		DatesMap: make(map[string]struct{}),
 	}
 
 	for rows.Next() {
@@ -90,7 +90,7 @@ func (s *TradingDateStore) GetTradingDates(ctx context.Context) (*TradingDates, 
 		}
 
 		result.DatesList = append(result.DatesList, date)
-		result.DatesMap[date] = struct{}{}
+		result.DatesMap[date.Format(time.RFC3339)] = struct{}{}
 	}
 
 	if err = rows.Err(); err != nil {

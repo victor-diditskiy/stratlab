@@ -190,7 +190,7 @@ func calculateMomentumForDates(ticker string, smaByDate map[string]map[int]float
 				Ticker:   ticker,
 				Datetime: dt,
 				Date:     date,
-				Code:     fmt.Sprintf("%d/%d", shortPeriod, longPeriod),
+				Ratio:    store.MomentumRatio(fmt.Sprintf("%d/%d", shortPeriod, longPeriod)),
 				Value:    momentumValue,
 			})
 		}

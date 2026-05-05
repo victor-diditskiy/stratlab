@@ -34,7 +34,9 @@ type TickerState struct {
 	Progress      int
 	TotalDays     int
 	LoadedDays    int
-	LoadedCandles int // кол-во загруженных свечей 1m
+	LoadedCandles int   // кол-во загруженных свечей 1m
+	RequestCount  int   // кол-во HTTP-запросов
+	SkippedDays   int   // кол-во пропущенных дней
 	Error         error
 	lastUpdate    time.Time
 }
@@ -126,6 +128,8 @@ func (p *ProgressScreen) Update(progress loader.LoaderProgress) {
 	state.TotalDays = progress.TotalDays
 	state.LoadedDays = progress.LoadedDays
 	state.LoadedCandles = progress.LoadedCandles
+	state.RequestCount = progress.RequestCount
+	state.SkippedDays = progress.SkippedDays
 	state.Error = progress.Error
 	state.lastUpdate = time.Now()
 
@@ -274,7 +278,14 @@ func (p *ProgressScreen) renderTickerLine(ticker string, state *TickerState) str
 	// Формируем инфо о свечах
 	var candlesInfo string
 	if state.LoadedCandles > 0 {
-		candlesInfo = fmt.Sprintf(" (%d свечей, %d дн.)", state.LoadedCandles, state.LoadedDays)
+		candlesInfo = fmt.Sprintf(" (%d свечей, %d дн.", state.LoadedCandles, state.LoadedDays)
+		// Добавляем инфо о запросах и пропущенных днях
+		if state.SkippedDays > 0 {
+			candlesInfo += fmt.Sprintf(", %d зап., %d проп.", state.RequestCount, state.SkippedDays)
+		} else if state.RequestCount > 0 {
+			candlesInfo += fmt.Sprintf(", %d зап.", state.RequestCount)
+		}
+		candlesInfo += ")"
 	} else if state.Stage == loader.StageDone {
 		// Нет свечей — жёлтый прочерк
 		candlesInfo = NoDataStyle.Render(" (-)")

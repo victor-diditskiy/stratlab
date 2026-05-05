@@ -2,6 +2,7 @@ package matador
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/charmbracelet/bubbles/key"
@@ -12,12 +13,15 @@ import (
 	dividendsconsole "github.com/victor-diditskiy/finam-downloader/internal/console/dividends"
 	momentumconsole "github.com/victor-diditskiy/finam-downloader/internal/console/momentum"
 	smaconsole "github.com/victor-diditskiy/finam-downloader/internal/console/sma"
+	trading_systems "github.com/victor-diditskiy/finam-downloader/internal/console/trading_systems"
 	"github.com/victor-diditskiy/finam-downloader/internal/debug"
+	tsfactory "github.com/victor-diditskiy/finam-downloader/internal/trading_system/factory"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/loader"
 	momentumapp "github.com/victor-diditskiy/finam-downloader/internal/momentum"
 	smaapp "github.com/victor-diditskiy/finam-downloader/internal/sma"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_dates"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
 )
 
 // Model состояние приложения
@@ -38,7 +42,7 @@ type Model struct {
 	ManualDatesScreen  *ManualDatesScreen
 	TradingDatesScreen *TradingDatesScreen
 	SMAScreen          *SMAScreen
-	MomentumScreen     *momentumconsole.MomentumScreen
+	MomentumScreen     *MomentumScreen
 	DividendScreen     *dividendsconsole.Screen
 	DividendResult     *dividendsconsole.Result
 	ConfirmScreen      *ConfirmScreen
@@ -56,6 +60,13 @@ type Model struct {
 	SMACalcResult      *SMACalcResult
 	MomentumCalculator momentumapp.MomentumCalculatorInterface
 	MomentumCalcResult *momentumconsole.MomentumCalcResult
+	// Trading Systems
+	TSFactory                  *tsfactory.Factory
+	TradingSystemsScreen        *trading_systems.TradingSystemScreen
+	TradingSystemsConfirmScreen *trading_systems.TradingSystemConfirmScreen
+	TSFrom                     *time.Time
+	TSTo                       *time.Time
+	TSDeals interface{} // []*deals.Deal — результат выполнения ТС
 }
 
 // TDCalcResult результат расчёта торговых дат
@@ -87,6 +98,7 @@ func NewModel(
 	smaCalculator *smaapp.SMACalculator,
 	momentumCalculator momentumapp.MomentumCalculatorInterface,
 	dividendStore store.DividendStore,
+	tsFactory *tsfactory.Factory,
 ) *Model {
 	m := &Model{
 		Screen:             common.ScreenMainMenu,
@@ -97,6 +109,7 @@ func NewModel(
 		TradingDateCalc:    tradingDateCalc,
 		SMACalculator:      smaCalculator,
 		MomentumCalculator: momentumCalculator,
+		TSFactory:          tsFactory,
 		debugCh:            make(chan string, 100),
 	}
 	m.MainMenu = menu.NewMainMenu()
@@ -106,11 +119,21 @@ func NewModel(
 	m.ManualDatesScreen = NewManualDatesScreen(m)
 	m.TradingDatesScreen = NewTradingDatesScreen(m)
 	m.SMAScreen = NewSMAScreen(m)
-	m.MomentumScreen = momentumconsole.NewMomentumScreen(m)
+	m.MomentumScreen = NewMomentumScreen(m)
 	m.DividendScreen = dividendsconsole.NewScreen(&dividendsconsole.Model{
 		DividendStore: dividendStore,
 		Securities:    securitiesStore,
 	})
+	// Создаём экран выбора ТС
+	if tsFactory != nil {
+		m.TradingSystemsScreen = trading_systems.NewTradingSystemScreen(tsFactory, func(ts trading_system.TradingSystemName) {
+			m.TradingSystemsConfirmScreen = trading_systems.NewTradingSystemConfirmScreen(ts)
+			// Передаём текущие даты из модели
+			if m.From != nil && m.To != nil {
+				m.TradingSystemsConfirmScreen.SetDates(m.From, m.To, m.SelectedTickers)
+			}
+		})
+	}
 	return m
 }
 
@@ -176,9 +199,35 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.DividendScreen.SetResult(&msg)
 		}
 		return m, nil
+	case dividendsconsole.GoToMainMenuMsg:
+		m.resetForNewLoad()
+		m.Screen = common.ScreenMainMenu
+		m.Command = common.CommandNone
+		return m, nil
+	case trading_systems.TradingSystemSelectedMsg:
+		// Запуск торговой системы при подтверждении
+		if m.TSFactory != nil && m.From != nil && m.To != nil {
+			tickers := m.SelectedTickers
+			if len(tickers) == 0 {
+				tickers, _ = m.LoadAllTickers()
+			}
+			// Выбираем торговую систему и запускаем
+			factoryWithTS, err := m.TSFactory.WithTradingSystem(msg.Name)
+			if err != nil {
+				m.Error = fmt.Sprintf("Ошибка выбора ТС: %v", err)
+			} else {
+				deals, err := factoryWithTS.Execute(context.Background(), tickers, *m.From, *m.To)
+				if err != nil {
+					m.Error = fmt.Sprintf("Ошибка запуска ТС: %v", err)
+				} else {
+					m.TSDeals = deals
+				}
+			}
+		}
+		return m, nil
 	case tea.KeyMsg:
-		// Обработка Escape для возврата в главное меню (кроме главного меню, прогресса и результата)
-		if msg.Type == tea.KeyEscape && m.Screen != common.ScreenMainMenu && m.Screen != common.ScreenProgress && m.Screen != common.ScreenResult {
+		// Обработка Escape для возврата в главное меню (кроме главного меню, прогресса, результата и Momentum)
+		if msg.Type == tea.KeyEscape && m.Screen != common.ScreenMainMenu && m.Screen != common.ScreenProgress && m.Screen != common.ScreenResult && m.Screen != common.ScreenMomentum {
 			m.resetForNewLoad()
 			m.Screen = common.ScreenMainMenu
 			m.Command = common.CommandNone
@@ -207,18 +256,23 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case common.ScreenTradingDates:
 			return m.TradingDatesScreen.Update(msg)
 		case common.ScreenSMA:
-			return m.SMAScreen.Update(msg)
-		case common.ScreenMomentum:
-			return m.MomentumScreen.Update(msg)
-		case common.ScreenDividends:
-			if m.DividendScreen == nil {
-				m.DividendScreen = dividendsconsole.NewScreen(&dividendsconsole.Model{
-					DividendStore: m.DividendStore,
-					Securities:    m.SecuritiesStore,
-				})
+			updated, cmd := m.SMAScreen.Update(msg)
+			if updated != nil {
+				m.SMAScreen = updated.(*SMAScreen)
 			}
-			// Проксируем все сообщения на экран дивидендов
-			return m.DividendScreen.Update(msg)
+			return m, cmd
+		case common.ScreenMomentum:
+			updated, cmd := m.MomentumScreen.Update(msg)
+			if updated != nil {
+				m.MomentumScreen = updated.(*MomentumScreen)
+			}
+			return m, cmd
+		case common.ScreenDividends:
+			updated, cmd := m.DividendScreen.Update(msg)
+			if updated != nil {
+				m.DividendScreen = updated.(*dividendsconsole.Screen)
+			}
+			return m, cmd
 		case common.ScreenPriceLoadingConfirm:
 			if m.ConfirmScreen == nil {
 				m.ConfirmScreen = NewConfirmScreen(m)
@@ -228,6 +282,28 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.handleProgressScreenUpdate(msg)
 		case common.ScreenResult:
 			return m.updateResult(msg)
+		case common.ScreenTradingSystems:
+			// Создаём экран при первом Update (до первого KeyMsg)
+			if m.TradingSystemsScreen == nil && m.TSFactory != nil {
+				m.TradingSystemsScreen = trading_systems.NewTradingSystemScreen(m.TSFactory, func(ts trading_system.TradingSystemName) {
+					m.TradingSystemsConfirmScreen = trading_systems.NewTradingSystemConfirmScreen(ts)
+				})
+			}
+			if m.TradingSystemsScreen != nil {
+				cmd := m.TradingSystemsScreen.Update(msg, m)
+				return m, cmd
+			}
+			return m, nil
+		case common.ScreenTradingSystemsConfirm:
+			if m.TradingSystemsConfirmScreen != nil {
+				// Обновляем даты при входе на экран подтверждения
+				if m.From != nil && m.To != nil {
+					m.TradingSystemsConfirmScreen.SetDates(m.From, m.To, m.SelectedTickers)
+				}
+				cmd := m.TradingSystemsConfirmScreen.Update(msg, m)
+				return m, cmd
+			}
+			return m, nil
 		}
 	}
 	return m, nil
@@ -287,6 +363,18 @@ func (m *Model) View() string {
 			content = m.ResultScreen.Render()
 		} else {
 			content = "Результат недоступен\n"
+		}
+	case common.ScreenTradingSystems:
+		if m.TradingSystemsScreen != nil {
+			content = m.TradingSystemsScreen.View()
+		} else {
+			content = "Загрузка списка ТС...\n"
+		}
+	case common.ScreenTradingSystemsConfirm:
+		if m.TradingSystemsConfirmScreen != nil {
+			content = m.TradingSystemsConfirmScreen.View()
+		} else {
+			content = "Подтверждение ТС...\n"
 		}
 	default:
 		content = "Неизвестный экран\n"
@@ -436,6 +524,14 @@ func (m *Model) SetCommand(cmd common.Command) {
 	m.Command = cmd
 }
 
+// RunTradingSystem запускает торговую систему
+func (m *Model) RunTradingSystem(name trading_system.TradingSystemName, config interface {
+	Validate() error
+	ToTradingConfig() (*trading_system.TradingConfig, error)
+}) {
+	// TODO: implement TS execution
+}
+
 // GetMomentumCalculator возвращает калькулятор momentum
 func (m *Model) GetMomentumCalculator() momentumapp.MomentumCalculatorInterface {
 	return m.MomentumCalculator
@@ -450,6 +546,14 @@ func (m *Model) createResultScreen() {
 	duration := time.Since(m.LoadStartTime)
 	lastCandles1m := m.Loader.LastCandles1mCount()
 
+	// Подсчитываем общее кол-во запросов и пропущенных дней
+	totalRequestCount := 0
+	totalSkippedDays := 0
+	for _, state := range m.ProgressScreen.TickerStates() {
+		totalRequestCount += state.RequestCount
+		totalSkippedDays += state.SkippedDays
+	}
+
 	m.ResultScreen = NewResultScreen(
 		m.ProgressScreen.CompletedCount(),
 		m.ProgressScreen.ErrorCount(),
@@ -458,6 +562,8 @@ func (m *Model) createResultScreen() {
 		m.ProgressScreen.TickerStates(),
 		duration,
 		lastCandles1m,
+		totalRequestCount,
+		totalSkippedDays,
 	)
 }
 

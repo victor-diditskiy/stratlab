@@ -15,6 +15,9 @@ import (
 	"os"
 )
 
+// GoToMainMenuMsg сообщение для перехода на главный экран
+type GoToMainMenuMsg struct{}
+
 // Model модель экрана (реализует tea.Model)
 type Model struct {
 	Screen        common.Screen
@@ -101,8 +104,7 @@ func (s *Screen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case key.Matches(msg, common.Keys.Back):
 			s.isCalculated = false
 			s.result = nil
-			s.model.Screen = common.ScreenMainMenu
-			s.model.Command = common.CommandNone
+			return s, func() tea.Msg { return GoToMainMenuMsg{} }
 		}
 	}
 	return s, nil
@@ -117,9 +119,7 @@ func (s *Screen) handleEnter() (tea.Model, tea.Cmd) {
 	if s.selectedIdx == 1 {
 		s.isCalculated = false
 		s.result = nil
-		s.model.Screen = common.ScreenMainMenu
-		s.model.Command = common.CommandNone
-		return s.model, nil
+		return s, func() tea.Msg { return GoToMainMenuMsg{} }
 	}
 	return s, nil
 }

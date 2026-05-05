@@ -1,0 +1,154 @@
+plan:
+  name: "Сверка цен raw_prices_1m и price_candles"
+  jira_id: "t-8"
+  service: "finam-downloader"
+  spec_dir: "spec/t-8. compare-prices"
+  phases:
+    - id: phase-1
+      name: "Подготовка структуры БД для сверки"
+      description: "Создание метода для получения данных из обеих таблиц"
+      tasks:
+        - id: task-1.1
+          name: "Метод GetRawPrices для выборки"
+          description: "Добавить метод GetRawPrices в store для получения данных из raw_prices_1m"
+          artifact: "internal/store/raw_prices.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.1"
+          validation: "Метод возвращает данные из raw_prices_1m"
+      checkpoint:
+        description: "Проверить что метод GetRawPrices работает"
+        criteria:
+          - "Метод exists в store"
+          - "Возвращает данные с фильтрацией по датам"
+
+    - id: phase-2
+      name: "Компонент сравнения цен"
+      description: "Реализация логики сравнения свечей"
+      tasks:
+        - id: task-2.1
+          name: "Структура PriceComparer"
+          description: "Создать структуру и метод Compare в internal/store/price_comparer.go"
+          artifact: "internal/store/price_comparer.go"
+          depends_on: ["task-1.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.5"
+            - "AC-HAPPY.6"
+          validation: "Функция сравнения работает корректно"
+      checkpoint:
+        description: "Проверить логику сравнения"
+        criteria:
+          - "Сравнение по datetime работает"
+          - "Сравнение 4 полей работает"
+
+    - id: phase-3
+      name: "CLI-скрипт"
+      description: "Создание точки входа и парсинга аргументов"
+      tasks:
+        - id: task-3.1
+          name: "CLI с флагами --from, --to, --preset"
+          description: "Создать cmd/app/compare_prices/main.go с парсингом аргументов"
+          artifact: "cmd/app/compare_prices/main.go"
+          depends_on: ["task-2.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/console-app"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.7"
+            - "AC-ERR.1"
+            - "AC-ERR.2"
+            - "AC-ERR.3"
+            - "AC-ERR.5"
+          validation: "CLI принимает флаги и валидирует даты"
+        - id: task-3.2
+          name: "Вывод результатов"
+          description: "Реализовать форматированный вывод в консоль"
+          artifact: "cmd/app/compare_prices/main.go"
+          depends_on: ["task-3.1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.3"
+            - "AC-HAPPY.4"
+          validation: "Вывод соответствует формату AC"
+      checkpoint:
+        description: "Проверить работу CLI"
+        criteria:
+          - "Флаги парсятся корректно"
+          - "Валидация дат работает"
+          - "Вывод в нужном формате"
+
+    - id: phase-4
+      name: "Обработка ошибок"
+      description: "Обработка граничных случаев и ошибок"
+      tasks:
+        - id: task-4.1
+          name: "Обработка ошибок БД и пустых данных"
+          description: "Добавить обработку ошибок подключения и пустых таблиц"
+          artifact: "cmd/app/compare_prices/main.go"
+          depends_on: ["task-3.2"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-ERR.4"
+            - "AC-EDGE.1"
+            - "AC-EDGE.4"
+          validation: "Ошибки обрабатываются корректно"
+      checkpoint:
+        description: "Проверить обработку ошибок"
+        criteria:
+          - "Нет подключения к БД - ошибка"
+          - "Пустые таблицы - информативное сообщение"
+
+    - id: phase-5
+      name: "Интеграционные тесты"
+      description: "Написание тестов для проверки всей логики"
+      tasks:
+        - id: task-5.1
+          name: "Интеграционный тест"
+          description: "Создать интеграционный тест price_comparer_test.go"
+          artifact: "internal/store/price_comparer_test.go"
+          depends_on: ["task-4.1"]
+          skills_to_load:
+            - "core/testing"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.3"
+            - "AC-HAPPY.4"
+            - "AC-EDGE.2"
+            - "AC-EDGE.3"
+          validation: "Тесты проходят"
+        - id: task-5.2
+          name: "E2E тесты для ошибок"
+          description: "Создать e2e тесты для валидации аргументов"
+          artifact: "cmd/app/compare_prices/main_test.go"
+          depends_on: ["task-5.1"]
+          skills_to_load:
+            - "core/testing"
+          context_budget: low
+          ac_coverage:
+            - "AC-ERR.1"
+            - "AC-ERR.2"
+            - "AC-ERR.3"
+            - "AC-ERR.5"
+          validation: "Тесты проходят"
+      checkpoint:
+        description: "Все тесты проходят"
+        criteria:
+          - "go test ./... проходит"
+          - "Build успешен"

@@ -50,7 +50,7 @@ func TestCalculateMomentumForDates_HappyPath(t *testing.T) {
 	// Проверяем значения
 	momentumMap := make(map[string]float64)
 	for _, m := range result {
-		momentumMap[m.Code] = m.Value
+		momentumMap[string(m.Ratio)] = m.Value
 	}
 
 	// 5/50 = (100-1000)/1000*100 = -90
@@ -77,7 +77,7 @@ func TestCalculateMomentumForDates_PartialData(t *testing.T) {
 
 	// Ожидаем только 1 momentum: 5/50
 	assert.Len(t, result, 1)
-	assert.Equal(t, "5/50", result[0].Code)
+	assert.Equal(t, store.MomentumRatio5_50, result[0].Ratio)
 	assert.InDelta(t, -90.0, result[0].Value, 0.001)
 }
 
@@ -189,7 +189,7 @@ func TestCalculateMomentumForDates_AllPairsCalculated(t *testing.T) {
 	}
 
 	for _, m := range result {
-		key := m.Date + "|" + m.Code
+		key := m.Date + "|" + string(m.Ratio)
 		expected, ok := expectedValues[key]
 		assert.True(t, ok, "unexpected momentum: %s", key)
 		assert.InDelta(t, expected, m.Value, 0.001, "value mismatch for %s", key)

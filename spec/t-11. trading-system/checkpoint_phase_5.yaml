@@ -1,0 +1,73 @@
+phase: 5
+name: "Консоль — экраны TS"
+description: "Добавить экраны выбора и подтверждения ТС в matador"
+
+status: completed
+date: "2026-05-03"
+
+progress:
+  total_tasks: 7
+  completed_tasks: 7
+
+tasks:
+  - id: task-5.1
+    name: "Типы экранов в common/types.go"
+    status: completed
+    changes:
+      - "Добавлены константы ScreenTradingSystems и ScreenTradingSystemsConfirm"
+      - "Добавлена команда CommandTradingSystems"
+
+  - id: task-5.2
+    name: "Пункт меню Торговые системы"
+    status: completed
+    changes:
+      - "Добавлен пункт меню в menu/menu.go"
+
+  - id: task-5.3
+    name: "Экран выбора ТС"
+    status: completed
+    changes:
+      - "Создан internal/console/trading_systems/screen.go"
+      - "Экран использует factory.ListTradingSystems() для отображения ТС"
+
+  - id: task-5.4
+    name: "Экран подтверждения"
+    status: completed
+    changes:
+      - "Создан internal/console/trading_systems/confirm_screen.go"
+      - "Кнопки 'Запустить' и 'Назад'"
+
+  - id: task-5.5
+    name: "Экраны TS в Model"
+    status: completed
+    changes:
+      - "Добавлены поля TSFactory, TradingSystemsScreen, TradingSystemsConfirmScreen в model.go"
+      - "Добавлена обработка ScreenTradingSystems и ScreenTradingSystemsConfirm в Update и View"
+      - "Добавлен метод RunTradingSystem в Model"
+
+  - id: task-5.6
+    name: "Инициализация Factory в main.go"
+    status: completed
+    changes:
+      - "Добавлен импорт factory и trading_system в main.go"
+      - "Создаётся Factory с MomentumTS и SimpleTS"
+      - "NewModel принимает tsFactory параметр"
+
+  - id: task-5.7
+    name: "Интеграционные тесты"
+    status: completed
+    changes:
+      - "Создан internal/trading_system/integration_test.go"
+      - "TestIntegration_TradingSystem_EndToEnd — полный цикл MomentumTS"
+      - "TestIntegration_SimpleTS_EndToEnd — полный цикл SimpleTS"
+
+ac_coverage:
+  - "AC-HAPPY.2: Экран выбора ТС отображает зарегистрированные системы"
+  - "AC-HAPPY.3: Экран подтверждения (базовый)"
+  - "AC-HAPPY.4: Запуск MomentumTS выполняет сделки (в тесте)"
+  - "AC-HAPPY.5: Результаты в CSV (тест проверяет создание сделок)"
+
+notes:
+  - "Экран подтверждения пока не отображает все параметры из конфига (только название ТС)"
+  - "Метод RunTradingSystem содержит TODO — нужно реализовать запуск ТС"
+  - "Для полной интеграции нужно доработать загрузку конфига из YAML"

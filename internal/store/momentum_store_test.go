@@ -88,14 +88,14 @@ func TestMomentumStore_SaveMomentumBatch(t *testing.T) {
 			Ticker:   "AAPL",
 			Datetime: time.Date(2024, 1, 15, 0, 0, 0, 0, time.UTC),
 			Date:     "2024-01-15",
-			Code:     "5/50",
+			Ratio:    MomentumRatio5_50,
 			Value:    1.234,
 		},
 		{
 			Ticker:   "AAPL",
 			Datetime: time.Date(2024, 1, 16, 0, 0, 0, 0, time.UTC),
 			Date:     "2024-01-16",
-			Code:     "5/50",
+			Ratio:    MomentumRatio5_50,
 			Value:    1.456,
 		},
 	}
@@ -124,7 +124,7 @@ func TestMomentumStore_Idempotency(t *testing.T) {
 			Ticker:   "MSFT",
 			Datetime: time.Date(2024, 2, 1, 0, 0, 0, 0, time.UTC),
 			Date:     "2024-02-01",
-			Code:     "10/100",
+			Ratio:    MomentumRatio10_100,
 			Value:    1.111,
 		},
 	}
@@ -158,21 +158,21 @@ func TestMomentumStore_GetExistingKeys(t *testing.T) {
 			Ticker:   "GOOGL",
 			Datetime: time.Date(2024, 3, 1, 0, 0, 0, 0, time.UTC),
 			Date:     "2024-03-01",
-			Code:     "20/200",
+			Ratio:    MomentumRatio20_200,
 			Value:    0.999,
 		},
 		{
 			Ticker:   "GOOGL",
 			Datetime: time.Date(2024, 3, 2, 0, 0, 0, 0, time.UTC),
 			Date:     "2024-03-02",
-			Code:     "20/200",
+			Ratio:    MomentumRatio20_200,
 			Value:    1.001,
 		},
 		{
 			Ticker:   "GOOGL",
 			Datetime: time.Date(2024, 3, 1, 0, 0, 0, 0, time.UTC),
 			Date:     "2024-03-01",
-			Code:     "10/100",
+			Ratio:    MomentumRatio10_100,
 			Value:    1.050,
 		},
 	}
@@ -191,213 +191,6 @@ func TestMomentumStore_GetExistingKeys(t *testing.T) {
 	assert.Equal(t, 3, len(keys))
 }
 
-// TestSMAStore_GetTickersWithSMA тестирует получение тикеров с SMA
-func TestSMAStore_GetTickersWithSMA(t *testing.T) {
-	db, cleanup := setupMomentumTestDB(t)
-	defer cleanup()
-
-	ctx := context.Background()
-	smaStore := NewSMAStore(db)
-
-	smaData := []Sma{
-		{
-			TickerID: "AAPL",
-			Timeframe: "1d",
-			Period: 5,
-			Value: 150.0,
-			Date: "2024-01-15",
-		},
-		{
-			TickerID: "AAPL",
-			Timeframe: "1d",
-			Period: 10,
-			Value: 152.0,
-			Date: "2024-01-15",
-		},
-		{
-			TickerID: "AAPL",
-			Timeframe: "1d",
-			Period: 50,
-			Value: 155.0,
-			Date: "2024-01-15",
-		},
-		{
-			TickerID: "AAPL",
-			Timeframe: "1d",
-			Period: 100,
-			Value: 158.0,
-			Date: "2024-01-15",
-		},
-		{
-			TickerID: "AAPL",
-			Timeframe: "1d",
-			Period: 20,
-			Value: 151.0,
-			Date: "2024-01-15",
-		},
-		{
-			TickerID: "AAPL",
-			Timeframe: "1d",
-			Period: 200,
-			Value: 160.0,
-			Date: "2024-01-15",
-		},
-		// MSFT - только часть периодов
-		{
-			TickerID: "MSFT",
-			Timeframe: "1d",
-			Period: 5,
-			Value: 300.0,
-			Date: "2024-01-15",
-		},
-		{
-			TickerID: "MSFT",
-			Timeframe: "1d",
-			Period: 10,
-			Value: 302.0,
-			Date: "2024-01-15",
-		},
-	}
-
-	err := smaStore.SaveBatch(ctx, smaData)
-	require.NoError(t, err)
-
-	// Получаем тикеры с полным набором периодов через SMAStore
-	allTickers, err := smaStore.GetAllTickers(ctx)
-	require.NoError(t, err)
-
-	// Фильтруем: оставляем только тикеры с полным набором периодов
-	requiredPeriods := []Period{5, 10, 20, 50, 100, 200}
-	var validTickers []string
-	for _, ticker := range allTickers {
-		filter := NewGetSMAFilter(ticker, requiredPeriods)
-		smaData, err := smaStore.GetSMAByFilter(ctx, filter)
-		if err != nil {
-			continue
-		}
-		// Проверяем наличие всех периодов
-		periodsFound := make(map[Period]bool)
-		for _, sma := range smaData {
-			periodsFound[sma.Period] = true
-		}
-		if len(periodsFound) == len(requiredPeriods) {
-			validTickers = append(validTickers, ticker)
-		}
-	}
-
-	// AAPL должен быть в списке (есть все 6 периодов)
-	assert.Contains(t, validTickers, "AAPL")
-	// MSFT не должен быть (нет периодов 20, 50, 100, 200)
-	assert.NotContains(t, validTickers, "MSFT")
-}
-
-// TestSMAStore_GetSMAByFilter тестирует получение SMA по фильтру
-func TestSMAStore_GetSMAByFilter(t *testing.T) {
-	db, cleanup := setupMomentumTestDB(t)
-	defer cleanup()
-
-	ctx := context.Background()
-	smaStore := NewSMAStore(db)
-
-	// Сохраняем тестовые SMA данные
-	smaData := []Sma{
-		{
-			TickerID: "TSLA",
-			Timeframe: "1d",
-			Period: 5,
-			Value: 200.0,
-			Date: "2024-01-10",
-		},
-		{
-			TickerID: "TSLA",
-			Timeframe: "1d",
-			Period: 5,
-			Value: 205.0,
-			Date: "2024-01-15",
-		},
-		{
-			TickerID: "TSLA",
-			Timeframe: "1d",
-			Period: 50,
-			Value: 210.0,
-			Date: "2024-01-10",
-		},
-		{
-			TickerID: "TSLA",
-			Timeframe: "1d",
-			Period: 50,
-			Value: 215.0,
-			Date: "2024-01-15",
-		},
-		// Данные для другого периода - не должны попасть в результат
-		{
-			TickerID: "TSLA",
-			Timeframe: "1d",
-			Period: 10,
-			Value: 207.0,
-			Date: "2024-01-15",
-		},
-	}
-
-	err := smaStore.SaveBatch(ctx, smaData)
-	require.NoError(t, err)
-
-	// Получаем SMA только для периодов 5 и 50 через фильтр
-	filter := NewGetSMAFilter("TSLA", []Period{5, 50})
-	smas, err := smaStore.GetSMAByFilter(ctx, filter)
-	require.NoError(t, err)
-
-	// Должны получить 4 записи (2 даты * 2 периода)
-	assert.Equal(t, 4, len(smas))
-
-	// Проверяем, что только нужные периоды
-	periodsMap := make(map[Period]bool)
-	for _, sma := range smas {
-		periodsMap[sma.Period] = true
-	}
-	assert.True(t, periodsMap[Period(5)])
-	assert.True(t, periodsMap[Period(50)])
-	assert.False(t, periodsMap[Period(10)])
-}
-
-// TestSMAStore_GetSMAByFilter_EmptyPeriods тестирует поведение с пустым списком периодов
-func TestSMAStore_GetSMAByFilter_EmptyPeriods(t *testing.T) {
-	db, cleanup := setupMomentumTestDB(t)
-	defer cleanup()
-
-	ctx := context.Background()
-	smaStore := NewSMAStore(db)
-
-	// Сохраняем тестовые SMA данные
-	smaData := []Sma{
-		{
-			TickerID: "GOOGL",
-			Timeframe: "1d",
-			Period: 5,
-			Value: 100.0,
-			Date: "2024-01-15",
-		},
-		{
-			TickerID: "GOOGL",
-			Timeframe: "1d",
-			Period: 10,
-			Value: 102.0,
-			Date: "2024-01-15",
-		},
-	}
-
-	err := smaStore.SaveBatch(ctx, smaData)
-	require.NoError(t, err)
-
-	// Получаем SMA с пустым списком периодов - должны получить все
-	filter := NewGetSMAFilter("GOOGL", []Period{})
-	smas, err := smaStore.GetSMAByFilter(ctx, filter)
-	require.NoError(t, err)
-
-	// Должны получить все 2 записи
-	assert.Equal(t, 2, len(smas))
-}
-
 // TestMomentumStore_EmptyData тестирует обработку пустых данных
 func TestMomentumStore_EmptyData(t *testing.T) {
 	db, cleanup := setupMomentumTestDB(t)
@@ -414,4 +207,93 @@ func TestMomentumStore_EmptyData(t *testing.T) {
 	keys, err := store.GetExistingKeys(ctx, "NONEXISTENT")
 	require.NoError(t, err)
 	assert.Equal(t, 0, len(keys))
+}
+
+// TestMomentumStore_GetBy_FullFlow тестирует полный цикл GetBy с фильтрацией
+func TestMomentumStore_GetBy_FullFlow(t *testing.T) {
+	db, cleanup := setupMomentumTestDB(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	store := NewMomentumStore(db)
+
+	// Подготовка данных
+	testData := []Momentum{
+		{Ticker: "AAPL", Datetime: time.Date(2024, 1, 15, 0, 0, 0, 0, time.UTC), Date: "2024-01-15", Ratio: MomentumRatio5_50, Value: 1.10},
+		{Ticker: "AAPL", Datetime: time.Date(2024, 1, 16, 0, 0, 0, 0, time.UTC), Date: "2024-01-16", Ratio: MomentumRatio5_50, Value: 1.15},
+		{Ticker: "AAPL", Datetime: time.Date(2024, 1, 15, 0, 0, 0, 0, time.UTC), Date: "2024-01-15", Ratio: MomentumRatio10_100, Value: 1.05},
+		{Ticker: "MSFT", Datetime: time.Date(2024, 1, 15, 0, 0, 0, 0, time.UTC), Date: "2024-01-15", Ratio: MomentumRatio5_50, Value: 1.20},
+		{Ticker: "MSFT", Datetime: time.Date(2024, 1, 16, 0, 0, 0, 0, time.UTC), Date: "2024-01-16", Ratio: MomentumRatio5_50, Value: 1.25},
+		{Ticker: "GOOGL", Datetime: time.Date(2024, 1, 15, 0, 0, 0, 0, time.UTC), Date: "2024-01-15", Ratio: MomentumRatio10_100, Value: 1.30},
+	}
+
+	err := store.SaveMomentumBatch(ctx, testData)
+	require.NoError(t, err)
+
+	// Тест 1: Получить все данные без фильтра
+	allData, err := store.GetBy(ctx, NewMomentumFilter())
+	require.NoError(t, err)
+	assert.GreaterOrEqual(t, len(allData), 6, "Should get at least 6 records")
+
+	// Тест 2: Фильтр по тикерам
+	byTickers, err := store.GetBy(ctx, NewMomentumFilter().WithTickers([]string{"AAPL"}))
+	require.NoError(t, err)
+	assert.Equal(t, 3, len(byTickers), "AAPL should have 3 records")
+	for _, m := range byTickers {
+		assert.Equal(t, "AAPL", m.Ticker)
+	}
+
+	// Тест 3: Фильтр по датам
+	byDate, err := store.GetBy(ctx, NewMomentumFilter().
+		WithDateRange(
+			time.Date(2024, 1, 15, 0, 0, 0, 0, time.UTC),
+			time.Date(2024, 1, 15, 23, 59, 59, 0, time.UTC),
+		))
+	require.NoError(t, err)
+	assert.Equal(t, 4, len(byDate), "Should have 4 records for 2024-01-15")
+
+	// Тест 4: Фильтр по ratio
+	byRatio, err := store.GetBy(ctx, NewMomentumFilter().
+		WithRatios([]MomentumRatio{MomentumRatio5_50}))
+	require.NoError(t, err)
+	assert.Equal(t, 4, len(byRatio), "Should have 4 records with 5/50 ratio")
+	for _, m := range byRatio {
+		assert.Equal(t, MomentumRatio5_50, m.Ratio)
+	}
+
+	// Тест 5: Комбинированный фильтр (тикер + ratio)
+	combo, err := store.GetBy(ctx, NewMomentumFilter().
+		WithTickers([]string{"AAPL"}).
+		WithRatios([]MomentumRatio{MomentumRatio5_50}))
+	require.NoError(t, err)
+	assert.Equal(t, 2, len(combo), "AAPL with 5/50 should have 2 records")
+
+	// Тест 6: Limit и Offset
+	limited, err := store.GetBy(ctx, NewMomentumFilter().
+		WithRatios([]MomentumRatio{MomentumRatio5_50}).
+		WithLimit(2).
+		WithOffset(1))
+	require.NoError(t, err)
+	assert.Equal(t, 2, len(limited), "Should return 2 records with limit 2")
+
+	// Тест 7: Пустой результат
+	empty, err := store.GetBy(ctx, NewMomentumFilter().
+		WithTickers([]string{"NONEXISTENT"}))
+	require.NoError(t, err)
+	assert.Equal(t, 0, len(empty), "Should return empty for nonexistent ticker")
+}
+
+// TestMomentumStore_GetBy_EmptyFilter тестирует GetBy с пустым фильтром
+func TestMomentumStore_GetBy_EmptyFilter(t *testing.T) {
+	db, cleanup := setupMomentumTestDB(t)
+	defer cleanup()
+
+	ctx := context.Background()
+	store := NewMomentumStore(db)
+
+	// Пустой фильтр должен вернуть все данные
+	result, err := store.GetBy(ctx, NewMomentumFilter())
+	require.NoError(t, err)
+	// Ожидаем пустой или nil результат, без ошибки
+	assert.NotNil(t, result)
 }

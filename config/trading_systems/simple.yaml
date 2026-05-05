@@ -1,0 +1,17 @@
+# Simple Trading System Configuration
+name: "simple"
+description: "Simple trading system that trades specified tickers"
+
+# Common settings
+commission_rate: 0.001  # 0.1% commission
+size: 100               # Number of shares per position
+deal_type: "long"       # "long" or "short"
+rebalance_days: 60      # Rebalance every 60 days
+
+# SimpleTS specific settings
+tickers:
+  - "AAPL"
+  - "MSFT"
+  - "GOOGL"
+  - "AMZN"
+  - "TSLA"

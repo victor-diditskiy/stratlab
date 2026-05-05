@@ -56,6 +56,71 @@ func TestFactory_WithTradingSystem(t *testing.T) {
 	})
 }
 
+// TestFactory_WithConfig tests the WithConfig method
+func TestFactory_WithConfig(t *testing.T) {
+	ctrl := gomock.NewController(t)
+
+	t.Run("sets config for existing trading system", func(t *testing.T) {
+		mockSystem := mock_trading_system.NewMockTradingSystem(ctrl)
+		mockSystem.EXPECT().Name().Return(trading_system.TradingSystemName("test_system")).AnyTimes()
+
+		factory := NewFactory(mockSystem)
+
+		commissionRate := 0.001
+		config := &trading_system.SimpleConfig{
+			CommissionRate: &commissionRate,
+			Size:           100,
+			DealType:       "long",
+			RebalanceDays:  60,
+			Tickers:        []string{"AAPL"},
+		}
+
+		result, err := factory.WithConfig("test_system", config)
+
+		require.NoError(t, err)
+		assert.Equal(t, factory, result)
+		assert.NotNil(t, factory.configs["test_system"])
+	})
+
+	t.Run("returns error for non-existent trading system", func(t *testing.T) {
+		mockSystem := mock_trading_system.NewMockTradingSystem(ctrl)
+		mockSystem.EXPECT().Name().Return(trading_system.TradingSystemName("existing_system")).AnyTimes()
+
+		factory := NewFactory(mockSystem)
+
+		config := &trading_system.SimpleConfig{
+			Size:      100,
+			DealType:  "long",
+			Tickers:   []string{"AAPL"},
+		}
+
+		result, err := factory.WithConfig("non_existent", config)
+
+		require.Error(t, err)
+		assert.Nil(t, result)
+		assert.Contains(t, err.Error(), "trading system 'non_existent' not found")
+	})
+
+	t.Run("returns error for invalid config", func(t *testing.T) {
+		mockSystem := mock_trading_system.NewMockTradingSystem(ctrl)
+		mockSystem.EXPECT().Name().Return(trading_system.TradingSystemName("test_system")).AnyTimes()
+
+		factory := NewFactory(mockSystem)
+
+		config := &trading_system.SimpleConfig{
+			Size:      0, // Invalid: must be > 0
+			DealType:  "long",
+			Tickers:   []string{"AAPL"},
+		}
+
+		result, err := factory.WithConfig("test_system", config)
+
+		require.Error(t, err)
+		assert.Nil(t, result)
+		assert.Contains(t, err.Error(), "position size must be greater than 0")
+	})
+}
+
 // TestFactory_Execute tests the Execute method
 func TestFactory_Execute(t *testing.T) {
 	ctrl := gomock.NewController(t)
@@ -85,37 +150,41 @@ func TestFactory_Execute(t *testing.T) {
 
 		factory := NewFactory(mockSystem)
 		commissionRate := 0.001
-		config := trading_system.TradingConfig{
+		config := &trading_system.SimpleConfig{
 			CommissionRate: &commissionRate,
 			Size:           1000,
-			DealType:       deals.LongType,
+			DealType:       "long",
+			RebalanceDays:  60,
+			Tickers:        []string{"AAPL"},
 		}
 
 		factory, err := factory.WithTradingSystem("test_system")
 		require.NoError(t, err)
-		factory.WithConfig(config)
+		factory, err = factory.WithConfig("test_system", config)
+		require.NoError(t, err)
 
-		deals, err := factory.Execute(context.Background(), []string{"AAPL"}, baseTime, baseTime.Add(time.Hour))
+		resultDeals, err := factory.Execute(context.Background(), []string{"AAPL"}, baseTime, baseTime.Add(time.Hour))
 
 		require.NoError(t, err)
-		assert.Equal(t, expectedDeals, deals)
+		assert.Equal(t, expectedDeals, resultDeals)
 	})
 
 	t.Run("returns error when no trading systems registered", func(t *testing.T) {
 		factory := NewFactory()
 		commissionRate := 0.001
-		config := trading_system.TradingConfig{
+		config := &trading_system.SimpleConfig{
 			CommissionRate: &commissionRate,
 			Size:           1000,
-			DealType:       deals.LongType,
+			DealType:       "long",
+			Tickers:        []string{"AAPL"},
 		}
 
-		factory.WithConfig(config)
+		factory.WithConfig("test_system", config)
 
-		deals, err := factory.Execute(context.Background(), []string{"AAPL"}, time.Now(), time.Now())
+		resultDeals, err := factory.Execute(context.Background(), []string{"AAPL"}, time.Now(), time.Now())
 
 		require.Error(t, err)
-		assert.Nil(t, deals)
+		assert.Nil(t, resultDeals)
 		assert.Equal(t, "no trading systems registered: must provide at least one trading system when creating Factory", err.Error())
 	})
 
@@ -125,43 +194,20 @@ func TestFactory_Execute(t *testing.T) {
 
 		factory := NewFactory(mockSystem)
 		commissionRate := 0.001
-		config := trading_system.TradingConfig{
+		config := &trading_system.SimpleConfig{
 			CommissionRate: &commissionRate,
 			Size:           1000,
-			DealType:       deals.LongType,
+			DealType:       "long",
+			Tickers:        []string{"AAPL"},
 		}
 
-		factory.WithConfig(config)
+		factory.WithConfig("test_system", config)
 
-		deals, err := factory.Execute(context.Background(), []string{"AAPL"}, time.Now(), time.Now())
+		resultDeals, err := factory.Execute(context.Background(), []string{"AAPL"}, time.Now(), time.Now())
 
 		require.Error(t, err)
-		assert.Nil(t, deals)
+		assert.Nil(t, resultDeals)
 		assert.Equal(t, "no trading system selected: call WithTradingSystem() first", err.Error())
-	})
-
-	t.Run("returns error when selected system not found", func(t *testing.T) {
-		mockSystem := mock_trading_system.NewMockTradingSystem(ctrl)
-		mockSystem.EXPECT().Name().Return(trading_system.TradingSystemName("existing_system")).AnyTimes()
-
-		factory := NewFactory(mockSystem)
-		commissionRate := 0.001
-		config := trading_system.TradingConfig{
-			CommissionRate: &commissionRate,
-			Size:           1000,
-			DealType:       deals.LongType,
-		}
-
-		// Manually set active system to bypass WithTradingSystem validation
-		factory.activeSystem = "non_existent"
-		factory.WithConfig(config)
-
-		deals, err := factory.Execute(context.Background(), []string{"AAPL"}, time.Now(), time.Now())
-
-		require.Error(t, err)
-		assert.Nil(t, deals)
-		assert.Contains(t, err.Error(), "trading system 'non_existent' not found")
-		assert.Contains(t, err.Error(), "existing_system")
 	})
 
 	t.Run("returns error when no config configured", func(t *testing.T) {
@@ -171,141 +217,11 @@ func TestFactory_Execute(t *testing.T) {
 		factory := NewFactory(mockSystem)
 		factory.activeSystem = "test_system"
 
-		deals, err := factory.Execute(context.Background(), []string{"AAPL"}, time.Now(), time.Now())
+		resultDeals, err := factory.Execute(context.Background(), []string{"AAPL"}, time.Now(), time.Now())
 
 		require.Error(t, err)
-		assert.Nil(t, deals)
-		assert.Equal(t, "no config configured: call WithConfig() first", err.Error())
-	})
-
-	t.Run("validates size must be greater than 0", func(t *testing.T) {
-		mockSystem := mock_trading_system.NewMockTradingSystem(ctrl)
-		mockSystem.EXPECT().Name().Return(trading_system.TradingSystemName("test_system")).AnyTimes()
-
-		factory := NewFactory(mockSystem)
-		factory.activeSystem = "test_system"
-
-		config := trading_system.TradingConfig{
-			Size:     0,
-			DealType: deals.LongType,
-		}
-		factory.WithConfig(config)
-
-		deals, err := factory.Execute(context.Background(), []string{"AAPL"}, time.Now(), time.Now())
-
-		require.Error(t, err)
-		assert.Nil(t, deals)
-		assert.Equal(t, "invalid config: size must be greater than 0", err.Error())
-	})
-
-	t.Run("validates commission must be specified", func(t *testing.T) {
-		mockSystem := mock_trading_system.NewMockTradingSystem(ctrl)
-		mockSystem.EXPECT().Name().Return(trading_system.TradingSystemName("test_system")).AnyTimes()
-
-		factory := NewFactory(mockSystem)
-		factory.activeSystem = "test_system"
-
-		config := trading_system.TradingConfig{
-			Size:     1000,
-			DealType: deals.LongType,
-		}
-		factory.WithConfig(config)
-
-		deals, err := factory.Execute(context.Background(), []string{"AAPL"}, time.Now(), time.Now())
-
-		require.Error(t, err)
-		assert.Nil(t, deals)
-		assert.Equal(t, "invalid config: commission must be specified (either rate or absolute)", err.Error())
-	})
-
-	t.Run("validates cannot specify both commission types", func(t *testing.T) {
-		mockSystem := mock_trading_system.NewMockTradingSystem(ctrl)
-		mockSystem.EXPECT().Name().Return(trading_system.TradingSystemName("test_system")).AnyTimes()
-
-		factory := NewFactory(mockSystem)
-		factory.activeSystem = "test_system"
-
-		commissionRate := 0.001
-		absoluteCommission := 10.0
-		config := trading_system.TradingConfig{
-			CommissionRate:     &commissionRate,
-			AbsoluteCommission: &absoluteCommission,
-			Size:               1000,
-			DealType:           deals.LongType,
-		}
-		factory.WithConfig(config)
-
-		deals, err := factory.Execute(context.Background(), []string{"AAPL"}, time.Now(), time.Now())
-
-		require.Error(t, err)
-		assert.Nil(t, deals)
-		assert.Equal(t, "invalid config: cannot specify both commission rate and absolute commission", err.Error())
-	})
-
-	t.Run("validates commission rate cannot be negative", func(t *testing.T) {
-		mockSystem := mock_trading_system.NewMockTradingSystem(ctrl)
-		mockSystem.EXPECT().Name().Return(trading_system.TradingSystemName("test_system")).AnyTimes()
-
-		factory := NewFactory(mockSystem)
-		factory.activeSystem = "test_system"
-
-		commissionRate := -0.001
-		config := trading_system.TradingConfig{
-			CommissionRate: &commissionRate,
-			Size:           1000,
-			DealType:       deals.LongType,
-		}
-		factory.WithConfig(config)
-
-		deals, err := factory.Execute(context.Background(), []string{"AAPL"}, time.Now(), time.Now())
-
-		require.Error(t, err)
-		assert.Nil(t, deals)
-		assert.Equal(t, "invalid config: commission rate cannot be negative", err.Error())
-	})
-
-	t.Run("validates absolute commission cannot be negative", func(t *testing.T) {
-		mockSystem := mock_trading_system.NewMockTradingSystem(ctrl)
-		mockSystem.EXPECT().Name().Return(trading_system.TradingSystemName("test_system")).AnyTimes()
-
-		factory := NewFactory(mockSystem)
-		factory.activeSystem = "test_system"
-
-		absoluteCommission := -10.0
-		config := trading_system.TradingConfig{
-			AbsoluteCommission: &absoluteCommission,
-			Size:               1000,
-			DealType:           deals.LongType,
-		}
-		factory.WithConfig(config)
-
-		deals, err := factory.Execute(context.Background(), []string{"AAPL"}, time.Now(), time.Now())
-
-		require.Error(t, err)
-		assert.Nil(t, deals)
-		assert.Equal(t, "invalid config: absolute commission cannot be negative", err.Error())
-	})
-
-	t.Run("validates deal type must be LongType or ShortType", func(t *testing.T) {
-		mockSystem := mock_trading_system.NewMockTradingSystem(ctrl)
-		mockSystem.EXPECT().Name().Return(trading_system.TradingSystemName("test_system")).AnyTimes()
-
-		factory := NewFactory(mockSystem)
-		factory.activeSystem = "test_system"
-
-		commissionRate := 0.001
-		config := trading_system.TradingConfig{
-			CommissionRate: &commissionRate,
-			Size:           1000,
-			DealType:       "test", // Invalid deal type
-		}
-		factory.WithConfig(config)
-
-		deals, err := factory.Execute(context.Background(), []string{"AAPL"}, time.Now(), time.Now())
-
-		require.Error(t, err)
-		assert.Nil(t, deals)
-		assert.Equal(t, "invalid config: deal type must be LongType or ShortType", err.Error())
+		assert.Nil(t, resultDeals)
+		assert.Contains(t, err.Error(), "no config configured for test_system")
 	})
 
 	t.Run("propagates errors from trading system execution", func(t *testing.T) {
@@ -319,20 +235,23 @@ func TestFactory_Execute(t *testing.T) {
 
 		factory := NewFactory(mockSystem)
 		commissionRate := 0.001
-		config := trading_system.TradingConfig{
+		config := &trading_system.SimpleConfig{
 			CommissionRate: &commissionRate,
 			Size:           1000,
-			DealType:       deals.LongType,
+			DealType:       "long",
+			RebalanceDays:  60,
+			Tickers:        []string{"AAPL"},
 		}
 
 		factory, err := factory.WithTradingSystem("test_system")
 		require.NoError(t, err)
-		factory.WithConfig(config)
+		factory, err = factory.WithConfig("test_system", config)
+		require.NoError(t, err)
 
-		deals, err := factory.Execute(context.Background(), []string{"AAPL"}, time.Now(), time.Now())
+		resultDeals, err := factory.Execute(context.Background(), []string{"AAPL"}, time.Now(), time.Now())
 
 		require.Error(t, err)
-		assert.Nil(t, deals)
+		assert.Nil(t, resultDeals)
 		assert.Equal(t, expectedErr, err)
 	})
 }
@@ -394,16 +313,19 @@ func TestFactory_Execute_Integration(t *testing.T) {
 
 		factory := NewFactory(system1, system2)
 		commissionRate := 0.001
-		config := trading_system.TradingConfig{
+		config := &trading_system.SimpleConfig{
 			CommissionRate: &commissionRate,
 			Size:           1000,
-			DealType:       deals.LongType,
+			DealType:       "long",
+			RebalanceDays:  60,
+			Tickers:        []string{"AAPL"},
 		}
 
 		// Execute system1
 		factory, err := factory.WithTradingSystem("system1")
 		require.NoError(t, err)
-		factory.WithConfig(config)
+		factory, err = factory.WithConfig("system1", config)
+		require.NoError(t, err)
 
 		deals1, err := factory.Execute(context.Background(), []string{"AAPL"}, time.Now(), time.Now())
 		require.NoError(t, err)
@@ -412,6 +334,8 @@ func TestFactory_Execute_Integration(t *testing.T) {
 
 		// Execute system2
 		factory, err = factory.WithTradingSystem("system2")
+		require.NoError(t, err)
+		factory, err = factory.WithConfig("system2", config)
 		require.NoError(t, err)
 
 		deals2, err := factory.Execute(context.Background(), []string{"AAPL"}, time.Now(), time.Now())

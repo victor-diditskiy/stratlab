@@ -122,7 +122,7 @@ func (mr *MockDealFactoryMockRecorder) WithOutPrice(date, price interface{}) *go
 }
 
 // WithPositionPrices mocks base method.
-func (m *MockDealFactory) WithPositionPrices(prices []store.Price1m) deals.DealFactory {
+func (m *MockDealFactory) WithPositionPrices(prices []*store.PriceCandle) deals.DealFactory {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "WithPositionPrices", prices)
 	ret0, _ := ret[0].(deals.DealFactory)

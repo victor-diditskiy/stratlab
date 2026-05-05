@@ -1,0 +1,11 @@
+# Trading Systems Configuration
+# This file includes all trading system configurations
+
+trading_systems:
+  momentum:
+    config_file: "config/trading_systems/momentum.yaml"
+    type: "momentum"
+
+  simple:
+    config_file: "config/trading_systems/simple.yaml"
+    type: "simple"

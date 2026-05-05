@@ -12,9 +12,31 @@ import (
 	momentumapp "github.com/victor-diditskiy/finam-downloader/internal/momentum"
 )
 
+// Model модель экрана Momentum (реализует tea.Model)
+type Model struct {
+	Screen             common.Screen
+	Command            common.Command
+	MomentumCalculator momentumapp.MomentumCalculatorInterface
+}
+
+// Init инициализация (реализует tea.Model)
+func (m *Model) Init() tea.Cmd {
+	return nil
+}
+
+// Update обновление (реализует tea.Model)
+func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	return m, nil
+}
+
+// View отображение (реализует tea.Model)
+func (m *Model) View() string {
+	return ""
+}
+
 // MomentumScreen экран для расчёта Momentum
 type MomentumScreen struct {
-	model         *momentumModel
+	model         *Model
 	selectedIdx   int
 	buttons       []string
 	isCalculating bool
@@ -22,18 +44,11 @@ type MomentumScreen struct {
 	calcResult    *MomentumCalcResult
 }
 
-// momentumModel ссылка на модель matador
-type momentumModel struct {
-	Screen             common.Screen
-	Command            common.Command
-	MomentumCalculator momentumapp.MomentumCalculatorInterface
-}
-
 // MomentumCalcResult результат расчёта Momentum
 type MomentumCalcResult struct {
-	Success    bool
-	Message    string
-	Statistic  momentumapp.MomentumStatistic
+	Success   bool
+	Message   string
+	Statistic momentumapp.MomentumStatistic
 }
 
 // NewMomentumScreen создаёт новый экран Momentum
@@ -41,7 +56,7 @@ func NewMomentumScreen(m interface {
 	GetMomentumCalculator() momentumapp.MomentumCalculatorInterface
 }) *MomentumScreen {
 	return &MomentumScreen{
-		model:       &momentumModel{MomentumCalculator: m.GetMomentumCalculator()},
+		model:       &Model{MomentumCalculator: m.GetMomentumCalculator()},
 		selectedIdx: 0,
 		buttons:     []string{"Рассчитать Momentum", "Назад"},
 	}
@@ -78,6 +93,7 @@ func (s *MomentumScreen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			s.isCalculating = false
 			s.model.Screen = common.ScreenMainMenu
 			s.model.Command = common.CommandNone
+			return s, nil
 		}
 	case MomentumCalcResult:
 		s.isCalculating = false

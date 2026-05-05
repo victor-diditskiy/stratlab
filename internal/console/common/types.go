@@ -21,6 +21,9 @@ const (
 	ScreenProgress               // Экран прогресса загрузки
 	ScreenResult                 // Экран результата загрузки
 	ScreenDividends              // Загрузка дивидендов
+	ScreenTradingSystems         // Выбор торговой системы
+	ScreenTradingSystemsDates    // Выбор дат для ТС
+	ScreenTradingSystemsConfirm  // Подтверждение запуска ТС
 )
 
 // Command команда, выбранная в главном меню
@@ -33,6 +36,7 @@ const (
 	CommandMomentum
 	CommandTradingDates
 	CommandLoadPlannedDividends
+	CommandTradingSystems
 )
 
 // Keys клавиши

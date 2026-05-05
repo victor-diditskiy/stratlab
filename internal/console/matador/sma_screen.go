@@ -41,26 +41,39 @@ func NewSMAScreen(m *Model) *SMAScreen {
 	}
 }
 
-// Update обновление экрана
-func (s *SMAScreen) Update(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch {
-	case key.Matches(msg, common.Keys.Up):
-		if s.selectedIdx > 0 {
-			s.selectedIdx--
+// Init инициализация (реализует tea.Model)
+func (s *SMAScreen) Init() tea.Cmd {
+	return nil
+}
+
+// Update обновление экрана (реализует tea.Model)
+func (s *SMAScreen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.KeyMsg:
+		switch {
+		case key.Matches(msg, common.Keys.Up):
+			if s.selectedIdx > 0 {
+				s.selectedIdx--
+			}
+		case key.Matches(msg, common.Keys.Down):
+			if s.selectedIdx < len(s.buttons)-1 {
+				s.selectedIdx++
+			}
+		case key.Matches(msg, common.Keys.Enter):
+			return s.handleEnter()
+		case key.Matches(msg, common.Keys.Back):
+			s.isCalculated = false
+			s.isCalculating = false
+			s.model.Screen = common.ScreenMainMenu
+			s.model.Command = common.CommandNone
+			return s, nil
 		}
-	case key.Matches(msg, common.Keys.Down):
-		if s.selectedIdx < len(s.buttons)-1 {
-			s.selectedIdx++
-		}
-	case key.Matches(msg, common.Keys.Enter):
-		return s.handleEnter()
-	case key.Matches(msg, common.Keys.Back):
-		s.isCalculated = false
+	case SMACalcResult:
 		s.isCalculating = false
-		s.model.Screen = common.ScreenMainMenu
-		s.model.Command = common.CommandNone
+		s.isCalculated = true
+		s.calcResult = &msg
 	}
-	return s.model, nil
+	return s, nil
 }
 
 // handleEnter обработка Enter
@@ -68,13 +81,13 @@ func (s *SMAScreen) handleEnter() (tea.Model, tea.Cmd) {
 	if s.selectedIdx == 0 {
 		s.isCalculating = true
 		s.isCalculated = false
-		return s.model, s.runCalculation()
+		return s, s.runCalculation()
 	}
 	s.isCalculated = false
 	s.isCalculating = false
 	s.model.Screen = common.ScreenMainMenu
 	s.model.Command = common.CommandNone
-	return s.model, nil
+	return s, nil
 }
 
 // View отображение экрана

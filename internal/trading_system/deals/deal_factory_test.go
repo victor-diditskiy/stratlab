@@ -321,7 +321,7 @@ func TestDealFactory_WithMFEAndMAE(t *testing.T) {
 	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
 	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
 
-	prices := []*store.Price1m{
+	prices := []*store.PriceCandle{
 		{Datetime: time.Date(2023, 2, 1, 0, 0, 0, 0, time.UTC), High: 110.0, Low: 95.0, Close: 105.0},
 		{Datetime: time.Date(2023, 3, 1, 0, 0, 0, 0, time.UTC), High: 120.0, Low: 105.0, Close: 115.0},
 		{Datetime: time.Date(2023, 4, 1, 0, 0, 0, 0, time.UTC), High: 115.0, Low: 90.0, Close: 95.0},
@@ -369,7 +369,7 @@ func TestDealFactory_ShortPositionWithMFEAndMAE(t *testing.T) {
 	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
 	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
 
-	prices := []*store.Price1m{
+	prices := []*store.PriceCandle{
 		{Datetime: time.Date(2023, 2, 1, 0, 0, 0, 0, time.UTC), High: 210.0, Low: 190.0, Close: 195.0},
 		{Datetime: time.Date(2023, 3, 1, 0, 0, 0, 0, time.UTC), High: 205.0, Low: 180.0, Close: 185.0},
 		{Datetime: time.Date(2023, 4, 1, 0, 0, 0, 0, time.UTC), High: 195.0, Low: 170.0, Close: 175.0},
@@ -574,7 +574,7 @@ func TestDealFactory_EmptyPricesSlice(t *testing.T) {
 	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
 	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
 
-	emptyPrices := []*store.Price1m{}
+	emptyPrices := []*store.PriceCandle{}
 
 	deal, err := factory.
 		WithInPrice(inDate, 100.0).

@@ -23,7 +23,12 @@ ScreenMainMenu ─────────────────────�
     │                                                                     │
     ├── CommandMomentum ──► ScreenMomentum ◄────────────────────────────┤
     │                                                                        │
-    └── CommandTradingDates ──► ScreenTradingDates ───────────────────────┘
+    ├── CommandTradingDates ──► ScreenTradingDates ───────────────────────┤
+    │                                                                        │
+    └── CommandTradingSystems ──► ScreenTradingSystems ────────────────────┤
+                                      │                                    │
+                                      ▼                                    │
+                              ScreenTradingSystemsConfirm ────────────────┘
 ```
 
 | Экран | Описание |
@@ -39,6 +44,8 @@ ScreenMainMenu ─────────────────────�
 | `ScreenPriceLoadingConfirm` | Подтверждение запуска загрузки |
 | `ScreenProgress` | Отображение прогресса загрузки |
 | `ScreenResult` | Результаты загрузки |
+| `ScreenTradingSystems` | Выбор торговой системы (MomentumTS, SimpleTS) |
+| `ScreenTradingSystemsConfirm` | Подтверждение запуска ТС с датами и тикерами |
 
 ## Логика переходов
 
@@ -83,12 +90,22 @@ func (s *TickerScreen) handleEnter() (tea.Model, tea.Cmd) {
 
 ### Экран дат → Подтверждение
 
+После выбора дат происходит проверка текущей команды (`m.Command`) для определения следующего шага:
+
 ```go
 // matador/dates.go:69
 func (s *DatesScreen) proceedToConfirmation() (tea.Model, tea.Cmd) {
     from, to := s.getDateRange()
     s.model.From = &from
     s.model.To = &to
+
+    // Если выбрана команда ТС - переходим на экран подтверждения ТС
+    if s.model.Command == common.CommandTradingSystems {
+        s.model.SetScreen(common.ScreenTradingSystemsConfirm)
+        return s.model, nil
+    }
+
+    // Иначе - стандартный поток загрузки цен
     s.model.SetScreen(common.ScreenPriceLoadingConfirm)
     return s.model, nil
 }
@@ -183,11 +200,33 @@ const (
 )
 ```
 
+### 2. Добавить команду в common.Command (опционально)
+
+Если нужен особый поток после экрана дат, добавляем команду:
+
+```go
+// internal/console/common/types.go
+type Command int
+
+const (
+    CommandNone Command = iota
+    CommandPriceLoad
+    // ...
+    CommandMyNew  // Новая команда
+)
+```
+
+Команда используется для определения下一步 после выбора дат:
+
 ### 2. Создать файл экрана
+
+Экран должен реализовать интерфейс `tea.Model`:
 
 ```go
 // internal/console/matador/my_new_screen.go
 package matador
+
+import tea "github.com/charmbracelet/bubbletea"
 
 type MyNewScreen struct {
     model    *Model
@@ -203,18 +242,28 @@ func NewMyNewScreen(m *Model) *MyNewScreen {
     }
 }
 
-func (s *MyNewScreen) Update(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-    switch {
-    case key.Matches(msg, common.Keys.Up):
-        s.selected = max(0, s.selected-1)
-    case key.Matches(msg, common.Keys.Down):
-        s.selected = min(len(s.options)-1, s.selected+1)
-    case key.Matches(msg, common.Keys.Enter):
-        return s.handleEnter()
-    case key.Matches(msg, common.Keys.Back):
-        s.model.Screen = common.ScreenMainMenu  // Возврат
+// Init реализует tea.Model
+func (s *MyNewScreen) Init() tea.Cmd {
+    return nil
+}
+
+// Update реализует tea.Model (важно: tea.Msg, не tea.KeyMsg!)
+func (s *MyNewScreen) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+    switch msg := msg.(type) {
+    case tea.KeyMsg:
+        switch {
+        case key.Matches(msg, common.Keys.Up):
+            s.selected = max(0, s.selected-1)
+        case key.Matches(msg, common.Keys.Down):
+            s.selected = min(len(s.options)-1, s.selected+1)
+        case key.Matches(msg, common.Keys.Enter):
+            return s.handleEnter()
+        case key.Matches(msg, common.Keys.Back):
+            s.model.Screen = common.ScreenMainMenu  // Возврат
+            return s, nil  // ✅ Возвращаем s, не s.model
+        }
     }
-    return s.model, nil
+    return s, nil  // ✅ Всегда возвращаем s
 }
 
 func (s *MyNewScreen) handleEnter() (tea.Model, tea.Cmd) {
@@ -321,22 +370,25 @@ func (m *Model) updateProgress(msg loader.LoaderProgress) (tea.Model, tea.Cmd) {
 ```
 internal/console/
 ├── common/
-│   └── types.go          # Screen, Command, Keys
+│   └── types.go                 # Screen, Command, Keys
 ├── menu/
-│   └── menu.go           # Главное меню
+│   └── menu.go                  # Главное меню
 ├── matador/
-│   ├── model.go          # Главная модель
-│   ├── tickers.go        # Экран тикеров
-│   ├── manual_tickers.go # Ручной выбор тикеров
-│   ├── dates.go          # Экран дат
-│   ├── manual_dates.go   # Ручной ввод дат
-│   ├── trading_dates.go  # Торговые даты
-│   ├── sma_screen.go     # Расчёт SMA
-│   ├── confirm.go        # Подтверждение
-│   ├── progress.go       # Прогресс
-│   └── result.go         # Результат
-└── momentum/
-    └── screen.go         # Расчёт Momentum
+│   ├── model.go                 # Главная модель
+│   ├── tickers.go               # Экран тикеров
+│   ├── manual_tickers.go        # Ручной выбор тикеров
+│   ├── dates.go                 # Экран дат
+│   ├── manual_dates.go          # Ручной ввод дат
+│   ├── trading_dates.go         # Торговые даты
+│   ├── sma_screen.go            # Расчёт SMA
+│   ├── confirm.go               # Подтверждение загрузки
+│   ├── progress.go              # Прогресс
+│   └── result.go                # Результат
+├── momentum/
+│   └── screen.go                # Расчёт Momentum
+└── trading_systems/
+    ├── screen.go                # Экран выбора ТС (TradingSystemScreen)
+    └── confirm_screen.go        # Экран подтверждения (TradingSystemConfirmScreen)
 ```
 
 ## Клавиши
@@ -508,6 +560,48 @@ func (s *Screen) runLoad() tea.Cmd {
 ```
 
 **Как надо:** Результат возвращается через tea.Msg, а состояние обновляется в Update() при получении Result (см. подход 2 выше).
+
+### 6. Навигация между пакетами (экран в другом пакете)
+
+Когда Screen находится в другом пакете (например, `dividends/screen.go`), изменение `s.model.Screen` не влияет на главную модель `matador.Model`, потому что `s.model` — это локальная модель пакета dividends.
+
+**Решение:** Использовать сообщения для навигации.
+
+**1. В пакете экрана объявить тип сообщения:**
+```go
+// dividends/screen.go
+type GoToMainMenuMsg struct{}
+```
+
+**2. При навигации вернуть сообщение:**
+```go
+case key.Matches(msg, common.Keys.Back):
+    return s, func() tea.Msg { return GoToMainMenuMsg{} }
+```
+
+**3. В matador.Model обработать сообщение:**
+```go
+case dividendsconsole.GoToMainMenuMsg:
+    m.Screen = common.ScreenMainMenu
+    m.Command = common.CommandNone
+    return m, nil
+```
+
+### 7. Проксирование экрана из другого пакета
+
+Экран в другом пакете должен возвращать `s` (реализовывать `tea.Model`), а matador.Model должен обновлять ссылку:
+
+```go
+// model.go
+case common.ScreenDividends:
+    updated, cmd := m.DividendScreen.Update(msg)
+    if updated != nil {
+        m.DividendScreen = updated.(*dividendsconsole.Screen)
+    }
+    return m, cmd
+```
+
+**Важно:** Без обновления `m.DividendScreen = updated.(*Screen)` состояние экрана не сохранится между вызовами Update.
 
 ## Диаграмма: Поток сообщений при асинхронной операции
 
