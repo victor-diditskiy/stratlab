@@ -54,6 +54,9 @@ type PriceCandleStoreInterface interface {
 
 	// GetUniqueDatesFromPriceCandles returns unique dates from price_candles for the specified timeframe
 	GetUniqueDatesFromPriceCandles(ctx context.Context, timeframe Timeframe) ([]time.Time, error)
+
+	// GetUniqueDatesFromPriceCandlesByTicker returns unique dates from price_candles for the specified ticker and timeframe
+	GetUniqueDatesFromPriceCandlesByTicker(ctx context.Context, ticker string, timeframe Timeframe) ([]time.Time, error)
 }
 
 // PriceCandleStore is an alias for PriceCandleStoreInterface
@@ -295,6 +298,37 @@ func (s *priceCandleStore) GetUniqueDatesFromPriceCandles(ctx context.Context, t
 	rows, err := s.db.QueryContext(ctx, query, timeframe)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get unique dates from price_candles: %w", err)
+	}
+	defer rows.Close()
+
+	var dates []time.Time
+	for rows.Next() {
+		var date time.Time
+		if err := rows.Scan(&date); err != nil {
+			return nil, fmt.Errorf("failed to scan date: %w", err)
+		}
+		dates = append(dates, date)
+	}
+
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("failed to iterate dates: %w", err)
+	}
+
+	return dates, nil
+}
+
+// GetUniqueDatesFromPriceCandlesByTicker returns unique dates from price_candles for the specified ticker and timeframe
+func (s *priceCandleStore) GetUniqueDatesFromPriceCandlesByTicker(ctx context.Context, ticker string, timeframe Timeframe) ([]time.Time, error) {
+	query := `
+		SELECT DISTINCT DATE(datetime AT TIME ZONE 'Europe/Moscow') as trade_date
+		FROM price_candles
+		WHERE ticker = $1 AND timeframe = $2
+		ORDER BY trade_date ASC
+	`
+
+	rows, err := s.db.QueryContext(ctx, query, ticker, timeframe)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get unique dates from price_candles for ticker %s: %w", ticker, err)
 	}
 	defer rows.Close()
 

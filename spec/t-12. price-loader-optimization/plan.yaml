@@ -1,0 +1,185 @@
+plan:
+  name: "Оптимизация загрузчика цен"
+  jira_id: "t-12"
+  service: "finam-downloader"
+  spec_dir: "spec/t-12"
+  phases:
+    - id: phase-1
+      name: "Изменения в Provider"
+      description: "Добавление счетчика HTTP-запросов и логики пропуска дат в MoexProvider"
+      tasks:
+        - id: task-1.1
+          name: "Добавить поля в ProviderProgress"
+          description: "Добавить RequestsMade и SkippedDays в структуру ProviderProgress (internal/price/provider/provider.go)"
+          artifact: "internal/price/provider/provider.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.2"
+          validation: "go build проходит"
+        - id: task-1.2
+          name: "Интегрировать PriceCandleStore в MoexProvider"
+          description: "Добавить PriceCandleStore в структуру moexProvider, получить загруженные даты в Get1MPricesWithProgress()"
+          artifact: "internal/price/provider/provider.go"
+          depends_on: ["task-1.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.2"
+            - "AC-EDGE.1"
+            - "AC-EDGE.2"
+            - "AC-EDGE.4"
+            - "AC-ERR.1"
+          validation: "go build проходит"
+        - id: task-1.3
+          name: "Реализовать пропуск дат и счетчик запросов"
+          description: "В requestPricesWithRetry() инкрементировать счетчик; при итерации по дням проверять и пропускать загруженные даты"
+          artifact: "internal/price/provider/provider.go"
+          depends_on: ["task-1.2"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.2"
+          validation: "go build проходит"
+      checkpoint:
+        description: "Проверить что Provider компилируется и принимает PriceCandleStore"
+        criteria:
+          - "go build проходит"
+          - "Нет циклических зависимостей"
+
+    - id: phase-2
+      name: "Изменения в Loader"
+      description: "Добавление SkippedDays и RequestCount в LoaderProgress"
+      tasks:
+        - id: task-2.1
+          name: "Добавить поля в LoaderProgress"
+          description: "Добавить RequestCount и SkippedDays в структуру LoaderProgress (internal/price/loader/loader.go)"
+          artifact: "internal/price/loader/loader.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.2"
+          validation: "go build проходит"
+        - id: task-2.2
+          name: "Передать значения из Provider в Loader"
+          description: "Обновить loadTicker() для передачи RequestCount и SkippedDays через LoaderProgress"
+          artifact: "internal/price/loader/loader.go"
+          depends_on: ["task-2.1", "phase-1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.2"
+          validation: "go build проходит"
+      checkpoint:
+        description: "Проверить что Loader получает и передает новые поля"
+        criteria:
+          - "go build проходит"
+          - "Нет data race"
+
+    - id: phase-3
+      name: "Обновление консольного приложения"
+      description: "Обновление UI для отображения RequestCount и SkippedDays"
+      tasks:
+        - id: task-3.1
+          name: "Обновить TickerState в ProgressScreen"
+          description: "Добавить RequestCount и SkippedDays в TickerState (internal/console/matador/progress.go)"
+          artifact: "internal/console/matador/progress.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "domain/console-app"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.3"
+          validation: "go build проходит"
+        - id: task-3.2
+          name: "Обновить renderTickerLine()"
+          description: "Обновить отображение для вывода SkippedDays и RequestCount (с сокращением чисел)"
+          artifact: "internal/console/matador/progress.go"
+          depends_on: ["task-3.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/console-app"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.3"
+          validation: "go build проходит"
+        - id: task-3.3
+          name: "Обновить ResultScreen"
+          description: "Добавить totalRequestCount и totalSkippedDays в ResultScreen, обновить renderStats() и renderTickerDetails()"
+          artifact: "internal/console/matador/result.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "domain/console-app"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.4"
+          validation: "go build проходит"
+        - id: task-3.4
+          name: "Обновить создание ResultScreen в Model"
+          description: "Передать totalRequestCount и totalSkippedDays при создании ResultScreen"
+          artifact: "internal/console/matador/model.go"
+          depends_on: ["task-3.3"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/console-app"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.4"
+          validation: "go build проходит"
+      checkpoint:
+        description: "Проверить что UI обновлен и показывает новые данные"
+        criteria:
+          - "go build проходит"
+          - "Все поля отображаются корректно"
+
+    - id: phase-4
+      name: "Тестирование"
+      description: "Написание unit и интеграционных тестов"
+      tasks:
+        - id: task-4.1
+          name: "Unit-тест для счетчика RequestCount"
+          description: "Написать тест проверяющий инкремент счетчика в requestPricesWithRetry()"
+          artifact: "internal/price/provider/provider_test.go"
+          depends_on: ["phase-1"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-ERR.2"
+          validation: "go test проходит"
+        - id: task-4.2
+          name: "Интеграционные тесты для пропуска дат"
+          description: "Написать тесты проверяющие логику пропуска загруженных дат (AC-EDGE.1, AC-EDGE.2, AC-EDGE.4)"
+          artifact: "internal/price/provider/provider_integration_test.go"
+          depends_on: ["phase-1"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage:
+            - "AC-EDGE.1"
+            - "AC-EDGE.2"
+            - "AC-EDGE.4"
+            - "AC-ERR.1"
+          validation: "go test проходит"
+      checkpoint:
+        description: "Все тесты проходят"
+        criteria:
+          - "go test проходит"
+          - "Покрытие AC ≥ 80%"

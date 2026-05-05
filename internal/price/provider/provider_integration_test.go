@@ -9,7 +9,6 @@ import (
 )
 
 // Интеграционные тесты требуют реального подключения к MOEX API
-
 func TestIntegration_Get1MPrices_DateRange(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skip integration test in short mode")

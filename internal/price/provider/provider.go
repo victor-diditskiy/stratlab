@@ -27,6 +27,8 @@ type ProviderProgress struct {
 	CurrentDate    string // текущая дата в формате YYYY-MM-DD
 	TotalDays      int    // всего дней в диапазоне
 	ProcessedDays  int    // обработано дней
+	RequestsMade   int    // количество HTTP-запросов (включая retries)
+	SkippedDays    int    // количество пропущенных дней (уже загружены)
 }
 
 // ProviderUpdate содержит обновление от провайдера: прогресс, результат или ошибку
@@ -56,7 +58,7 @@ func (u *ProviderUpdate) isError() bool {
 //go:generate mockgen -destination=mock/moex_provider_mock.go -package=mock -source=$GOFILE
 type MoexProviderInterface interface {
 	Get1MPrices(ctx context.Context, ticker string, from, to time.Time, securityType exporter.SecurityType) ([]*store.PriceCandle, error)
-	Get1MPricesWithProgress(ctx context.Context, ticker string, from, to time.Time, securityType exporter.SecurityType) <-chan ProviderUpdate
+	Get1MPricesWithProgress(ctx context.Context, ticker string, from, to time.Time, securityType exporter.SecurityType, loadedDates map[string]bool) <-chan ProviderUpdate
 }
 
 // moexProvider MOEX
@@ -75,6 +77,7 @@ func NewMoexProvider(client exporter.MoexClient, converter *Converter) *moexProv
 
 // Get1MPrices получает 1-минутные цены с MOEX для заданного тикера и диапазона дат.
 // Возвращает срез PriceCandle с Timeframe=1m, отсортированный по Datetime.
+// Deprecated Использовать Get1MPricesWithProgress
 func (p *moexProvider) Get1MPrices(ctx context.Context, ticker string, from, to time.Time, securityType exporter.SecurityType) ([]*store.PriceCandle, error) {
 	if err := validateInput(ticker, from, to); err != nil {
 		return nil, err
@@ -88,7 +91,7 @@ func (p *moexProvider) Get1MPrices(ctx context.Context, ticker string, from, to 
 		offset := 0
 
 		for {
-			candles, err := p.requestPricesWithRetry(ctx, securityType, ticker, date, offset)
+			candles, _, err := p.requestPricesWithRetry(ctx, securityType, ticker, date, offset)
 			if err != nil {
 				return nil, err
 			}
@@ -114,7 +117,8 @@ func (p *moexProvider) Get1MPrices(ctx context.Context, ticker string, from, to 
 // Get1MPricesWithProgress получает 1-минутные цены с MOEX с отправкой прогресса.
 // Возвращает канал, в который отправляются обновления (прогресс, цены за итерацию или ошибка).
 // Канал закрывается после завершения загрузки.
-func (p *moexProvider) Get1MPricesWithProgress(ctx context.Context, ticker string, from, to time.Time, securityType exporter.SecurityType) <-chan ProviderUpdate {
+// loadedDates - map уже загруженных дат (формат YYYY-MM-DD), может быть nil.
+func (p *moexProvider) Get1MPricesWithProgress(ctx context.Context, ticker string, from, to time.Time, securityType exporter.SecurityType, loadedDates map[string]bool) <-chan ProviderUpdate {
 	updateCh := make(chan ProviderUpdate, 10)
 
 	if err := validateInput(ticker, from, to); err != nil {
@@ -127,20 +131,51 @@ func (p *moexProvider) Get1MPricesWithProgress(ctx context.Context, ticker strin
 	go func() {
 		defer close(updateCh)
 
+		// Если loadedDates nil - создаём пустую map
+		if loadedDates == nil {
+			loadedDates = make(map[string]bool)
+		}
+
 		// Подсчёт общего количества дней
 		totalDays := int(to.Sub(from).Hours()/24) + 1
 		processedDays := 0
+		skippedDays := 0
+		requestsMade := 0
 
 		// Цикл по каждому дню в диапазоне
 		for d := from; !d.After(to); d = d.AddDate(0, 0, 1) {
 			date := d.Format(time.DateOnly)
+
+			// Проверяем, нужно ли пропустить этот день
+			if loadedDates[date] {
+				skippedDays++
+				// Рассчитываем прогресс
+				progressPerc := ((processedDays + skippedDays) * 100) / totalDays
+
+				update := ProviderUpdate{
+					Progress: &ProviderProgress{
+						Ticker:        ticker,
+						Progress:      progressPerc,
+						CurrentDate:   date,
+						TotalDays:     totalDays,
+						ProcessedDays: processedDays + skippedDays,
+						SkippedDays:   skippedDays,
+						RequestsMade:  requestsMade,
+					},
+					Candles: nil, // пропущенный день - нет данных
+				}
+				updateCh <- update
+				continue
+			}
+
 			offset := 0
 
 			// Собираем цены за один день
 			dayCandles := []*store.PriceCandle{}
 
 			for {
-				candles, err := p.requestPricesWithRetry(ctx, securityType, ticker, date, offset)
+				candles, attempts, err := p.requestPricesWithRetry(ctx, securityType, ticker, date, offset)
+				requestsMade += attempts // добавляем количество попыток (включая retry)
 				if err != nil {
 					updateCh <- ProviderUpdate{
 						Error: errors.Wrap(err, "failed to download prices for date "+date),
@@ -164,7 +199,7 @@ func (p *moexProvider) Get1MPricesWithProgress(ctx context.Context, ticker strin
 			}
 
 			// Рассчитываем прогресс
-			progressPerc := (processedDays * 100) / totalDays
+			progressPerc := ((processedDays + skippedDays) * 100) / totalDays
 
 			// Отправляем прогресс вместе с ценами (с таймаутом для детектирования блокировки)
 			update := ProviderUpdate{
@@ -174,7 +209,9 @@ func (p *moexProvider) Get1MPricesWithProgress(ctx context.Context, ticker strin
 					ExportedPrices: len(dayCandles),
 					CurrentDate:    date,
 					TotalDays:      totalDays,
-					ProcessedDays:  processedDays,
+					ProcessedDays:  processedDays + skippedDays,
+					SkippedDays:    skippedDays,
+					RequestsMade:   requestsMade,
 				},
 				Candles: dayCandles,
 			}
@@ -198,11 +235,12 @@ func (p *moexProvider) Get1MPricesWithProgress(ctx context.Context, ticker strin
 	return updateCh
 }
 
-func (p *moexProvider) requestPricesWithRetry(ctx context.Context, securityType exporter.SecurityType, ticker string, date string, offset int) ([]*store.PriceCandle, error) {
-	var err error
+func (p *moexProvider) requestPricesWithRetry(ctx context.Context, securityType exporter.SecurityType, ticker string, date string, offset int) (candles []*store.PriceCandle, attempts int, err error) {
+	var intErr error
 
 	for i := 0; i < maxRetries; i++ {
-		candles, intErr := p.requestPrices(securityType, ticker, date, offset)
+		attempts++
+		candles, intErr = p.requestPrices(securityType, ticker, date, offset)
 		if intErr != nil {
 			if err != nil {
 				err = errors.Wrap(intErr, err.Error())
@@ -213,10 +251,10 @@ func (p *moexProvider) requestPricesWithRetry(ctx context.Context, securityType 
 			continue
 		}
 
-		return candles, nil
+		return candles, attempts, nil
 	}
 
-	return nil, errors.Wrap(err, "failed to retry prices request")
+	return nil, attempts, errors.Wrap(err, "failed to retry prices request")
 }
 
 func (p *moexProvider) requestPrices(securityType exporter.SecurityType, ticker string, date string, offset int) ([]*store.PriceCandle, error) {

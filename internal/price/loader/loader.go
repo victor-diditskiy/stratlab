@@ -18,7 +18,7 @@ import (
 // PriceProvider интерфейс для получения 1m цен
 type PriceProvider interface {
 	Get1MPrices(ctx context.Context, ticker string, from, to time.Time, securityType exporter.SecurityType) ([]*store.PriceCandle, error)
-	Get1MPricesWithProgress(ctx context.Context, ticker string, from, to time.Time, securityType exporter.SecurityType) <-chan provider.ProviderUpdate
+	Get1MPricesWithProgress(ctx context.Context, ticker string, from, to time.Time, securityType exporter.SecurityType, loadedDates map[string]bool) <-chan provider.ProviderUpdate
 }
 
 // LoaderStage represents the stage of loading
@@ -60,7 +60,9 @@ type LoaderProgress struct {
 	Progress      int // 0-100
 	TotalDays     int
 	LoadedDays    int
-	LoadedCandles int // кол-во загруженных свечей 1m
+	LoadedCandles int   // кол-во загруженных свечей 1m
+	RequestCount  int   // кол-во HTTP-запросов (включая retry)
+	SkippedDays   int   // кол-во пропущенных дней (уже загружены)
 	Error         error
 }
 
@@ -96,6 +98,7 @@ type PriceLoader struct {
 	loaderErrors       []LoaderError
 	mu                 sync.RWMutex
 	savingPriceMu      sync.Mutex // мьютекс для блокировки сохранения цен в БД
+	loadedDatesMu      sync.Mutex // мьютекс для блокировки запроса загруженных дат из БД
 }
 
 // NewLoader creates a new PriceLoader
@@ -257,10 +260,45 @@ func (l *PriceLoader) loadTicker(savePriceCtx context.Context, ticker string, fr
 		TotalDays:     0,
 		LoadedDays:    0,
 		LoadedCandles: 0,
+		RequestCount:  0,
+		SkippedDays:   0,
 	}
 
+	// Получаем список загруженных дат с мьютексом для избежания гонок
+	var loadedDates map[string]bool
+	l.loadedDatesMu.Lock()
+	if l.priceCandleStore != nil {
+		dates, err := l.priceCandleStore.GetUniqueDatesFromPriceCandlesByTicker(savePriceCtx, ticker, store.Timeframe1m)
+		if err != nil {
+			l.loadedDatesMu.Unlock()
+			progressCh <- LoaderProgress{
+				Ticker:        ticker,
+				Stage:         StageError,
+				Progress:      100,
+				TotalDays:     0,
+				LoadedDays:    0,
+				LoadedCandles: 0,
+				RequestCount:  0,
+				SkippedDays:   0,
+				Error:         errors.Wrap(err, "failed to get existing dates"),
+			}
+			l.mu.Lock()
+			l.loaderErrors = append(l.loaderErrors, LoaderError{
+				Ticker: ticker,
+				Error:  errors.Wrap(err, "failed to get existing dates"),
+			})
+			l.mu.Unlock()
+			return
+		}
+		loadedDates = make(map[string]bool)
+		for _, d := range dates {
+			loadedDates[d.Format(time.DateOnly)] = true
+		}
+	}
+	l.loadedDatesMu.Unlock()
+
 	// Получаем канал обновлений от провайдера
-	updateCh := l.provider.Get1MPricesWithProgress(savePriceCtx, ticker, from, to, exporter.Shares)
+	updateCh := l.provider.Get1MPricesWithProgress(savePriceCtx, ticker, from, to, exporter.Shares, loadedDates)
 
 	savedDays := 0
 	savedCandles := 0
@@ -275,6 +313,8 @@ func (l *PriceLoader) loadTicker(savePriceCtx context.Context, ticker string, fr
 				TotalDays:     0,
 				LoadedDays:    0,
 				LoadedCandles: 0,
+				RequestCount:  0,
+				SkippedDays:   0,
 				Error:         errors.Wrap(update.Error, "failed to download prices"),
 			}
 			l.mu.Lock()
@@ -287,7 +327,7 @@ func (l *PriceLoader) loadTicker(savePriceCtx context.Context, ticker string, fr
 		}
 
 		// Пропускаем если нет цен в батче, но отправляем прогресс
-		if update.Candles == nil || len(update.Candles) == 0 {
+		if len(update.Candles) == 0 {
 			if update.Progress != nil {
 				progressCh <- LoaderProgress{
 					Ticker:        ticker,
@@ -296,6 +336,8 @@ func (l *PriceLoader) loadTicker(savePriceCtx context.Context, ticker string, fr
 					TotalDays:     0,
 					LoadedDays:    savedDays,
 					LoadedCandles: savedCandles,
+					RequestCount:  update.Progress.RequestsMade,
+					SkippedDays:   update.Progress.SkippedDays,
 				}
 			}
 			continue
@@ -306,16 +348,18 @@ func (l *PriceLoader) loadTicker(savePriceCtx context.Context, ticker string, fr
 		if update.Progress != nil {
 			currentDate = update.Progress.CurrentDate
 			progress := LoaderProgress{
-				Ticker:     ticker,
-				Stage:      StageDownloadingPrices,
-				Progress:   update.Progress.Progress,
-				TotalDays:  update.Progress.TotalDays,
-				LoadedDays: update.Progress.ProcessedDays,
+				Ticker:       ticker,
+				Stage:        StageDownloadingPrices,
+				Progress:     update.Progress.Progress,
+				TotalDays:    update.Progress.TotalDays,
+				LoadedDays:   update.Progress.ProcessedDays,
+				RequestCount: update.Progress.RequestsMade,
+				SkippedDays:  update.Progress.SkippedDays,
 			}
 			// Debug: логируем отправку прогресса
 			if debug.IsEnabled() {
-				debug.Log("Loader: Sending progress: Ticker=%s, Progress=%d, Stage=%s",
-					ticker, progress.Progress, progress.Stage)
+				debug.Log("Loader: Sending progress: Ticker=%s, Progress=%d, Stage=%s, Requests=%d, Skipped=%d",
+					ticker, progress.Progress, progress.Stage, progress.RequestCount, progress.SkippedDays)
 			}
 			savedDays = update.Progress.ProcessedDays
 			progressCh <- progress
@@ -358,6 +402,8 @@ func (l *PriceLoader) loadTicker(savePriceCtx context.Context, ticker string, fr
 						TotalDays:     0,
 						LoadedDays:    savedDays,
 						LoadedCandles: savedCandles,
+						RequestCount:  0,
+						SkippedDays:   0,
 						Error:         errors.Wrap(err, "failed to calculate candles"),
 					}
 					l.mu.Lock()
@@ -392,6 +438,8 @@ func (l *PriceLoader) loadTicker(savePriceCtx context.Context, ticker string, fr
 			TotalDays:     0,
 			LoadedDays:    savedDays,
 			LoadedCandles: savedCandles,
+			RequestCount:  0,
+			SkippedDays:   0,
 			Error:         nil,
 		}
 		return
@@ -405,6 +453,8 @@ func (l *PriceLoader) loadTicker(savePriceCtx context.Context, ticker string, fr
 		TotalDays:     0,
 		LoadedDays:    savedDays,
 		LoadedCandles: savedCandles,
+		RequestCount:  0,
+		SkippedDays:   0,
 		Error:         nil,
 	}
 }
@@ -422,11 +472,13 @@ func (l *PriceLoader) startSavingPrices(ctx context.Context, priceCh chan []stor
 			// TODO: err handling
 			if err != nil {
 				progressCh <- LoaderProgress{
-					Ticker:    pricesBatch[0].Ticker,
-					Stage:     StageError,
-					Progress:  100,
-					TotalDays: 0,
-					Error:     errors.Wrap(err, "failed to save candles"),
+					Ticker:       pricesBatch[0].Ticker,
+					Stage:        StageError,
+					Progress:     100,
+					TotalDays:    0,
+					RequestCount: 0,
+					SkippedDays:  0,
+					Error:        errors.Wrap(err, "failed to save candles"),
 				}
 				l.mu.Lock()
 				l.loaderErrors = append(l.loaderErrors, LoaderError{
@@ -451,11 +503,13 @@ func (l *PriceLoader) startSavingPrices(ctx context.Context, priceCh chan []stor
 	// TODO: err handling
 	if err != nil {
 		progressCh <- LoaderProgress{
-			Ticker:    pricesBatch[0].Ticker,
-			Stage:     StageError,
-			Progress:  100,
-			TotalDays: 0,
-			Error:     errors.Wrap(err, "failed to save candles"),
+			Ticker:       pricesBatch[0].Ticker,
+			Stage:        StageError,
+			Progress:     100,
+			TotalDays:    0,
+			RequestCount: 0,
+			SkippedDays:  0,
+			Error:        errors.Wrap(err, "failed to save candles"),
 		}
 		l.mu.Lock()
 		l.loaderErrors = append(l.loaderErrors, LoaderError{

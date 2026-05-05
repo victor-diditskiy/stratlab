@@ -856,3 +856,179 @@ func TestGetUniqueDatesFromPriceCandles_SingleDate(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Len(t, dates, 1)
 }
+
+// TestGetUniqueDatesFromPriceCandlesByTicker_HappyPath tests getting unique dates filtered by ticker
+func TestGetUniqueDatesFromPriceCandlesByTicker_HappyPath(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	store := NewPriceCandleStore(db)
+	ctx := context.Background()
+
+	// Insert test candles for two different tickers
+	candles := []PriceCandle{
+		{
+			Timeframe: Timeframe1m,
+			Ticker:    "AAPL",
+			Datetime:  time.Date(2024, 1, 15, 10, 0, 0, 0, time.UTC),
+			Date:      "2024-01-15",
+			Open:      150.0,
+			High:      152.0,
+			Low:       149.0,
+			Close:     151.5,
+			Vol:       1000000,
+			Liquidity: 151500000,
+		},
+		{
+			Timeframe: Timeframe1m,
+			Ticker:    "AAPL",
+			Datetime:  time.Date(2024, 1, 16, 10, 0, 0, 0, time.UTC),
+			Date:      "2024-01-16",
+			Open:      151.5,
+			High:      153.0,
+			Low:       151.0,
+			Close:     152.5,
+			Vol:       1100000,
+			Liquidity: 167750000,
+		},
+		{
+			Timeframe: Timeframe1m,
+			Ticker:    "GOOGL",
+			Datetime:  time.Date(2024, 1, 15, 10, 0, 0, 0, time.UTC),
+			Date:      "2024-01-15",
+			Open:      140.0,
+			High:      142.0,
+			Low:       139.0,
+			Close:     141.5,
+			Vol:       900000,
+			Liquidity: 127350000,
+		},
+	}
+
+	err := store.AddBatch(ctx, candles)
+	require.NoError(t, err)
+
+	// Get unique dates for AAPL - should return 2 dates
+	datesAAPL, err := store.GetUniqueDatesFromPriceCandlesByTicker(ctx, "AAPL", Timeframe1m)
+	assert.NoError(t, err)
+	assert.Len(t, datesAAPL, 2)
+
+	// Get unique dates for GOOGL - should return 1 date
+	datesGOOGL, err := store.GetUniqueDatesFromPriceCandlesByTicker(ctx, "GOOGL", Timeframe1m)
+	assert.NoError(t, err)
+	assert.Len(t, datesGOOGL, 1)
+
+	// Verify dates are sorted
+	if len(datesAAPL) >= 2 {
+		assert.True(t, datesAAPL[0].Before(datesAAPL[1]) || datesAAPL[0].Equal(datesAAPL[1]))
+	}
+}
+
+// TestGetUniqueDatesFromPriceCandlesByTicker_EmptyTable tests when price_candles is empty
+func TestGetUniqueDatesFromPriceCandlesByTicker_EmptyTable(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	store := NewPriceCandleStore(db)
+	ctx := context.Background()
+
+	// Get unique dates for non-existent ticker - should return empty slice
+	dates, err := store.GetUniqueDatesFromPriceCandlesByTicker(ctx, "AAPL", Timeframe1m)
+	assert.NoError(t, err)
+	assert.Len(t, dates, 0)
+}
+
+// TestGetUniqueDatesFromPriceCandlesByTicker_NoMatchingTicker tests when no candles match the ticker
+func TestGetUniqueDatesFromPriceCandlesByTicker_NoMatchingTicker(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	store := NewPriceCandleStore(db)
+	ctx := context.Background()
+
+	// Insert candles for AAPL
+	candles := []PriceCandle{
+		{
+			Timeframe: Timeframe1m,
+			Ticker:    "AAPL",
+			Datetime:  time.Date(2024, 1, 15, 10, 0, 0, 0, time.UTC),
+			Date:      "2024-01-15",
+			Open:      150.0,
+			High:      152.0,
+			Low:       149.0,
+			Close:     151.5,
+			Vol:       1000000,
+			Liquidity: 151500000,
+		},
+	}
+
+	err := store.AddBatch(ctx, candles)
+	require.NoError(t, err)
+
+	// Get unique dates for non-existent ticker - should return empty slice
+	dates, err := store.GetUniqueDatesFromPriceCandlesByTicker(ctx, "TSLA", Timeframe1m)
+	assert.NoError(t, err)
+	assert.Len(t, dates, 0)
+}
+
+// TestGetUniqueDatesFromPriceCandlesByTicker_DifferentTimeframe tests filtering by both ticker and timeframe
+func TestGetUniqueDatesFromPriceCandlesByTicker_DifferentTimeframe(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	defer cleanup()
+
+	store := NewPriceCandleStore(db)
+	ctx := context.Background()
+
+	// Insert candles with different timeframes
+	candles := []PriceCandle{
+		{
+			Timeframe: Timeframe1m,
+			Ticker:    "AAPL",
+			Datetime:  time.Date(2024, 1, 15, 10, 0, 0, 0, time.UTC),
+			Date:      "2024-01-15",
+			Open:      150.0,
+			High:      152.0,
+			Low:       149.0,
+			Close:     151.5,
+			Vol:       1000000,
+			Liquidity: 151500000,
+		},
+		{
+			Timeframe: Timeframe1h,
+			Ticker:    "AAPL",
+			Datetime:  time.Date(2024, 1, 15, 10, 0, 0, 0, time.UTC),
+			Date:      "2024-01-15",
+			Open:      150.0,
+			High:      152.0,
+			Low:       149.0,
+			Close:     151.5,
+			Vol:       1000000,
+			Liquidity: 151500000,
+		},
+		{
+			Timeframe: Timeframe1m,
+			Ticker:    "AAPL",
+			Datetime:  time.Date(2024, 1, 16, 10, 0, 0, 0, time.UTC),
+			Date:      "2024-01-16",
+			Open:      151.5,
+			High:      153.0,
+			Low:       151.0,
+			Close:     152.5,
+			Vol:       1100000,
+			Liquidity: 167750000,
+		},
+	}
+
+	err := store.AddBatch(ctx, candles)
+	require.NoError(t, err)
+
+	// Get unique dates for 1m timeframe - should return 2 dates
+	dates1m, err := store.GetUniqueDatesFromPriceCandlesByTicker(ctx, "AAPL", Timeframe1m)
+	assert.NoError(t, err)
+	assert.Len(t, dates1m, 2)
+
+	// Get unique dates for 1h timeframe - should return 1 date
+	dates1h, err := store.GetUniqueDatesFromPriceCandlesByTicker(ctx, "AAPL", Timeframe1h)
+	assert.NoError(t, err)
+	assert.Len(t, dates1h, 1)
+}

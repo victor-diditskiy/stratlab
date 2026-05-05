@@ -60,15 +60,15 @@ func (mr *MockMoexProviderInterfaceMockRecorder) Get1MPrices(ctx, ticker, from, 
 }
 
 // Get1MPricesWithProgress mocks base method.
-func (m *MockMoexProviderInterface) Get1MPricesWithProgress(ctx context.Context, ticker string, from, to time.Time, securityType exporter.SecurityType) <-chan provider.ProviderUpdate {
+func (m *MockMoexProviderInterface) Get1MPricesWithProgress(ctx context.Context, ticker string, from, to time.Time, securityType exporter.SecurityType, loadedDates map[string]bool) <-chan provider.ProviderUpdate {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Get1MPricesWithProgress", ctx, ticker, from, to, securityType)
+	ret := m.ctrl.Call(m, "Get1MPricesWithProgress", ctx, ticker, from, to, securityType, loadedDates)
 	ret0, _ := ret[0].(<-chan provider.ProviderUpdate)
 	return ret0
 }
 
 // Get1MPricesWithProgress indicates an expected call of Get1MPricesWithProgress.
-func (mr *MockMoexProviderInterfaceMockRecorder) Get1MPricesWithProgress(ctx, ticker, from, to, securityType any) *gomock.Call {
+func (mr *MockMoexProviderInterfaceMockRecorder) Get1MPricesWithProgress(ctx, ticker, from, to, securityType, loadedDates any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Get1MPricesWithProgress", reflect.TypeOf((*MockMoexProviderInterface)(nil).Get1MPricesWithProgress), ctx, ticker, from, to, securityType)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Get1MPricesWithProgress", reflect.TypeOf((*MockMoexProviderInterface)(nil).Get1MPricesWithProgress), ctx, ticker, from, to, securityType, loadedDates)
 }

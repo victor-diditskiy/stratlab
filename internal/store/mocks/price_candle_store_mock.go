@@ -173,3 +173,18 @@ func (mr *MockPriceCandleStoreInterfaceMockRecorder) GetUniqueDatesFromPriceCand
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetUniqueDatesFromPriceCandles", reflect.TypeOf((*MockPriceCandleStoreInterface)(nil).GetUniqueDatesFromPriceCandles), ctx, timeframe)
 }
+
+// GetUniqueDatesFromPriceCandlesByTicker mocks base method.
+func (m *MockPriceCandleStoreInterface) GetUniqueDatesFromPriceCandlesByTicker(ctx context.Context, ticker string, timeframe store.Timeframe) ([]time.Time, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetUniqueDatesFromPriceCandlesByTicker", ctx, ticker, timeframe)
+	ret0, _ := ret[0].([]time.Time)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetUniqueDatesFromPriceCandlesByTicker indicates an expected call of GetUniqueDatesFromPriceCandlesByTicker.
+func (mr *MockPriceCandleStoreInterfaceMockRecorder) GetUniqueDatesFromPriceCandlesByTicker(ctx, ticker, timeframe any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetUniqueDatesFromPriceCandlesByTicker", reflect.TypeOf((*MockPriceCandleStoreInterface)(nil).GetUniqueDatesFromPriceCandlesByTicker), ctx, ticker, timeframe)
+}
