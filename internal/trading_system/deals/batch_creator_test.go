@@ -148,12 +148,14 @@ func TestBatchDealCreator_WithMFEAndMAE(t *testing.T) {
 		t.Error("Expected MAE to be calculated, got 0")
 	}
 
-	expectedMFE := 20.0 // 120 - 100
+	// MFE = (120 - 100) * 100 = 2000
+	// MAE = (95 - 100) * 100 = -500 (отрицательный - убыток)
+	expectedMFE := 20.0 * 100
 	if deal.MFE != expectedMFE {
 		t.Errorf("Expected MFE $%.2f, got $%.2f", expectedMFE, deal.MFE)
 	}
 
-	expectedMAE := 5.0 // 100 - 95
+	expectedMAE := -5.0 * 100
 	if deal.MAE != expectedMAE {
 		t.Errorf("Expected MAE $%.2f, got $%.2f", expectedMAE, deal.MAE)
 	}
@@ -191,8 +193,8 @@ func TestBatchDealCreator_RiskMetricsSummary(t *testing.T) {
 	}
 
 	avgMAE := riskSummary["avg_mae"].(float64)
-	if avgMAE <= 0 {
-		t.Errorf("Expected positive average MAE, got %.2f", avgMAE)
+	if avgMAE >= 0 {
+		t.Errorf("Expected negative average MAE, got %.2f", avgMAE)
 	}
 
 	maxMFE := riskSummary["max_mfe"].(float64)
@@ -201,8 +203,8 @@ func TestBatchDealCreator_RiskMetricsSummary(t *testing.T) {
 	}
 
 	maxMAE := riskSummary["max_mae"].(float64)
-	if maxMAE <= 0 {
-		t.Errorf("Expected positive max MAE, got %.2f", maxMAE)
+	if maxMAE >= 0 {
+		t.Errorf("Expected negative max MAE, got %.2f", maxMAE)
 	}
 }
 
@@ -437,13 +439,15 @@ func TestBatchDealCreator_RiskMetricsWithMixedData(t *testing.T) {
 	}
 
 	avgMFE := riskSummary["avg_mfe"].(float64)
-	expectedMFE := 20.0 // 120 - 100
+	// MFE = (120 - 100) * 100 = 2000
+	expectedMFE := 20.0 * 100
 	if avgMFE != expectedMFE {
 		t.Errorf("Expected avg MFE $%.2f, got $%.2f", expectedMFE, avgMFE)
 	}
 
 	avgMAE := riskSummary["avg_mae"].(float64)
-	expectedMAE := 5.0 // 100 - 95
+	// MAE = (95 - 100) * 100 = -500
+	expectedMAE := -5.0 * 100
 	if avgMAE != expectedMAE {
 		t.Errorf("Expected avg MAE $%.2f, got $%.2f", expectedMAE, avgMAE)
 	}

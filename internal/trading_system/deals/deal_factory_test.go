@@ -340,11 +340,13 @@ func TestDealFactory_WithMFEAndMAE(t *testing.T) {
 		t.Fatalf("Failed to create deal: %v", err)
 	}
 
-	// For long position: MFE = highest price - entry price, MAE = entry price - lowest price
-	expectedMFE := 120.0 - 100.0           // $20
-	expectedMFERel := (20.0 / 100.0) * 100 // 20%
-	expectedMAE := 100.0 - 85.0            // $15
-	expectedMAERel := (15.0 / 100.0) * 100 // 15%
+	// For long position: MFE = highest price - entry price, MAE = lowest price - entry price (negative)
+	// MFE = (120 - 100) * 100 = 2000
+	// MAE = (85 - 100) * 100 = -1500
+	expectedMFE := (120.0 - 100.0) * 100           // $2000
+	expectedMFERel := (20.0 / 100.0) * 100         // 20%
+	expectedMAE := (85.0 - 100.0) * 100            // -$1500
+	expectedMAERel := (-15.0 / 100.0) * 100        // -15%
 
 	if deal.MFE != expectedMFE {
 		t.Errorf("Expected MFE $%.2f, got $%.2f", expectedMFE, deal.MFE)
@@ -388,11 +390,13 @@ func TestDealFactory_ShortPositionWithMFEAndMAE(t *testing.T) {
 		t.Fatalf("Failed to create deal: %v", err)
 	}
 
-	// For short position: MFE = entry price - lowest price, MAE = highest price - entry price
-	expectedMFE := 200.0 - 165.0           // $35
-	expectedMFERel := (35.0 / 200.0) * 100 // 17.5%
-	expectedMAE := 220.0 - 200.0           // $20
-	expectedMAERel := (20.0 / 200.0) * 100 // 10%
+	// For short position: MFE = entry price - lowest price, MAE = entry price - highest price (negative)
+	// MFE = (200 - 165) * 50 = $1750
+	// MAE = (200 - 220) * 50 = -$1000
+	expectedMFE := (200.0 - 165.0) * 50           // $1750
+	expectedMFERel := (35.0 / 200.0) * 100        // 17.5%
+	expectedMAE := (200.0 - 220.0) * 50           // -$1000
+	expectedMAERel := (-20.0 / 200.0) * 100       // -10%
 
 	if deal.MFE != expectedMFE {
 		t.Errorf("Expected MFE $%.2f, got $%.2f", expectedMFE, deal.MFE)
@@ -620,5 +624,312 @@ func TestDealFactory_WithPositionPricesNil(t *testing.T) {
 
 	if deal.MAE != 0 {
 		t.Errorf("Expected MAE 0, got $%.2f", deal.MAE)
+	}
+}
+
+func TestDealFactory_WithMarginCommission(t *testing.T) {
+	factory := NewFactory()
+
+	// Position held for 30 days
+	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
+	outDate := time.Date(2023, 1, 31, 0, 0, 0, 0, time.UTC) // 30 days later
+
+	deal, err := factory.
+		WithInPrice(inDate, 100.0).
+		WithOutPrice(outDate, 150.0).
+		WithSize(100).
+		WithMarginCommission(0.25). // 25% per year
+		MakeDeal("AAPL", LongType)
+
+	if err != nil {
+		t.Fatalf("Failed to create deal: %v", err)
+	}
+
+	// Calculate expected margin commission
+	// margin = inPrice * size * rate * (days / 365)
+	// margin = 100 * 100 * 0.25 * (30 / 365) = 205.4794520547945
+	expectedMarginCommission := 100.0 * 100.0 * 0.25 * (30.0 / 365.0)
+
+	// Use tolerance for float comparison
+	if deal.Commission < expectedMarginCommission-0.01 || deal.Commission > expectedMarginCommission+0.01 {
+		t.Errorf("Expected margin commission $%.2f, got $%.2f", expectedMarginCommission, deal.Commission)
+	}
+}
+
+func TestDealFactory_WithMarginCommissionAndRelativeCommission(t *testing.T) {
+	factory := NewFactory()
+
+	// Position held for 60 days
+	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
+	outDate := time.Date(2023, 3, 2, 0, 0, 0, 0, time.UTC) // 60 days later
+
+	deal, err := factory.
+		WithInPrice(inDate, 100.0).
+		WithOutPrice(outDate, 150.0).
+		WithSize(100).
+		WithRelatedCommission(0.001).   // 0.1% relative commission
+		WithMarginCommission(0.25).     // 25% per year
+		MakeDeal("AAPL", LongType)
+
+	if err != nil {
+		t.Fatalf("Failed to create deal: %v", err)
+	}
+
+	// Relative commission = size * rate * (inPrice + outPrice)
+	expectedRelCommission := 100.0 * 0.001 * (100.0 + 150.0) // $25
+
+	// Margin commission = inPrice * size * rate * (days / 365)
+	expectedMarginCommission := 100.0 * 100.0 * 0.25 * (60.0 / 365.0) // ~410.96
+
+	expectedTotalCommission := expectedRelCommission + expectedMarginCommission
+
+	// Use tolerance for float comparison
+	if deal.Commission < expectedTotalCommission-0.01 || deal.Commission > expectedTotalCommission+0.01 {
+		t.Errorf("Expected total commission $%.2f, got $%.2f", expectedTotalCommission, deal.Commission)
+	}
+}
+
+func TestDealFactory_WithMarginCommissionZeroDays(t *testing.T) {
+	factory := NewFactory()
+
+	// Same day - 0 days
+	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
+	outDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	deal, err := factory.
+		WithInPrice(inDate, 100.0).
+		WithOutPrice(outDate, 150.0).
+		WithSize(100).
+		WithMarginCommission(0.25). // 25% per year
+		MakeDeal("AAPL", LongType)
+
+	if err != nil {
+		t.Fatalf("Failed to create deal: %v", err)
+	}
+
+	// Margin commission should be 0 when diffDays <= 0
+	if deal.Commission != 0 {
+		t.Errorf("Expected 0 commission for 0 days, got $%.2f", deal.Commission)
+	}
+}
+
+func TestDealFactory_DailyMFEMAE_LongPosition(t *testing.T) {
+	factory := NewFactory()
+
+	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
+	outDate := time.Date(2023, 1, 5, 0, 0, 0, 0, time.UTC)
+
+	// Minute candles for multiple days
+	// Day 1 (Jan 1): high=110, low=95 -> MFE=10, MAE=5
+	// Day 2 (Jan 2): high=120, low=90 -> MFE=20, MAE=10
+	// Day 3 (Jan 3): high=115, low=85 -> MFE=15, MAE=15
+	prices := []*store.PriceCandle{
+		// Day 1 - multiple minutes
+		{Datetime: time.Date(2023, 1, 1, 9, 30, 0, 0, time.UTC), High: 105.0, Low: 98.0, Close: 100.0},
+		{Datetime: time.Date(2023, 1, 1, 10, 0, 0, 0, time.UTC), High: 110.0, Low: 95.0, Close: 105.0},
+		{Datetime: time.Date(2023, 1, 1, 10, 30, 0, 0, time.UTC), High: 108.0, Low: 97.0, Close: 102.0},
+		// Day 2
+		{Datetime: time.Date(2023, 1, 2, 9, 30, 0, 0, time.UTC), High: 115.0, Low: 92.0, Close: 110.0},
+		{Datetime: time.Date(2023, 1, 2, 10, 0, 0, 0, time.UTC), High: 120.0, Low: 90.0, Close: 115.0},
+		{Datetime: time.Date(2023, 1, 2, 10, 30, 0, 0, time.UTC), High: 118.0, Low: 95.0, Close: 100.0},
+		// Day 3
+		{Datetime: time.Date(2023, 1, 3, 9, 30, 0, 0, time.UTC), High: 115.0, Low: 85.0, Close: 90.0},
+		{Datetime: time.Date(2023, 1, 3, 10, 0, 0, 0, time.UTC), High: 110.0, Low: 88.0, Close: 95.0},
+	}
+
+	deal, err := factory.
+		WithInPrice(inDate, 100.0).
+		WithOutPrice(outDate, 110.0).
+		WithSize(100).
+		WithPositionPrices(prices).
+		MakeDeal("AAPL", LongType)
+
+	if err != nil {
+		t.Fatalf("Failed to create deal: %v", err)
+	}
+
+	// Check DailyMFE (daily high - entry price)
+	if len(deal.DailyMFE) != 3 {
+		t.Fatalf("Expected 3 daily MFE values, got %d", len(deal.DailyMFE))
+	}
+
+	// Day 1: max high = 110, MFE = 110 - 100 = 10
+	if deal.DailyMFE[0] != 10.0 {
+		t.Errorf("Expected DailyMFE[0] = 10.0, got %.2f", deal.DailyMFE[0])
+	}
+
+	// Day 2: max high = 120, MFE = 120 - 100 = 20
+	if deal.DailyMFE[1] != 20.0 {
+		t.Errorf("Expected DailyMFE[1] = 20.0, got %.2f", deal.DailyMFE[1])
+	}
+
+	// Day 3: max high = 115, MFE = 115 - 100 = 15
+	if deal.DailyMFE[2] != 15.0 {
+		t.Errorf("Expected DailyMFE[2] = 15.0, got %.2f", deal.DailyMFE[2])
+	}
+
+	// Check DailyMAE (entry price - daily low)
+	// Day 1: min low = 95, MAE = 100 - 95 = 5
+	if deal.DailyMAE[0] != 5.0 {
+		t.Errorf("Expected DailyMAE[0] = 5.0, got %.2f", deal.DailyMAE[0])
+	}
+
+	// Day 2: min low = 90, MAE = 100 - 90 = 10
+	if deal.DailyMAE[1] != 10.0 {
+		t.Errorf("Expected DailyMAE[1] = 10.0, got %.2f", deal.DailyMAE[1])
+	}
+
+	// Day 3: min low = 85, MAE = 100 - 85 = 15
+	if deal.DailyMAE[2] != 15.0 {
+		t.Errorf("Expected DailyMAE[2] = 15.0, got %.2f", deal.DailyMAE[2])
+	}
+}
+
+func TestDealFactory_DailyMFEMAE_ShortPosition(t *testing.T) {
+	factory := NewFactory()
+
+	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
+	outDate := time.Date(2023, 1, 3, 0, 0, 0, 0, time.UTC)
+
+	// Entry price = 200 for short
+	prices := []*store.PriceCandle{
+		// Day 1: high=210, low=190 -> MFE = 200-190=10, MAE = 210-200=10
+		{Datetime: time.Date(2023, 1, 1, 9, 30, 0, 0, time.UTC), High: 210.0, Low: 195.0, Close: 200.0},
+		{Datetime: time.Date(2023, 1, 1, 10, 0, 0, 0, time.UTC), High: 205.0, Low: 190.0, Close: 195.0},
+		// Day 2: high=220, low=180 -> MFE = 200-180=20, MAE = 220-200=20
+		{Datetime: time.Date(2023, 1, 2, 9, 30, 0, 0, time.UTC), High: 220.0, Low: 185.0, Close: 200.0},
+		{Datetime: time.Date(2023, 1, 2, 10, 0, 0, 0, time.UTC), High: 215.0, Low: 180.0, Close: 190.0},
+	}
+
+	deal, err := factory.
+		WithInPrice(inDate, 200.0).
+		WithOutPrice(outDate, 180.0).
+		WithSize(50).
+		WithPositionPrices(prices).
+		MakeDeal("GOOGL", ShortType)
+
+	if err != nil {
+		t.Fatalf("Failed to create deal: %v", err)
+	}
+
+	// Check DailyMFE for short (entry - daily low)
+	if len(deal.DailyMFE) != 2 {
+		t.Fatalf("Expected 2 daily MFE values, got %d", len(deal.DailyMFE))
+	}
+
+	// Day 1: min low = 190, MFE = 200 - 190 = 10
+	if deal.DailyMFE[0] != 10.0 {
+		t.Errorf("Expected DailyMFE[0] = 10.0, got %.2f", deal.DailyMFE[0])
+	}
+
+	// Day 2: min low = 180, MFE = 200 - 180 = 20
+	if deal.DailyMFE[1] != 20.0 {
+		t.Errorf("Expected DailyMFE[1] = 20.0, got %.2f", deal.DailyMFE[1])
+	}
+
+	// Check DailyMAE for short (daily high - entry)
+	// Day 1: max high = 210, MAE = 210 - 200 = 10
+	if deal.DailyMAE[0] != 10.0 {
+		t.Errorf("Expected DailyMAE[0] = 10.0, got %.2f", deal.DailyMAE[0])
+	}
+
+	// Day 2: max high = 220, MAE = 220 - 200 = 20
+	if deal.DailyMAE[1] != 20.0 {
+		t.Errorf("Expected DailyMAE[1] = 20.0, got %.2f", deal.DailyMAE[1])
+	}
+}
+
+func TestDealFactory_DailyMFEMAE_EmptyPrices(t *testing.T) {
+	factory := NewFactory()
+
+	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
+	outDate := time.Date(2023, 1, 5, 0, 0, 0, 0, time.UTC)
+
+	// No price history
+	deal, err := factory.
+		WithInPrice(inDate, 100.0).
+		WithOutPrice(outDate, 110.0).
+		WithSize(100).
+		MakeDeal("AAPL", LongType)
+
+	if err != nil {
+		t.Fatalf("Failed to create deal: %v", err)
+	}
+
+	if deal.DailyMFE != nil {
+		t.Errorf("Expected DailyMFE nil, got %v", deal.DailyMFE)
+	}
+
+	if deal.DailyMAE != nil {
+		t.Errorf("Expected DailyMAE nil, got %v", deal.DailyMAE)
+	}
+}
+
+func TestDealFactory_DailyMFEMAE_NegativeMovement(t *testing.T) {
+	factory := NewFactory()
+
+	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
+	outDate := time.Date(2023, 1, 2, 0, 0, 0, 0, time.UTC)
+
+	// Price always below entry (for long) - should return 0 for MFE
+	// Entry = 100, daily high = 95, daily low = 85
+	prices := []*store.PriceCandle{
+		{Datetime: time.Date(2023, 1, 1, 9, 30, 0, 0, time.UTC), High: 95.0, Low: 88.0, Close: 90.0},
+		{Datetime: time.Date(2023, 1, 1, 10, 0, 0, 0, time.UTC), High: 92.0, Low: 85.0, Close: 88.0},
+	}
+
+	deal, err := factory.
+		WithInPrice(inDate, 100.0).
+		WithOutPrice(outDate, 90.0).
+		WithSize(100).
+		WithPositionPrices(prices).
+		MakeDeal("AAPL", LongType)
+
+	if err != nil {
+		t.Fatalf("Failed to create deal: %v", err)
+	}
+
+	// For long: daily high (95) - entry (100) = -5, should be 0
+	if deal.DailyMFE[0] != 0.0 {
+		t.Errorf("Expected DailyMFE = 0 for negative movement, got %.2f", deal.DailyMFE[0])
+	}
+
+	// MAE should be calculated normally: entry (100) - daily low (85) = 15
+	if deal.DailyMAE[0] != 15.0 {
+		t.Errorf("Expected DailyMAE = 15.0, got %.2f", deal.DailyMAE[0])
+	}
+}
+
+func TestDealFactory_DailyMFEMAE_SingleMinuteCandle(t *testing.T) {
+	factory := NewFactory()
+
+	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
+	outDate := time.Date(2023, 1, 2, 0, 0, 0, 0, time.UTC)
+
+	// Single minute candle for a day
+	prices := []*store.PriceCandle{
+		{Datetime: time.Date(2023, 1, 1, 10, 0, 0, 0, time.UTC), High: 110.0, Low: 95.0, Close: 105.0},
+	}
+
+	deal, err := factory.
+		WithInPrice(inDate, 100.0).
+		WithOutPrice(outDate, 110.0).
+		WithSize(100).
+		WithPositionPrices(prices).
+		MakeDeal("AAPL", LongType)
+
+	if err != nil {
+		t.Fatalf("Failed to create deal: %v", err)
+	}
+
+	// Day 1: high=110, low=95
+	// MFE = 110 - 100 = 10
+	if deal.DailyMFE[0] != 10.0 {
+		t.Errorf("Expected DailyMFE = 10.0, got %.2f", deal.DailyMFE[0])
+	}
+
+	// MAE = 100 - 95 = 5
+	if deal.DailyMAE[0] != 5.0 {
+		t.Errorf("Expected DailyMAE = 5.0, got %.2f", deal.DailyMAE[0])
 	}
 }

@@ -30,11 +30,21 @@ type Deal struct {
 	// P/L %
 	ProfitRel float64
 	// Maximum Favorable Excursion (maximum profit during the trade)
-	MFE float64
+	MFESingle float64
+	MFE       float64
 	// MFE %
 	MFERel float64
+	// Date when MFE was reached
+	MFEDate time.Time
 	// Maximum Adverse Excursion (maximum loss during the trade)
-	MAE float64
+	MAE       float64
+	MAESingle float64
 	// MAE %
 	MAERel float64
+	// Date when MAE was reached
+	MAEDate time.Time
+	// MFE for each day of holding the position
+	DailyMFE []float64
+	// MAE for each day of holding the position
+	DailyMAE []float64
 }

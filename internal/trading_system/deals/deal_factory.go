@@ -2,14 +2,18 @@ package deals
 
 import (
 	"fmt"
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"sort"
 	"time"
+
+	"github.com/victor-diditskiy/finam-downloader/internal/store"
 )
 
 // DealFactory defines the interface for creating deals with builder pattern
 type DealFactory interface {
 	// WithRelatedCommission sets relative commission in percentage, where 1 = 100%
 	WithRelatedCommission(rate float64) DealFactory
+	// WithMarginCommission sets margin commission in % per year, where 1 = 100%
+	WithMarginCommission(rate float64) DealFactory
 	// WithAbsoluteCommission sets absolute commission per unit
 	WithAbsoluteCommission(commission float64) DealFactory
 	// WithInPrice sets entry price and date
@@ -30,14 +34,15 @@ type DealFactory interface {
 
 // dealFactory implements the DealFactory interface
 type dealFactory struct {
-	commissionRate     *float64
-	absoluteCommission *float64 // Commission per unit
-	inDate             *time.Time
-	inPrice            *float64
-	outDate            *time.Time
-	outPrice           *float64
-	size               *int64
-	prices             []*store.PriceCandle // Price history between entry and exit
+	commissionRate       *float64
+	marginCommissionRate *float64
+	absoluteCommission   *float64 // Commission per unit
+	inDate               *time.Time
+	inPrice              *float64
+	outDate              *time.Time
+	outPrice             *float64
+	size                 *int64
+	prices               []*store.PriceCandle // Price history between entry and exit
 }
 
 // NewFactory creates a new DealFactory instance
@@ -50,6 +55,12 @@ func NewFactory() DealFactory {
 // WithRelatedCommission sets relative commission in percentage, where 1 = 100%
 func (f *dealFactory) WithRelatedCommission(rate float64) DealFactory {
 	f.commissionRate = &rate
+	return f
+}
+
+// WithMarginCommission sets margin commission in % per year, where 1 = 100%
+func (f *dealFactory) WithMarginCommission(rate float64) DealFactory {
+	f.marginCommissionRate = &rate
 	return f
 }
 
@@ -114,6 +125,11 @@ func (f *dealFactory) Clone() DealFactory {
 		clone.absoluteCommission = &comm
 	}
 
+	if f.marginCommissionRate != nil {
+		comm := *f.marginCommissionRate
+		clone.marginCommissionRate = &comm
+	}
+
 	if f.inDate != nil {
 		date := *f.inDate
 		clone.inDate = &date
@@ -167,7 +183,7 @@ func (f *dealFactory) validate() error {
 
 // calculateCommission calculates total commission for the deal
 func (f *dealFactory) calculateCommission(inPrice, outPrice float64, size int64) float64 {
-	var commission float64
+	var commission, realMarginComms float64
 
 	if f.absoluteCommission != nil {
 		// Absolute commission per unit multiplied by size
@@ -178,13 +194,104 @@ func (f *dealFactory) calculateCommission(inPrice, outPrice float64, size int64)
 		commission = float64(size) * *f.commissionRate * (inPrice + outPrice)
 	}
 
-	return commission
+	if f.marginCommissionRate != nil {
+		diffTimestamp := f.outDate.Unix() - f.inDate.Unix()
+		diffDays := int(diffTimestamp / (60 * 60 * 24))
+
+		if diffDays > 0 {
+			realMarginComms = inPrice * float64(size) * *f.marginCommissionRate / (365 / float64(diffDays))
+		}
+	}
+
+	return commission + realMarginComms
+}
+
+// calculateDailyMFEMAE calculates daily MFE and MAE for each day of holding the position
+// f.prices contains minute-level candles, so we aggregate them by day
+func (f *dealFactory) calculateDailyMFEMAE(dealType DealType, inPrice float64) (dailyMFE, dailyMAE []float64) {
+	if len(f.prices) == 0 {
+		return nil, nil
+	}
+
+	// Group minute candles by day
+	dailyData := make(map[time.Time]struct {
+		high float64
+		low  float64
+	})
+
+	for _, price := range f.prices {
+		day := price.Datetime.Truncate(24 * time.Hour)
+		if existing, ok := dailyData[day]; ok {
+			if price.High > existing.high {
+				existing.high = price.High
+			}
+			if price.Low < existing.low || existing.low == 0 {
+				existing.low = price.Low
+			}
+			dailyData[day] = existing
+		} else {
+			dailyData[day] = struct {
+				high float64
+				low  float64
+			}{high: price.High, low: price.Low}
+		}
+	}
+
+	// Sort days and calculate MFE/MAE
+	days := make([]time.Time, 0, len(dailyData))
+	for day := range dailyData {
+		days = append(days, day)
+	}
+	sort.Slice(days, func(i, j int) bool { return days[i].Before(days[j]) })
+
+	dailyMFE = make([]float64, 0, len(days))
+	dailyMAE = make([]float64, 0, len(days))
+
+	switch dealType {
+	case LongType:
+		for _, day := range days {
+			data := dailyData[day]
+			// MFE: profit if exited at high of the day
+			mfe := data.high - inPrice
+			if mfe < 0 {
+				mfe = 0
+			}
+			dailyMFE = append(dailyMFE, mfe)
+
+			// MAE: loss if exited at low of the day
+			mae := inPrice - data.low
+			if mae < 0 {
+				mae = 0
+			}
+			dailyMAE = append(dailyMAE, mae)
+		}
+
+	case ShortType:
+		for _, day := range days {
+			data := dailyData[day]
+			// MFE: profit if exited at low of the day
+			mfe := inPrice - data.low
+			if mfe < 0 {
+				mfe = 0
+			}
+			dailyMFE = append(dailyMFE, mfe)
+
+			// MAE: loss if exited at high of the day
+			mae := data.high - inPrice
+			if mae < 0 {
+				mae = 0
+			}
+			dailyMAE = append(dailyMAE, mae)
+		}
+	}
+
+	return dailyMFE, dailyMAE
 }
 
 // calculateMFEMAE calculates Maximum Favorable Excursion and Maximum Adverse Excursion
-func (f *dealFactory) calculateMFEMAE(dealType DealType, inPrice float64) (mfe, mfeRel, mae, maeRel float64) {
+func (f *dealFactory) calculateMFEMAE(dealType DealType, inPrice float64) (mfe, mfeSingle, mfeRel, mae, maeSingle, maeRel float64, mfeDate, maeDate time.Time) {
 	if len(f.prices) == 0 {
-		return 0, 0, 0, 0
+		return 0, 0, 0, 0, 0, 0, time.Time{}, time.Time{}
 	}
 
 	var maxProfit float64 = 0
@@ -202,29 +309,29 @@ func (f *dealFactory) calculateMFEMAE(dealType DealType, inPrice float64) (mfe, 
 			// Use high price for MFE (favorable movement)
 			if price.High > highestPrice {
 				highestPrice = price.High
+				mfeDate = price.Datetime
 			}
 			// Use low price for MAE (adverse movement)
 			if price.Low < lowestPrice {
 				lowestPrice = price.Low
+				maeDate = price.Datetime
 			}
 		}
 
 		// Calculate MFE (maximum profit during trade)
 		maxProfit = highestPrice - inPrice
-		if maxProfit < 0 {
-			maxProfit = 0
-		}
 
 		// Calculate MAE (maximum loss during trade)
-		maxLoss = inPrice - lowestPrice
-		if maxLoss < 0 {
-			maxLoss = 0
-		}
+		maxLoss = lowestPrice - inPrice
 
 		// Calculate percentages
 		if inPrice > 0 {
-			mfeRel = (maxProfit / inPrice) * 100
-			maeRel = (maxLoss / inPrice) * 100
+			mfeSingle = maxProfit
+			maeSingle = maxLoss
+			mfe = mfeSingle * float64(*f.size)
+			mae = maeSingle * float64(*f.size)
+			mfeRel = mfeSingle / inPrice * 100
+			maeRel = maeSingle / inPrice * 100
 		}
 
 	case ShortType:
@@ -238,33 +345,33 @@ func (f *dealFactory) calculateMFEMAE(dealType DealType, inPrice float64) (mfe, 
 			// Use high price for MAE (adverse movement for shorts)
 			if price.High > highestPrice {
 				highestPrice = price.High
+				maeDate = price.Datetime
 			}
 			// Use low price for MFE (favorable movement for shorts)
 			if price.Low < lowestPrice {
 				lowestPrice = price.Low
+				mfeDate = price.Datetime
 			}
 		}
 
 		// Calculate MFE (maximum profit during trade for short)
 		maxProfit = inPrice - lowestPrice
-		if maxProfit < 0 {
-			maxProfit = 0
-		}
 
 		// Calculate MAE (maximum loss during trade for short)
-		maxLoss = highestPrice - inPrice
-		if maxLoss < 0 {
-			maxLoss = 0
-		}
+		maxLoss = inPrice - highestPrice
 
 		// Calculate percentages
 		if inPrice > 0 {
-			mfeRel = (maxProfit / inPrice) * 100
-			maeRel = (maxLoss / inPrice) * 100
+			mfeSingle = maxProfit
+			maeSingle = maxLoss
+			mfe = mfeSingle * float64(*f.size)
+			mae = maeSingle * float64(*f.size)
+			mfeRel = mfeSingle / inPrice * 100
+			maeRel = maeSingle / inPrice * 100
 		}
 	}
 
-	return maxProfit, mfeRel, maxLoss, maeRel
+	return
 }
 
 // calculateProfit calculates profit metrics including commission in per-unit profit
@@ -351,7 +458,10 @@ func (f *dealFactory) MakeDeal(ticker string, dealType DealType) (*Deal, error) 
 	profitSingle, profit, profitRel := f.calculateProfit(dealType, inPrice, outPrice, size, totalCommission)
 
 	// Calculate MFE and MAE if price history is available
-	mfe, mfeRel, mae, maeRel := f.calculateMFEMAE(dealType, inPrice)
+	mfe, mfeSingle, mfeRel, mae, maeSingle, maeRel, mfeDate, maeDate := f.calculateMFEMAE(dealType, inPrice)
+
+	// Calculate daily MFE and MAE
+	dailyMFE, dailyMAE := f.calculateDailyMFEMAE(dealType, inPrice)
 
 	// Create the deal with calculated values
 	deal := &Deal{
@@ -367,9 +477,15 @@ func (f *dealFactory) MakeDeal(ticker string, dealType DealType) (*Deal, error) 
 		Profit:       profit,
 		ProfitRel:    profitRel,
 		MFE:          mfe,
+		MFESingle:    mfeSingle,
 		MFERel:       mfeRel,
+		MFEDate:      mfeDate,
 		MAE:          mae,
+		MAESingle:    maeSingle,
 		MAERel:       maeRel,
+		MAEDate:      maeDate,
+		DailyMFE:     dailyMFE,
+		DailyMAE:     dailyMAE,
 	}
 
 	return deal, nil

@@ -77,7 +77,7 @@ func (b *BatchDealCreator) GetRiskMetricsSummary() map[string]interface{} {
 	var dealsWithMFE int
 
 	for _, deal := range b.deals {
-		if deal.MFE > 0 || deal.MAE > 0 {
+		if deal.MFE != 0 || deal.MAE != 0 {
 			dealsWithMFE++
 			totalMFE += deal.MFE
 			totalMAE += deal.MAE
@@ -85,7 +85,7 @@ func (b *BatchDealCreator) GetRiskMetricsSummary() map[string]interface{} {
 			if deal.MFE > maxMFE {
 				maxMFE = deal.MFE
 			}
-			if deal.MAE > maxMAE {
+			if deal.MAE < maxMAE { // MAE отрицательный, поэтому берем минимум
 				maxMAE = deal.MAE
 			}
 		}
