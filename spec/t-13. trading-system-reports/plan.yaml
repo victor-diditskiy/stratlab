@@ -1,0 +1,207 @@
+plan:
+  name: "Компонент формирования отчетов по сделкам"
+  jira_id: "t-13"
+  service: "finam-downloader"
+  spec_dir: "spec/t-13. trading-system-reports"
+  phases:
+    - id: phase-1
+      name: "Базовые структуры и типы"
+      description: "Создание директории report, базовых структур и типов данных"
+      tasks:
+        - id: task-1.1
+          name: "Создать директорию и базовые структуры"
+          description: "Создать internal/trading_system/report/, структуры ReportConfig, ReportGenerator"
+          artifact: "internal/trading_system/report/generator.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "core/skeleton"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.3"
+            - "AC-HAPPY.4"
+          validation: "Структуры созданы, компилируется"
+      checkpoint:
+        description: "Базовые структуры готовы"
+        criteria:
+          - "Директория internal/trading_system/report создана"
+          - "Структура ReportGenerator с методом Generate определена"
+
+    - id: phase-2
+      name: "Расчёт базовых показателей"
+      description: "Реализация функций расчёта базовых показателей общего отчёта + тесты"
+      tasks:
+        - id: task-2.1
+          name: "Создать stats.go с базовыми функциями"
+          description: "Суммы, средние, count, простые метрики (без equity curve)"
+          artifact: "internal/trading_system/report/stats.go"
+          depends_on: ["task-1.1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.5"
+          validation: "Функции компилируются"
+        - id: task-2.2
+          name: "Написать тесты базовых показателей"
+          description: "Тесты для сумм, средних, count, выиграно/убыточно"
+          artifact: "internal/trading_system/report/stats_test.go"
+          depends_on: ["task-2.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: low
+          ac_coverage:
+            - "AC-EDGE.3"
+            - "AC-EDGE.4"
+          validation: "Тесты проходят"
+      checkpoint:
+        description: "Базовые показатели готовы с тестами"
+        criteria:
+          - "Чистый П/У, Комиссия, Средний П/У вычисляются"
+          - "Количество сделок, выиграно/убыточно считаются"
+          - "Тесты проходят"
+
+    - id: phase-3
+      name: "Equity curve и advanced метрики"
+      description: "Расчёт equity curve, просадок, Шарпа, Сортино + тесты"
+      tasks:
+        - id: task-3.1
+          name: "Реализовать расчёт equity curve"
+          description: "Построение equity curve по OutDate, расчёт просадок"
+          artifact: "internal/trading_system/report/stats.go"
+          depends_on: ["task-2.2"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.6"
+            - "AC-EDGE.6"
+            - "AC-EDGE.7"
+          validation: "Просадки рассчитываются корректно"
+        - id: task-3.2
+          name: "Тесты equity curve"
+          description: "Тесты на построение equity curve и расчёт просадок"
+          artifact: "internal/trading_system/report/stats_test.go"
+          depends_on: ["task-3.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage:
+            - "AC-EDGE.6"
+            - "AC-EDGE.7"
+          validation: "Тесты проходят"
+        - id: task-3.3
+          name: "Реализовать коэффициенты Шарпа и Сортино"
+          description: "Расчёт дневных доходностей, stdDev, коэффициентов"
+          artifact: "internal/trading_system/report/stats.go"
+          depends_on: ["task-3.2"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.7"
+            - "AC-HAPPY.8"
+            - "AC-EDGE.8"
+            - "AC-EDGE.9"
+          validation: "Шарп и Сортино вычисляются"
+        - id: task-3.4
+          name: "Тесты Шарпа и Сортино"
+          description: "Тесты на коэффициенты, граничные случаи"
+          artifact: "internal/trading_system/report/stats_test.go"
+          depends_on: ["task-3.3"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage:
+            - "AC-EDGE.8"
+            - "AC-EDGE.9"
+          validation: "Тесты проходят"
+      checkpoint:
+        description: "Advanced метрики готовы с тестами"
+        criteria:
+          - "Equity curve строится по OutDate"
+          - "Макс. просадка и фикс. просадка вычисляются"
+          - "Коэф. Шарпа и Сортино рассчитываются"
+          - "Все тесты проходят"
+
+    - id: phase-4
+      name: "Генератор CSV"
+      description: "Реализация записи CSV файлов для general и capital отчётов + тесты"
+      tasks:
+        - id: task-4.1
+          name: "Реализовать генерацию CSV"
+          description: "Запись general_*.csv и capital_*.csv с правильными колонками"
+          artifact: "internal/trading_system/report/generator.go"
+          depends_on: ["task-3.4"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.3"
+            - "AC-HAPPY.4"
+          validation: "CSV файлы создаются с правильным форматом"
+        - id: task-4.2
+          name: "Обработка граничных случаев"
+          description: "Пустой массив сделок, 1 сделка, все прибыльные/убыточные"
+          artifact: "internal/trading_system/report/generator.go"
+          depends_on: ["task-4.1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-EDGE.1"
+            - "AC-EDGE.2"
+            - "AC-EDGE.5"
+            - "AC-ERR.1"
+            - "AC-ERR.2"
+          validation: "Граничные случаи обрабатываются"
+        - id: task-4.3
+          name: "Тесты генератора и граничных случаев"
+          description: "Интеграционные тесты генератора, тесты на ошибки"
+          artifact: "internal/trading_system/report/generator_test.go"
+          depends_on: ["task-4.2"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage:
+            - "AC-EDGE.1"
+            - "AC-EDGE.2"
+            - "AC-EDGE.5"
+            - "AC-ERR.1"
+            - "AC-ERR.2"
+          validation: "Тесты проходят"
+      checkpoint:
+        description: "CSV генерация работает с тестами"
+        criteria:
+          - "general отчёт содержит все 33+ колонки"
+          - "capital отчёт содержит Дата, Капитал, П/У руб, П/У %"
+          - "Имя файла в формате RFC3339"
+          - "Граничные случаи обрабатываются"
+
+    - id: phase-5
+      name: "Доменный скилл"
+      description: "Создание документации для доменного скилла"
+      tasks:
+        - id: task-5.1
+          name: "Создать reports.md"
+          description: "Документация компонента отчётов для будущих разработок"
+          artifact: ".claude/skills/domain/reports.md"
+          depends_on: ["task-4.3"]
+          skills_to_load: []
+          context_budget: low
+          ac_coverage:
+            - "Требование 5"
+          validation: "Файл создан с описанием компонента"
+      checkpoint:
+        description: "Доменный скилл создан"
+        criteria:
+          - ".claude/skills/domain/reports.md существует"
+          - "Содержит описание структуры и использования"

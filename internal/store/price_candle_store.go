@@ -25,8 +25,9 @@ type PriceCandleFilter struct {
 
 // PriceCandleStore defines the interface for price candle storage
 //
-//go:generate mockgen -destination=mocks/price_candle_store_mock.go -package=mocks -source=$GOFILE
 // PriceCandleStoreInterface определяет интерфейс для работы с price_candles
+//
+//go:generate mockgen -destination=mocks/price_candle_store_mock.go -package=mocks -source=$GOFILE
 type PriceCandleStoreInterface interface {
 	// AddOne adds a single price candle
 	AddOne(ctx context.Context, candle *PriceCandle) error
@@ -194,7 +195,7 @@ func (s *priceCandleStore) GetPriceMaxDate(ctx context.Context) (*time.Time, err
 func (s *priceCandleStore) FindBy(ctx context.Context, filter PriceCandleFilter) ([]PriceCandle, error) {
 	query, args := s.buildFindQuery(filter)
 
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query price candles: %w", err)
 	}

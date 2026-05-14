@@ -73,7 +73,8 @@ func TestGetTradingDates_Integration(t *testing.T) {
 		// Проверяем, что DatesMap позволяет O(1) поиск
 		for _, d := range testDates {
 			normalizedDate := time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, time.UTC)
-			_, ok := result.DatesMap[normalizedDate]
+			dateStr := normalizedDate.Format("2006-01-02")
+			_, ok := result.DatesMap[dateStr]
 			require.True(t, ok, "date %v not found in DatesMap", normalizedDate)
 		}
 	})

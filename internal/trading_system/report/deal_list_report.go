@@ -1,0 +1,81 @@
+package report
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
+)
+
+type DealListReportConfig struct {
+	DealList []*deals.Deal
+}
+
+// formatDailyPercentSlice форматирует массив значений в проценты от цены входа
+// Пример: []float64{4.5, 6.7, -3.0} при inPrice=100 -> "4,5%, 6,7%, -3,0%"
+func formatDailyPercentSlice(values []float64, inPrice float64) string {
+	if len(values) == 0 || inPrice <= 0 {
+		return ""
+	}
+
+	parts := make([]string, len(values))
+	for i, v := range values {
+		percent := v / inPrice * 100
+		parts[i] = formatPercent(percent)
+	}
+
+	return ": " + strings.Join(parts, ", ")
+}
+
+// generateDealListReport создаёт отчёт со списком всех сделок
+func (g *ReportGenerator) generateDealListReport(config *DealListReportConfig) (RawReport, error) {
+	if config == nil {
+		return nil, fmt.Errorf("config is nil")
+	}
+
+	// Сортировка сделок по дате входа (ASC)
+	sortedDeals := make([]*deals.Deal, len(config.DealList))
+	copy(sortedDeals, config.DealList)
+	sort.Slice(sortedDeals, func(i, j int) bool {
+		return sortedDeals[i].InDate.Before(sortedDeals[j].InDate)
+	})
+
+	// Заголовок
+	records := RawReport{
+		{"#", "Ticker", "Type", "InDate", "OutDate", "InPrice", "OutPrice", "Size", "Commission", "Profit", "ProfitRel", "MFE", "MFERel", "MFEDate", "MAE", "MAERel", "MAEDate", "DailyMFE", "DailyMAE"},
+	}
+
+	// Данные сделок
+	for i, d := range sortedDeals {
+		dealType := "Long"
+		if d.Type == deals.ShortType {
+			dealType = "Short"
+		}
+
+		record := []string{
+			fmt.Sprintf("%d", i+1),
+			d.Ticker,
+			dealType,
+			formatDate(d.InDate),
+			formatDate(d.OutDate),
+			formatFloat(d.InPrice),
+			formatFloat(d.OutPrice),
+			fmt.Sprintf("%d", d.Size),
+			formatFloat(d.Commission),
+			formatFloat(d.Profit),
+			formatPercent(d.ProfitRel),
+			formatFloat(d.MFE),
+			formatPercent(d.MFERel),
+			formatDate(d.MFEDate),
+			formatFloat(d.MAE),
+			formatPercent(d.MAERel),
+			formatDate(d.MAEDate),
+			formatDailyPercentSlice(d.DailyMFE, d.InPrice),
+			formatDailyPercentSlice(d.DailyMAE, d.InPrice),
+		}
+		records = append(records, record)
+	}
+
+	return records, nil
+}
