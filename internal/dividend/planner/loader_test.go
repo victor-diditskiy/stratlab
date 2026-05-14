@@ -29,14 +29,14 @@ func TestLoader_Load_HappyPath(t *testing.T) {
 
 	// Create loader with test config
 	config := &Config{
-		URL:            server.URL,
+		URL:            server.URL + "/%d",
 		TimeoutSeconds: 10,
 		RetryCount:     3,
 	}
 	loader := NewLoader(config)
 
 	// Load page
-	body, err := loader.Load(context.Background())
+	body, err := loader.Load(context.Background(), 2025)
 	require.NoError(t, err, "Failed to load page")
 
 	// Verify content
@@ -59,13 +59,13 @@ func TestLoader_Load_RetryOnError(t *testing.T) {
 	defer server.Close()
 
 	config := &Config{
-		URL:            server.URL,
+		URL:            server.URL + "/%d",
 		TimeoutSeconds: 10,
 		RetryCount:     3,
 	}
 	loader := NewLoader(config)
 
-	body, err := loader.Load(context.Background())
+	body, err := loader.Load(context.Background(), 2025)
 	require.NoError(t, err)
 	assert.NotNil(t, body)
 	assert.Equal(t, 3, attemptCount)
@@ -78,13 +78,13 @@ func TestLoader_Load_AllRetriesFailed(t *testing.T) {
 	defer server.Close()
 
 	config := &Config{
-		URL:            server.URL,
+		URL:            server.URL + "/%d",
 		TimeoutSeconds: 10,
 		RetryCount:     2,
 	}
 	loader := NewLoader(config)
 
-	_, err := loader.Load(context.Background())
+	_, err := loader.Load(context.Background(), 2025)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "all retries exhausted")
 }
@@ -97,7 +97,7 @@ func TestLoader_Load_InvalidURL(t *testing.T) {
 	}
 	loader := NewLoader(config)
 
-	_, err := loader.Load(context.Background())
+	_, err := loader.Load(context.Background(), 2025)
 	require.Error(t, err)
 }
 
@@ -108,7 +108,7 @@ func TestLoader_Load_ContextCancelled(t *testing.T) {
 	defer server.Close()
 
 	config := &Config{
-		URL:            server.URL,
+		URL:            server.URL + "/%d",
 		TimeoutSeconds: 10,
 		RetryCount:     1,
 	}
@@ -117,7 +117,7 @@ func TestLoader_Load_ContextCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // Cancel immediately
 
-	_, err := loader.Load(ctx)
+	_, err := loader.Load(ctx, 2025)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "context canceled")
 }

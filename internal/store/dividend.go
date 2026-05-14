@@ -13,6 +13,28 @@ type Dividend struct {
 	PaymentDate     *time.Time
 	LastTradingDate *time.Time
 	Quarter         string
+	Profit          *float64
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
+}
+
+// DividendFilter фильтр для поиска дивидендов
+type DividendFilter struct {
+	Ticker     string
+	Tickers    []string
+	FromDate   *time.Time
+	ToDate     *time.Time
+	CutOffDate *time.Time
+	Currency   string
+	Quarter    string
+	MinAmount  *float64
+	MaxAmount  *float64
+	Limit      int
+	Offset     int
+	Broker     string // Фильтр по брокеру (alfa/finam) - выполняет join с margin_trading_support
+}
+
+// NewDividendFilter creates a new DividendFilter with default values
+func NewDividendFilter() *DividendFilter {
+	return &DividendFilter{Limit: 100}
 }

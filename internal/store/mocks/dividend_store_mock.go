@@ -83,3 +83,18 @@ func (mr *MockDividendStoreMockRecorder) GetUpcomingDividends(ctx any) *gomock.C
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetUpcomingDividends", reflect.TypeOf((*MockDividendStore)(nil).GetUpcomingDividends), ctx)
 }
+
+// GetBy mocks base method.
+func (m *MockDividendStore) GetBy(ctx context.Context, filter store.DividendFilter) ([]*store.Dividend, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetBy", ctx, filter)
+	ret0, _ := ret[0].([]*store.Dividend)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetBy indicates an expected call of GetBy.
+func (mr *MockDividendStoreMockRecorder) GetBy(ctx, filter any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetBy", reflect.TypeOf((*MockDividendStore)(nil).GetBy), ctx, filter)
+}

@@ -20,10 +20,11 @@ type GoToMainMenuMsg struct{}
 
 // Model модель экрана (реализует tea.Model)
 type Model struct {
-	Screen        common.Screen
-	Command       common.Command
-	DividendStore store.DividendStore
-	Securities    store.SecuritiesStoreInterface
+	Screen           common.Screen
+	Command          common.Command
+	DividendStore    store.DividendStore
+	Securities       store.SecuritiesStoreInterface
+	PriceCandleStore store.PriceCandleStoreInterface
 }
 
 // Init инициализация (реализует tea.Model)
@@ -43,20 +44,20 @@ func (m *Model) View() string {
 
 // Screen экран загрузки дивидендов (реализует tea.Model)
 type Screen struct {
-	model         *Model
-	selectedIdx   int
-	buttons       []string
-	isCalculated  bool
-	result        *Result
-	isLoading     bool
+	model        *Model
+	selectedIdx  int
+	buttons      []string
+	isCalculated bool
+	result       *Result
+	isLoading    bool
 }
 
 // Result результат загрузки дивидендов
 type Result struct {
-	Success        bool
-	Message        string
+	Success         bool
+	Message         string
 	DividendsLoaded int
-	Error          error
+	Error           error
 }
 
 // NewScreen создаёт новый экран дивидендов
@@ -185,10 +186,10 @@ func (s *Screen) runLoad() tea.Cmd {
 			s.isLoading = false
 			s.isCalculated = true
 			s.result = &Result{
-				Success:        false,
-				Message:        fmt.Sprintf("Ошибка чтения конфига: %v", err),
+				Success:         false,
+				Message:         fmt.Sprintf("Ошибка чтения конфига: %v", err),
 				DividendsLoaded: 0,
-				Error:          err,
+				Error:           err,
 			}
 			return Result{Success: false, Message: fmt.Sprintf("Ошибка чтения конфига: %v", err)}
 		}
@@ -198,7 +199,7 @@ func (s *Screen) runLoad() tea.Cmd {
 		parser := planner.NewParser()
 
 		// Создаём planner
-		pln := planner.NewPlanner(loader, parser, s.model.DividendStore, s.model.Securities)
+		pln := planner.NewPlanner(loader, parser, s.model.DividendStore, s.model.Securities, s.model.PriceCandleStore)
 
 		// Запускаем загрузку
 		ctx, cancel := context.WithTimeout(context.Background(), time.Duration(config.TimeoutSeconds)*time.Second*3)
@@ -210,17 +211,17 @@ func (s *Screen) runLoad() tea.Cmd {
 
 		if err != nil {
 			s.result = &Result{
-				Success:        false,
-				Message:        fmt.Sprintf("Ошибка загрузки: %v", err),
+				Success:         false,
+				Message:         fmt.Sprintf("Ошибка загрузки: %v", err),
 				DividendsLoaded: count,
-				Error:          err,
+				Error:           err,
 			}
 			return Result{Success: false, Message: fmt.Sprintf("Ошибка загрузки: %v", err), DividendsLoaded: count}
 		}
 
 		s.result = &Result{
-			Success:        true,
-			Message:        "Дивиденды загружены успешно",
+			Success:         true,
+			Message:         "Дивиденды загружены успешно",
 			DividendsLoaded: count,
 		}
 		return Result{Success: true, Message: "Дивиденды загружены успешно", DividendsLoaded: count}

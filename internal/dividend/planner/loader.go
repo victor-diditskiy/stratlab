@@ -13,9 +13,9 @@ import (
 
 // Config конфигурация загрузчика дивидендов
 type Config struct {
-	URL          string `yaml:"url"`
-	TimeoutSeconds int   `yaml:"timeout_seconds"`
-	RetryCount   int    `yaml:"retry_count"`
+	URL            string `yaml:"url"`
+	TimeoutSeconds int    `yaml:"timeout_seconds"`
+	RetryCount     int    `yaml:"retry_count"`
 }
 
 // Loader загружает HTML страницу с дивидендами
@@ -35,11 +35,13 @@ func NewLoader(config *Config) *Loader {
 }
 
 // Load загружает HTML страницу с retry логикой
-func (l *Loader) Load(ctx context.Context) (io.Reader, error) {
+func (l *Loader) Load(ctx context.Context, year int) (io.Reader, error) {
 	var lastErr error
 
+	url := fmt.Sprintf(l.config.URL, year)
 	for i := 0; i < l.config.RetryCount; i++ {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, l.config.URL, nil)
+		time.Sleep(100 * time.Millisecond)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if err != nil {
 			return nil, fmt.Errorf("create request: %w", err)
 		}

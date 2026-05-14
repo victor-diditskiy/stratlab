@@ -3,14 +3,16 @@ package planner
 import (
 	"context"
 	"fmt"
+	"github.com/samber/lo"
 	"io"
+	"time"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 )
 
 // LoaderInterface интерфейс для загрузки HTML
 type LoaderInterface interface {
-	Load(ctx context.Context) (io.Reader, error)
+	Load(ctx context.Context, year int) (io.Reader, error)
 }
 
 // SecuritiesStoreInterface интерфейс для проверки тикеров
@@ -20,34 +22,48 @@ type SecuritiesStoreInterface interface {
 
 // Planner оркестрирует загрузку и парсинг дивидендов
 type Planner struct {
-	loader    LoaderInterface
-	parser    DividendParser
-	dividends store.DividendStore
-	securities SecuritiesStoreInterface
+	loader      LoaderInterface
+	parser      DividendParser
+	dividends   store.DividendStore
+	securities  SecuritiesStoreInterface
+	priceCandle store.PriceCandleStore
 }
 
 // NewPlanner создает новый Planner
-func NewPlanner(loader LoaderInterface, parser DividendParser, dividends store.DividendStore, securities SecuritiesStoreInterface) *Planner {
+func NewPlanner(
+	loader LoaderInterface,
+	parser DividendParser,
+	dividends store.DividendStore,
+	securities SecuritiesStoreInterface,
+	priceCandle store.PriceCandleStore,
+) *Planner {
 	return &Planner{
-		loader:    loader,
-		parser:    parser,
-		dividends: dividends,
-		securities: securities,
+		loader:      loader,
+		parser:      parser,
+		dividends:   dividends,
+		securities:  securities,
+		priceCandle: priceCandle,
 	}
 }
 
 // Run выполняет загрузку, парсинг и сохранение дивидендов
 func (p *Planner) Run(ctx context.Context) (int, error) {
-	// Load HTML
-	body, err := p.loader.Load(ctx)
-	if err != nil {
-		return 0, fmt.Errorf("load page: %w", err)
-	}
+	dividends := make([]*ParsedDividend, 0)
+	curYear := time.Now().Year()
+	for year := curYear; year > curYear-7; year-- {
+		// Load HTML
+		body, err := p.loader.Load(ctx, year)
+		if err != nil {
+			return 0, fmt.Errorf("load page: %w", err)
+		}
 
-	// Parse HTML
-	dividends, err := p.parser.Parse(body)
-	if err != nil {
-		return 0, fmt.Errorf("parse HTML: %w", err)
+		// Parse HTML
+		yearDividends, err := p.parser.Parse(body)
+		if err != nil {
+			return 0, fmt.Errorf("parse HTML: %w", err)
+		}
+
+		dividends = append(dividends, yearDividends...)
 	}
 
 	if len(dividends) == 0 {
@@ -75,6 +91,21 @@ func (p *Planner) Run(ctx context.Context) (int, error) {
 			continue
 		}
 
+		prices, err := p.priceCandle.FindBy(ctx, store.PriceCandleFilter{
+			Ticker:    lo.ToPtr(d.Ticker),
+			Timeframe: lo.ToPtr(store.Timeframe1d),
+			FromDate:  lo.ToPtr(d.CutOffDate),
+			ToDate:    lo.ToPtr(d.CutOffDate.Add(24 * time.Hour)),
+		})
+		if err != nil {
+			return 0, fmt.Errorf("find prices for %s: %w", d.Ticker, err)
+		}
+
+		var profit float64
+		if len(prices) > 0 {
+			profit = d.Amount / prices[0].Close * 100
+		}
+
 		toSave = append(toSave, &store.Dividend{
 			Ticker:          d.Ticker,
 			CompanyName:     d.CompanyName,
@@ -84,6 +115,7 @@ func (p *Planner) Run(ctx context.Context) (int, error) {
 			PaymentDate:     d.PaymentDate,
 			LastTradingDate: d.LastTradingDate,
 			Quarter:         d.Quarter,
+			Profit:          lo.ToPtr(profit),
 		})
 	}
 
