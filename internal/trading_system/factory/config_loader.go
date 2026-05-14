@@ -64,3 +64,18 @@ func LoadSimpleConfig(path string) (*trading_system.SimpleConfig, error) {
 
 	return &config, nil
 }
+
+// LoadDivFarmingConfig loads DivFarmingConfig from file
+func LoadDivFarmingConfig(path string) (*trading_system.DivFarmingConfig, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read div farming config: %w", err)
+	}
+
+	var config trading_system.DivFarmingConfig
+	if err := yaml.Unmarshal(data, &config); err != nil {
+		return nil, fmt.Errorf("failed to parse div farming config: %w", err)
+	}
+
+	return &config, nil
+}

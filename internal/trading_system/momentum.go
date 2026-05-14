@@ -3,9 +3,12 @@ package trading_system
 import (
 	"context"
 	"fmt"
+	"os"
+
 	"github.com/pkg/errors"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
+	"gopkg.in/yaml.v3"
 	"sort"
 	"time"
 )
@@ -23,21 +26,53 @@ type MomentumTS struct {
 	momentumStore     store.MomentumStoreInterface
 	priceStore        store.PriceCandleStoreInterface
 	dealFactory       deals.DealFactory
+	config            *MomentumConfig
 }
 
-// NewMomentumTS creates a new momentum trading system
+// NewMomentumTS creates a new momentum trading system with config from file
 func NewMomentumTS(
+	configPath string,
 	momentumStore store.MomentumStoreInterface,
 	priceStore store.PriceCandleStoreInterface,
 	tradingDatesStore store.TradingDateStoreInterface,
-) *MomentumTS {
+) (*MomentumTS, error) {
+	config, err := loadMomentumConfig(configPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load momentum config: %w", err)
+	}
+
+	if err := config.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid momentum config: %w", err)
+	}
+
 	return &MomentumTS{
 		name:              MomentumSystem,
 		momentumStore:     momentumStore,
 		priceStore:        priceStore,
 		tradingDatesStore: tradingDatesStore,
 		dealFactory:       deals.NewFactory(),
+		config:            config,
+	}, nil
+}
+
+// loadMomentumConfig loads MomentumConfig from file
+func loadMomentumConfig(path string) (*MomentumConfig, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read config file: %w", err)
 	}
+
+	var config MomentumConfig
+	if err := yaml.Unmarshal(data, &config); err != nil {
+		return nil, fmt.Errorf("failed to parse config: %w", err)
+	}
+
+	return &config, nil
+}
+
+// GetConfig returns the current trading configuration
+func (mts *MomentumTS) GetConfig() *MomentumConfig {
+	return mts.config
 }
 
 // Name returns the trading system name
@@ -46,15 +81,8 @@ func (mts *MomentumTS) Name() TradingSystemName {
 }
 
 // Execute implements the TradingSystem interface
-func (mts *MomentumTS) Execute(ctx context.Context, tickers []string, from, to time.Time, config *TradingConfig) ([]*deals.Deal, error) {
-	// Validate config
-	if config == nil {
-		return nil, fmt.Errorf("trading config is nil")
-	}
-
-	if err := config.Validate(); err != nil {
-		return nil, fmt.Errorf("invalid trading config: %w", err)
-	}
+func (mts *MomentumTS) Execute(ctx context.Context, tickers []string, from, to time.Time) ([]*deals.Deal, error) {
+	config := mts.config
 
 	// Configure deal factory with commission settings
 	mts.configureDealFactory(config)
@@ -70,7 +98,7 @@ func (mts *MomentumTS) Execute(ctx context.Context, tickers []string, from, to t
 	rebalanceDate := from
 	for {
 		// Get top momentum stocks for the start of interval
-		topTickers, err := mts.GetTopMomentumStocks(ctx, rebalanceDate, config)
+		topTickers, err := mts.GetTopMomentumStocks(ctx, rebalanceDate)
 		if err != nil {
 			return nil, fmt.Errorf("Warning: Could not get top momentum stocks for %s: %v\n", rebalanceDate.Format("2006-01-02"), err)
 		}
@@ -118,13 +146,19 @@ func (mts *MomentumTS) Execute(ctx context.Context, tickers []string, from, to t
 			// Calculate size
 			size := int64(capitalPerPosition / entryPrice.Close)
 
+			// Convert deal type string to DealType
+			dealType := deals.LongType
+			if config.DealType == "short" {
+				dealType = deals.ShortType
+			}
+
 			// Create deal (MFE and MAE will be calculated by MakeDeal using price history)
 			deal, err := mts.dealFactory.
 				WithInPrice(entryPrice.Datetime, entryPrice.Close).
 				WithOutPrice(exitPrice.Datetime, exitPrice.Close).
 				WithSize(size).
 				WithPositionPrices(priceHistory).
-				MakeDeal(ticker, config.DealType)
+				MakeDeal(ticker, dealType)
 
 			if err != nil {
 				return nil, fmt.Errorf("Warning: Failed to create deal for %s: %v\n", ticker, err)
@@ -168,7 +202,7 @@ func (mts *MomentumTS) getNextRebalanceDate(tradingDates *store.TradingDates, re
 }
 
 // configureDealFactory sets up the deal factory with commission settings
-func (mts *MomentumTS) configureDealFactory(config *TradingConfig) {
+func (mts *MomentumTS) configureDealFactory(config *MomentumConfig) {
 	mts.dealFactory.Reset()
 
 	if config.AbsoluteCommission != nil {
@@ -229,7 +263,7 @@ func (mts *MomentumTS) getExitPrice(ctx context.Context, ticker string, exitDate
 	}
 
 	// If no price found, iterate backwards up to 5 days
-	for i := 1; i <= 5; i++ {
+	for i := 1; i <= 30; i++ {
 		previousDate := exitDate.AddDate(0, 0, -i)
 
 		// Don't go before entry date
@@ -289,6 +323,12 @@ func (mts *MomentumTS) GetTopMomentumStocks(ctx context.Context, date time.Time,
 	var allMomentums []*store.Momentum
 	var err error
 
+	/**
+	blackList := lo.MapKeys(config.Blacklist, func(item string, index int) R {
+
+	})
+	*/
+
 	// Convert config MomentumRatio to store.MomentumRatio
 	storeRatio := store.MomentumRatio(config.MomentumRatio)
 
@@ -326,6 +366,22 @@ func (mts *MomentumTS) GetTopMomentumStocks(ctx context.Context, date time.Time,
 	sort.Slice(tickerMomentums, func(i, j int) bool {
 		return tickerMomentums[i].Momentum > tickerMomentums[j].Momentum
 	})
+
+	// Filter out blacklisted tickers
+	if len(config.Blacklist) > 0 {
+		blacklistMap := make(map[string]struct{}, len(config.Blacklist))
+		for _, t := range config.Blacklist {
+			blacklistMap[t] = struct{}{}
+		}
+
+		filtered := make([]TickerMomentum, 0, len(tickerMomentums))
+		for _, tm := range tickerMomentums {
+			if _, blocked := blacklistMap[tm.Ticker]; !blocked {
+				filtered = append(filtered, tm)
+			}
+		}
+		tickerMomentums = filtered
+	}
 
 	// Get top N
 	topTickerMomentums := tickerMomentums

@@ -30,7 +30,7 @@ func TestCalculate_AddsNewDates(t *testing.T) {
 	// Существующие даты в БД
 	existingDates := &store.TradingDates{
 		DatesList: []time.Time{time.Date(2024, 1, 10, 0, 0, 0, 0, time.UTC)},
-		DatesMap:  map[time.Time]struct{}{time.Date(2024, 1, 10, 0, 0, 0, 0, time.UTC): {}},
+		DatesMap:  map[string]struct{}{time.Date(2024, 1, 10, 0, 0, 0, 0, time.UTC).Format("2006-01-02"): {}},
 	}
 
 	// Ожидаемые вызовы
@@ -69,9 +69,9 @@ func TestCalculate_NoDuplicatesOnRepeatedCall(t *testing.T) {
 			time.Date(2024, 2, 1, 0, 0, 0, 0, time.UTC),
 			time.Date(2024, 2, 2, 0, 0, 0, 0, time.UTC),
 		},
-		DatesMap: map[time.Time]struct{}{
-			time.Date(2024, 2, 1, 0, 0, 0, 0, time.UTC): {},
-			time.Date(2024, 2, 2, 0, 0, 0, 0, time.UTC): {},
+		DatesMap: map[string]struct{}{
+			"2024-02-01": {},
+			"2024-02-02": {},
 		},
 	}
 
@@ -122,7 +122,7 @@ func TestCalculate_EmptyTradingDates(t *testing.T) {
 	// Пустая таблица trading_dates
 	existingDates := &store.TradingDates{
 		DatesList: []time.Time{},
-		DatesMap:  map[time.Time]struct{}{},
+		DatesMap:  map[string]struct{}{},
 	}
 
 	mockPriceReader.EXPECT().GetUniqueDatesFromPriceCandles(ctx, store.Timeframe1d).Return(candleDates, nil)
@@ -152,7 +152,7 @@ func TestCalculate_OneDateWithManyCandles(t *testing.T) {
 
 	existingDates := &store.TradingDates{
 		DatesList: []time.Time{},
-		DatesMap:  map[time.Time]struct{}{},
+		DatesMap:  map[string]struct{}{},
 	}
 
 	mockPriceReader.EXPECT().GetUniqueDatesFromPriceCandles(ctx, store.Timeframe1d).Return(candleDates, nil)
@@ -219,7 +219,7 @@ func TestCalculate_ErrorAddingDates(t *testing.T) {
 	candleDates := []time.Time{time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)}
 	existingDates := &store.TradingDates{
 		DatesList: []time.Time{},
-		DatesMap:  map[time.Time]struct{}{},
+		DatesMap:  map[string]struct{}{},
 	}
 
 	mockPriceReader.EXPECT().GetUniqueDatesFromPriceCandles(ctx, store.Timeframe1d).Return(candleDates, nil)

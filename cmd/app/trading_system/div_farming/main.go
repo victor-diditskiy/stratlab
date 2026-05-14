@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
 	"log"
 	"os"
 	"time"
@@ -13,17 +12,20 @@ import (
 	_ "github.com/lib/pq"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
 	tsfactory "github.com/victor-diditskiy/finam-downloader/internal/trading_system/factory"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/report"
 )
 
 // Date constants - can be changed as needed
 var (
-	DateFrom = time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
-	DateTo   = time.Date(2026, 4, 30, 20, 59, 59, 0, time.UTC)
+	DateFrom = time.Date(2022, 1, 1, 0, 0, 0, 0, time.UTC)
+	DateTo   = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	//DateTo   = time.Date(2026, 4, 30, 20, 59, 59, 0, time.UTC)
 )
 
 const (
-	configPath = "config/trading_systems/momentum.yaml"
+	configPath = "config/trading_systems/div_farming.yaml"
 )
 
 func main() {
@@ -46,13 +48,12 @@ func main() {
 	log.Println("Подключение к БД установлено")
 
 	// Инициализация stores
-	momentumStore := store.NewMomentumStore(db)
+	dividendStore := store.NewDividendStore(db)
 	priceCandleStore := store.NewPriceCandleStore(db)
-	tradingDateStore := store.NewTradingDateStore(db)
 	securitiesStore := store.NewSecurities(db)
 
 	// Загрузка конфигурации из файла
-	config, err := tsfactory.LoadMomentumConfig(configPath)
+	config, err := tsfactory.LoadDivFarmingConfig(configPath)
 	if err != nil {
 		log.Fatalf("Ошибка загрузки конфигурации: %v", err)
 	}
@@ -73,11 +74,18 @@ func main() {
 		log.Fatalf("Ошибка валидации конфигурации: %v", err)
 	}
 
-	// Создание MomentumTS
-	momentumTS := trading_system.NewMomentumTS(momentumStore, priceCandleStore, tradingDateStore)
+	reportGenerator := report.NewReportGenerator(report.ReportConfig{
+		StartCapital: *config.StartCapital,
+		From:         DateFrom,
+		To:           DateTo,
+		RiskFreeRate: 15,
+	})
 
-	// Создание Factory с MomentumTS
-	factory := tsfactory.NewFactory(momentumTS)
+	// Создание DivFarmingTS
+	divFarmingTS := trading_system.NewDivFarmingTS(dividendStore, priceCandleStore, reportGenerator)
+
+	// Создание Factory с DivFarmingTS
+	factory := tsfactory.NewFactory(divFarmingTS)
 
 	// Получение списка тикеров
 	ctx := context.Background()
@@ -95,61 +103,57 @@ func main() {
 	log.Printf("Период: %s - %s", DateFrom.Format("2006-01-02"), DateTo.Format("2006-01-02"))
 
 	// Выбор торговой системы и установка конфигурации
-	factoryWithTS, err := factory.WithTradingSystem(trading_system.MomentumSystem)
+	factoryWithTS, err := factory.WithTradingSystem(trading_system.DivFarmingSystemName)
 	if err != nil {
 		log.Fatalf("Ошибка выбора ТС: %v", err)
 	}
 
-	// Установка конфигурации
-	factoryWithConfig, err := factoryWithTS.WithConfig(trading_system.MomentumSystem, config)
+	// Установка конфигурации (используем DivFarmingConfig, который реализует TSConfig интерфейс)
+	factoryWithConfig, err := factoryWithTS.WithConfig(trading_system.DivFarmingSystemName, config)
 	if err != nil {
 		log.Fatalf("Ошибка установки конфигурации: %v", err)
 	}
 
 	// Выполнение торговой системы
-	log.Println("Запуск Momentum Trading System...")
-	deals, err := factoryWithConfig.Execute(ctx, tickers, DateFrom, DateTo)
+	log.Println("Запуск Div Farming Trading System...")
+	resultDeals, err := factoryWithConfig.Execute(ctx, tickers, DateFrom, DateTo)
 	if err != nil {
 		log.Fatalf("Ошибка выполнения ТС: %v", err)
 	}
 
 	// Вывод результатов
-	log.Printf("ТС выполнена успешно. Создано сделок: %d", len(deals))
+	log.Printf("ТС выполнена успешно. Создано сделок: %d", len(resultDeals))
 
-	dg := groupDealsByDate(deals)
+	dg := groupDealsByDate(resultDeals)
 	println(len(dg))
 
 	capital := *config.StartCapital
 	fmt.Println("\n=== Сделки ===")
+	inc := 0
 	for _, group := range dg {
-		fmt.Printf("\tДата сделки: %s : %s\n", group.from.Format(time.DateOnly), group.to.Format(time.DateOnly))
-
 		var comission float64
 		var positionTotal float64
 		var subtotal float64
 		groupStartCapital := capital
-		for i, deal := range group.deals {
+		for _, deal := range group.deals {
+			inc++
 			capital += deal.Profit
 			positionTotal += deal.InPrice
 			subtotal += deal.Profit
 			comission += deal.Commission
 
-			fmt.Printf("\t\t%d. Ticker: %s, Size: %d, InPrice: %.2f, OutPrice: %.2f, P/L: %.2f (%.2f%%), In: %s, Out: %s\n",
-				i+1,
+			fmt.Printf("\t\t%d Date: %s. Ticker: %s, Size: %d, InPrice: %.2f; P/L: %.2f%%, MFE: %.2f%% \n",
+				inc,
+				deal.InDate.Format("2006-01-02"),
 				deal.Ticker,
 				deal.Size,
 				deal.InPrice,
-				deal.OutPrice,
-				deal.Profit,
 				deal.ProfitRel,
-				deal.InDate.Format("2006-01-02"),
-				deal.OutDate.Format("2006-01-02"),
+				deal.MFERel,
 			)
 		}
-
-		fmt.Printf("\n\n")
 		fmt.Printf(
-			"\t\tКапитал: %.f2, P/L, %%: %.2f%%; Coms, %%: %.2f%%; P/L: %f\n\n",
+			"\t\t\tКапитал: %.2f, P/L, %%: %.2f%%; Coms, %%: %.2f%%; P/L: %f\n\n",
 			capital,
 			subtotal/groupStartCapital*100,
 			comission/groupStartCapital*100,
@@ -160,19 +164,21 @@ func main() {
 	var totalPosition float64
 	var totalProfit float64
 	var totalCommission float64
-	for _, deal := range deals {
+	var totalMFE float64
+	for _, deal := range resultDeals {
 		totalPosition += deal.InPrice
 		totalProfit += deal.Profit
 		totalCommission += deal.Commission
+		totalMFE += deal.MFE
 	}
 	fmt.Printf(
-		"\nВсего сделок: %d, Капитал: %.2f, P/L: %.2f%%, Coms, %%: %.2f%%, P/L: %.2f\n",
-		len(deals),
+		"\nВсего сделок: %d, Капитал: %.2f, P/L: %.2f%%, Coms, %%: %.2f%%, MFE: %.2f%%\n",
+		len(resultDeals),
 		capital,
 		totalProfit/(*config.StartCapital)*100,
 		totalCommission/(*config.StartCapital)*100,
-		totalProfit)
-
+		totalMFE/(*config.StartCapital)*100,
+	)
 }
 
 type DealsGroup struct {

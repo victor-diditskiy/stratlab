@@ -11,8 +11,8 @@ rebalance_days: 60      # Rebalance every 60 days
 
 # Momentum specific settings
 momentum_ratio: "20/200"       # Short period / Long period (5/50, 10/100, 20/200)
-min_momentum_value: 0          # Minimum 5% momentum to enter
-max_momentum_value: 100         # Maximum 40% momentum to enter
+min_momentum_value: 5          # Minimum 5% momentum to enter
+max_momentum_value: 40         # Maximum 40% momentum to enter
 # max_momentum_value: 0.5      # Optional: maximum momentum value
 top_n: 10                      # Select top 5 momentum stocks
 use_volatility_filter: true    # Enable volatility filtering
@@ -20,3 +20,6 @@ min_volume: 1000000            # Minimum average volume
 
 # Price settings
 used_price_time_shift: "1m"    # Time shift to get nearest price
+
+# Blacklist
+blacklist: []                  # List of tickers to exclude from trading

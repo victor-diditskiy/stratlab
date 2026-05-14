@@ -3,6 +3,7 @@
 daily_prices
 shares/
 files/
+reports/
 vendor/
 logs/
 *.pprof

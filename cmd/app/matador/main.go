@@ -119,7 +119,7 @@ func main() {
 	)
 
 	// Создание модели
-	model := matador.NewModel(priceLoader, tradingDateCalc, securitiesStore, smaCalculator, momentumCalculator, dividendStore, tsFactory)
+	model := matador.NewModel(priceLoader, tradingDateCalc, securitiesStore, smaCalculator, momentumCalculator, dividendStore, tsFactory, priceCandleStore)
 
 	p := tea.NewProgram(model)
 

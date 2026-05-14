@@ -1,4 +1,5 @@
 # Simple Trading System Configuration
+# SimpleTS is a simple trading system that trades specified tickers
 name: "simple"
 description: "Simple trading system that trades specified tickers"
 

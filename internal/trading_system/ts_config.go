@@ -72,6 +72,7 @@ type MomentumConfig struct {
 	Size               int64    `yaml:"size"`                // position size in shares
 	DealType           string   `yaml:"deal_type"`           // "long" or "short"
 	RebalanceDays      int      `yaml:"rebalance_days"`      // rebalancing interval in days
+	RiskFreeRate       *float64 `yaml:"risk_free_rate"`      // Risk-free rate (e.g., 0.10 = 10%)
 
 	// Momentum specific
 	MomentumRatio       string   `yaml:"momentum_ratio"`        // "5/50", "10/100", "20/200"
@@ -83,6 +84,9 @@ type MomentumConfig struct {
 
 	// Price settings
 	UsedPriceTimeShift string `yaml:"used_price_time_shift"` // Time shift to get nearest price (e.g., "1m", "1h")
+
+	// Blacklist
+	Blacklist []string `yaml:"blacklist"` // List of tickers to exclude from trading
 }
 
 // Validate checks if the MomentumConfig is valid
@@ -156,5 +160,66 @@ func (c *MomentumConfig) ToTradingConfig() (*TradingConfig, error) {
 		UseVolatilityFilter: c.UseVolatilityFilter,
 		MinVolume:           c.MinVolume,
 		UsedPriceTimeShift:  timeShift,
+		RiskFreeRate:        c.RiskFreeRate,
+		Blacklist:           c.Blacklist,
+	}, nil
+}
+
+// DivFarmingConfig holds configuration specific to DivFarmingTS
+type DivFarmingConfig struct {
+	// Common settings
+	StartCapital          *float64 `yaml:"start_capital"`           // initial capital in rubles
+	CommissionRate        *float64 `yaml:"commission_rate"`         // relative commission in % (1.0 = 100%)
+	MarginCommissionRate  *float64 `yaml:"margin_commission_rate"`  // margin commission per year in % (1.0 = 100%)
+	AllocationPerPosition *float64 `yaml:"allocation_per_position"` // allocation per position (0.50 = 50%)
+	FilterByBroker        string   `yaml:"filter_by_broker"`        // "alfa" or "finam"
+	OpenAfterCutOffDays   int64    `yaml:"open_after_cut_off_days"` // Открытие позиции через n дней после отсечки
+	KeepPeriod            int64    `yaml:"keep_period"`             // Период удержания позиции в днях
+	EntryCandle           int      `yaml:"entry_candle"`            // Номер свечи входа
+	ExitCandle            int      `yaml:"exit_candle"`             // Номер свечи выхода
+
+	// Держать позицию, если 0 день убыточен. Требуется, чтобы keep_period > 0
+	KeepPositionIf0DayIsNegative bool `yaml:"keep_position_if_0_day_is_negative"`
+	// Пропускаем утреннюю сессию для открытия позиции
+	SkipMorningSession bool `yaml:"skip_morning_session"`
+	OnlyMorningSession bool `yaml:"only_morning_session"`
+
+	// Blacklist
+	Blacklist []string `yaml:"blacklist"` // List of tickers to exclude from analysis
+}
+
+// Validate checks if the DivFarmingConfig is valid
+func (c *DivFarmingConfig) Validate() error {
+	if c == nil {
+		return fmt.Errorf("div farming config is nil")
+	}
+
+	if c.FilterByBroker != "" && c.FilterByBroker != "alfa" && c.FilterByBroker != "finam" {
+		return fmt.Errorf("filter_by_broker must be 'alfa', 'finam', or empty")
+	}
+
+	if c.AllocationPerPosition != nil && (*c.AllocationPerPosition <= 0 || *c.AllocationPerPosition > 1) {
+		return fmt.Errorf("allocation_per_position must be between 0 and 1")
+	}
+
+	return nil
+}
+
+// ToTradingConfig converts DivFarmingConfig to TradingConfig
+func (c *DivFarmingConfig) ToTradingConfig() (*TradingConfig, error) {
+	return &TradingConfig{
+		StartCapital:                 c.StartCapital,
+		CommissionRate:               c.CommissionRate,
+		MarginCommissionRate:         c.MarginCommissionRate,
+		AllocationPerPosition:        c.AllocationPerPosition,
+		FilterByBroker:               c.FilterByBroker,
+		Blacklist:                    c.Blacklist,
+		OpenAfterCutOffDays:          c.OpenAfterCutOffDays,
+		KeepPeriod:                   c.KeepPeriod,
+		EntryCandle:                  c.EntryCandle,
+		ExitCandle:                   c.ExitCandle,
+		KeepPositionIf0DayIsNegative: c.KeepPositionIf0DayIsNegative,
+		SkipMorningSession:           c.SkipMorningSession,
+		OnlyMorningSession:           c.OnlyMorningSession,
 	}, nil
 }

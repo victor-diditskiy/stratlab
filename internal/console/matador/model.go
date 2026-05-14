@@ -9,19 +9,19 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/victor-diditskiy/finam-downloader/internal/console/common"
-	"github.com/victor-diditskiy/finam-downloader/internal/console/menu"
 	dividendsconsole "github.com/victor-diditskiy/finam-downloader/internal/console/dividends"
+	"github.com/victor-diditskiy/finam-downloader/internal/console/menu"
 	momentumconsole "github.com/victor-diditskiy/finam-downloader/internal/console/momentum"
 	smaconsole "github.com/victor-diditskiy/finam-downloader/internal/console/sma"
 	trading_systems "github.com/victor-diditskiy/finam-downloader/internal/console/trading_systems"
 	"github.com/victor-diditskiy/finam-downloader/internal/debug"
-	tsfactory "github.com/victor-diditskiy/finam-downloader/internal/trading_system/factory"
-	"github.com/victor-diditskiy/finam-downloader/internal/price/loader"
 	momentumapp "github.com/victor-diditskiy/finam-downloader/internal/momentum"
+	"github.com/victor-diditskiy/finam-downloader/internal/price/loader"
 	smaapp "github.com/victor-diditskiy/finam-downloader/internal/sma"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_dates"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
+	tsfactory "github.com/victor-diditskiy/finam-downloader/internal/trading_system/factory"
 )
 
 // Model состояние приложения
@@ -61,12 +61,12 @@ type Model struct {
 	MomentumCalculator momentumapp.MomentumCalculatorInterface
 	MomentumCalcResult *momentumconsole.MomentumCalcResult
 	// Trading Systems
-	TSFactory                  *tsfactory.Factory
+	TSFactory                   *tsfactory.Factory
 	TradingSystemsScreen        *trading_systems.TradingSystemScreen
 	TradingSystemsConfirmScreen *trading_systems.TradingSystemConfirmScreen
-	TSFrom                     *time.Time
-	TSTo                       *time.Time
-	TSDeals interface{} // []*deals.Deal — результат выполнения ТС
+	TSFrom                      *time.Time
+	TSTo                        *time.Time
+	TSDeals                     interface{} // []*deals.Deal — результат выполнения ТС
 }
 
 // TDCalcResult результат расчёта торговых дат
@@ -99,6 +99,7 @@ func NewModel(
 	momentumCalculator momentumapp.MomentumCalculatorInterface,
 	dividendStore store.DividendStore,
 	tsFactory *tsfactory.Factory,
+	priceCandleStore store.PriceCandleStoreInterface,
 ) *Model {
 	m := &Model{
 		Screen:             common.ScreenMainMenu,
@@ -121,8 +122,9 @@ func NewModel(
 	m.SMAScreen = NewSMAScreen(m)
 	m.MomentumScreen = NewMomentumScreen(m)
 	m.DividendScreen = dividendsconsole.NewScreen(&dividendsconsole.Model{
-		DividendStore: dividendStore,
-		Securities:    securitiesStore,
+		DividendStore:    dividendStore,
+		Securities:       securitiesStore,
+		PriceCandleStore: priceCandleStore,
 	})
 	// Создаём экран выбора ТС
 	if tsFactory != nil {
