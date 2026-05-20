@@ -15,12 +15,18 @@ func TestBatchDealCreator_AddDeals(t *testing.T) {
 
 	commissionRate := 0.001
 
-	err := creator.AddDeal("AAPL", LongType, inDate, outDate, 100.0, 150.0, 100, &commissionRate, nil, nil)
+	inCandles := []*store.PriceCandle{{Datetime: inDate, Close: 100.0}}
+	outCandles := []*store.PriceCandle{{Datetime: outDate, Close: 150.0}}
+
+	err := creator.AddDeal("AAPL", LongType, inDate, outDate, 100.0, 150.0, 100, &commissionRate, nil, nil, inCandles, outCandles)
 	if err != nil {
 		t.Fatalf("Failed to add deal: %v", err)
 	}
 
-	err = creator.AddDeal("GOOGL", ShortType, inDate, outDate, 200.0, 150.0, 50, nil, nil, nil)
+	inCandles2 := []*store.PriceCandle{{Datetime: inDate, Close: 200.0}}
+	outCandles2 := []*store.PriceCandle{{Datetime: outDate, Close: 150.0}}
+
+	err = creator.AddDeal("GOOGL", ShortType, inDate, outDate, 200.0, 150.0, 50, nil, nil, nil, inCandles2, outCandles2)
 	if err != nil {
 		t.Fatalf("Failed to add deal: %v", err)
 	}
@@ -48,13 +54,13 @@ func TestBatchDealCreator_TotalProfit(t *testing.T) {
 	commissionRate := 0.001
 
 	// Add profitable deal
-	err := creator.AddDeal("AAPL", LongType, inDate, outDate, 100.0, 150.0, 100, &commissionRate, nil, nil)
+	err := creator.AddDeal("AAPL", LongType, inDate, outDate, 100.0, 150.0, 100, &commissionRate, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("Failed to add AAPL deal: %v", err)
 	}
 
 	// Add losing deal
-	err = creator.AddDeal("MSFT", LongType, inDate, outDate, 100.0, 80.0, 50, &commissionRate, nil, nil)
+	err = creator.AddDeal("MSFT", LongType, inDate, outDate, 100.0, 80.0, 50, &commissionRate, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("Failed to add MSFT deal: %v", err)
 	}
@@ -80,11 +86,11 @@ func TestBatchDealCreator_ProfitSummary(t *testing.T) {
 	commissionRate := 0.001
 
 	// Add winning deals
-	creator.AddDeal("AAPL", LongType, inDate, outDate, 100.0, 150.0, 100, &commissionRate, nil, nil)
-	creator.AddDeal("GOOGL", ShortType, inDate, outDate, 200.0, 150.0, 50, &commissionRate, nil, nil)
+	creator.AddDeal("AAPL", LongType, inDate, outDate, 100.0, 150.0, 100, &commissionRate, nil, nil, nil, nil)
+	creator.AddDeal("GOOGL", ShortType, inDate, outDate, 200.0, 150.0, 50, &commissionRate, nil, nil, nil, nil)
 
 	// Add losing deal
-	creator.AddDeal("MSFT", LongType, inDate, outDate, 100.0, 90.0, 100, &commissionRate, nil, nil)
+	creator.AddDeal("MSFT", LongType, inDate, outDate, 100.0, 90.0, 100, &commissionRate, nil, nil, nil, nil)
 
 	summary := creator.GetProfitSummary()
 
@@ -128,7 +134,7 @@ func TestBatchDealCreator_WithMFEAndMAE(t *testing.T) {
 		{Datetime: time.Date(2023, 3, 1, 0, 0, 0, 0, time.UTC), High: 120.0, Low: 105.0, Close: 115.0},
 	}
 
-	err := creator.AddDeal("AAPL", LongType, inDate, outDate, 100.0, 150.0, 100, nil, nil, prices)
+	err := creator.AddDeal("AAPL", LongType, inDate, outDate, 100.0, 150.0, 100, nil, nil, prices, nil, nil)
 	if err != nil {
 		t.Fatalf("Failed to add deal with prices: %v", err)
 	}
@@ -177,9 +183,9 @@ func TestBatchDealCreator_RiskMetricsSummary(t *testing.T) {
 		{Datetime: time.Date(2023, 3, 1, 0, 0, 0, 0, time.UTC), High: 205.0, Low: 180.0},
 	}
 
-	creator.AddDeal("AAPL", LongType, inDate, outDate, 100.0, 150.0, 100, nil, nil, prices1)
-	creator.AddDeal("GOOGL", ShortType, inDate, outDate, 200.0, 150.0, 50, nil, nil, prices2)
-	creator.AddDeal("MSFT", LongType, inDate, outDate, 300.0, 350.0, 75, nil, nil, nil) // No price data
+	creator.AddDeal("AAPL", LongType, inDate, outDate, 100.0, 150.0, 100, nil, nil, prices1, nil, nil)
+	creator.AddDeal("GOOGL", ShortType, inDate, outDate, 200.0, 150.0, 50, nil, nil, prices2, nil, nil)
+	creator.AddDeal("MSFT", LongType, inDate, outDate, 300.0, 350.0, 75, nil, nil, nil, nil, nil) // No price data
 
 	riskSummary := creator.GetRiskMetricsSummary()
 
@@ -218,13 +224,13 @@ func TestBatchDealCreator_MultipleDealsWithDifferentCommissions(t *testing.T) {
 	absoluteCommission := 0.15
 
 	// Deal with relative commission
-	creator.AddDeal("AAPL", LongType, inDate, outDate, 100.0, 150.0, 100, &relativeCommission, nil, nil)
+	creator.AddDeal("AAPL", LongType, inDate, outDate, 100.0, 150.0, 100, &relativeCommission, nil, nil, nil, nil)
 
 	// Deal with absolute commission
-	creator.AddDeal("GOOGL", LongType, inDate, outDate, 200.0, 250.0, 50, nil, &absoluteCommission, nil)
+	creator.AddDeal("GOOGL", LongType, inDate, outDate, 200.0, 250.0, 50, nil, &absoluteCommission, nil, nil, nil)
 
 	// Deal with no commission
-	creator.AddDeal("MSFT", LongType, inDate, outDate, 300.0, 350.0, 75, nil, nil, nil)
+	creator.AddDeal("MSFT", LongType, inDate, outDate, 300.0, 350.0, 75, nil, nil, nil, nil, nil)
 
 	deals := creator.GetDeals()
 
@@ -279,7 +285,7 @@ func TestBatchDealCreator_AddDealWithError(t *testing.T) {
 	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
 
 	// Try to add deal with missing in price (should fail)
-	err := creator.AddDeal("AAPL", LongType, inDate, outDate, 0, 150.0, 100, nil, nil, nil)
+	err := creator.AddDeal("AAPL", LongType, inDate, outDate, 0, 150.0, 100, nil, nil, nil, nil, nil)
 	if err == nil {
 		t.Error("Expected error for invalid in price, got nil")
 	}
@@ -291,7 +297,7 @@ func TestBatchDealCreator_AddDealWithError(t *testing.T) {
 	}
 
 	// Add a valid deal after error
-	err = creator.AddDeal("AAPL", LongType, inDate, outDate, 100.0, 150.0, 100, nil, nil, nil)
+	err = creator.AddDeal("AAPL", LongType, inDate, outDate, 100.0, 150.0, 100, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("Failed to add valid deal: %v", err)
 	}
@@ -309,12 +315,12 @@ func TestBatchDealCreator_MixedDealTypes(t *testing.T) {
 	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
 
 	// Add long positions
-	creator.AddDeal("AAPL", LongType, inDate, outDate, 100.0, 150.0, 100, nil, nil, nil)
-	creator.AddDeal("MSFT", LongType, inDate, outDate, 200.0, 250.0, 50, nil, nil, nil)
+	creator.AddDeal("AAPL", LongType, inDate, outDate, 100.0, 150.0, 100, nil, nil, nil, nil, nil)
+	creator.AddDeal("MSFT", LongType, inDate, outDate, 200.0, 250.0, 50, nil, nil, nil, nil, nil)
 
 	// Add short positions
-	creator.AddDeal("GOOGL", ShortType, inDate, outDate, 300.0, 250.0, 75, nil, nil, nil)
-	creator.AddDeal("AMZN", ShortType, inDate, outDate, 400.0, 350.0, 60, nil, nil, nil)
+	creator.AddDeal("GOOGL", ShortType, inDate, outDate, 300.0, 250.0, 75, nil, nil, nil, nil, nil)
+	creator.AddDeal("AMZN", ShortType, inDate, outDate, 400.0, 350.0, 60, nil, nil, nil, nil, nil)
 
 	deals := creator.GetDeals()
 
@@ -426,10 +432,10 @@ func TestBatchDealCreator_RiskMetricsWithMixedData(t *testing.T) {
 		{Datetime: time.Date(2023, 2, 1, 0, 0, 0, 0, time.UTC), High: 110.0, Low: 95.0},
 		{Datetime: time.Date(2023, 3, 1, 0, 0, 0, 0, time.UTC), High: 120.0, Low: 105.0},
 	}
-	creator.AddDeal("AAPL", LongType, inDate, outDate, 100.0, 150.0, 100, nil, nil, pricesWithData)
+	creator.AddDeal("AAPL", LongType, inDate, outDate, 100.0, 150.0, 100, nil, nil, pricesWithData, nil, nil)
 
 	// Deal without price data
-	creator.AddDeal("MSFT", LongType, inDate, outDate, 200.0, 250.0, 50, nil, nil, nil)
+	creator.AddDeal("MSFT", LongType, inDate, outDate, 200.0, 250.0, 50, nil, nil, nil, nil, nil)
 
 	riskSummary := creator.GetRiskMetricsSummary()
 
@@ -460,13 +466,13 @@ func TestBatchDealCreator_ResetBetweenAdds(t *testing.T) {
 	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
 
 	// Add first deal
-	err := creator.AddDeal("AAPL", LongType, inDate, outDate, 100.0, 150.0, 100, nil, nil, nil)
+	err := creator.AddDeal("AAPL", LongType, inDate, outDate, 100.0, 150.0, 100, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("Failed to add first deal: %v", err)
 	}
 
 	// Add second deal with different parameters
-	err = creator.AddDeal("GOOGL", ShortType, inDate, outDate, 200.0, 150.0, 50, nil, nil, nil)
+	err = creator.AddDeal("GOOGL", ShortType, inDate, outDate, 200.0, 150.0, 50, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("Failed to add second deal: %v", err)
 	}
@@ -493,7 +499,7 @@ func TestBatchDealCreator_GetDealsCopy(t *testing.T) {
 	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
 	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
 
-	creator.AddDeal("AAPL", LongType, inDate, outDate, 100.0, 150.0, 100, nil, nil, nil)
+	creator.AddDeal("AAPL", LongType, inDate, outDate, 100.0, 150.0, 100, nil, nil, nil, nil, nil)
 
 	deals1 := creator.GetDeals()
 	deals2 := creator.GetDeals()
@@ -523,7 +529,7 @@ func TestBatchDealCreator_AddLargeNumberOfDeals(t *testing.T) {
 
 	for i := 0; i < numDeals; i++ {
 		ticker := "STOCK" + string(rune('A'+i%26))
-		err := creator.AddDeal(ticker, LongType, inDate, outDate, 100.0, 110.0, 100, nil, nil, nil)
+		err := creator.AddDeal(ticker, LongType, inDate, outDate, 100.0, 110.0, 100, nil, nil, nil, nil, nil)
 		if err != nil {
 			t.Fatalf("Failed to add deal %d: %v", i, err)
 		}

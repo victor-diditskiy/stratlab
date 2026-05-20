@@ -38,18 +38,18 @@ func (m *MockTradingSystem) EXPECT() *MockTradingSystemMockRecorder {
 }
 
 // Execute mocks base method.
-func (m *MockTradingSystem) Execute(ctx context.Context, tickers []string, from, to time.Time, config *trading_system.TradingConfig) ([]*deals.Deal, error) {
+func (m *MockTradingSystem) Execute(ctx context.Context, tickers []string, from, to time.Time) ([]*deals.Deal, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Execute", ctx, tickers, from, to, config)
+	ret := m.ctrl.Call(m, "Execute", ctx, tickers, from, to)
 	ret0, _ := ret[0].([]*deals.Deal)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // Execute indicates an expected call of Execute.
-func (mr *MockTradingSystemMockRecorder) Execute(ctx, tickers, from, to, config interface{}) *gomock.Call {
+func (mr *MockTradingSystemMockRecorder) Execute(ctx, tickers, from, to interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Execute", reflect.TypeOf((*MockTradingSystem)(nil).Execute), ctx, tickers, from, to, config)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Execute", reflect.TypeOf((*MockTradingSystem)(nil).Execute), ctx, tickers, from, to)
 }
 
 // Name mocks base method.

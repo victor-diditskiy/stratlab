@@ -15,6 +15,6 @@ func (mts *AntiMomentum) Name() TradingSystemName {
 	return mts.name
 }
 
-func (mts *AntiMomentum) Execute(ctx context.Context, tickers []string, from, to time.Time, config *TradingConfig) ([]*deals.Deal, error) {
+func (mts *AntiMomentum) Execute(ctx context.Context, tickers []string, from, to time.Time) ([]*deals.Deal, error) {
 	return nil, nil
 }

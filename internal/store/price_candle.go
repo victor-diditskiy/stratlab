@@ -37,9 +37,7 @@ const (
 
 // NewPriceFilter creates a new price filter with default values
 func NewPriceFilter() *PriceFilter {
-	return &PriceFilter{
-		Limit: 1000,
-	}
+	return &PriceFilter{}
 }
 
 // WithTicker sets the ticker filter

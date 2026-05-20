@@ -1,0 +1,17 @@
+description: Сценарии для div_farming
+scenarios:
+  - name: Проверка зависимости аллокации и периода удержания
+    status: enabled # enabled, disabled - для исключения запуска сценария
+    trading_system: div_farming
+    parameters:
+      - name: allocation_per_position
+        progression: plus # plus or multiplicative
+        factor: 0.25
+        start_value: 0.5
+        iterations: 4
+
+      - name: keep_period
+        progression: plus # addition or multiplicative
+        factor: 1
+        start_value: 0
+        iterations: 14

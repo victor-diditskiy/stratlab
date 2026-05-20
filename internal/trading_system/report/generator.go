@@ -44,6 +44,7 @@ type GeneratorConfig struct {
 	CapitalReportConfig       *CapitalReportConfig
 	DivDispersionReportConfig *DivDispersionReportConfig
 	DealListReportConfig      *DealListReportConfig
+	GeneralBatchReportConfig  *GeneralBatchReportConfig
 	Datetime                  time.Time
 }
 
@@ -139,6 +140,17 @@ func (g *ReportGenerator) GenerateV2(ctx context.Context, tsName string, config 
 		}
 		if err := writeFile(dealListFile, dealListReport); err != nil {
 			return fmt.Errorf("failed to write deal list report: %w", err)
+		}
+	}
+
+	if config.GeneralBatchReportConfig != nil {
+		generalBatchFile := filepath.Join(reportsDir, fmt.Sprintf("%s_general_batch.csv", config.Datetime.Format(filenameDateFormat)))
+		generalBatchReport, err := g.GenerateBatchReport(config.GeneralBatchReportConfig)
+		if err != nil {
+			return fmt.Errorf("failed to generate general batch report: %w", err)
+		}
+		if err := writeFile(generalBatchFile, generalBatchReport); err != nil {
+			return fmt.Errorf("failed to write general batch report: %w", err)
 		}
 	}
 

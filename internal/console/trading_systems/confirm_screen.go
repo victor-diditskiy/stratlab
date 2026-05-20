@@ -27,10 +27,7 @@ var TradingSystemConfirmKeys = struct {
 // TradingSystemConfirmSetter интерфейс для установки экрана и запуска
 type TradingSystemConfirmSetter interface {
 	SetScreen(screen common.Screen)
-	RunTradingSystem(name trading_system.TradingSystemName, config interface {
-		Validate() error
-		ToTradingConfig() (*trading_system.TradingConfig, error)
-	})
+	RunTradingSystem(name trading_system.TradingSystemName, configPath string)
 }
 
 // TradingSystemConfirmScreen экран подтверждения запуска ТС

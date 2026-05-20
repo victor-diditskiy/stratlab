@@ -58,6 +58,8 @@ func (g *ReportGenerator) generateGeneralReport(config *GeneralReportConfig) (Ra
 		{"Чистый П/У", formatFloat(s.TotalProfit)},
 		{"Комиссия", formatFloat(s.TotalCommission)},
 		{"Комиссия %", formatPercent(s.TotalCommissionPercent)},
+		{"Проскальзывание", formatFloat(s.TotalSlippage)},
+		{"Проскальзывание %", formatPercent(s.TotalSlippagePercent)},
 		{"Чистый П/У %", formatPercent(s.ProfitPercent)},
 		{"Общий MFE", formatFloat(s.TotalMFE)},
 		{"Общий MAE", formatFloat(s.TotalMAE)},

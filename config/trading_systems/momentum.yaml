@@ -4,6 +4,7 @@ description: "Momentum-based trading system selecting top N stocks by momentum r
 
 start_capital: 1_000_000
 # Common settings
+enable_slippage: true # Включить расчёт проскальзывания
 commission_rate: 0.00049  # 0.049% commission
 size: 100               # Number of shares per position
 deal_type: "long"       # "long" or "short"

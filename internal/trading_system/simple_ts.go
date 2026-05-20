@@ -3,44 +3,71 @@ package trading_system
 import (
 	"context"
 	"fmt"
+	"os"
+
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
+	"gopkg.in/yaml.v3"
 	"sort"
 	"time"
 )
 
-// SimpleTS implements a simple trading system that trades tickers from config
+// SimpleTS реализует простую торговую систему, которая торгует тикеры из конфига
 type SimpleTS struct {
 	name        TradingSystemName
 	priceStore  store.PriceCandleStoreInterface
 	dealFactory deals.DealFactory
+	config      *SimpleConfig
 }
 
-// NewSimpleTS creates a new SimpleTS instance
-func NewSimpleTS(priceStore store.PriceCandleStoreInterface) *SimpleTS {
+// NewSimpleTS создаёт новый экземпляр SimpleTS с конфигом из файла
+func NewSimpleTS(configPath string, priceStore store.PriceCandleStoreInterface) (*SimpleTS, error) {
+	config, err := loadSimpleConfig(configPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load simple config: %w", err)
+	}
+
+	if err := config.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid simple config: %w", err)
+	}
+
 	return &SimpleTS{
 		name:        SimpleTradingSystemName,
 		priceStore:  priceStore,
 		dealFactory: deals.NewFactory(),
-	}
+		config:      config,
+	}, nil
 }
 
-// Name returns the trading system name
+// loadSimpleConfig загружает SimpleConfig из файла
+func loadSimpleConfig(path string) (*SimpleConfig, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read config file: %w", err)
+	}
+
+	var config SimpleConfig
+	if err := yaml.Unmarshal(data, &config); err != nil {
+		return nil, fmt.Errorf("failed to parse config: %w", err)
+	}
+
+	return &config, nil
+}
+
+// GetConfig возвращает текущую торговую конфигурацию
+func (sts *SimpleTS) GetConfig() *SimpleConfig {
+	return sts.config
+}
+
+// Name возвращает название торговой системы
 func (sts *SimpleTS) Name() TradingSystemName {
 	return sts.name
 }
 
-// Execute executes the simple trading system
-// It creates deals for all configured tickers using entry and exit prices from the date range
-func (sts *SimpleTS) Execute(ctx context.Context, tickers []string, from, to time.Time, config *TradingConfig) ([]*deals.Deal, error) {
-	// Validate config
-	if config == nil {
-		return nil, fmt.Errorf("trading config is nil")
-	}
-
-	if err := config.Validate(); err != nil {
-		return nil, fmt.Errorf("invalid trading config: %w", err)
-	}
+// Execute выполняет простую торговую систему
+// Создаёт сделки для всех настроенных тикеров с использованием цен входа и выхода из диапазона дат
+func (sts *SimpleTS) Execute(ctx context.Context, tickers []string, from, to time.Time) ([]*deals.Deal, error) {
+	config := sts.config
 
 	// Use tickers from config if provided, otherwise use tickers from parameter
 	tradeTickers := config.Tickers
@@ -59,7 +86,7 @@ func (sts *SimpleTS) Execute(ctx context.Context, tickers []string, from, to tim
 
 	// For SimpleTS: create a deal for each ticker using first and last available prices
 	for _, ticker := range tradeTickers {
-		deal, err := sts.createDealForTicker(ctx, ticker, from, to, config)
+		deal, err := sts.createDealForTicker(ctx, ticker, from, to)
 		if err != nil {
 			fmt.Printf("Warning: Could not create deal for %s: %v\n", ticker, err)
 			continue
@@ -78,8 +105,8 @@ func (sts *SimpleTS) Execute(ctx context.Context, tickers []string, from, to tim
 	return allDeals, nil
 }
 
-// configureDealFactory sets up the deal factory with commission settings
-func (sts *SimpleTS) configureDealFactory(config *TradingConfig) {
+// configureDealFactory настраивает deal factory с настройками комиссии
+func (sts *SimpleTS) configureDealFactory(config *SimpleConfig) {
 	sts.dealFactory.Reset()
 
 	if config.AbsoluteCommission != nil {
@@ -90,8 +117,10 @@ func (sts *SimpleTS) configureDealFactory(config *TradingConfig) {
 	}
 }
 
-// createDealForTicker creates a single deal for a ticker
-func (sts *SimpleTS) createDealForTicker(ctx context.Context, ticker string, from, to time.Time, config *TradingConfig) (*deals.Deal, error) {
+// createDealForTicker создаёт одну сделку для тикера
+func (sts *SimpleTS) createDealForTicker(ctx context.Context, ticker string, from, to time.Time) (*deals.Deal, error) {
+	config := sts.config
+
 	// Get entry price (first available price at or after from)
 	entryPrice, err := sts.getEntryPrice(ctx, ticker, from)
 	if err != nil {
@@ -110,13 +139,31 @@ func (sts *SimpleTS) createDealForTicker(ctx context.Context, ticker string, fro
 		return nil, fmt.Errorf("failed to get price history: %w", err)
 	}
 
+	// Convert deal type string to DealType
+	dealType := deals.LongType
+	if config.DealType == "short" {
+		dealType = deals.ShortType
+	}
+
+	// Get candles for entry (with 30 extra candles for slippage calculation)
+	inCandles, err := sts.getCandlesAfterDate(ctx, ticker, entryPrice.Datetime, 30)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get in candles: %w", err)
+	}
+
+	// Get candles for exit (with 30 extra candles for slippage calculation)
+	outCandles, err := sts.getCandlesAfterDate(ctx, ticker, exitPrice.Datetime, 30)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get out candles: %w", err)
+	}
+
 	// Create deal
 	deal, err := sts.dealFactory.
-		WithInPrice(entryPrice.Datetime, entryPrice.Close).
-		WithOutPrice(exitPrice.Datetime, exitPrice.Close).
+		WithInPrice(inCandles).
+		WithOutPrice(outCandles).
 		WithSize(config.Size).
 		WithPositionPrices(priceHistory).
-		MakeDeal(ticker, config.DealType)
+		MakeDeal(ticker, dealType)
 
 	if err != nil {
 		return nil, fmt.Errorf("failed to create deal: %w", err)
@@ -125,7 +172,7 @@ func (sts *SimpleTS) createDealForTicker(ctx context.Context, ticker string, fro
 	return deal, nil
 }
 
-// getEntryPrice gets the first price at or after the specified date
+// getEntryPrice получает первую цену в или после указанной даты
 func (sts *SimpleTS) getEntryPrice(ctx context.Context, ticker string, from time.Time) (*store.PriceCandle, error) {
 	tickerFilter := ticker
 	filter := store.PriceCandleFilter{
@@ -147,7 +194,7 @@ func (sts *SimpleTS) getEntryPrice(ctx context.Context, ticker string, from time
 	return &candles[0], nil
 }
 
-// getExitPrice gets the last price at or before the specified date
+// getExitPrice получает последнюю цену в или до указанной даты
 func (sts *SimpleTS) getExitPrice(ctx context.Context, ticker string, to time.Time) (*store.PriceCandle, error) {
 	tickerFilter := ticker
 	toDate := time.Date(to.Year(), to.Month(), to.Day(), 23, 59, 59, 0, time.UTC)
@@ -170,7 +217,7 @@ func (sts *SimpleTS) getExitPrice(ctx context.Context, ticker string, to time.Ti
 	return &candles[0], nil
 }
 
-// getPriceHistory gets all prices between entry and exit dates
+// getPriceHistory получает все цены между датами входа и выхода
 func (sts *SimpleTS) getPriceHistory(ctx context.Context, ticker string, entryDate, exitDate time.Time) ([]*store.PriceCandle, error) {
 	tickerFilter := ticker
 	filter := store.PriceCandleFilter{
@@ -183,6 +230,35 @@ func (sts *SimpleTS) getPriceHistory(ctx context.Context, ticker string, entryDa
 	candles, err := sts.priceStore.FindBy(ctx, filter)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get price history: %w", err)
+	}
+
+	// Convert to pointers
+	result := make([]*store.PriceCandle, len(candles))
+	for i := range candles {
+		result[i] = &candles[i]
+	}
+
+	return result, nil
+}
+
+// getCandlesAfterDate возвращает свечи начиная с заданной даты с дополнительным буфером
+func (sts *SimpleTS) getCandlesAfterDate(ctx context.Context, ticker string, date time.Time, extraCount int) ([]*store.PriceCandle, error) {
+	tickerFilter := ticker
+	filter := store.PriceCandleFilter{
+		Ticker:       &tickerFilter,
+		FromDatetime: &date,
+		OrderBy:      "datetime ASC",
+	}
+
+	candles, err := sts.priceStore.FindBy(ctx, filter)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get candles after %s for %s: %w", date, ticker, err)
+	}
+
+	// Take the requested number of candles (date candle + extra)
+	count := 1 + extraCount
+	if len(candles) > count {
+		candles = candles[:count]
 	}
 
 	// Convert to pointers

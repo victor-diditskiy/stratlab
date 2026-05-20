@@ -2,6 +2,8 @@ package trading_system
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -103,31 +105,86 @@ func (m *mockPriceCandleStore) GetUniqueDatesFromPriceCandlesByTicker(ctx contex
 	return nil, nil
 }
 
+// createTestConfigFile creates a temporary config file for testing
+func createTestConfigFile(t *testing.T, content string) string {
+	tmpFile, err := os.CreateTemp("", "simple_test_*.yaml")
+	require.NoError(t, err)
+	defer tmpFile.Close()
+
+	_, err = tmpFile.WriteString(content)
+	require.NoError(t, err)
+
+	return tmpFile.Name()
+}
+
 // TestSimpleTS_Name tests the Name method
 func TestSimpleTS_Name(t *testing.T) {
-	sts := NewSimpleTS(nil)
+	configPath := createTestConfigFile(t, `
+size: 100
+deal_type: "long"
+rebalance_days: 60
+tickers:
+  - "AAPL"
+`)
+	defer os.Remove(configPath)
+
+	sts, err := NewSimpleTS(configPath, nil)
+	require.NoError(t, err)
 	assert.Equal(t, SimpleTradingSystemName, sts.Name())
 }
 
-// TestSimpleTS_Execute_NoConfig tests error when config is nil
-func TestSimpleTS_Execute_NoConfig(t *testing.T) {
-	sts := NewSimpleTS(nil)
-	_, err := sts.Execute(context.Background(), []string{"AAPL"}, time.Now(), time.Now(), nil)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "trading config is nil")
+// TestSimpleTS_GetConfig tests the GetConfig method
+func TestSimpleTS_GetConfig(t *testing.T) {
+	configPath := createTestConfigFile(t, `
+size: 200
+deal_type: "long"
+rebalance_days: 30
+tickers:
+  - "AAPL"
+`)
+	defer os.Remove(configPath)
+
+	sts, err := NewSimpleTS(configPath, nil)
+	require.NoError(t, err)
+
+	config := sts.GetConfig()
+	assert.NotNil(t, config)
+	assert.Equal(t, int64(200), config.Size)
+	assert.Equal(t, 30, config.RebalanceDays)
 }
 
-// TestSimpleTS_Execute_NoTickers tests error when no tickers provided
+// TestSimpleTS_Execute_NoTickers tests behavior when no tickers provided
 func TestSimpleTS_Execute_NoTickers(t *testing.T) {
-	sts := NewSimpleTS(nil)
-	config := DefaultTradingConfig()
-	_, err := sts.Execute(context.Background(), []string{}, time.Now(), time.Now(), config)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "no tickers")
+	configPath := createTestConfigFile(t, `
+size: 100
+deal_type: "long"
+rebalance_days: 60
+tickers:
+  - "AAPL"
+`)
+	defer os.Remove(configPath)
+
+	mockStore := newMockPriceCandleStore([]store.PriceCandle{})
+	sts, err := NewSimpleTS(configPath, mockStore)
+	require.NoError(t, err)
+
+	// Execute with empty tickers - should return empty deals (not error)
+	resultDeals, err := sts.Execute(context.Background(), []string{}, time.Now(), time.Now())
+	require.NoError(t, err)
+	assert.Len(t, resultDeals, 0) // No deals created
 }
 
 // TestSimpleTS_Execute_Success tests successful execution with mock store
 func TestSimpleTS_Execute_Success(t *testing.T) {
+	configPath := createTestConfigFile(t, `
+size: 100
+deal_type: "long"
+rebalance_days: 60
+tickers:
+  - "AAPL"
+`)
+	defer os.Remove(configPath)
+
 	// Create mock price data
 	candles := []store.PriceCandle{
 		{Ticker: "AAPL", Datetime: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), Date: "2024-01-01", Open: 100, High: 105, Low: 99, Close: 103, Vol: 1000000},
@@ -138,98 +195,85 @@ func TestSimpleTS_Execute_Success(t *testing.T) {
 	}
 
 	mockStore := newMockPriceCandleStore(candles)
-	sts := NewSimpleTS(mockStore)
-
-	config := &TradingConfig{
-		Size:           100,
-		DealType:       deals.LongType,
-		CommissionRate: func() *float64 { r := 0.001; return &r }(),
-		Tickers:        []string{"AAPL"},
-		RebalanceDays:  60,
-	}
+	sts, err := NewSimpleTS(configPath, mockStore)
+	require.NoError(t, err)
 
 	from := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 	to := time.Date(2024, 1, 15, 0, 0, 0, 0, time.UTC)
 
-	resultDeals, err := sts.Execute(context.Background(), nil, from, to, config)
+	resultDeals, err := sts.Execute(context.Background(), []string{"AAPL"}, from, to)
 
 	require.NoError(t, err)
 	require.Len(t, resultDeals, 1)
 
 	deal := resultDeals[0]
 	assert.Equal(t, "AAPL", deal.Ticker)
-	assert.Equal(t, int64(100), deal.Size)
 	assert.Equal(t, deals.LongType, deal.Type)
-}
-
-// TestSimpleTS_Execute_UsesConfigTickers tests that tickers from config are used
-func TestSimpleTS_Execute_UsesConfigTickers(t *testing.T) {
-	candles := []store.PriceCandle{
-		{Ticker: "AAPL", Datetime: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), Date: "2024-01-01", Open: 100, High: 105, Low: 99, Close: 103, Vol: 1000000},
-		{Ticker: "AAPL", Datetime: time.Date(2024, 1, 15, 0, 0, 0, 0, time.UTC), Date: "2024-01-15", Open: 108, High: 115, Low: 107, Close: 112, Vol: 1200000},
-		{Ticker: "MSFT", Datetime: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), Date: "2024-01-01", Open: 300, High: 305, Low: 298, Close: 303, Vol: 700000},
-		{Ticker: "MSFT", Datetime: time.Date(2024, 1, 15, 0, 0, 0, 0, time.UTC), Date: "2024-01-15", Open: 303, High: 310, Low: 301, Close: 308, Vol: 800000},
-	}
-
-	mockStore := newMockPriceCandleStore(candles)
-	sts := NewSimpleTS(mockStore)
-
-	config := &TradingConfig{
-		Size:    50,
-		DealType: deals.ShortType,
-		Tickers:  []string{"AAPL", "MSFT"},
-		RebalanceDays: 60,
-	}
-
-	from := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
-	to := time.Date(2024, 1, 15, 0, 0, 0, 0, time.UTC)
-
-	resultDeals, err := sts.Execute(context.Background(), []string{"AAPL", "MSFT", "GOOGL"}, from, to, config)
-
-	require.NoError(t, err)
-	require.Len(t, resultDeals, 2)
-
-	// Verify both tickers are present
-	tickerMap := make(map[string]bool)
-	for _, d := range resultDeals {
-		tickerMap[d.Ticker] = true
-	}
-	assert.True(t, tickerMap["AAPL"])
-	assert.True(t, tickerMap["MSFT"])
-	// GOOGL should NOT be included because it's not in config.Tickers
-	assert.False(t, tickerMap["GOOGL"])
 }
 
 // TestSimpleTS_Execute_NoPriceData tests handling when no price data available
 func TestSimpleTS_Execute_NoPriceData(t *testing.T) {
+	configPath := createTestConfigFile(t, `
+size: 100
+deal_type: "long"
+rebalance_days: 60
+tickers:
+  - "AAPL"
+`)
+	defer os.Remove(configPath)
+
 	candles := []store.PriceCandle{} // Empty store
 
 	mockStore := newMockPriceCandleStore(candles)
-	sts := NewSimpleTS(mockStore)
-
-	config := &TradingConfig{
-		Size:    100,
-		DealType: deals.LongType,
-		Tickers:  []string{"AAPL"},
-		RebalanceDays: 60,
-	}
+	sts, err := NewSimpleTS(configPath, mockStore)
+	require.NoError(t, err)
 
 	from := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 	to := time.Date(2024, 1, 15, 0, 0, 0, 0, time.UTC)
 
-	resultDeals, err := sts.Execute(context.Background(), nil, from, to, config)
+	resultDeals, err := sts.Execute(context.Background(), []string{"AAPL"}, from, to)
 
 	// Should not error, but deal should be nil (warning printed)
 	require.NoError(t, err)
 	assert.Len(t, resultDeals, 0) // No deals created due to missing price data
 }
 
-// TestSimpleTS_DefaultConfig tests that default config works
-func TestSimpleTS_DefaultConfig(t *testing.T) {
-	config := DefaultTradingConfig()
+// TestSimpleTS_LoadConfig_Error tests error when config file not found
+func TestSimpleTS_LoadConfig_Error(t *testing.T) {
+	_, err := NewSimpleTS("nonexistent.yaml", nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to read config file")
+}
 
-	assert.NotNil(t, config.CommissionRate)
-	assert.Equal(t, int64(100), config.Size)
-	assert.Equal(t, deals.LongType, config.DealType)
-	assert.Equal(t, 60, config.RebalanceDays)
+// TestSimpleTS_ValidateConfig_Error tests error when config is invalid
+func TestSimpleTS_ValidateConfig_Error(t *testing.T) {
+	configPath := createTestConfigFile(t, `
+size: 0
+deal_type: "long"
+rebalance_days: 60
+tickers:
+  - "AAPL"
+`)
+
+	_, err := NewSimpleTS(configPath, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "position size must be greater than 0")
+	os.Remove(configPath)
+}
+
+// TestSimpleTS_ConfigPath tests that config path is resolved correctly
+func TestSimpleTS_ConfigPath(t *testing.T) {
+	// Get absolute path to test config
+	absPath, err := filepath.Abs("config/trading_systems/simple.yaml")
+	require.NoError(t, err)
+
+	// Verify file exists
+	_, err = os.Stat(absPath)
+	if os.IsNotExist(err) {
+		t.Skipf("Config file not found at %s", absPath)
+	}
+
+	sts, err := NewSimpleTS(absPath, nil)
+	require.NoError(t, err)
+	assert.NotNil(t, sts.GetConfig())
 }

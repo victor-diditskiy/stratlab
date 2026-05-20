@@ -19,8 +19,8 @@ import (
 
 // Date constants - can be changed as needed
 var (
-	DateFrom = time.Date(2022, 1, 1, 0, 0, 0, 0, time.UTC)
-	DateTo   = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	DateFrom = time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	DateTo   = time.Date(2026, 5, 17, 0, 0, 0, 0, time.UTC)
 	//DateTo   = time.Date(2026, 4, 30, 20, 59, 59, 0, time.UTC)
 )
 
@@ -81,8 +81,11 @@ func main() {
 		RiskFreeRate: 15,
 	})
 
-	// Создание DivFarmingTS
-	divFarmingTS := trading_system.NewDivFarmingTS(dividendStore, priceCandleStore, reportGenerator)
+	// Создание DivFarmingTS с конфигом из файла
+	divFarmingTS, err := trading_system.NewDivFarmingTS(configPath, dividendStore, priceCandleStore, reportGenerator)
+	if err != nil {
+		log.Fatalf("Ошибка создания DivFarmingTS: %v", err)
+	}
 
 	// Создание Factory с DivFarmingTS
 	factory := tsfactory.NewFactory(divFarmingTS)
@@ -102,21 +105,15 @@ func main() {
 	log.Printf("Загружено %d тикеров", len(tickers))
 	log.Printf("Период: %s - %s", DateFrom.Format("2006-01-02"), DateTo.Format("2006-01-02"))
 
-	// Выбор торговой системы и установка конфигурации
-	factoryWithTS, err := factory.WithTradingSystem(trading_system.DivFarmingSystemName)
+	// Выбор торговой системы
+	factory, err = factory.WithTradingSystem(trading_system.DivFarmingSystemName)
 	if err != nil {
 		log.Fatalf("Ошибка выбора ТС: %v", err)
 	}
 
-	// Установка конфигурации (используем DivFarmingConfig, который реализует TSConfig интерфейс)
-	factoryWithConfig, err := factoryWithTS.WithConfig(trading_system.DivFarmingSystemName, config)
-	if err != nil {
-		log.Fatalf("Ошибка установки конфигурации: %v", err)
-	}
-
 	// Выполнение торговой системы
 	log.Println("Запуск Div Farming Trading System...")
-	resultDeals, err := factoryWithConfig.Execute(ctx, tickers, DateFrom, DateTo)
+	resultDeals, err := factory.Execute(ctx, tickers, DateFrom, DateTo)
 	if err != nil {
 		log.Fatalf("Ошибка выполнения ТС: %v", err)
 	}
@@ -127,6 +124,8 @@ func main() {
 	dg := groupDealsByDate(resultDeals)
 	println(len(dg))
 
+	// Получаем конфиг из TS
+	config = divFarmingTS.GetConfig()
 	capital := *config.StartCapital
 	fmt.Println("\n=== Сделки ===")
 	inc := 0
@@ -134,6 +133,7 @@ func main() {
 		var comission float64
 		var positionTotal float64
 		var subtotal float64
+		var slippage float64
 		groupStartCapital := capital
 		for _, deal := range group.deals {
 			inc++
@@ -141,6 +141,7 @@ func main() {
 			positionTotal += deal.InPrice
 			subtotal += deal.Profit
 			comission += deal.Commission
+			slippage += deal.Slippage
 
 			fmt.Printf("\t\t%d Date: %s. Ticker: %s, Size: %d, InPrice: %.2f; P/L: %.2f%%, MFE: %.2f%% \n",
 				inc,
@@ -153,10 +154,11 @@ func main() {
 			)
 		}
 		fmt.Printf(
-			"\t\t\tКапитал: %.2f, P/L, %%: %.2f%%; Coms, %%: %.2f%%; P/L: %f\n\n",
+			"\t\t\tКапитал: %.2f, P/L, %%: %.2f%%; Coms, %%: %.2f%%; Sl-ge: %.2f P/L: %2.f\n\n",
 			capital,
 			subtotal/groupStartCapital*100,
 			comission/groupStartCapital*100,
+			slippage/groupStartCapital*100,
 			subtotal,
 		)
 	}
@@ -165,18 +167,21 @@ func main() {
 	var totalProfit float64
 	var totalCommission float64
 	var totalMFE float64
+	var totalSlippage float64
 	for _, deal := range resultDeals {
 		totalPosition += deal.InPrice
 		totalProfit += deal.Profit
 		totalCommission += deal.Commission
 		totalMFE += deal.MFE
+		totalSlippage += deal.Slippage
 	}
 	fmt.Printf(
-		"\nВсего сделок: %d, Капитал: %.2f, P/L: %.2f%%, Coms, %%: %.2f%%, MFE: %.2f%%\n",
+		"\nВсего сделок: %d, Капитал: %.2f, P/L: %.2f%%, Coms, %%: %.2f%%, Sl-ge: %.2f%%, MFE: %.2f%%\n",
 		len(resultDeals),
 		capital,
 		totalProfit/(*config.StartCapital)*100,
 		totalCommission/(*config.StartCapital)*100,
+		totalSlippage/(*config.StartCapital)*100,
 		totalMFE/(*config.StartCapital)*100,
 	)
 }

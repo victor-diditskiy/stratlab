@@ -527,10 +527,7 @@ func (m *Model) SetCommand(cmd common.Command) {
 }
 
 // RunTradingSystem запускает торговую систему
-func (m *Model) RunTradingSystem(name trading_system.TradingSystemName, config interface {
-	Validate() error
-	ToTradingConfig() (*trading_system.TradingConfig, error)
-}) {
+func (m *Model) RunTradingSystem(name trading_system.TradingSystemName, configPath string) {
 	// TODO: implement TS execution
 }
 

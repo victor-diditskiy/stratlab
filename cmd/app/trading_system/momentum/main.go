@@ -19,7 +19,7 @@ import (
 
 // Date constants - can be changed as needed
 var (
-	DateFrom = time.Date(2022, 1, 1, 0, 0, 0, 0, time.UTC)
+	DateFrom = time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 	DateTo   = time.Date(2026, 4, 30, 20, 59, 59, 0, time.UTC)
 )
 
@@ -74,8 +74,11 @@ func main() {
 		log.Fatalf("Ошибка валидации конфигурации: %v", err)
 	}
 
-	// Создание MomentumTS
-	momentumTS := trading_system.NewMomentumTS(momentumStore, priceCandleStore, tradingDateStore)
+	// Создание MomentumTS с конфигом из файла
+	momentumTS, err := trading_system.NewMomentumTS(configPath, momentumStore, priceCandleStore, tradingDateStore)
+	if err != nil {
+		log.Fatalf("Ошибка создания MomentumTS: %v", err)
+	}
 
 	// Создание Factory с MomentumTS
 	factory := tsfactory.NewFactory(momentumTS)
@@ -95,21 +98,15 @@ func main() {
 	log.Printf("Загружено %d тикеров", len(tickers))
 	log.Printf("Период: %s - %s", DateFrom.Format("2006-01-02"), DateTo.Format("2006-01-02"))
 
-	// Выбор торговой системы и установка конфигурации
-	factoryWithTS, err := factory.WithTradingSystem(trading_system.MomentumSystem)
+	// Выбор торговой системы
+	factory, err = factory.WithTradingSystem(trading_system.MomentumSystem)
 	if err != nil {
 		log.Fatalf("Ошибка выбора ТС: %v", err)
 	}
 
-	// Установка конфигурации
-	factoryWithConfig, err := factoryWithTS.WithConfig(trading_system.MomentumSystem, config)
-	if err != nil {
-		log.Fatalf("Ошибка установки конфигурации: %v", err)
-	}
-
 	// Выполнение торговой системы
 	log.Println("Запуск Momentum Trading System...")
-	deals, err := factoryWithConfig.Execute(ctx, tickers, DateFrom, DateTo)
+	deals, err := factory.Execute(ctx, tickers, DateFrom, DateTo)
 	if err != nil {
 		log.Fatalf("Ошибка выполнения ТС: %v", err)
 	}
@@ -120,6 +117,8 @@ func main() {
 	dg := groupDealsByDate(deals)
 	println(len(dg))
 
+	// Получаем конфиг из TS
+	config = momentumTS.GetConfig()
 	capital := *config.StartCapital
 	fmt.Println("\n=== Сделки ===")
 	for _, group := range dg {

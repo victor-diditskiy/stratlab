@@ -16,6 +16,8 @@ type Stats struct {
 	TotalProfit            float64 // SUM(Deal.Profit)
 	TotalCommission        float64 // SUM(Deal.Commission)
 	TotalCommissionPercent float64 // SUM(Deal.Commission) / StartCapital) * 100%
+	TotalSlippage          float64 // SUM(Deal.Slippage)
+	TotalSlippagePercent   float64 // SUM(Deal.Slippage) / StartCapital * 100%
 	ProfitPercent          float64 // (SUM(Deal.Profit) / StartCapital) * 100%
 	TotalMFE               float64 // SUM(Deal.MFE)
 	TotalMAE               float64 // SUM(Deal.MAE)
@@ -70,6 +72,8 @@ func CalculateStats(dealList []DealPointer, startCapital, riskFreeRate float64, 
 	s.TotalProfit = SumProfit(dealList)
 	s.TotalCommission = SumCommission(dealList)
 	s.TotalCommissionPercent = (s.TotalCommission / startCapital) * 100
+	s.TotalSlippage = SumSlippage(dealList)
+	s.TotalSlippagePercent = (s.TotalSlippage / startCapital) * 100
 	s.DealCount = len(dealList)
 
 	if startCapital > 0 {
@@ -141,6 +145,14 @@ func SumCommission(deals []DealPointer) float64 {
 	var total float64
 	for _, d := range deals {
 		total += d.Commission
+	}
+	return total
+}
+
+func SumSlippage(deals []DealPointer) float64 {
+	var total float64
+	for _, d := range deals {
+		total += d.Slippage
 	}
 	return total
 }

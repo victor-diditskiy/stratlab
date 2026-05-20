@@ -113,10 +113,16 @@ func main() {
 	dividendStore := store.NewDividendStore(db)
 
 	// Создание Factory для торговых систем
-	tsFactory := tsfactory.NewFactory(
-		trading_system.NewMomentumTS(momentumStore, priceCandleStore, tradingDateStore),
-		trading_system.NewSimpleTS(priceCandleStore),
-	)
+	momentumTS, err := trading_system.NewMomentumTS("config/trading_systems/momentum.yaml", momentumStore, priceCandleStore, tradingDateStore)
+	if err != nil {
+		log.Printf("Warning: could not create MomentumTS: %v", err)
+	}
+	simpleTS, err := trading_system.NewSimpleTS("config/trading_systems/simple.yaml", priceCandleStore)
+	if err != nil {
+		log.Printf("Warning: could not create SimpleTS: %v", err)
+	}
+
+	tsFactory := tsfactory.NewFactory(momentumTS, simpleTS)
 
 	// Создание модели
 	model := matador.NewModel(priceLoader, tradingDateCalc, securitiesStore, smaCalculator, momentumCalculator, dividendStore, tsFactory, priceCandleStore)

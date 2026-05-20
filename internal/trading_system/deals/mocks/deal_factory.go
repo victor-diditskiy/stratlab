@@ -6,7 +6,6 @@ package mock_deals
 
 import (
 	reflect "reflect"
-	time "time"
 
 	gomock "github.com/golang/mock/gomock"
 	store "github.com/victor-diditskiy/finam-downloader/internal/store"
@@ -94,31 +93,31 @@ func (mr *MockDealFactoryMockRecorder) WithAbsoluteCommission(commission interfa
 }
 
 // WithInPrice mocks base method.
-func (m *MockDealFactory) WithInPrice(date time.Time, price float64) deals.DealFactory {
+func (m *MockDealFactory) WithInPrice(candles []*store.PriceCandle) deals.DealFactory {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "WithInPrice", date, price)
+	ret := m.ctrl.Call(m, "WithInPrice", candles)
 	ret0, _ := ret[0].(deals.DealFactory)
 	return ret0
 }
 
 // WithInPrice indicates an expected call of WithInPrice.
-func (mr *MockDealFactoryMockRecorder) WithInPrice(date, price interface{}) *gomock.Call {
+func (mr *MockDealFactoryMockRecorder) WithInPrice(candles interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithInPrice", reflect.TypeOf((*MockDealFactory)(nil).WithInPrice), date, price)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithInPrice", reflect.TypeOf((*MockDealFactory)(nil).WithInPrice), candles)
 }
 
 // WithOutPrice mocks base method.
-func (m *MockDealFactory) WithOutPrice(date time.Time, price float64) deals.DealFactory {
+func (m *MockDealFactory) WithOutPrice(candles []*store.PriceCandle) deals.DealFactory {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "WithOutPrice", date, price)
+	ret := m.ctrl.Call(m, "WithOutPrice", candles)
 	ret0, _ := ret[0].(deals.DealFactory)
 	return ret0
 }
 
 // WithOutPrice indicates an expected call of WithOutPrice.
-func (mr *MockDealFactoryMockRecorder) WithOutPrice(date, price interface{}) *gomock.Call {
+func (mr *MockDealFactoryMockRecorder) WithOutPrice(candles interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithOutPrice", reflect.TypeOf((*MockDealFactory)(nil).WithOutPrice), date, price)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithOutPrice", reflect.TypeOf((*MockDealFactory)(nil).WithOutPrice), candles)
 }
 
 // WithPositionPrices mocks base method.

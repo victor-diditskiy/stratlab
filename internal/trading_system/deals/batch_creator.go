@@ -21,15 +21,26 @@ func NewBatchDealCreator() *BatchDealCreator {
 }
 
 // AddDeal adds a deal to the batch with automatic profit calculation
-func (b *BatchDealCreator) AddDeal(ticker string, dealType DealType, inDate, outDate time.Time, inPrice, outPrice float64, size int64, commissionRate, absoluteCommissionPerShare *float64, prices []*store.PriceCandle) error {
+func (b *BatchDealCreator) AddDeal(ticker string, dealType DealType, inDate, outDate time.Time, inPrice, outPrice float64, size int64, commissionRate, absoluteCommissionPerShare *float64, prices []*store.PriceCandle, inCandles, outCandles []*store.PriceCandle) error {
 
 	// Reset factory
 	b.factory.Reset()
 
 	// Configure the deal
-	b.factory.WithInPrice(inDate, inPrice).
-		WithOutPrice(outDate, outPrice).
-		WithSize(size)
+	// If inCandles/outCandles are provided, use them; otherwise create from date/price
+	if len(inCandles) > 0 {
+		b.factory.WithInPrice(inCandles)
+	} else {
+		// Fallback: create single candle from date and price
+		b.factory.WithInPrice([]*store.PriceCandle{{Datetime: inDate, Close: inPrice}})
+	}
+	if len(outCandles) > 0 {
+		b.factory.WithOutPrice(outCandles)
+	} else {
+		// Fallback: create single candle from date and price
+		b.factory.WithOutPrice([]*store.PriceCandle{{Datetime: outDate, Close: outPrice}})
+	}
+	b.factory.WithSize(size)
 
 	// Set commission
 	if commissionRate != nil {
@@ -150,8 +161,8 @@ func (b *BatchDealCreator) GetProfitSummary() map[string]interface{} {
 func ExampleBatchUsage() {
 	creator := NewBatchDealCreator()
 
-	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
-	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
+	inDate := time.Date(2023, 1, 1, 10, 0, 0, 0, time.UTC)
+	outDate := time.Date(2023, 12, 31, 16, 0, 0, 0, time.UTC)
 
 	commissionRate := 0.001
 	absoluteCommission := 0.15
@@ -167,10 +178,27 @@ func ExampleBatchUsage() {
 		{Datetime: time.Date(2023, 3, 1, 0, 0, 0, 0, time.UTC), High: 185.0, Low: 160.0, Close: 170.0},
 	}
 
+	// Create in/out candles for slippage calculation
+	inCandles1 := []*store.PriceCandle{
+		{Datetime: inDate, High: 101.0, Low: 99.0, Close: 100.0, Vol: 1000},
+		{Datetime: inDate.Add(10 * time.Minute), High: 102.0, Low: 99.5, Close: 101.0, Vol: 500},
+	}
+	outCandles1 := []*store.PriceCandle{
+		{Datetime: outDate, High: 151.0, Low: 149.0, Close: 150.0, Vol: 1000},
+		{Datetime: outDate.Add(10 * time.Minute), High: 152.0, Low: 149.5, Close: 151.0, Vol: 500},
+	}
+
+	inCandles2 := []*store.PriceCandle{
+		{Datetime: inDate, High: 201.0, Low: 199.0, Close: 200.0, Vol: 1000},
+	}
+	outCandles2 := []*store.PriceCandle{
+		{Datetime: outDate, High: 151.0, Low: 149.0, Close: 150.0, Vol: 1000},
+	}
+
 	// Add multiple deals with price history for MFE/MAE calculation
-	creator.AddDeal("AAPL", LongType, inDate, outDate, 100.0, 150.0, 100, &commissionRate, nil, prices1)
-	creator.AddDeal("GOOGL", ShortType, inDate, outDate, 200.0, 150.0, 50, nil, &absoluteCommission, prices2)
-	creator.AddDeal("MSFT", LongType, inDate, outDate, 300.0, 350.0, 75, &commissionRate, nil, nil)
+	creator.AddDeal("AAPL", LongType, inDate, outDate, 100.0, 150.0, 100, &commissionRate, nil, prices1, inCandles1, outCandles1)
+	creator.AddDeal("GOOGL", ShortType, inDate, outDate, 200.0, 150.0, 50, nil, &absoluteCommission, prices2, inCandles2, outCandles2)
+	creator.AddDeal("MSFT", LongType, inDate, outDate, 300.0, 350.0, 75, &commissionRate, nil, nil, nil, nil)
 
 	deals := creator.GetDeals()
 	fmt.Printf("Created %d deals\n", len(deals))

@@ -107,12 +107,14 @@ func (s *DatesScreen) getDateRange() (time.Time, time.Time) {
 
 	switch s.selected {
 	case 0: // С последней загрузки
+		to := today.Add(-time.Minute)
+
 		if s.model.LastLoadDate != nil {
 			from := s.model.LastLoadDate.AddDate(0, 0, 1) // день после последней загрузки
-			return from, today
+			return from, to
 		}
 		// Если нет данных о последней загрузке - 30 дней
-		return today.AddDate(0, 0, -30), today
+		return today.AddDate(0, 0, -30), to
 
 	case 1: // За текущий год
 		from := time.Date(today.Year(), 1, 1, 0, 0, 0, 0, time.UTC)

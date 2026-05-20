@@ -43,7 +43,7 @@ func (g *ReportGenerator) generateDealListReport(config *DealListReportConfig) (
 
 	// Заголовок
 	records := RawReport{
-		{"#", "Ticker", "Type", "InDate", "OutDate", "InPrice", "OutPrice", "Size", "Commission", "Profit", "ProfitRel", "MFE", "MFERel", "MFEDate", "MAE", "MAERel", "MAEDate", "DailyMFE", "DailyMAE"},
+		{"#", "Ticker", "Type", "InDate", "OutDate", "InPrice", "OutPrice", "Size", "Commission", "Profit", "ProfitRel", "Slippage", "SlippageRel", "MFE", "MFERel", "MFEDate", "MAE", "MAERel", "MAEDate", "DailyMFE", "DailyMAE"},
 	}
 
 	// Данные сделок
@@ -65,6 +65,8 @@ func (g *ReportGenerator) generateDealListReport(config *DealListReportConfig) (
 			formatFloat(d.Commission),
 			formatFloat(d.Profit),
 			formatPercent(d.ProfitRel),
+			formatFloat(d.Slippage),
+			formatPercent(d.SlippageRel),
 			formatFloat(d.MFE),
 			formatPercent(d.MFERel),
 			formatDate(d.MFEDate),

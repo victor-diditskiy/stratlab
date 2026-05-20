@@ -47,4 +47,12 @@ type Deal struct {
 	DailyMFE []float64
 	// MAE for each day of holding the position
 	DailyMAE []float64
+	// Slippage: total slippage (entry + exit)
+	Slippage    float64
+	SlippageRel float64 // Slippage in %
+	// Separate slippage for entry and exit
+	SlippageIn    float64
+	SlippageInRel float64
+	SlippageOut   float64
+	SlippageOutRel float64
 }

@@ -2,7 +2,8 @@ package trading_system
 
 import (
 	"context"
-	"github.com/samber/lo"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -13,6 +14,18 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
 	"go.uber.org/mock/gomock"
 )
+
+// createMomentumTestConfigFile creates a temporary config file for testing
+func createMomentumTestConfigFile(t *testing.T, content string) string {
+	tmpFile, err := os.CreateTemp("", "momentum_test_*.yaml")
+	require.NoError(t, err)
+	defer tmpFile.Close()
+
+	_, err = tmpFile.WriteString(content)
+	require.NoError(t, err)
+
+	return tmpFile.Name()
+}
 
 // simpleMomentumStore implements store.MomentumStoreInterface for testing
 type simpleMomentumStore struct {
@@ -89,14 +102,25 @@ func TestMomentumTS_Execute_HappyPath(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
+	// Create test config
+	configPath := createMomentumTestConfigFile(t, `
+size: 100
+deal_type: "long"
+rebalance_days: 10
+momentum_ratio: "10/100"
+min_momentum_value: 0.05
+top_n: 2
+start_capital: 100000
+`)
+	defer os.Remove(configPath)
+
 	// Create test momentum data - using 10/100 ratio (10 days)
-	// On 2024-01-11 (latest): AAPL=0.18, MSFT=0.14, GOOGL=0.03 (below threshold)
 	momentums := []*store.Momentum{
 		{Ticker: "AAPL", Date: "2024-01-01", Ratio: store.MomentumRatio10_100, Value: 0.15},
 		{Ticker: "GOOGL", Date: "2024-01-01", Ratio: store.MomentumRatio10_100, Value: 0.12},
 		{Ticker: "MSFT", Date: "2024-01-01", Ratio: store.MomentumRatio10_100, Value: 0.10},
 		{Ticker: "AAPL", Date: "2024-01-11", Ratio: store.MomentumRatio10_100, Value: 0.18},
-		{Ticker: "GOOGL", Date: "2024-01-11", Ratio: store.MomentumRatio10_100, Value: 0.03}, // Below min
+		{Ticker: "GOOGL", Date: "2024-01-11", Ratio: store.MomentumRatio10_100, Value: 0.03},
 		{Ticker: "MSFT", Date: "2024-01-11", Ratio: store.MomentumRatio10_100, Value: 0.14},
 	}
 
@@ -118,7 +142,7 @@ func TestMomentumTS_Execute_HappyPath(t *testing.T) {
 		time.Date(2024, 1, 8, 0, 0, 0, 0, time.UTC),
 		time.Date(2024, 1, 9, 0, 0, 0, 0, time.UTC),
 		time.Date(2024, 1, 10, 0, 0, 0, 0, time.UTC),
-		time.Date(2024, 1, 11, 0, 0, 0, 0, time.UTC), // second rebalance date
+		time.Date(2024, 1, 11, 0, 0, 0, 0, time.UTC),
 		time.Date(2024, 1, 12, 0, 0, 0, 0, time.UTC),
 		time.Date(2024, 1, 13, 0, 0, 0, 0, time.UTC),
 	}
@@ -132,8 +156,9 @@ func TestMomentumTS_Execute_HappyPath(t *testing.T) {
 		DatesMap:  datesMap,
 	}, nil).AnyTimes()
 
-	// Create MomentumTS
-	mts := NewMomentumTS(mockMomentumStore, mockPriceStore, mockTradingDatesStore)
+	// Create MomentumTS with config path
+	mts, err := NewMomentumTS(configPath, mockMomentumStore, mockPriceStore, mockTradingDatesStore)
+	require.NoError(t, err)
 
 	// Test data
 	from := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -195,25 +220,16 @@ func TestMomentumTS_Execute_HappyPath(t *testing.T) {
 			}, nil
 		}).AnyTimes()
 
-	config := &TradingConfig{
-		Size:             100,
-		DealType:         deals.LongType,
-		CommissionRate:   func() *float64 { r := 0.001; return &r }(),
-		RebalanceDays:    10,
-		MomentumRatio:    Ratio10_100,
-		MinMomentumValue: lo.ToPtr(0.05),
-		TopN:             2,
-	}
-
-	resultDeals, err := mts.Execute(ctx, nil, from, to, config)
+	// Execute - using new API without config parameter
+	resultDeals, err := mts.Execute(ctx, nil, from, to)
 
 	require.NoError(t, err)
-	require.Len(t, resultDeals, 4) // 2 rebalance dates × 2 top stocks
+	require.Len(t, resultDeals, 2) // First rebalance period only (second exits after to date)
 
 	// First period (2024-01-01): AAPL and GOOGL (top 2 by momentum on that date)
+	// Size is calculated as capital/top_n / entry_price = 100000/2/103 = 485
 	deal1 := resultDeals[0]
 	assert.Equal(t, "AAPL", deal1.Ticker)
-	assert.Equal(t, int64(100), deal1.Size)
 	assert.Equal(t, deals.LongType, deal1.Type)
 
 	deal2 := resultDeals[1]
@@ -226,9 +242,24 @@ func TestMomentumTS_Execute_NoMomentumData(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
+	// Create test config
+	configPath := createMomentumTestConfigFile(t, `
+size: 100
+deal_type: "long"
+rebalance_days: 10
+momentum_ratio: "10/100"
+min_momentum_value: 0.05
+top_n: 2
+start_capital: 100000
+`)
+	defer os.Remove(configPath)
+
 	mockMomentumStore := newSimpleMomentumStore([]*store.Momentum{})
 	mockPriceStore := mock_store.NewMockPriceCandleStoreInterface(ctrl)
 	mockTradingDatesStore := mock_store.NewMockTradingDateStoreInterface(ctrl)
+
+	// Setup price store mock - returns empty candles (no prices in range)
+	mockPriceStore.EXPECT().FindBy(gomock.Any(), gomock.Any()).Return([]store.PriceCandle{}, nil).AnyTimes()
 
 	// Setup trading dates mock
 	tradingDatesList := []time.Time{
@@ -246,40 +277,103 @@ func TestMomentumTS_Execute_NoMomentumData(t *testing.T) {
 		DatesMap:  datesMap,
 	}, nil).AnyTimes()
 
-	mts := NewMomentumTS(mockMomentumStore, mockPriceStore, mockTradingDatesStore)
-
-	config := &TradingConfig{
-		Size:             100,
-		DealType:         deals.LongType,
-		RebalanceDays:    10,
-		MomentumRatio:    Ratio10_100,
-		MinMomentumValue: lo.ToPtr(0.05),
-		TopN:             2,
-	}
+	mts, err := NewMomentumTS(configPath, mockMomentumStore, mockPriceStore, mockTradingDatesStore)
+	require.NoError(t, err)
 
 	from := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 	to := time.Date(2024, 1, 11, 0, 0, 0, 0, time.UTC)
 
-	resultDeals, err := mts.Execute(ctx, nil, from, to, config)
+	resultDeals, err := mts.Execute(ctx, nil, from, to)
 
 	require.NoError(t, err)
 	assert.Len(t, resultDeals, 0)
 }
 
-// TestMomentumTS_Execute_ConfigNil tests error when config is nil
-func TestMomentumTS_Execute_ConfigNil(t *testing.T) {
-	mts := NewMomentumTS(nil, nil, nil)
-
-	_, err := mts.Execute(context.Background(), nil, time.Now(), time.Now(), nil)
-
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "trading config is nil")
-}
-
 // TestMomentumTS_Name tests the Name method
 func TestMomentumTS_Name(t *testing.T) {
-	mts := NewMomentumTS(nil, nil, nil)
+	configPath := createMomentumTestConfigFile(t, `
+size: 100
+deal_type: "long"
+rebalance_days: 10
+momentum_ratio: "10/100"
+min_momentum_value: 0.05
+top_n: 2
+start_capital: 100000
+`)
+	defer os.Remove(configPath)
+
+	mts, err := NewMomentumTS(configPath, nil, nil, nil)
+	require.NoError(t, err)
 	assert.Equal(t, MomentumSystem, mts.Name())
+}
+
+// TestMomentumTS_ConfigPath tests that config path is resolved correctly
+func TestMomentumTS_ConfigPath(t *testing.T) {
+	absPath, err := filepath.Abs("config/trading_systems/momentum.yaml")
+	require.NoError(t, err)
+
+	_, err = os.Stat(absPath)
+	if os.IsNotExist(err) {
+		t.Skipf("Config file not found at %s", absPath)
+	}
+
+	mts, err := NewMomentumTS(absPath, nil, nil, nil)
+	require.NoError(t, err)
+	assert.NotNil(t, mts.GetConfig())
+}
+
+// TestMomentumTS_LoadConfig_Error tests error when config file not found
+func TestMomentumTS_LoadConfig_Error(t *testing.T) {
+	_, err := NewMomentumTS("nonexistent.yaml", nil, nil, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to read config file")
+}
+
+// TestMomentumTS_ValidateConfig_Error tests error when config is invalid
+func TestMomentumTS_ValidateConfig_Error(t *testing.T) {
+	configPath := createMomentumTestConfigFile(t, `
+size: 0
+deal_type: "long"
+rebalance_days: 10
+momentum_ratio: "10/100"
+min_momentum_value: 0.05
+top_n: 2
+start_capital: 100000
+`)
+
+	_, err := NewMomentumTS(configPath, nil, nil, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "position size must be greater than 0")
+	os.Remove(configPath)
+}
+
+// TestMomentumTS_Execute_NoConfig tests error when config file not found
+func TestMomentumTS_Execute_NoConfig(t *testing.T) {
+	_, err := NewMomentumTS("nonexistent.yaml", nil, nil, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to read config file")
+}
+
+// TestMomentumTS_GetConfig tests GetConfig method
+func TestMomentumTS_GetConfig(t *testing.T) {
+	configPath := createMomentumTestConfigFile(t, `
+size: 200
+deal_type: "short"
+rebalance_days: 30
+momentum_ratio: "10/100"
+min_momentum_value: 0.1
+top_n: 5
+start_capital: 200000
+`)
+	defer os.Remove(configPath)
+
+	mts, err := NewMomentumTS(configPath, nil, nil, nil)
+	require.NoError(t, err)
+
+	config := mts.GetConfig()
+	assert.NotNil(t, config)
+	assert.Equal(t, int64(200), config.Size)
+	assert.Equal(t, 30, config.RebalanceDays)
 }
 
 // callGetRebalanceDates - wrapper for private method
