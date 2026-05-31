@@ -8,6 +8,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/victor-diditskiy/finam-downloader/internal/console/common"
+	"github.com/victor-diditskiy/finam-downloader/internal/moex/exporter"
 )
 
 // ManualTickerScreen экран ручного выбора тикеров
@@ -97,7 +98,11 @@ func (s *ManualTickerScreen) handleEnter() (tea.Model, tea.Cmd) {
 func (s *ManualTickerScreen) View() string {
 	// Ленивая загрузка тикеров при первом отображении
 	if len(s.tickers) == 0 && s.model != nil {
-		tickers, err := s.model.LoadAllTickers()
+		supertype := "Акции"
+		if s.model.SelectedSecurityType == exporter.Futures {
+			supertype = "Фьючерсы"
+		}
+		tickers, err := s.model.LoadAllTickers(supertype)
 		if err != nil {
 			return fmt.Sprintf("%s\n\n%s\n\n%s",
 				lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("86")).Render("Выберите тикеры"),

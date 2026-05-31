@@ -24,6 +24,7 @@ const (
 	ScreenTradingSystems         // Выбор торговой системы
 	ScreenTradingSystemsDates    // Выбор дат для ТС
 	ScreenTradingSystemsConfirm  // Подтверждение запуска ТС
+	ScreenSelectSecurityType     // Выбор типа инструмента (акции/фьючерсы)
 )
 
 // Command команда, выбранная в главном меню

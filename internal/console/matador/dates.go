@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/victor-diditskiy/finam-downloader/internal/console/common"
 	"github.com/victor-diditskiy/finam-downloader/internal/debug"
+	"github.com/victor-diditskiy/finam-downloader/internal/moex/exporter"
 )
 
 var (
@@ -86,7 +87,11 @@ func (s *DatesScreen) proceedToConfirmation() (tea.Model, tea.Cmd) {
 
 	// Debug: логирование начала загрузки
 	if debug.IsEnabled() {
-		allTickers, _ := s.model.LoadAllTickers()
+		supertype := "Акции"
+		if s.model.SelectedSecurityType == exporter.Futures {
+			supertype = "Фьючерсы"
+		}
+		allTickers, _ := s.model.LoadAllTickers(supertype)
 		if len(s.model.SelectedTickers) == len(allTickers) {
 			debug.Log("ALL TICKERS SELECTED")
 		} else {

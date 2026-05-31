@@ -15,6 +15,7 @@ import (
 	smaconsole "github.com/victor-diditskiy/finam-downloader/internal/console/sma"
 	trading_systems "github.com/victor-diditskiy/finam-downloader/internal/console/trading_systems"
 	"github.com/victor-diditskiy/finam-downloader/internal/debug"
+	"github.com/victor-diditskiy/finam-downloader/internal/moex/exporter"
 	momentumapp "github.com/victor-diditskiy/finam-downloader/internal/momentum"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/loader"
 	smaapp "github.com/victor-diditskiy/finam-downloader/internal/sma"
@@ -26,40 +27,45 @@ import (
 
 // Model состояние приложения
 type Model struct {
-	Screen             common.Screen
-	Command            common.Command
-	SelectedTickers    []string
-	From               *time.Time
-	To                 *time.Time
-	LastLoadDate       *time.Time
-	Progress           map[string]TickerProgress
-	Result             *LoadResult
-	Error              string
-	MainMenu           *menu.MainMenu
-	TickerScreen       *TickerScreen
-	ManualTickerScreen *ManualTickerScreen
-	DatesScreen        *DatesScreen
-	ManualDatesScreen  *ManualDatesScreen
-	TradingDatesScreen *TradingDatesScreen
-	SMAScreen          *SMAScreen
-	MomentumScreen     *MomentumScreen
-	DividendScreen     *dividendsconsole.Screen
-	DividendResult     *dividendsconsole.Result
-	ConfirmScreen      *ConfirmScreen
-	ProgressScreen     *ProgressScreen
-	ResultScreen       *ResultScreen
-	Loader             *loader.PriceLoader
-	TradingDateCalc    *trading_dates.Calculator
-	SecuritiesStore    store.SecuritiesStoreInterface
-	DividendStore      store.DividendStore
-	LoadStartTime      time.Time
-	DebugMessages      []string
-	debugCh            chan string
-	TDCalcResult       *TDCalcResult // результат расчёта торговых дат
-	SMACalculator      *smaapp.SMACalculator
-	SMACalcResult      *SMACalcResult
-	MomentumCalculator momentumapp.MomentumCalculatorInterface
-	MomentumCalcResult *momentumconsole.MomentumCalcResult
+	Screen               common.Screen
+	Command              common.Command
+	SelectedTickers      []string
+	From                 *time.Time
+	To                   *time.Time
+	LastLoadDate         *time.Time
+	Progress             map[string]TickerProgress
+	Result               *LoadResult
+	Error                string
+	MainMenu             *menu.MainMenu
+	TickerScreen         *TickerScreen
+	ManualTickerScreen   *ManualTickerScreen
+	DatesScreen          *DatesScreen
+	ManualDatesScreen    *ManualDatesScreen
+	TradingDatesScreen   *TradingDatesScreen
+	SMAScreen            *SMAScreen
+	MomentumScreen       *MomentumScreen
+	DividendScreen       *dividendsconsole.Screen
+	DividendResult       *dividendsconsole.Result
+	ConfirmScreen        *ConfirmScreen
+	ProgressScreen       *ProgressScreen
+	ResultScreen         *ResultScreen
+	SecurityTypeScreen   *SecurityTypeScreen
+	Loader               *loader.PriceLoader
+	TradingDateCalc      *trading_dates.Calculator
+	SecuritiesStore      store.SecuritiesStoreInterface
+	DividendStore        store.DividendStore
+	LoadStartTime        time.Time
+	DebugMessages        []string
+	debugCh              chan string
+	TDCalcResult         *TDCalcResult // результат расчёта торговых дат
+	SMACalculator        *smaapp.SMACalculator
+	SMACalcResult        *SMACalcResult
+	MomentumCalculator   momentumapp.MomentumCalculatorInterface
+	MomentumCalcResult   *momentumconsole.MomentumCalcResult
+	SelectedSecurityType exporter.SecurityType // Выбранный тип инструмента
+	PriceProvider        loader.PriceProvider  // Провайдер цен для пересоздания loader
+	PriceCandleStore     store.PriceCandleStoreInterface
+	SecuritiesStoreRef   store.SecuritiesStoreInterface
 	// Trading Systems
 	TSFactory                   *tsfactory.Factory
 	TradingSystemsScreen        *trading_systems.TradingSystemScreen
@@ -100,18 +106,23 @@ func NewModel(
 	dividendStore store.DividendStore,
 	tsFactory *tsfactory.Factory,
 	priceCandleStore store.PriceCandleStoreInterface,
+	priceProvider loader.PriceProvider,
 ) *Model {
 	m := &Model{
-		Screen:             common.ScreenMainMenu,
-		Progress:           make(map[string]TickerProgress),
-		Loader:             priceLoader,
-		SecuritiesStore:    securitiesStore,
-		DividendStore:      dividendStore,
-		TradingDateCalc:    tradingDateCalc,
-		SMACalculator:      smaCalculator,
-		MomentumCalculator: momentumCalculator,
-		TSFactory:          tsFactory,
-		debugCh:            make(chan string, 100),
+		Screen:               common.ScreenMainMenu,
+		Progress:             make(map[string]TickerProgress),
+		Loader:               priceLoader,
+		SecuritiesStore:      securitiesStore,
+		DividendStore:        dividendStore,
+		PriceProvider:        priceProvider,
+		PriceCandleStore:     priceCandleStore,
+		SecuritiesStoreRef:   securitiesStore,
+		SelectedSecurityType: exporter.Shares, // По умолчанию акции
+		TradingDateCalc:      tradingDateCalc,
+		SMACalculator:        smaCalculator,
+		MomentumCalculator:   momentumCalculator,
+		TSFactory:            tsFactory,
+		debugCh:              make(chan string, 100),
 	}
 	m.MainMenu = menu.NewMainMenu()
 	m.TickerScreen = NewTickerScreen(m)
@@ -126,6 +137,7 @@ func NewModel(
 		Securities:       securitiesStore,
 		PriceCandleStore: priceCandleStore,
 	})
+	m.SecurityTypeScreen = NewSecurityTypeScreen(m)
 	// Создаём экран выбора ТС
 	if tsFactory != nil {
 		m.TradingSystemsScreen = trading_systems.NewTradingSystemScreen(tsFactory, func(ts trading_system.TradingSystemName) {
@@ -211,7 +223,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.TSFactory != nil && m.From != nil && m.To != nil {
 			tickers := m.SelectedTickers
 			if len(tickers) == 0 {
-				tickers, _ = m.LoadAllTickers()
+				supertype := "Акции"
+				if m.SelectedSecurityType == exporter.Futures {
+					supertype = "Фьючерсы"
+				}
+				tickers, _ = m.LoadAllTickers(supertype)
 			}
 			// Выбираем торговую систему и запускаем
 			factoryWithTS, err := m.TSFactory.WithTradingSystem(msg.Name)
@@ -244,10 +260,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		case common.ScreenTickers:
 			return m.TickerScreen.Update(msg)
+		case common.ScreenSelectSecurityType:
+			return m.SecurityTypeScreen.Update(msg)
 		case common.ScreenManualTickers:
 			if m.ManualTickerScreen == nil || m.ManualTickerScreen.TickerCount() == 0 {
 				// Ленивая загрузка тикеров при первом обращении
-				tickers, _ := m.LoadAllTickers()
+				supertype := "Акции"
+				if m.SelectedSecurityType == exporter.Futures {
+					supertype = "Фьючерсы"
+				}
+				tickers, _ := m.LoadAllTickers(supertype)
 				m.ManualTickerScreen = NewManualTickerScreen(m, tickers)
 			}
 			return m.ManualTickerScreen.Update(msg)
@@ -322,6 +344,12 @@ func (m *Model) View() string {
 		content = m.MainMenu.View()
 	case common.ScreenTickers:
 		content = m.TickerScreen.View()
+	case common.ScreenSelectSecurityType:
+		if m.SecurityTypeScreen != nil {
+			content = m.SecurityTypeScreen.View()
+		} else {
+			content = "Выбор типа инструмента...\n"
+		}
 	case common.ScreenManualTickers:
 		content = m.ManualTickerScreen.View()
 	case common.ScreenDates:
@@ -499,12 +527,12 @@ func (m *Model) resetForNewLoad() {
 }
 
 // LoadAllTickers загружает все тикеры из SecuritiesStore
-func (m *Model) LoadAllTickers() ([]string, error) {
+func (m *Model) LoadAllTickers(securityType string) ([]string, error) {
 	if m.SecuritiesStore == nil {
 		return nil, nil
 	}
 
-	securities, err := m.SecuritiesStore.GetSecurities(context.Background(), "Акции")
+	securities, err := m.SecuritiesStore.GetSecurities(context.Background(), securityType)
 	if err != nil {
 		return nil, err
 	}

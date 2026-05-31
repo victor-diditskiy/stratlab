@@ -9,6 +9,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/victor-diditskiy/finam-downloader/internal/console/common"
+	"github.com/victor-diditskiy/finam-downloader/internal/price/loader"
 )
 
 // ConfirmScreen экран подтверждения запуска загрузки
@@ -64,7 +65,7 @@ func (s *ConfirmScreen) handleEnter() (tea.Model, tea.Cmd) {
 
 // startLoading запускает загрузку
 func (s *ConfirmScreen) startLoading() (tea.Model, tea.Cmd) {
-	if s.model.Loader == nil || len(s.model.SelectedTickers) == 0 {
+	if s.model.PriceProvider == nil || len(s.model.SelectedTickers) == 0 {
 		s.model.Screen = common.ScreenResult
 		return s.model, nil
 	}
@@ -74,6 +75,19 @@ func (s *ConfirmScreen) startLoading() (tea.Model, tea.Cmd) {
 		s.model.Screen = common.ScreenResult
 		return s.model, nil
 	}
+
+	// Пересоздаём loader с выбранным типом инструмента
+	securityType := s.model.SelectedSecurityType
+	if securityType == 0 {
+		securityType = s.model.SelectedSecurityType
+	}
+
+	s.model.Loader = loader.NewLoader(
+		s.model.SecuritiesStoreRef,
+		s.model.PriceCandleStore,
+		s.model.PriceProvider,
+		securityType,
+	)
 
 	// Создаём экран прогресса
 	s.model.ProgressScreen = NewProgressScreen(s.model.Loader, s.model.SelectedTickers)

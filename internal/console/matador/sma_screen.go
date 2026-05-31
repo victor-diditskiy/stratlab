@@ -12,6 +12,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/victor-diditskiy/finam-downloader/internal/console/common"
+	"github.com/victor-diditskiy/finam-downloader/internal/moex/exporter"
 	"github.com/victor-diditskiy/finam-downloader/internal/sma"
 )
 
@@ -165,7 +166,11 @@ func (s *SMAScreen) runCalculation() tea.Cmd {
 		}
 
 		// Получаем тикеры
-		tickers, err := s.model.LoadAllTickers()
+		supertype := "Акции"
+		if s.model.SelectedSecurityType == exporter.Futures {
+			supertype = "Фьючерсы"
+		}
+		tickers, err := s.model.LoadAllTickers(supertype)
 		if err != nil {
 			s.isCalculating = false
 			s.isCalculated = true
