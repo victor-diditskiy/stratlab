@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
-	"github.com/samber/lo"
 )
 
 // PriceCachePool пул кэшей — отдельный кэш для каждого тикера
@@ -16,17 +15,19 @@ type PriceCachePool struct {
 	priceStore store.PriceCandleStoreInterface
 	from       time.Time
 	to         time.Time
+	timeframe  store.Timeframe
 	mu         sync.RWMutex
 	caches     map[string]*TickerCache
 }
 
 // NewPool создаёт пул кэшей с lazy loading по каждому тикеру
-func NewPool(ctx context.Context, priceStore store.PriceCandleStoreInterface, from, to time.Time) *PriceCachePool {
+func NewPool(ctx context.Context, priceStore store.PriceCandleStoreInterface, from, to time.Time, timeframe store.Timeframe) *PriceCachePool {
 	return &PriceCachePool{
 		ctx:        ctx,
 		priceStore: priceStore,
 		from:       from,
 		to:         to,
+		timeframe:  timeframe,
 		caches:     make(map[string]*TickerCache),
 	}
 }
@@ -35,12 +36,14 @@ func NewPool(ctx context.Context, priceStore store.PriceCandleStoreInterface, fr
 func (p *PriceCachePool) loader(ticker string) func() ([]store.PriceCandle, error) {
 	return func() ([]store.PriceCandle, error) {
 		t := ticker
+		tf := p.timeframe
+		// Используем большой лимит для загрузки всех данных
 		return p.priceStore.FindBy(p.ctx, store.PriceCandleFilter{
-			Ticker:     &t,
-			FromDate:   &p.from,
-			ToDate:     &p.to,
-			Timeframe:  lo.ToPtr(store.Timeframe1d),
-			OrderBy:    "datetime ASC",
+			Ticker:       &t,
+			FromDatetime: &p.from,
+			ToDatetime:   &p.to,
+			Timeframe:    &tf,
+			OrderBy:      "datetime ASC",
 		})
 	}
 }
@@ -102,8 +105,8 @@ func (tc *TickerCache) ensureLoaded(loader func() ([]store.PriceCandle, error)) 
 
 	for i := range candles {
 		c := &candles[i]
-		dt := time.Date(c.Datetime.Year(), c.Datetime.Month(), c.Datetime.Day(), 0, 0, 0, 0, time.UTC)
-		tc.byDate[dt] = c
+		// Используем полный datetime как ключ
+		tc.byDate[c.Datetime] = c
 	}
 
 	if len(candles) > 0 {
@@ -118,7 +121,7 @@ func (tc *TickerCache) ensureLoaded(loader func() ([]store.PriceCandle, error)) 
 	return nil
 }
 
-// FindExact ищет цену на точную дату
+// FindExact ищет цену на точную дату (по дате без времени)
 func (p *PriceCachePool) FindExact(ticker string, date time.Time) (*store.PriceCandle, bool) {
 	tc := p.getOrCreate(ticker)
 	if err := tc.ensureLoaded(p.loader(ticker)); err != nil {
@@ -127,9 +130,14 @@ func (p *PriceCachePool) FindExact(ticker string, date time.Time) (*store.PriceC
 	tc.mu.RLock()
 	defer tc.mu.RUnlock()
 
-	dt := time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, time.UTC)
-	candle, ok := tc.byDate[dt]
-	return candle, ok
+	// Ищем свечу с датой без времени (начало дня)
+	targetDate := time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, time.UTC)
+	for dt, candle := range tc.byDate {
+		if dt.Year() == targetDate.Year() && dt.Month() == targetDate.Month() && dt.Day() == targetDate.Day() {
+			return candle, true
+		}
+	}
+	return nil, false
 }
 
 // FindRange ищет все цены в диапазоне дат [from, to]
@@ -141,18 +149,19 @@ func (p *PriceCachePool) FindRange(ticker string, from, to time.Time) []*store.P
 	tc.mu.RLock()
 	defer tc.mu.RUnlock()
 
-	fromDt := time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, time.UTC)
-	toDt := time.Date(to.Year(), to.Month(), to.Day(), 0, 0, 0, 0, time.UTC)
+	// Приводим к датам без времени
+	fromDate := time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, time.UTC)
+	toDate := time.Date(to.Year(), to.Month(), to.Day(), 23, 59, 59, 0, time.UTC)
 
 	if len(tc.sortedDates) == 0 {
 		return nil
 	}
 
 	startIdx := sort.Search(len(tc.sortedDates), func(i int) bool {
-		return !tc.sortedDates[i].Before(fromDt)
+		return !tc.sortedDates[i].Before(fromDate)
 	})
 	endIdx := sort.Search(len(tc.sortedDates), func(i int) bool {
-		return tc.sortedDates[i].After(toDt)
+		return tc.sortedDates[i].After(toDate)
 	})
 
 	if startIdx >= endIdx {
@@ -177,14 +186,12 @@ func (p *PriceCachePool) FindAfter(ticker string, date time.Time, count int) []*
 	tc.mu.RLock()
 	defer tc.mu.RUnlock()
 
-	fromDt := time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, time.UTC)
-
 	if len(tc.sortedDates) == 0 {
 		return nil
 	}
 
 	idx := sort.Search(len(tc.sortedDates), func(i int) bool {
-		return !tc.sortedDates[i].Before(fromDt)
+		return tc.sortedDates[i].Equal(date) || tc.sortedDates[i].After(date)
 	})
 
 	if idx >= len(tc.sortedDates) {
