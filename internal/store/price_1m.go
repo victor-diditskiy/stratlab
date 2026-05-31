@@ -2,6 +2,7 @@ package store
 
 import "time"
 
+// Deprecated: use PriceCandle instead.
 type Price1m struct {
 	ID                     int64
 	Ticker                 string

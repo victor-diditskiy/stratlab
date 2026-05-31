@@ -9,7 +9,7 @@ import (
 	reflect "reflect"
 	time "time"
 
-	gomock "github.com/golang/mock/gomock"
+	gomock "go.uber.org/mock/gomock"
 	finam "github.com/victor-diditskiy/finam-downloader/internal/finam"
 	store "github.com/victor-diditskiy/finam-downloader/internal/store"
 )

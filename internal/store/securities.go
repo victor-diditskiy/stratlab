@@ -15,6 +15,16 @@ type SecuritiesStoreInterface interface {
 	GetSecurities(ctx context.Context, supertype string) ([]*Security, error)
 	RefreshViews(ctx context.Context, viewName string) error
 	GetAllTickers(ctx context.Context) ([]string, error)
+	FindBy(ctx context.Context, filter SecurityFilter) ([]*Security, error)
+}
+
+// SecurityFilter фильтр для поиска ценных бумаг
+type SecurityFilter struct {
+	Supertype           string     // Тип бумаги (акции, фьючерсы)
+	TradeCode           string     // Тикер
+	InstrumentCategory  string     // Категория инструмента
+	LastDayOfAppealFrom *time.Time // Последний день торгов от
+	LastDayOfAppealTo   *time.Time // Последний день торгов до
 }
 
 // SecuritiesStore хранилище для ценных бумаг
@@ -34,6 +44,13 @@ type Security struct {
 	LastDayOfAppeal *time.Time // Название
 }
 
+type SecurityType string
+
+const (
+	SharesSecurityType  SecurityType = "Акции"
+	FuturesSecurityType SecurityType = "Фьючерсы"
+)
+
 func NewSecurities(db *sql.DB) *SecuritiesStore {
 	return &SecuritiesStore{
 		db: db,
@@ -43,6 +60,9 @@ func NewSecurities(db *sql.DB) *SecuritiesStore {
 func (s *SecuritiesStore) GetSecurities(ctx context.Context, supertype string) ([]*Security, error) {
 	query := "select id, supertype, instrument_type, trade_code, emitent_full_name, last_day_of_appeal from securities where supertype = $1"
 
+	if supertype == "Фьючерсы" {
+		//query += " and last_day_of_appeal > NOW()"
+	}
 	rows, err := s.db.QueryContext(ctx, query, supertype)
 	if err != nil {
 		return nil, errors.Wrapf(err, "failed to get securities")
@@ -100,4 +120,66 @@ func (s *SecuritiesStore) GetAllTickers(ctx context.Context) ([]string, error) {
 	}
 
 	return tickers, rows.Err()
+}
+
+// FindBy возвращает ценные бумаги по фильтру
+func (s *SecuritiesStore) FindBy(ctx context.Context, filter SecurityFilter) ([]*Security, error) {
+	query := "select id, supertype, instrument_type, trade_code, emitent_full_name, last_day_of_appeal from securities where 1=1"
+	args := []interface{}{}
+	argIndex := 1
+
+	if filter.Supertype != "" {
+		query += fmt.Sprintf(" and supertype = $%d", argIndex)
+		args = append(args, filter.Supertype)
+		argIndex++
+	}
+
+	if filter.TradeCode != "" {
+		query += fmt.Sprintf(" and trade_code = $%d", argIndex)
+		args = append(args, filter.TradeCode)
+		argIndex++
+	}
+
+	if filter.InstrumentCategory != "" {
+		query += fmt.Sprintf(" and instrument_category = $%d", argIndex)
+		args = append(args, filter.InstrumentCategory)
+		argIndex++
+	}
+
+	if filter.LastDayOfAppealFrom != nil {
+		query += fmt.Sprintf(" and last_day_of_appeal >= $%d", argIndex)
+		args = append(args, filter.LastDayOfAppealFrom)
+		argIndex++
+	}
+
+	if filter.LastDayOfAppealTo != nil {
+		query += fmt.Sprintf(" and last_day_of_appeal <= $%d", argIndex)
+		args = append(args, filter.LastDayOfAppealTo)
+		argIndex++
+	}
+
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, errors.Wrapf(err, "failed to find securities by filter")
+	}
+	defer rows.Close()
+
+	var securities []*Security
+	for rows.Next() {
+		security := &Security{}
+		err = rows.Scan(
+			&security.ID,
+			&security.Supertype,
+			&security.InstrumentType,
+			&security.TradeCode,
+			&security.EmitentFullName,
+			&security.LastDayOfAppeal,
+		)
+		if err != nil {
+			return nil, errors.Wrapf(err, "failed to scan security")
+		}
+		securities = append(securities, security)
+	}
+
+	return securities, rows.Err()
 }
