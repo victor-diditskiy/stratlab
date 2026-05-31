@@ -1,0 +1,16 @@
+description: Сценарии для future_simple
+enable_price_cache: false
+price_cache_workers: 5
+from_date: "2025-01-01"
+to_date: "2025-10-30"
+scenarios:
+  - name: Проверка зависимости П/У от даты выхода из сделки
+    status: enabled # enabled, disabled - для исключения запуска сценария
+    trading_system: future_simple
+    base_config: "config/trading_systems/future_simple.yaml"
+    parameters:
+      - name: exit_candle
+        progression: addition # addition or multiplicative
+        factor: 30
+        start_value: 30
+        iterations: 6

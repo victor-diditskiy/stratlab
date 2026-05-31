@@ -1,17 +1,21 @@
 description: Сценарии для div_farming
+enable_price_cache: true
+price_cache_workers: 5
+from_date: "2024-01-01"
+to_date: "2026-04-30"
 scenarios:
   - name: Проверка зависимости аллокации и периода удержания
     status: enabled # enabled, disabled - для исключения запуска сценария
     trading_system: div_farming
+    base_config: "config/trading_systems/div_farming.yaml"
     parameters:
-      - name: allocation_per_position
-        progression: plus # plus or multiplicative
-        factor: 0.25
-        start_value: 0.5
-        iterations: 4
-
+      - name: exit_candle
+        progression: addition # addition or multiplicative
+        factor: 30
+        start_value: 30
+        iterations: 6
       - name: keep_period
-        progression: plus # addition or multiplicative
+        progression: addition # addition or multiplicative
         factor: 1
         start_value: 0
         iterations: 14

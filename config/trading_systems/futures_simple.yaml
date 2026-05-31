@@ -1,0 +1,33 @@
+# FuturesSimple Trading System Configuration
+# FuturesSimpleTS is a simple trading system for futures with hold days
+name: "FuturesSimple"
+description: "Simple futures trading system"
+
+# Common settings
+future_name: "Фьючерсный контракт на курс китайский юань – российский рубль"
+#future_name: "Фьючерсный контракт на курс доллар США - российский рубль"
+start_capital: 100000
+absolute_commission: 0.45 # 0.45 RUB per contract
+allocation_per_position: 2  # 0.5 = 50%, 2 = 200% allocation per position
+
+# Period
+date_from: "2025-10-01T00:00:00Z"
+date_to: "2026-05-18T23:59:59Z"
+
+start_window_time:
+  hour: 10
+  minute: 30
+end_window_time:
+  hour: 14
+  minute: 0
+open_deal_time:
+  hour: 14
+  minute: 0
+close_deal_time:
+  hour: 10
+  minute: 5
+
+long_threshold: 0.002 # 0.4 %
+short_threshold: -0.000 # 0.2 %
+
+
