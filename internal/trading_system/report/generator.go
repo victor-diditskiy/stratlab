@@ -33,6 +33,8 @@ type ReportGenerator struct {
 type RawReport [][]string
 
 // NewReportGenerator создаёт новый ReportGenerator
+// config deprecated
+// TODO: delete config
 func NewReportGenerator(config ReportConfig) *ReportGenerator {
 	return &ReportGenerator{
 		config: config,

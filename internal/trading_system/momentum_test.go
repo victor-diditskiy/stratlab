@@ -157,7 +157,7 @@ start_capital: 100000
 	}, nil).AnyTimes()
 
 	// Create MomentumTS with config path
-	mts, err := NewMomentumTS(configPath, mockMomentumStore, mockPriceStore, mockTradingDatesStore)
+	mts, err := NewMomentumTS(configPath, mockMomentumStore, mockPriceStore, mockTradingDatesStore, nil)
 	require.NoError(t, err)
 
 	// Test data
@@ -277,7 +277,7 @@ start_capital: 100000
 		DatesMap:  datesMap,
 	}, nil).AnyTimes()
 
-	mts, err := NewMomentumTS(configPath, mockMomentumStore, mockPriceStore, mockTradingDatesStore)
+	mts, err := NewMomentumTS(configPath, mockMomentumStore, mockPriceStore, mockTradingDatesStore, nil)
 	require.NoError(t, err)
 
 	from := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -302,7 +302,7 @@ start_capital: 100000
 `)
 	defer os.Remove(configPath)
 
-	mts, err := NewMomentumTS(configPath, nil, nil, nil)
+	mts, err := NewMomentumTS(configPath, nil, nil, nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, MomentumSystem, mts.Name())
 }
@@ -317,14 +317,14 @@ func TestMomentumTS_ConfigPath(t *testing.T) {
 		t.Skipf("Config file not found at %s", absPath)
 	}
 
-	mts, err := NewMomentumTS(absPath, nil, nil, nil)
+	mts, err := NewMomentumTS(absPath, nil, nil, nil, nil)
 	require.NoError(t, err)
 	assert.NotNil(t, mts.GetConfig())
 }
 
 // TestMomentumTS_LoadConfig_Error tests error when config file not found
 func TestMomentumTS_LoadConfig_Error(t *testing.T) {
-	_, err := NewMomentumTS("nonexistent.yaml", nil, nil, nil)
+	_, err := NewMomentumTS("nonexistent.yaml", nil, nil, nil, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to read config file")
 }
@@ -341,7 +341,7 @@ top_n: 2
 start_capital: 100000
 `)
 
-	_, err := NewMomentumTS(configPath, nil, nil, nil)
+	_, err := NewMomentumTS(configPath, nil, nil, nil, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "position size must be greater than 0")
 	os.Remove(configPath)
@@ -349,7 +349,7 @@ start_capital: 100000
 
 // TestMomentumTS_Execute_NoConfig tests error when config file not found
 func TestMomentumTS_Execute_NoConfig(t *testing.T) {
-	_, err := NewMomentumTS("nonexistent.yaml", nil, nil, nil)
+	_, err := NewMomentumTS("nonexistent.yaml", nil, nil, nil, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to read config file")
 }
@@ -367,10 +367,13 @@ start_capital: 200000
 `)
 	defer os.Remove(configPath)
 
-	mts, err := NewMomentumTS(configPath, nil, nil, nil)
+	mts, err := NewMomentumTS(configPath, nil, nil, nil, nil)
 	require.NoError(t, err)
 
-	config := mts.GetConfig()
+	rawCfg := mts.GetConfig()
+
+	config, ok := rawCfg.(*MomentumConfig)
+	require.True(t, ok, "config should be *MomentumConfig")
 	assert.NotNil(t, config)
 	assert.Equal(t, int64(200), config.Size)
 	assert.Equal(t, 30, config.RebalanceDays)

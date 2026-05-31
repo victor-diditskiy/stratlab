@@ -51,6 +51,7 @@ func main() {
 	priceCandleStore := store.NewPriceCandleStore(db)
 	tradingDateStore := store.NewTradingDateStore(db)
 	securitiesStore := store.NewSecurities(db)
+	storeDB := store.NewStore(db)
 
 	// Загрузка конфигурации из файла
 	config, err := tsfactory.LoadMomentumConfig(configPath)
@@ -75,7 +76,7 @@ func main() {
 	}
 
 	// Создание MomentumTS с конфигом из файла
-	momentumTS, err := trading_system.NewMomentumTS(configPath, momentumStore, priceCandleStore, tradingDateStore)
+	momentumTS, err := trading_system.NewMomentumTS(configPath, momentumStore, priceCandleStore, tradingDateStore, storeDB)
 	if err != nil {
 		log.Fatalf("Ошибка создания MomentumTS: %v", err)
 	}
@@ -118,7 +119,7 @@ func main() {
 	println(len(dg))
 
 	// Получаем конфиг из TS
-	config = momentumTS.GetConfig()
+	config = momentumTS.GetConfig().(*trading_system.MomentumConfig)
 	capital := *config.StartCapital
 	fmt.Println("\n=== Сделки ===")
 	for _, group := range dg {

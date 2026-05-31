@@ -8,9 +8,11 @@ import (
 
 // Доступные названия торговых систем
 const (
-	SimpleTradingSystemName TradingSystemName = "simple"
-	MomentumSystem          TradingSystemName = "Momentum"
-	DivFarmingSystemName    TradingSystemName = "DivFarming"
+	SimpleTradingSystemName  TradingSystemName = "simple"
+	FuturesSimpleSystemName  TradingSystemName = "FuturesSimple"
+	MomentumSystem           TradingSystemName = "Momentum"
+	MomentumV2System         TradingSystemName = "MomentumV2"
+	DivFarmingSystemName     TradingSystemName = "DivFarming"
 )
 
 // TradingSystemName - тип для идентификаторов торговых систем
@@ -33,4 +35,10 @@ type TradingSystem interface {
 	Execute(ctx context.Context, tickers []string, from, to time.Time) ([]*deals.Deal, error)
 	// Name возвращает название торговой системы
 	Name() TradingSystemName
+	// ApplyConfig применяет конфиг к существующей ТС
+	ApplyConfig(config interface{}) error
+	// GetConfig возвращает текущий конфиг ТС
+	GetConfig() interface{}
+	// LoadConfig загружает конфиг из файла и возвращает его
+	LoadConfig(path string) (interface{}, error)
 }

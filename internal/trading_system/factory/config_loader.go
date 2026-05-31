@@ -79,3 +79,18 @@ func LoadDivFarmingConfig(path string) (*trading_system.DivFarmingConfig, error)
 
 	return &config, nil
 }
+
+// LoadFuturesSimpleConfig loads FuturesSimpleConfig from file
+func LoadFuturesSimpleConfig(path string) (*trading_system.FuturesSimpleConfig, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read futures simple config: %w", err)
+	}
+
+	var config trading_system.FuturesSimpleConfig
+	if err := yaml.Unmarshal(data, &config); err != nil {
+		return nil, fmt.Errorf("failed to parse futures simple config: %w", err)
+	}
+
+	return &config, nil
+}

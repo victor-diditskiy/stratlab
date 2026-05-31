@@ -1,6 +1,8 @@
 package report
 
-import "github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
+import (
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
+)
 
 type GeneralBatchReportConfig struct {
 	Batches []GeneralBatchReportItem

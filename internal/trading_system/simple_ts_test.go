@@ -128,7 +128,7 @@ tickers:
 `)
 	defer os.Remove(configPath)
 
-	sts, err := NewSimpleTS(configPath, nil)
+	sts, err := NewSimpleTS(configPath, nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, SimpleTradingSystemName, sts.Name())
 }
@@ -144,13 +144,15 @@ tickers:
 `)
 	defer os.Remove(configPath)
 
-	sts, err := NewSimpleTS(configPath, nil)
+	sts, err := NewSimpleTS(configPath, nil, nil)
 	require.NoError(t, err)
 
 	config := sts.GetConfig()
 	assert.NotNil(t, config)
-	assert.Equal(t, int64(200), config.Size)
-	assert.Equal(t, 30, config.RebalanceDays)
+	simpleConfig, ok := config.(*SimpleConfig)
+	require.True(t, ok, "config should be *SimpleConfig")
+	assert.Equal(t, int64(200), simpleConfig.Size)
+	assert.Equal(t, 30, simpleConfig.RebalanceDays)
 }
 
 // TestSimpleTS_Execute_NoTickers tests behavior when no tickers provided
@@ -165,7 +167,7 @@ tickers:
 	defer os.Remove(configPath)
 
 	mockStore := newMockPriceCandleStore([]store.PriceCandle{})
-	sts, err := NewSimpleTS(configPath, mockStore)
+	sts, err := NewSimpleTS(configPath, mockStore, nil)
 	require.NoError(t, err)
 
 	// Execute with empty tickers - should return empty deals (not error)
@@ -195,7 +197,7 @@ tickers:
 	}
 
 	mockStore := newMockPriceCandleStore(candles)
-	sts, err := NewSimpleTS(configPath, mockStore)
+	sts, err := NewSimpleTS(configPath, mockStore, nil)
 	require.NoError(t, err)
 
 	from := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -225,7 +227,7 @@ tickers:
 	candles := []store.PriceCandle{} // Empty store
 
 	mockStore := newMockPriceCandleStore(candles)
-	sts, err := NewSimpleTS(configPath, mockStore)
+	sts, err := NewSimpleTS(configPath, mockStore, nil)
 	require.NoError(t, err)
 
 	from := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -240,7 +242,7 @@ tickers:
 
 // TestSimpleTS_LoadConfig_Error tests error when config file not found
 func TestSimpleTS_LoadConfig_Error(t *testing.T) {
-	_, err := NewSimpleTS("nonexistent.yaml", nil)
+	_, err := NewSimpleTS("nonexistent.yaml", nil, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to read config file")
 }
@@ -255,7 +257,7 @@ tickers:
   - "AAPL"
 `)
 
-	_, err := NewSimpleTS(configPath, nil)
+	_, err := NewSimpleTS(configPath, nil, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "position size must be greater than 0")
 	os.Remove(configPath)
@@ -273,7 +275,7 @@ func TestSimpleTS_ConfigPath(t *testing.T) {
 		t.Skipf("Config file not found at %s", absPath)
 	}
 
-	sts, err := NewSimpleTS(absPath, nil)
+	sts, err := NewSimpleTS(absPath, nil, nil)
 	require.NoError(t, err)
 	assert.NotNil(t, sts.GetConfig())
 }

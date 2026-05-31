@@ -68,14 +68,14 @@ blacklist:
 `)
 	defer os.Remove(configPath)
 
-	ts, err := NewDivFarmingTS(configPath, nil, nil, nil)
+	ts, err := NewDivFarmingTS(configPath, nil, nil, nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, DivFarmingSystemName, ts.Name())
 }
 
 // TestDivFarmingTS_LoadConfig_Error tests error when config file not found
 func TestDivFarmingTS_LoadConfig_Error(t *testing.T) {
-	_, err := NewDivFarmingTS("nonexistent.yaml", nil, nil, nil)
+	_, err := NewDivFarmingTS("nonexistent.yaml", nil, nil, nil, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to read config file")
 }
@@ -87,7 +87,7 @@ filter_by_broker: "invalid_broker"
 commission_rate: 0.00049
 `)
 
-	_, err := NewDivFarmingTS(configPath, nil, nil, nil)
+	_, err := NewDivFarmingTS(configPath, nil, nil, nil, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "filter_by_broker must be")
 	os.Remove(configPath)
@@ -105,13 +105,16 @@ start_capital: 500000
 `)
 	defer os.Remove(configPath)
 
-	ts, err := NewDivFarmingTS(configPath, nil, nil, nil)
+	ts, err := NewDivFarmingTS(configPath, nil, nil, nil, nil)
 	require.NoError(t, err)
 
-	config := ts.GetConfig()
-	assert.NotNil(t, config)
-	assert.Len(t, config.Blacklist, 2)
-	assert.Equal(t, "SBER", config.Blacklist[0])
+	cfg := ts.GetConfig()
+	assert.NotNil(t, cfg)
+
+	divConfig, ok := cfg.(*DivFarmingConfig)
+	require.True(t, ok, "config should be DivFarmingConfig")
+	assert.Len(t, divConfig.Blacklist, 2)
+	assert.Equal(t, "SBER", divConfig.Blacklist[0])
 }
 
 // TestDivFarmingTS_Execute tests successful execution
@@ -134,7 +137,7 @@ exit_candle: 30
 	defer os.Remove(configPath)
 
 	// Create DivFarmingTS
-	ts, err := NewDivFarmingTS(configPath, mockDividendStore, mockPriceStore, nil)
+	ts, err := NewDivFarmingTS(configPath, mockDividendStore, mockPriceStore, nil, nil)
 	require.NoError(t, err)
 
 	// Test data
@@ -247,7 +250,7 @@ blacklist:
 `)
 	defer os.Remove(configPath)
 
-	ts, err := NewDivFarmingTS(configPath, mockDividendStore, mockPriceStore, nil)
+	ts, err := NewDivFarmingTS(configPath, mockDividendStore, mockPriceStore, nil, nil)
 	require.NoError(t, err)
 
 	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -317,7 +320,7 @@ enable_slippage: true
 `)
 	defer os.Remove(configPath)
 
-	ts, err := NewDivFarmingTS(configPath, mockDividendStore, mockPriceStore, nil)
+	ts, err := NewDivFarmingTS(configPath, mockDividendStore, mockPriceStore, nil, nil)
 	require.NoError(t, err)
 
 	// Test data - one dividend with prices spanning multiple days (keep_period = 3)

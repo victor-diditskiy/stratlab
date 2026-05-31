@@ -51,6 +51,7 @@ func main() {
 	dividendStore := store.NewDividendStore(db)
 	priceCandleStore := store.NewPriceCandleStore(db)
 	securitiesStore := store.NewSecurities(db)
+	storeDB := store.NewStore(db)
 
 	// Загрузка конфигурации из файла
 	config, err := tsfactory.LoadDivFarmingConfig(configPath)
@@ -82,7 +83,7 @@ func main() {
 	})
 
 	// Создание DivFarmingTS с конфигом из файла
-	divFarmingTS, err := trading_system.NewDivFarmingTS(configPath, dividendStore, priceCandleStore, reportGenerator)
+	divFarmingTS, err := trading_system.NewDivFarmingTS(configPath, dividendStore, priceCandleStore, reportGenerator, storeDB)
 	if err != nil {
 		log.Fatalf("Ошибка создания DivFarmingTS: %v", err)
 	}
@@ -125,7 +126,7 @@ func main() {
 	println(len(dg))
 
 	// Получаем конфиг из TS
-	config = divFarmingTS.GetConfig()
+	config = divFarmingTS.GetConfig().(*trading_system.DivFarmingConfig)
 	capital := *config.StartCapital
 	fmt.Println("\n=== Сделки ===")
 	inc := 0

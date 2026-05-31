@@ -9,7 +9,7 @@ import (
 	reflect "reflect"
 	time "time"
 
-	gomock "github.com/golang/mock/gomock"
+	gomock "go.uber.org/mock/gomock"
 	trading_system "github.com/victor-diditskiy/finam-downloader/internal/trading_system"
 	deals "github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
 )
@@ -37,6 +37,20 @@ func (m *MockTradingSystem) EXPECT() *MockTradingSystemMockRecorder {
 	return m.recorder
 }
 
+// ApplyConfig mocks base method.
+func (m *MockTradingSystem) ApplyConfig(config interface{}) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ApplyConfig", config)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// ApplyConfig indicates an expected call of ApplyConfig.
+func (mr *MockTradingSystemMockRecorder) ApplyConfig(config interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ApplyConfig", reflect.TypeOf((*MockTradingSystem)(nil).ApplyConfig), config)
+}
+
 // Execute mocks base method.
 func (m *MockTradingSystem) Execute(ctx context.Context, tickers []string, from, to time.Time) ([]*deals.Deal, error) {
 	m.ctrl.T.Helper()
@@ -50,6 +64,35 @@ func (m *MockTradingSystem) Execute(ctx context.Context, tickers []string, from,
 func (mr *MockTradingSystemMockRecorder) Execute(ctx, tickers, from, to interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Execute", reflect.TypeOf((*MockTradingSystem)(nil).Execute), ctx, tickers, from, to)
+}
+
+// GetConfig mocks base method.
+func (m *MockTradingSystem) GetConfig() interface{} {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetConfig")
+	ret0, _ := ret[0].(interface{})
+	return ret0
+}
+
+// GetConfig indicates an expected call of GetConfig.
+func (mr *MockTradingSystemMockRecorder) GetConfig() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetConfig", reflect.TypeOf((*MockTradingSystem)(nil).GetConfig))
+}
+
+// LoadConfig mocks base method.
+func (m *MockTradingSystem) LoadConfig(path string) (interface{}, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "LoadConfig", path)
+	ret0, _ := ret[0].(interface{})
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// LoadConfig indicates an expected call of LoadConfig.
+func (mr *MockTradingSystemMockRecorder) LoadConfig(path interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LoadConfig", reflect.TypeOf((*MockTradingSystem)(nil).LoadConfig), path)
 }
 
 // Name mocks base method.
