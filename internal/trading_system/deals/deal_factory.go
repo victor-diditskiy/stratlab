@@ -9,6 +9,18 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 )
 
+// ConvertSlice converts []*store.PriceCandle to []store.PriceCandle
+func ConvertSlice(src []*store.PriceCandle) []store.PriceCandle {
+	if src == nil {
+		return nil
+	}
+	result := make([]store.PriceCandle, len(src))
+	for i, c := range src {
+		result[i] = *c
+	}
+	return result
+}
+
 // DealFactory defines the interface for creating deals with builder pattern
 type DealFactory interface {
 	// WithRelatedCommission sets relative commission in percentage, where 1 = 100%
@@ -18,15 +30,18 @@ type DealFactory interface {
 	// WithAbsoluteCommission sets absolute commission per unit
 	WithAbsoluteCommission(commission float64) DealFactory
 	// WithInPrice sets entry candles slice (first element is entry candle with date and price)
-	WithInPrice(candles []*store.PriceCandle) DealFactory
+	WithInPrice(candles []store.PriceCandle) DealFactory
 	// WithOutPrice sets exit candles slice (first element is exit candle with date and price)
-	WithOutPrice(candles []*store.PriceCandle) DealFactory
+	WithOutPrice(candles []store.PriceCandle) DealFactory
 	// WithSize sets position size
 	WithSize(size int64) DealFactory
 	// WithPositionPrices sets the price history between entry and exit
-	WithPositionPrices(prices []*store.PriceCandle) DealFactory
+	WithPositionPrices(prices []store.PriceCandle) DealFactory
 	// WithSlippage enables slippage calculation based on volume
 	WithSlippage() DealFactory
+	WithSecurityType(securityType store.SecurityType) DealFactory
+	// WithExecutionID sets the execution ID for the deal
+	WithExecutionID(id string) DealFactory
 	// MakeDeal creates a new Deal with all configured parameters
 	MakeDeal(ticker string, dealType DealType) (*Deal, error)
 	// Reset resets all configured parameters to create a new deal
@@ -39,19 +54,101 @@ type DealFactory interface {
 type dealFactory struct {
 	commissionRate       *float64
 	marginCommissionRate *float64
-	absoluteCommission   *float64             // Commission per unit
-	inCandles            []*store.PriceCandle // Entry candles (first element is entry candle)
-	outCandles           []*store.PriceCandle // Exit candles (first element is exit candle)
+	absoluteCommission   *float64            // Commission per unit
+	inCandles            []store.PriceCandle // Entry candles (first element is entry candle)
+	outCandles           []store.PriceCandle // Exit candles (first element is exit candle)
 	size                 *int64
-	prices               []*store.PriceCandle // Price history between entry and exit (for MFE/MAE)
-	slippageEnabled      bool                 // Enable slippage calculation
+	prices               []store.PriceCandle // Price history between entry and exit (for MFE/MAE)
+	slippageEnabled      bool                // Enable slippage calculation
+	securityType         store.SecurityType
+	executionID          string // Execution ID for storing deals
 }
 
 // NewFactory creates a new DealFactory instance
 func NewFactory() DealFactory {
 	return &dealFactory{
-		prices: make([]*store.PriceCandle, 0),
+		prices: make([]store.PriceCandle, 0),
 	}
+}
+
+// MakeDeal creates a new Deal with all configured parameters and calculates profit including commission
+func (f *dealFactory) MakeDeal(ticker string, dealType DealType) (*Deal, error) {
+	if ticker == "" {
+		return nil, fmt.Errorf("no ticker passed")
+	}
+
+	if dealType == "" {
+		return nil, fmt.Errorf("no deal type passed")
+	}
+
+	if err := f.validate(); err != nil {
+		return nil, err
+	}
+
+	// Get values from candles (first element contains entry/exit date and price)
+	inDate := f.inCandles[0].Datetime
+	outDate := f.outCandles[0].Datetime
+	inPrice := f.inCandles[0].Close
+	outPrice := f.outCandles[0].Close
+	size := *f.size
+
+	// Validate prices
+	if inPrice <= 0 {
+		return nil, fmt.Errorf("invalid in price: %.2f, must be greater than 0", inPrice)
+	}
+
+	if outPrice <= 0 {
+		return nil, fmt.Errorf("invalid out price: %.2f, must be greater than 0", outPrice)
+	}
+
+	// Calculate total commission
+	totalCommission := f.calculateCommission(inPrice, outPrice, size)
+
+	// Calculate slippage before profit (since profit depends on it)
+	slippageIn, slippageOut, slippageInRel, slippageOutRel, totalSlippage, totalSlippageRel := f.calculateSlippage(dealType)
+
+	// Calculate profit metrics (profit per unit includes commission and slippage)
+	profitSingle, profit, profitRel := f.calculateProfit(dealType, inPrice, outPrice, size, totalCommission, totalSlippage)
+
+	// Calculate MFE and MAE if price history is available
+	mfe, mfeSingle, mfeRel, mae, maeSingle, maeRel, mfeDate, maeDate := f.calculateMFEMAE(dealType, inPrice)
+
+	// Calculate daily MFE and MAE
+	dailyMFE, dailyMAE := f.calculateDailyMFEMAE(dealType, inPrice)
+
+	// Create the deal with calculated values
+	deal := &Deal{
+		ExecutionID:    f.executionID,
+		Ticker:         ticker,
+		Type:           dealType,
+		InDate:         inDate,
+		OutDate:        outDate,
+		InPrice:        inPrice,
+		OutPrice:       outPrice,
+		Commission:     totalCommission,
+		Size:           size,
+		ProfitSingle:   profitSingle,
+		Profit:         profit,
+		ProfitRel:      profitRel,
+		MFE:            mfe,
+		MFESingle:      mfeSingle,
+		MFERel:         mfeRel,
+		MFEDate:        mfeDate,
+		MAE:            mae,
+		MAESingle:      maeSingle,
+		MAERel:         maeRel,
+		MAEDate:        maeDate,
+		DailyMFE:       dailyMFE,
+		DailyMAE:       dailyMAE,
+		Slippage:       totalSlippage,
+		SlippageRel:    totalSlippageRel,
+		SlippageIn:     slippageIn,
+		SlippageInRel:  slippageInRel,
+		SlippageOut:    slippageOut,
+		SlippageOutRel: slippageOutRel,
+	}
+
+	return deal, nil
 }
 
 // WithRelatedCommission sets relative commission in percentage, where 1 = 100%
@@ -73,13 +170,13 @@ func (f *dealFactory) WithAbsoluteCommission(commission float64) DealFactory {
 }
 
 // WithInPrice sets entry candles slice (first element is entry candle with date and price)
-func (f *dealFactory) WithInPrice(candles []*store.PriceCandle) DealFactory {
+func (f *dealFactory) WithInPrice(candles []store.PriceCandle) DealFactory {
 	f.inCandles = candles
 	return f
 }
 
 // WithOutPrice sets exit candles slice (first element is exit candle with date and price)
-func (f *dealFactory) WithOutPrice(candles []*store.PriceCandle) DealFactory {
+func (f *dealFactory) WithOutPrice(candles []store.PriceCandle) DealFactory {
 	f.outCandles = candles
 	return f
 }
@@ -91,7 +188,7 @@ func (f *dealFactory) WithSize(size int64) DealFactory {
 }
 
 // WithPositionPrices sets the price history between entry and exit
-func (f *dealFactory) WithPositionPrices(prices []*store.PriceCandle) DealFactory {
+func (f *dealFactory) WithPositionPrices(prices []store.PriceCandle) DealFactory {
 	f.prices = prices
 	return f
 }
@@ -102,6 +199,18 @@ func (f *dealFactory) WithSlippage() DealFactory {
 	return f
 }
 
+// WithSecurityType Shares or Futures
+func (f *dealFactory) WithSecurityType(securityType store.SecurityType) DealFactory {
+	f.securityType = securityType
+	return f
+}
+
+// WithExecutionID sets the execution ID for the deal
+func (f *dealFactory) WithExecutionID(id string) DealFactory {
+	f.executionID = id
+	return f
+}
+
 // Reset resets all configured parameters to create a new deal
 func (f *dealFactory) Reset() DealFactory {
 	f.commissionRate = nil
@@ -109,17 +218,18 @@ func (f *dealFactory) Reset() DealFactory {
 	f.inCandles = nil
 	f.outCandles = nil
 	f.size = nil
-	f.prices = make([]*store.PriceCandle, 0)
+	f.prices = make([]store.PriceCandle, 0)
 	f.slippageEnabled = false
+	f.executionID = ""
 	return f
 }
 
 // Clone creates a copy of the factory with all current settings
 func (f *dealFactory) Clone() DealFactory {
 	clone := &dealFactory{
-		prices:     make([]*store.PriceCandle, len(f.prices)),
-		inCandles:  make([]*store.PriceCandle, len(f.inCandles)),
-		outCandles: make([]*store.PriceCandle, len(f.outCandles)),
+		prices:     make([]store.PriceCandle, len(f.prices)),
+		inCandles:  make([]store.PriceCandle, len(f.inCandles)),
+		outCandles: make([]store.PriceCandle, len(f.outCandles)),
 	}
 
 	if f.commissionRate != nil {
@@ -143,6 +253,7 @@ func (f *dealFactory) Clone() DealFactory {
 	}
 
 	clone.slippageEnabled = f.slippageEnabled
+	clone.executionID = f.executionID
 
 	copy(clone.prices, f.prices)
 	copy(clone.inCandles, f.inCandles)
@@ -175,6 +286,10 @@ func (f *dealFactory) validate() error {
 // calculateCommission calculates total commission for the deal
 func (f *dealFactory) calculateCommission(inPrice, outPrice float64, size int64) float64 {
 	var commission, realMarginComms float64
+
+	if f.securityType == store.FuturesSecurityType {
+		inPrice *= 1000
+	}
 
 	if f.absoluteCommission != nil {
 		// Absolute commission per unit multiplied by size
@@ -249,12 +364,21 @@ func (f *dealFactory) calculateDailyMFEMAE(dealType DealType, inPrice float64) (
 			if mfe < 0 {
 				mfe = 0
 			}
+
+			if f.securityType == store.FuturesSecurityType {
+				mfe *= 1000
+			}
 			dailyMFE = append(dailyMFE, mfe)
 
 			// MAE: loss if exited at low of the day
+
 			mae := inPrice - data.low
 			if mae < 0 {
 				mae = 0
+			}
+
+			if f.securityType == store.FuturesSecurityType {
+				mae *= 1000
 			}
 			dailyMAE = append(dailyMAE, mae)
 		}
@@ -267,12 +391,20 @@ func (f *dealFactory) calculateDailyMFEMAE(dealType DealType, inPrice float64) (
 			if mfe < 0 {
 				mfe = 0
 			}
+
+			if f.securityType == store.FuturesSecurityType {
+				mfe *= 1000
+			}
 			dailyMFE = append(dailyMFE, mfe)
 
 			// MAE: loss if exited at high of the day
 			mae := data.high - inPrice
 			if mae < 0 {
 				mae = 0
+			}
+
+			if f.securityType == store.FuturesSecurityType {
+				mae *= 1000
 			}
 			dailyMAE = append(dailyMAE, mae)
 		}
@@ -323,8 +455,6 @@ func (f *dealFactory) calculateMFEMAE(dealType DealType, inPrice float64) (mfe, 
 			maeSingle = maxLoss
 			mfe = mfeSingle * float64(*f.size)
 			mae = maeSingle * float64(*f.size)
-			mfeRel = mfeSingle / inPrice * 100
-			maeRel = maeSingle / inPrice * 100
 		}
 
 	case ShortType:
@@ -359,9 +489,18 @@ func (f *dealFactory) calculateMFEMAE(dealType DealType, inPrice float64) (mfe, 
 			maeSingle = maxLoss
 			mfe = mfeSingle * float64(*f.size)
 			mae = maeSingle * float64(*f.size)
-			mfeRel = mfeSingle / inPrice * 100
-			maeRel = maeSingle / inPrice * 100
 		}
+	}
+
+	mfeRel = mfeSingle / inPrice * 100
+	maeRel = maeSingle / inPrice * 100
+
+	if f.securityType == store.FuturesSecurityType {
+		mfeSingle *= 1000
+		mfe *= 1000
+
+		maeSingle *= 1000
+		mae *= 1000
 	}
 
 	return
@@ -371,6 +510,11 @@ func (f *dealFactory) calculateMFEMAE(dealType DealType, inPrice float64) (mfe, 
 func (f *dealFactory) calculateProfit(dealType DealType, inPrice, outPrice float64, size int64, totalCommission, totalSlippage float64) (profitSingle, profit, profitRel float64) {
 	var grossProfitSingle float64
 	var grossProfit float64
+
+	if f.securityType == store.FuturesSecurityType {
+		inPrice *= 1000
+		outPrice *= 1000
+	}
 
 	switch dealType {
 	case LongType:
@@ -422,7 +566,7 @@ func (f *dealFactory) calculateProfit(dealType DealType, inPrice, outPrice float
 // calculateSideSlippage calculates slippage for one side of the deal (entry or exit)
 // It uses the worst price (High for LONG, Low for SHORT) to simulate market impact
 // candles parameter: slice where first element is the entry/exit candle
-func (f *dealFactory) calculateSideSlippage(candles []*store.PriceCandle, expectedPrice float64, size int64, dealType DealType) float64 {
+func (f *dealFactory) calculateSideSlippage(candles []store.PriceCandle, expectedPrice float64, size int64, dealType DealType) float64 {
 	if len(candles) == 0 || size <= 0 {
 		return 0
 	}
@@ -497,85 +641,6 @@ func (f *dealFactory) calculateSlippage(dealType DealType) (slippageIn, slippage
 	return
 }
 
-// MakeDeal creates a new Deal with all configured parameters and calculates profit including commission
-func (f *dealFactory) MakeDeal(ticker string, dealType DealType) (*Deal, error) {
-	if ticker == "" {
-		return nil, fmt.Errorf("no ticker passed")
-	}
-
-	if dealType == "" {
-		return nil, fmt.Errorf("no deal type passed")
-	}
-
-	if err := f.validate(); err != nil {
-		return nil, err
-	}
-
-	// Get values from candles (first element contains entry/exit date and price)
-	inDate := f.inCandles[0].Datetime
-	outDate := f.outCandles[0].Datetime
-	inPrice := f.inCandles[0].Close
-	outPrice := f.outCandles[0].Close
-	size := *f.size
-
-	// Validate prices
-	if inPrice <= 0 {
-		return nil, fmt.Errorf("invalid in price: %.2f, must be greater than 0", inPrice)
-	}
-
-	if outPrice <= 0 {
-		return nil, fmt.Errorf("invalid out price: %.2f, must be greater than 0", outPrice)
-	}
-
-	// Calculate total commission
-	totalCommission := f.calculateCommission(inPrice, outPrice, size)
-
-	// Calculate slippage before profit (since profit depends on it)
-	slippageIn, slippageOut, slippageInRel, slippageOutRel, totalSlippage, totalSlippageRel := f.calculateSlippage(dealType)
-
-	// Calculate profit metrics (profit per unit includes commission and slippage)
-	profitSingle, profit, profitRel := f.calculateProfit(dealType, inPrice, outPrice, size, totalCommission, totalSlippage)
-
-	// Calculate MFE and MAE if price history is available
-	mfe, mfeSingle, mfeRel, mae, maeSingle, maeRel, mfeDate, maeDate := f.calculateMFEMAE(dealType, inPrice)
-
-	// Calculate daily MFE and MAE
-	dailyMFE, dailyMAE := f.calculateDailyMFEMAE(dealType, inPrice)
-
-	// Create the deal with calculated values
-	deal := &Deal{
-		Ticker:         ticker,
-		Type:           dealType,
-		InDate:         inDate,
-		OutDate:        outDate,
-		InPrice:        inPrice,
-		OutPrice:       outPrice,
-		Commission:     totalCommission,
-		Size:           size,
-		ProfitSingle:   profitSingle,
-		Profit:         profit,
-		ProfitRel:      profitRel,
-		MFE:            mfe,
-		MFESingle:      mfeSingle,
-		MFERel:         mfeRel,
-		MFEDate:        mfeDate,
-		MAE:            mae,
-		MAESingle:      maeSingle,
-		MAERel:         maeRel,
-		MAEDate:        maeDate,
-		DailyMFE:       dailyMFE,
-		DailyMAE:       dailyMAE,
-		Slippage:       totalSlippage,
-		SlippageRel:    totalSlippageRel,
-		SlippageIn:     slippageIn,
-		SlippageInRel:  slippageInRel,
-		SlippageOut:    slippageOut,
-		SlippageOutRel: slippageOutRel,
-	}
-
-	return deal, nil
-}
-
 // Example usage demonstrating MFE and MAE calculation
 func ExampleUsage() {
 	factory := NewFactory()
@@ -585,20 +650,20 @@ func ExampleUsage() {
 	outDate := time.Date(2023, 12, 31, 16, 0, 0, 0, time.UTC)
 
 	// Create entry and exit candles (first element contains entry/exit date and price)
-	inCandles := []*store.PriceCandle{
+	inCandles := []store.PriceCandle{
 		{Datetime: inDate, High: 101.0, Low: 99.0, Close: 100.0, Vol: 1000},
 		{Datetime: inDate.Add(10 * time.Minute), High: 102.0, Low: 99.5, Close: 101.0, Vol: 500},
 		{Datetime: inDate.Add(20 * time.Minute), High: 103.0, Low: 100.0, Close: 102.0, Vol: 800},
 	}
 
-	outCandles := []*store.PriceCandle{
+	outCandles := []store.PriceCandle{
 		{Datetime: outDate, High: 151.0, Low: 149.0, Close: 150.0, Vol: 1000},
 		{Datetime: outDate.Add(10 * time.Minute), High: 152.0, Low: 149.5, Close: 151.0, Vol: 500},
 		{Datetime: outDate.Add(20 * time.Minute), High: 153.0, Low: 150.0, Close: 152.0, Vol: 800},
 	}
 
 	// Create price history between entry and exit (for MFE/MAE calculation)
-	prices := []*store.PriceCandle{
+	prices := []store.PriceCandle{
 		{Datetime: time.Date(2023, 1, 15, 0, 0, 0, 0, time.UTC), High: 105.0, Low: 98.0, Close: 102.0},
 		{Datetime: time.Date(2023, 2, 1, 0, 0, 0, 0, time.UTC), High: 110.0, Low: 101.0, Close: 108.0},
 		{Datetime: time.Date(2023, 2, 15, 0, 0, 0, 0, time.UTC), High: 115.0, Low: 107.0, Close: 112.0},
@@ -640,17 +705,17 @@ func ExampleUsage() {
 	fmt.Println("\n=== Example 2: Short Position with MFE/MAE Calculation ===")
 	factory.Reset()
 
-	shortInCandles := []*store.PriceCandle{
+	shortInCandles := []store.PriceCandle{
 		{Datetime: inDate, High: 201.0, Low: 199.0, Close: 200.0, Vol: 1000},
 		{Datetime: inDate.Add(10 * time.Minute), High: 202.0, Low: 199.5, Close: 201.0, Vol: 500},
 	}
 
-	shortOutCandles := []*store.PriceCandle{
+	shortOutCandles := []store.PriceCandle{
 		{Datetime: outDate, High: 151.0, Low: 149.0, Close: 150.0, Vol: 1000},
 		{Datetime: outDate.Add(10 * time.Minute), High: 152.0, Low: 149.5, Close: 151.0, Vol: 500},
 	}
 
-	shortPrices := []*store.PriceCandle{
+	shortPrices := []store.PriceCandle{
 		{Datetime: time.Date(2023, 1, 15, 0, 0, 0, 0, time.UTC), High: 205.0, Low: 195.0, Close: 198.0},
 		{Datetime: time.Date(2023, 2, 1, 0, 0, 0, 0, time.UTC), High: 210.0, Low: 190.0, Close: 195.0},
 		{Datetime: time.Date(2023, 2, 15, 0, 0, 0, 0, time.UTC), High: 198.0, Low: 180.0, Close: 185.0},
@@ -689,15 +754,15 @@ func ExampleUsage() {
 	fmt.Println("\n=== Example 3: Long Position with Volatile Price1m History ===")
 	factory.Reset()
 
-	volatileInCandles := []*store.PriceCandle{
+	volatileInCandles := []store.PriceCandle{
 		{Datetime: inDate, High: 101.0, Low: 99.0, Close: 100.0, Vol: 1000},
 	}
 
-	volatileOutCandles := []*store.PriceCandle{
+	volatileOutCandles := []store.PriceCandle{
 		{Datetime: outDate, High: 111.0, Low: 109.0, Close: 110.0, Vol: 1000},
 	}
 
-	volatilePrices := []*store.PriceCandle{
+	volatilePrices := []store.PriceCandle{
 		{Datetime: time.Date(2023, 1, 15, 0, 0, 0, 0, time.UTC), High: 110.0, Low: 95.0, Close: 102.0},
 		{Datetime: time.Date(2023, 2, 1, 0, 0, 0, 0, time.UTC), High: 108.0, Low: 85.0, Close: 90.0},
 		{Datetime: time.Date(2023, 2, 15, 0, 0, 0, 0, time.UTC), High: 95.0, Low: 80.0, Close: 85.0},

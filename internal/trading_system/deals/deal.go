@@ -15,7 +15,8 @@ func (t DealType) String() string {
 
 // Deal represents a completed trade
 type Deal struct {
-	Ticker     string
+	ExecutionID string
+	Ticker      string
 	Type       DealType
 	InDate     time.Time
 	OutDate    time.Time

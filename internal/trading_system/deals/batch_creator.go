@@ -21,7 +21,7 @@ func NewBatchDealCreator() *BatchDealCreator {
 }
 
 // AddDeal adds a deal to the batch with automatic profit calculation
-func (b *BatchDealCreator) AddDeal(ticker string, dealType DealType, inDate, outDate time.Time, inPrice, outPrice float64, size int64, commissionRate, absoluteCommissionPerShare *float64, prices []*store.PriceCandle, inCandles, outCandles []*store.PriceCandle) error {
+func (b *BatchDealCreator) AddDeal(ticker string, dealType DealType, inDate, outDate time.Time, inPrice, outPrice float64, size int64, commissionRate, absoluteCommissionPerShare *float64, prices []store.PriceCandle, inCandles, outCandles []store.PriceCandle) error {
 
 	// Reset factory
 	b.factory.Reset()
@@ -32,13 +32,13 @@ func (b *BatchDealCreator) AddDeal(ticker string, dealType DealType, inDate, out
 		b.factory.WithInPrice(inCandles)
 	} else {
 		// Fallback: create single candle from date and price
-		b.factory.WithInPrice([]*store.PriceCandle{{Datetime: inDate, Close: inPrice}})
+		b.factory.WithInPrice([]store.PriceCandle{{Datetime: inDate, Close: inPrice}})
 	}
 	if len(outCandles) > 0 {
 		b.factory.WithOutPrice(outCandles)
 	} else {
 		// Fallback: create single candle from date and price
-		b.factory.WithOutPrice([]*store.PriceCandle{{Datetime: outDate, Close: outPrice}})
+		b.factory.WithOutPrice([]store.PriceCandle{{Datetime: outDate, Close: outPrice}})
 	}
 	b.factory.WithSize(size)
 
@@ -168,30 +168,30 @@ func ExampleBatchUsage() {
 	absoluteCommission := 0.15
 
 	// Create price histories for different deals
-	prices1 := []*store.PriceCandle{
+	prices1 := []store.PriceCandle{
 		{Datetime: time.Date(2023, 2, 1, 0, 0, 0, 0, time.UTC), High: 110.0, Low: 95.0, Close: 105.0},
 		{Datetime: time.Date(2023, 3, 1, 0, 0, 0, 0, time.UTC), High: 120.0, Low: 105.0, Close: 115.0},
 	}
 
-	prices2 := []*store.PriceCandle{
+	prices2 := []store.PriceCandle{
 		{Datetime: time.Date(2023, 2, 1, 0, 0, 0, 0, time.UTC), High: 190.0, Low: 170.0, Close: 180.0},
 		{Datetime: time.Date(2023, 3, 1, 0, 0, 0, 0, time.UTC), High: 185.0, Low: 160.0, Close: 170.0},
 	}
 
 	// Create in/out candles for slippage calculation
-	inCandles1 := []*store.PriceCandle{
+	inCandles1 := []store.PriceCandle{
 		{Datetime: inDate, High: 101.0, Low: 99.0, Close: 100.0, Vol: 1000},
 		{Datetime: inDate.Add(10 * time.Minute), High: 102.0, Low: 99.5, Close: 101.0, Vol: 500},
 	}
-	outCandles1 := []*store.PriceCandle{
+	outCandles1 := []store.PriceCandle{
 		{Datetime: outDate, High: 151.0, Low: 149.0, Close: 150.0, Vol: 1000},
 		{Datetime: outDate.Add(10 * time.Minute), High: 152.0, Low: 149.5, Close: 151.0, Vol: 500},
 	}
 
-	inCandles2 := []*store.PriceCandle{
+	inCandles2 := []store.PriceCandle{
 		{Datetime: inDate, High: 201.0, Low: 199.0, Close: 200.0, Vol: 1000},
 	}
-	outCandles2 := []*store.PriceCandle{
+	outCandles2 := []store.PriceCandle{
 		{Datetime: outDate, High: 151.0, Low: 149.0, Close: 150.0, Vol: 1000},
 	}
 

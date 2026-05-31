@@ -15,16 +15,16 @@ func TestBatchDealCreator_AddDeals(t *testing.T) {
 
 	commissionRate := 0.001
 
-	inCandles := []*store.PriceCandle{{Datetime: inDate, Close: 100.0}}
-	outCandles := []*store.PriceCandle{{Datetime: outDate, Close: 150.0}}
+	inCandles := []store.PriceCandle{{Datetime: inDate, Close: 100.0}}
+	outCandles := []store.PriceCandle{{Datetime: outDate, Close: 150.0}}
 
 	err := creator.AddDeal("AAPL", LongType, inDate, outDate, 100.0, 150.0, 100, &commissionRate, nil, nil, inCandles, outCandles)
 	if err != nil {
 		t.Fatalf("Failed to add deal: %v", err)
 	}
 
-	inCandles2 := []*store.PriceCandle{{Datetime: inDate, Close: 200.0}}
-	outCandles2 := []*store.PriceCandle{{Datetime: outDate, Close: 150.0}}
+	inCandles2 := []store.PriceCandle{{Datetime: inDate, Close: 200.0}}
+	outCandles2 := []store.PriceCandle{{Datetime: outDate, Close: 150.0}}
 
 	err = creator.AddDeal("GOOGL", ShortType, inDate, outDate, 200.0, 150.0, 50, nil, nil, nil, inCandles2, outCandles2)
 	if err != nil {
@@ -129,7 +129,7 @@ func TestBatchDealCreator_WithMFEAndMAE(t *testing.T) {
 	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
 	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
 
-	prices := []*store.PriceCandle{
+	prices := []store.PriceCandle{
 		{Datetime: time.Date(2023, 2, 1, 0, 0, 0, 0, time.UTC), High: 110.0, Low: 95.0, Close: 105.0},
 		{Datetime: time.Date(2023, 3, 1, 0, 0, 0, 0, time.UTC), High: 120.0, Low: 105.0, Close: 115.0},
 	}
@@ -173,12 +173,12 @@ func TestBatchDealCreator_RiskMetricsSummary(t *testing.T) {
 	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
 	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
 
-	prices1 := []*store.PriceCandle{
+	prices1 := []store.PriceCandle{
 		{Datetime: time.Date(2023, 2, 1, 0, 0, 0, 0, time.UTC), High: 110.0, Low: 95.0},
 		{Datetime: time.Date(2023, 3, 1, 0, 0, 0, 0, time.UTC), High: 120.0, Low: 105.0},
 	}
 
-	prices2 := []*store.PriceCandle{
+	prices2 := []store.PriceCandle{
 		{Datetime: time.Date(2023, 2, 1, 0, 0, 0, 0, time.UTC), High: 210.0, Low: 190.0},
 		{Datetime: time.Date(2023, 3, 1, 0, 0, 0, 0, time.UTC), High: 205.0, Low: 180.0},
 	}
@@ -428,7 +428,7 @@ func TestBatchDealCreator_RiskMetricsWithMixedData(t *testing.T) {
 	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
 
 	// Deal with price data
-	pricesWithData := []*store.PriceCandle{
+	pricesWithData := []store.PriceCandle{
 		{Datetime: time.Date(2023, 2, 1, 0, 0, 0, 0, time.UTC), High: 110.0, Low: 95.0},
 		{Datetime: time.Date(2023, 3, 1, 0, 0, 0, 0, time.UTC), High: 120.0, Low: 105.0},
 	}

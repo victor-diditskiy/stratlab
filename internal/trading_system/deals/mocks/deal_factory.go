@@ -7,7 +7,7 @@ package mock_deals
 import (
 	reflect "reflect"
 
-	gomock "github.com/golang/mock/gomock"
+	gomock "go.uber.org/mock/gomock"
 	store "github.com/victor-diditskiy/finam-downloader/internal/store"
 	deals "github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
 )
@@ -93,7 +93,7 @@ func (mr *MockDealFactoryMockRecorder) WithAbsoluteCommission(commission interfa
 }
 
 // WithInPrice mocks base method.
-func (m *MockDealFactory) WithInPrice(candles []*store.PriceCandle) deals.DealFactory {
+func (m *MockDealFactory) WithInPrice(candles []store.PriceCandle) deals.DealFactory {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "WithInPrice", candles)
 	ret0, _ := ret[0].(deals.DealFactory)
@@ -106,8 +106,22 @@ func (mr *MockDealFactoryMockRecorder) WithInPrice(candles interface{}) *gomock.
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithInPrice", reflect.TypeOf((*MockDealFactory)(nil).WithInPrice), candles)
 }
 
+// WithMarginCommission mocks base method.
+func (m *MockDealFactory) WithMarginCommission(rate float64) deals.DealFactory {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "WithMarginCommission", rate)
+	ret0, _ := ret[0].(deals.DealFactory)
+	return ret0
+}
+
+// WithMarginCommission indicates an expected call of WithMarginCommission.
+func (mr *MockDealFactoryMockRecorder) WithMarginCommission(rate interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithMarginCommission", reflect.TypeOf((*MockDealFactory)(nil).WithMarginCommission), rate)
+}
+
 // WithOutPrice mocks base method.
-func (m *MockDealFactory) WithOutPrice(candles []*store.PriceCandle) deals.DealFactory {
+func (m *MockDealFactory) WithOutPrice(candles []store.PriceCandle) deals.DealFactory {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "WithOutPrice", candles)
 	ret0, _ := ret[0].(deals.DealFactory)
@@ -121,7 +135,7 @@ func (mr *MockDealFactoryMockRecorder) WithOutPrice(candles interface{}) *gomock
 }
 
 // WithPositionPrices mocks base method.
-func (m *MockDealFactory) WithPositionPrices(prices []*store.PriceCandle) deals.DealFactory {
+func (m *MockDealFactory) WithPositionPrices(prices []store.PriceCandle) deals.DealFactory {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "WithPositionPrices", prices)
 	ret0, _ := ret[0].(deals.DealFactory)
@@ -160,4 +174,18 @@ func (m *MockDealFactory) WithSize(size int64) deals.DealFactory {
 func (mr *MockDealFactoryMockRecorder) WithSize(size interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithSize", reflect.TypeOf((*MockDealFactory)(nil).WithSize), size)
+}
+
+// WithSlippage mocks base method.
+func (m *MockDealFactory) WithSlippage() deals.DealFactory {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "WithSlippage")
+	ret0, _ := ret[0].(deals.DealFactory)
+	return ret0
+}
+
+// WithSlippage indicates an expected call of WithSlippage.
+func (mr *MockDealFactoryMockRecorder) WithSlippage() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithSlippage", reflect.TypeOf((*MockDealFactory)(nil).WithSlippage))
 }

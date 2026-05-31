@@ -13,8 +13,8 @@ func TestDealFactory_LongPositionWithRelativeCommission(t *testing.T) {
 	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
 
 	deal, err := factory.
-		WithInPrice([]*store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
-		WithOutPrice([]*store.PriceCandle{{Datetime: outDate, Close: 150.0}}).
+		WithInPrice([]store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
+		WithOutPrice([]store.PriceCandle{{Datetime: outDate, Close: 150.0}}).
 		WithSize(100).
 		WithRelatedCommission(0.001). // 0.1% commission
 		MakeDeal("AAPL", LongType)
@@ -66,8 +66,8 @@ func TestDealFactory_LongPositionWithAbsoluteCommission(t *testing.T) {
 	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
 
 	deal, err := factory.
-		WithInPrice([]*store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
-		WithOutPrice([]*store.PriceCandle{{Datetime: outDate, Close: 150.0}}).
+		WithInPrice([]store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
+		WithOutPrice([]store.PriceCandle{{Datetime: outDate, Close: 150.0}}).
 		WithSize(100).
 		WithAbsoluteCommission(0.15). // $0.15 per share
 		MakeDeal("AAPL", LongType)
@@ -107,8 +107,8 @@ func TestDealFactory_ShortPositionWithRelativeCommission(t *testing.T) {
 	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
 
 	deal, err := factory.
-		WithInPrice([]*store.PriceCandle{{Datetime: inDate, Close: 200.0}}).
-		WithOutPrice([]*store.PriceCandle{{Datetime: outDate, Close: 150.0}}).
+		WithInPrice([]store.PriceCandle{{Datetime: inDate, Close: 200.0}}).
+		WithOutPrice([]store.PriceCandle{{Datetime: outDate, Close: 150.0}}).
 		WithSize(50).
 		WithRelatedCommission(0.001).
 		MakeDeal("GOOGL", ShortType)
@@ -144,8 +144,8 @@ func TestDealFactory_ShortPositionWithAbsoluteCommission(t *testing.T) {
 	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
 
 	deal, err := factory.
-		WithInPrice([]*store.PriceCandle{{Datetime: inDate, Close: 200.0}}).
-		WithOutPrice([]*store.PriceCandle{{Datetime: outDate, Close: 150.0}}).
+		WithInPrice([]store.PriceCandle{{Datetime: inDate, Close: 200.0}}).
+		WithOutPrice([]store.PriceCandle{{Datetime: outDate, Close: 150.0}}).
 		WithSize(50).
 		WithAbsoluteCommission(0.20).
 		MakeDeal("GOOGL", ShortType)
@@ -185,42 +185,42 @@ func TestDealFactory_MissingRequiredFields(t *testing.T) {
 		{
 			name: "missing in price",
 			setup: func(f DealFactory) DealFactory {
-				return f.WithOutPrice([]*store.PriceCandle{{Datetime: outDate, Close: 150.0}}).WithSize(100)
+				return f.WithOutPrice([]store.PriceCandle{{Datetime: outDate, Close: 150.0}}).WithSize(100)
 			},
 			wantErr: "no in candles passed",
 		},
 		{
 			name: "missing out price",
 			setup: func(f DealFactory) DealFactory {
-				return f.WithInPrice([]*store.PriceCandle{{Datetime: inDate, Close: 100.0}}).WithSize(100)
+				return f.WithInPrice([]store.PriceCandle{{Datetime: inDate, Close: 100.0}}).WithSize(100)
 			},
 			wantErr: "no out candles passed",
 		},
 		{
 			name: "missing size",
 			setup: func(f DealFactory) DealFactory {
-				return f.WithInPrice([]*store.PriceCandle{{Datetime: inDate, Close: 100.0}}).WithOutPrice([]*store.PriceCandle{{Datetime: outDate, Close: 150.0}})
+				return f.WithInPrice([]store.PriceCandle{{Datetime: inDate, Close: 100.0}}).WithOutPrice([]store.PriceCandle{{Datetime: outDate, Close: 150.0}})
 			},
 			wantErr: "no size passed",
 		},
 		{
 			name: "invalid size - zero",
 			setup: func(f DealFactory) DealFactory {
-				return f.WithInPrice([]*store.PriceCandle{{Datetime: inDate, Close: 100.0}}).WithOutPrice([]*store.PriceCandle{{Datetime: outDate, Close: 150.0}}).WithSize(0)
+				return f.WithInPrice([]store.PriceCandle{{Datetime: inDate, Close: 100.0}}).WithOutPrice([]store.PriceCandle{{Datetime: outDate, Close: 150.0}}).WithSize(0)
 			},
 			wantErr: "size should be greater than 0, got 0",
 		},
 		{
 			name: "invalid size - negative",
 			setup: func(f DealFactory) DealFactory {
-				return f.WithInPrice([]*store.PriceCandle{{Datetime: inDate, Close: 100.0}}).WithOutPrice([]*store.PriceCandle{{Datetime: outDate, Close: 150.0}}).WithSize(-10)
+				return f.WithInPrice([]store.PriceCandle{{Datetime: inDate, Close: 100.0}}).WithOutPrice([]store.PriceCandle{{Datetime: outDate, Close: 150.0}}).WithSize(-10)
 			},
 			wantErr: "size should be greater than 0, got -10",
 		},
 		{
 			name: "missing ticker",
 			setup: func(f DealFactory) DealFactory {
-				return f.WithInPrice([]*store.PriceCandle{{Datetime: inDate, Close: 100.0}}).WithOutPrice([]*store.PriceCandle{{Datetime: outDate, Close: 150.0}}).WithSize(100)
+				return f.WithInPrice([]store.PriceCandle{{Datetime: inDate, Close: 100.0}}).WithOutPrice([]store.PriceCandle{{Datetime: outDate, Close: 150.0}}).WithSize(100)
 			},
 			wantErr: "no ticker passed",
 		},
@@ -295,8 +295,8 @@ func TestDealFactory_InvalidPrices(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			deal, err := factory.
-				WithInPrice([]*store.PriceCandle{{Datetime: inDate, Close: tt.inPrice}}).
-				WithOutPrice([]*store.PriceCandle{{Datetime: outDate, Close: tt.outPrice}}).
+				WithInPrice([]store.PriceCandle{{Datetime: inDate, Close: tt.inPrice}}).
+				WithOutPrice([]store.PriceCandle{{Datetime: outDate, Close: tt.outPrice}}).
 				WithSize(100).
 				MakeDeal("AAPL", LongType)
 
@@ -321,7 +321,7 @@ func TestDealFactory_WithMFEAndMAE(t *testing.T) {
 	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
 	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
 
-	prices := []*store.PriceCandle{
+	prices := []store.PriceCandle{
 		{Datetime: time.Date(2023, 2, 1, 0, 0, 0, 0, time.UTC), High: 110.0, Low: 95.0, Close: 105.0},
 		{Datetime: time.Date(2023, 3, 1, 0, 0, 0, 0, time.UTC), High: 120.0, Low: 105.0, Close: 115.0},
 		{Datetime: time.Date(2023, 4, 1, 0, 0, 0, 0, time.UTC), High: 115.0, Low: 90.0, Close: 95.0},
@@ -329,8 +329,8 @@ func TestDealFactory_WithMFEAndMAE(t *testing.T) {
 	}
 
 	deal, err := factory.
-		WithInPrice([]*store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
-		WithOutPrice([]*store.PriceCandle{{Datetime: outDate, Close: 150.0}}).
+		WithInPrice([]store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
+		WithOutPrice([]store.PriceCandle{{Datetime: outDate, Close: 150.0}}).
 		WithSize(100).
 		WithRelatedCommission(0.001).
 		WithPositionPrices(prices).
@@ -371,7 +371,7 @@ func TestDealFactory_ShortPositionWithMFEAndMAE(t *testing.T) {
 	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
 	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
 
-	prices := []*store.PriceCandle{
+	prices := []store.PriceCandle{
 		{Datetime: time.Date(2023, 2, 1, 0, 0, 0, 0, time.UTC), High: 210.0, Low: 190.0, Close: 195.0},
 		{Datetime: time.Date(2023, 3, 1, 0, 0, 0, 0, time.UTC), High: 205.0, Low: 180.0, Close: 185.0},
 		{Datetime: time.Date(2023, 4, 1, 0, 0, 0, 0, time.UTC), High: 195.0, Low: 170.0, Close: 175.0},
@@ -379,8 +379,8 @@ func TestDealFactory_ShortPositionWithMFEAndMAE(t *testing.T) {
 	}
 
 	deal, err := factory.
-		WithInPrice([]*store.PriceCandle{{Datetime: inDate, Close: 200.0}}).
-		WithOutPrice([]*store.PriceCandle{{Datetime: outDate, Close: 150.0}}).
+		WithInPrice([]store.PriceCandle{{Datetime: inDate, Close: 200.0}}).
+		WithOutPrice([]store.PriceCandle{{Datetime: outDate, Close: 150.0}}).
 		WithSize(50).
 		WithAbsoluteCommission(0.15).
 		WithPositionPrices(prices).
@@ -423,8 +423,8 @@ func TestDealFactory_Reset(t *testing.T) {
 
 	// Configure factory
 	factory.
-		WithInPrice([]*store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
-		WithOutPrice([]*store.PriceCandle{{Datetime: outDate, Close: 150.0}}).
+		WithInPrice([]store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
+		WithOutPrice([]store.PriceCandle{{Datetime: outDate, Close: 150.0}}).
 		WithSize(100).
 		WithRelatedCommission(0.001)
 
@@ -444,8 +444,8 @@ func TestDealFactory_Reset(t *testing.T) {
 
 	// Verify factory can be reconfigured
 	deal, err = factory.
-		WithInPrice([]*store.PriceCandle{{Datetime: inDate, Close: 200.0}}).
-		WithOutPrice([]*store.PriceCandle{{Datetime: outDate, Close: 250.0}}).
+		WithInPrice([]store.PriceCandle{{Datetime: inDate, Close: 200.0}}).
+		WithOutPrice([]store.PriceCandle{{Datetime: outDate, Close: 250.0}}).
 		WithSize(50).
 		MakeDeal("AAPL", LongType)
 
@@ -470,8 +470,8 @@ func TestDealFactory_Clone(t *testing.T) {
 
 	// Configure original factory
 	original := factory.
-		WithInPrice([]*store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
-		WithOutPrice([]*store.PriceCandle{{Datetime: outDate, Close: 150.0}}).
+		WithInPrice([]store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
+		WithOutPrice([]store.PriceCandle{{Datetime: outDate, Close: 150.0}}).
 		WithSize(100).
 		WithRelatedCommission(0.001)
 
@@ -514,8 +514,8 @@ func TestDealFactory_NoCommission(t *testing.T) {
 	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
 
 	deal, err := factory.
-		WithInPrice([]*store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
-		WithOutPrice([]*store.PriceCandle{{Datetime: outDate, Close: 150.0}}).
+		WithInPrice([]store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
+		WithOutPrice([]store.PriceCandle{{Datetime: outDate, Close: 150.0}}).
 		WithSize(100).
 		MakeDeal("AAPL", LongType)
 
@@ -545,8 +545,8 @@ func TestDealFactory_LossPosition(t *testing.T) {
 	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
 
 	deal, err := factory.
-		WithInPrice([]*store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
-		WithOutPrice([]*store.PriceCandle{{Datetime: outDate, Close: 80.0}}).
+		WithInPrice([]store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
+		WithOutPrice([]store.PriceCandle{{Datetime: outDate, Close: 80.0}}).
 		WithSize(100).
 		WithRelatedCommission(0.001).
 		MakeDeal("AAPL", LongType)
@@ -578,11 +578,11 @@ func TestDealFactory_EmptyPricesSlice(t *testing.T) {
 	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
 	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
 
-	emptyPrices := []*store.PriceCandle{}
+	emptyPrices := []store.PriceCandle{}
 
 	deal, err := factory.
-		WithInPrice([]*store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
-		WithOutPrice([]*store.PriceCandle{{Datetime: outDate, Close: 150.0}}).
+		WithInPrice([]store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
+		WithOutPrice([]store.PriceCandle{{Datetime: outDate, Close: 150.0}}).
 		WithSize(100).
 		WithPositionPrices(emptyPrices).
 		MakeDeal("AAPL", LongType)
@@ -608,8 +608,8 @@ func TestDealFactory_WithPositionPricesNil(t *testing.T) {
 	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
 
 	deal, err := factory.
-		WithInPrice([]*store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
-		WithOutPrice([]*store.PriceCandle{{Datetime: outDate, Close: 150.0}}).
+		WithInPrice([]store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
+		WithOutPrice([]store.PriceCandle{{Datetime: outDate, Close: 150.0}}).
 		WithSize(100).
 		MakeDeal("AAPL", LongType)
 
@@ -635,8 +635,8 @@ func TestDealFactory_WithMarginCommission(t *testing.T) {
 	outDate := time.Date(2023, 1, 31, 0, 0, 0, 0, time.UTC) // 30 days later
 
 	deal, err := factory.
-		WithInPrice([]*store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
-		WithOutPrice([]*store.PriceCandle{{Datetime: outDate, Close: 150.0}}).
+		WithInPrice([]store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
+		WithOutPrice([]store.PriceCandle{{Datetime: outDate, Close: 150.0}}).
 		WithSize(100).
 		WithMarginCommission(0.25). // 25% per year
 		MakeDeal("AAPL", LongType)
@@ -664,8 +664,8 @@ func TestDealFactory_WithMarginCommissionAndRelativeCommission(t *testing.T) {
 	outDate := time.Date(2023, 3, 2, 0, 0, 0, 0, time.UTC) // 60 days later
 
 	deal, err := factory.
-		WithInPrice([]*store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
-		WithOutPrice([]*store.PriceCandle{{Datetime: outDate, Close: 150.0}}).
+		WithInPrice([]store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
+		WithOutPrice([]store.PriceCandle{{Datetime: outDate, Close: 150.0}}).
 		WithSize(100).
 		WithRelatedCommission(0.001).   // 0.1% relative commission
 		WithMarginCommission(0.25).     // 25% per year
@@ -697,8 +697,8 @@ func TestDealFactory_WithMarginCommissionZeroDays(t *testing.T) {
 	outDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
 
 	deal, err := factory.
-		WithInPrice([]*store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
-		WithOutPrice([]*store.PriceCandle{{Datetime: outDate, Close: 150.0}}).
+		WithInPrice([]store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
+		WithOutPrice([]store.PriceCandle{{Datetime: outDate, Close: 150.0}}).
 		WithSize(100).
 		WithMarginCommission(0.25). // 25% per year
 		MakeDeal("AAPL", LongType)
@@ -723,7 +723,7 @@ func TestDealFactory_DailyMFEMAE_LongPosition(t *testing.T) {
 	// Day 1 (Jan 1): high=110, low=95 -> MFE=10, MAE=5
 	// Day 2 (Jan 2): high=120, low=90 -> MFE=20, MAE=10
 	// Day 3 (Jan 3): high=115, low=85 -> MFE=15, MAE=15
-	prices := []*store.PriceCandle{
+	prices := []store.PriceCandle{
 		// Day 1 - multiple minutes
 		{Datetime: time.Date(2023, 1, 1, 9, 30, 0, 0, time.UTC), High: 105.0, Low: 98.0, Close: 100.0},
 		{Datetime: time.Date(2023, 1, 1, 10, 0, 0, 0, time.UTC), High: 110.0, Low: 95.0, Close: 105.0},
@@ -738,8 +738,8 @@ func TestDealFactory_DailyMFEMAE_LongPosition(t *testing.T) {
 	}
 
 	deal, err := factory.
-		WithInPrice([]*store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
-		WithOutPrice([]*store.PriceCandle{{Datetime: outDate, Close: 110.0}}).
+		WithInPrice([]store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
+		WithOutPrice([]store.PriceCandle{{Datetime: outDate, Close: 110.0}}).
 		WithSize(100).
 		WithPositionPrices(prices).
 		MakeDeal("AAPL", LongType)
@@ -792,7 +792,7 @@ func TestDealFactory_DailyMFEMAE_ShortPosition(t *testing.T) {
 	outDate := time.Date(2023, 1, 3, 0, 0, 0, 0, time.UTC)
 
 	// Entry price = 200 for short
-	prices := []*store.PriceCandle{
+	prices := []store.PriceCandle{
 		// Day 1: high=210, low=190 -> MFE = 200-190=10, MAE = 210-200=10
 		{Datetime: time.Date(2023, 1, 1, 9, 30, 0, 0, time.UTC), High: 210.0, Low: 195.0, Close: 200.0},
 		{Datetime: time.Date(2023, 1, 1, 10, 0, 0, 0, time.UTC), High: 205.0, Low: 190.0, Close: 195.0},
@@ -802,8 +802,8 @@ func TestDealFactory_DailyMFEMAE_ShortPosition(t *testing.T) {
 	}
 
 	deal, err := factory.
-		WithInPrice([]*store.PriceCandle{{Datetime: inDate, Close: 200.0}}).
-		WithOutPrice([]*store.PriceCandle{{Datetime: outDate, Close: 180.0}}).
+		WithInPrice([]store.PriceCandle{{Datetime: inDate, Close: 200.0}}).
+		WithOutPrice([]store.PriceCandle{{Datetime: outDate, Close: 180.0}}).
 		WithSize(50).
 		WithPositionPrices(prices).
 		MakeDeal("GOOGL", ShortType)
@@ -847,8 +847,8 @@ func TestDealFactory_DailyMFEMAE_EmptyPrices(t *testing.T) {
 
 	// No price history
 	deal, err := factory.
-		WithInPrice([]*store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
-		WithOutPrice([]*store.PriceCandle{{Datetime: outDate, Close: 110.0}}).
+		WithInPrice([]store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
+		WithOutPrice([]store.PriceCandle{{Datetime: outDate, Close: 110.0}}).
 		WithSize(100).
 		MakeDeal("AAPL", LongType)
 
@@ -873,14 +873,14 @@ func TestDealFactory_DailyMFEMAE_NegativeMovement(t *testing.T) {
 
 	// Price always below entry (for long) - should return 0 for MFE
 	// Entry = 100, daily high = 95, daily low = 85
-	prices := []*store.PriceCandle{
+	prices := []store.PriceCandle{
 		{Datetime: time.Date(2023, 1, 1, 9, 30, 0, 0, time.UTC), High: 95.0, Low: 88.0, Close: 90.0},
 		{Datetime: time.Date(2023, 1, 1, 10, 0, 0, 0, time.UTC), High: 92.0, Low: 85.0, Close: 88.0},
 	}
 
 	deal, err := factory.
-		WithInPrice([]*store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
-		WithOutPrice([]*store.PriceCandle{{Datetime: outDate, Close: 90.0}}).
+		WithInPrice([]store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
+		WithOutPrice([]store.PriceCandle{{Datetime: outDate, Close: 90.0}}).
 		WithSize(100).
 		WithPositionPrices(prices).
 		MakeDeal("AAPL", LongType)
@@ -907,13 +907,13 @@ func TestDealFactory_DailyMFEMAE_SingleMinuteCandle(t *testing.T) {
 	outDate := time.Date(2023, 1, 2, 0, 0, 0, 0, time.UTC)
 
 	// Single minute candle for a day
-	prices := []*store.PriceCandle{
+	prices := []store.PriceCandle{
 		{Datetime: time.Date(2023, 1, 1, 10, 0, 0, 0, time.UTC), High: 110.0, Low: 95.0, Close: 105.0},
 	}
 
 	deal, err := factory.
-		WithInPrice([]*store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
-		WithOutPrice([]*store.PriceCandle{{Datetime: outDate, Close: 110.0}}).
+		WithInPrice([]store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
+		WithOutPrice([]store.PriceCandle{{Datetime: outDate, Close: 110.0}}).
 		WithSize(100).
 		WithPositionPrices(prices).
 		MakeDeal("AAPL", LongType)
@@ -947,13 +947,13 @@ func TestDealFactory_Slippage_LongPosition(t *testing.T) {
 	// Total volume = 100, size = 100
 	// Avg price = (101*50 + 102*50) / 100 = 101.5
 	// Slippage = (101.5 - 100) * 100 = 150
-	inCandles := []*store.PriceCandle{
+	inCandles := []store.PriceCandle{
 		{Datetime: inDate, Close: 100.0, High: 100.0, Low: 100.0, Vol: 0}, // Entry candle (no volume)
 		{Datetime: time.Date(2023, 1, 1, 10, 30, 0, 0, time.UTC), High: 101.0, Low: 99.0, Vol: 50},
 		{Datetime: time.Date(2023, 1, 1, 11, 0, 0, 0, time.UTC), High: 102.0, Low: 100.0, Vol: 50},
 	}
 
-	outCandles := []*store.PriceCandle{
+	outCandles := []store.PriceCandle{
 		{Datetime: outDate, Close: 150.0, High: 150.0, Low: 150.0, Vol: 0}, // Exit candle
 		{Datetime: time.Date(2023, 1, 1, 14, 30, 0, 0, time.UTC), High: 152.0, Low: 148.0, Vol: 50},
 	}
@@ -1023,13 +1023,13 @@ func TestDealFactory_Slippage_ShortPosition(t *testing.T) {
 	// Second candle: Low=47, Vol=50 (15:00)
 	// Avg exit price = (48+47)/2 = 47.5
 	// Slippage = (50 - 47.5) * 100 = 250
-	inCandles := []*store.PriceCandle{
+	inCandles := []store.PriceCandle{
 		{Datetime: inDate, Close: 100.0, High: 100.0, Low: 100.0, Vol: 0}, // Entry candle (no volume)
 		{Datetime: time.Date(2023, 1, 1, 10, 30, 0, 0, time.UTC), High: 101.0, Low: 99.0, Vol: 50},
 		{Datetime: time.Date(2023, 1, 1, 11, 0, 0, 0, time.UTC), High: 100.0, Low: 98.0, Vol: 50},
 	}
 
-	outCandles := []*store.PriceCandle{
+	outCandles := []store.PriceCandle{
 		{Datetime: outDate, Close: 50.0, High: 50.0, Low: 50.0, Vol: 0}, // Exit candle
 		{Datetime: time.Date(2023, 1, 1, 14, 30, 0, 0, time.UTC), High: 52.0, Low: 48.0, Vol: 50},
 		{Datetime: time.Date(2023, 1, 1, 15, 0, 0, 0, time.UTC), High: 51.0, Low: 47.0, Vol: 50},
@@ -1088,10 +1088,10 @@ func TestDealFactory_Slippage_Disabled(t *testing.T) {
 	outDate := time.Date(2023, 1, 1, 14, 0, 0, 0, time.UTC)
 
 	// Entry and exit candles without volume data
-	inCandles := []*store.PriceCandle{
+	inCandles := []store.PriceCandle{
 		{Datetime: inDate, Close: 100.0, High: 100.0, Low: 100.0, Vol: 0},
 	}
-	outCandles := []*store.PriceCandle{
+	outCandles := []store.PriceCandle{
 		{Datetime: outDate, Close: 150.0, High: 150.0, Low: 150.0, Vol: 0},
 	}
 
@@ -1124,11 +1124,11 @@ func TestDealFactory_Slippage_InsufficientVolume(t *testing.T) {
 
 	// Total volume after entry = 50, but size = 100
 	// Should return 0 slippage
-	inCandles := []*store.PriceCandle{
+	inCandles := []store.PriceCandle{
 		{Datetime: inDate, Close: 100.0, High: 100.0, Low: 100.0, Vol: 0},
 		{Datetime: time.Date(2023, 1, 1, 10, 30, 0, 0, time.UTC), High: 101.0, Low: 99.0, Vol: 50},
 	}
-	outCandles := []*store.PriceCandle{
+	outCandles := []store.PriceCandle{
 		{Datetime: outDate, Close: 150.0, High: 150.0, Low: 150.0, Vol: 0},
 	}
 
@@ -1156,8 +1156,8 @@ func TestDealFactory_Slippage_EmptyPrices(t *testing.T) {
 	outDate := time.Date(2023, 1, 1, 14, 0, 0, 0, time.UTC)
 
 	deal, err := factory.
-		WithInPrice([]*store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
-		WithOutPrice([]*store.PriceCandle{{Datetime: outDate, Close: 150.0}}).
+		WithInPrice([]store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
+		WithOutPrice([]store.PriceCandle{{Datetime: outDate, Close: 150.0}}).
 		WithSize(100).
 		WithSlippage().
 		MakeDeal("AAPL", LongType)
@@ -1178,11 +1178,11 @@ func TestDealFactory_Slippage_Reset(t *testing.T) {
 	inDate := time.Date(2023, 1, 1, 10, 0, 0, 0, time.UTC)
 	outDate := time.Date(2023, 1, 1, 14, 0, 0, 0, time.UTC)
 
-	inCandles := []*store.PriceCandle{
+	inCandles := []store.PriceCandle{
 		{Datetime: inDate, Close: 100.0, High: 100.0, Low: 100.0, Vol: 0},
 		{Datetime: time.Date(2023, 1, 1, 10, 30, 0, 0, time.UTC), High: 101.0, Low: 99.0, Vol: 50},
 	}
-	outCandles := []*store.PriceCandle{
+	outCandles := []store.PriceCandle{
 		{Datetime: outDate, Close: 150.0, High: 150.0, Low: 150.0, Vol: 0},
 	}
 
@@ -1219,11 +1219,11 @@ func TestDealFactory_Slippage_Clone(t *testing.T) {
 	inDate := time.Date(2023, 1, 1, 10, 0, 0, 0, time.UTC)
 	outDate := time.Date(2023, 1, 1, 14, 0, 0, 0, time.UTC)
 
-	inCandles := []*store.PriceCandle{
+	inCandles := []store.PriceCandle{
 		{Datetime: inDate, Close: 100.0, High: 100.0, Low: 100.0, Vol: 0},
 		{Datetime: time.Date(2023, 1, 1, 10, 30, 0, 0, time.UTC), High: 101.0, Low: 99.0, Vol: 50},
 	}
-	outCandles := []*store.PriceCandle{
+	outCandles := []store.PriceCandle{
 		{Datetime: outDate, Close: 150.0, High: 150.0, Low: 150.0, Vol: 0},
 	}
 
@@ -1252,5 +1252,99 @@ func TestDealFactory_Slippage_Clone(t *testing.T) {
 	// Both should have slippage calculated
 	if originalDeal.Slippage != clonedDeal.Slippage {
 		t.Errorf("Expected same slippage, original: %.2f, cloned: %.2f", originalDeal.Slippage, clonedDeal.Slippage)
+	}
+}
+
+func TestDealFactory_WithExecutionID(t *testing.T) {
+	factory := NewFactory()
+
+	executionID := "550e8400-e29b-41d4-a716-446655440000"
+
+	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
+	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
+
+	deal, err := factory.
+		WithInPrice([]store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
+		WithOutPrice([]store.PriceCandle{{Datetime: outDate, Close: 150.0}}).
+		WithSize(100).
+		WithExecutionID(executionID).
+		MakeDeal("AAPL", LongType)
+
+	if err != nil {
+		t.Fatalf("Failed to create deal: %v", err)
+	}
+
+	if deal.ExecutionID != executionID {
+		t.Errorf("Expected execution ID %s, got %s", executionID, deal.ExecutionID)
+	}
+}
+
+func TestDealFactory_WithExecutionID_AfterReset(t *testing.T) {
+	factory := NewFactory()
+
+	executionID := "550e8400-e29b-41d4-a716-446655440000"
+
+	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
+	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
+
+	// First deal with execution ID
+	_, err := factory.
+		WithInPrice([]store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
+		WithOutPrice([]store.PriceCandle{{Datetime: outDate, Close: 150.0}}).
+		WithSize(100).
+		WithExecutionID(executionID).
+		MakeDeal("AAPL", LongType)
+
+	if err != nil {
+		t.Fatalf("Failed to create first deal: %v", err)
+	}
+
+	// Reset and create second deal without execution ID
+	factory.Reset()
+
+	deal, err := factory.
+		WithInPrice([]store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
+		WithOutPrice([]store.PriceCandle{{Datetime: outDate, Close: 150.0}}).
+		WithSize(100).
+		MakeDeal("GOOGL", LongType)
+
+	if err != nil {
+		t.Fatalf("Failed to create second deal: %v", err)
+	}
+
+	// Second deal should not have execution ID
+	if deal.ExecutionID != "" {
+		t.Errorf("Expected empty execution ID after reset, got %s", deal.ExecutionID)
+	}
+}
+
+func TestDealFactory_WithExecutionID_Clone(t *testing.T) {
+	factory := NewFactory()
+
+	executionID := "550e8400-e29b-41d4-a716-446655440000"
+
+	inDate := time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC)
+	outDate := time.Date(2023, 12, 31, 0, 0, 0, 0, time.UTC)
+
+	// Set execution ID
+	factory.WithExecutionID(executionID)
+
+	// Clone
+	clonedFactory := factory.Clone()
+
+	// Create deal with cloned factory
+	deal, err := clonedFactory.
+		WithInPrice([]store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
+		WithOutPrice([]store.PriceCandle{{Datetime: outDate, Close: 150.0}}).
+		WithSize(100).
+		MakeDeal("AAPL", LongType)
+
+	if err != nil {
+		t.Fatalf("Failed to create deal: %v", err)
+	}
+
+	// Cloned factory should have execution ID
+	if deal.ExecutionID != executionID {
+		t.Errorf("Expected execution ID %s, got %s", executionID, deal.ExecutionID)
 	}
 }
