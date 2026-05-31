@@ -229,7 +229,16 @@ func (s *dividendStoreImpl) GetBy(ctx context.Context, filter DividendFilter) ([
 		argIndex++
 	}
 
-	query += " ORDER BY cut_off_date DESC"
+	// ORDER BY
+	orderField := string(filter.OrderBy)
+	if orderField == "" {
+		orderField = string(OrderByCutOffDate)
+	}
+	orderDir := string(filter.OrderDirection)
+	if orderDir == "" {
+		orderDir = string(OrderDesc)
+	}
+	query += fmt.Sprintf(" ORDER BY pd.%s %s", orderField, orderDir)
 
 	if filter.Limit > 0 {
 		query += fmt.Sprintf(" LIMIT %d", filter.Limit)
