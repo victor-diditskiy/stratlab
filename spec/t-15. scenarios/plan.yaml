@@ -1,0 +1,206 @@
+plan:
+  name: "Сценарии прохождения TS"
+  jira_id: "t-15"
+  service: "finam-downloader"
+  spec_dir: "spec/t-15. scenarios"
+  phases:
+    - id: phase-1
+      name: "Подготовка конфигов ТС с тегами scenario"
+      description: "Добавить теги scenario к полям конфигов ТС для возможности параметризации"
+      tasks:
+        - id: task-1.1
+          name: "Добавить теги scenario к DivFarmingConfig"
+          description: "Добавить теги scenario к полям allocation_per_position, keep_period, open_after_cut_off_days"
+          artifact: "internal/trading_system/ts_config.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading_system"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.5"
+          validation: "Проверить что структура имеет корректные теги"
+          checkpoint:
+            description: "DivFarmingConfig имеет теги scenario"
+            criteria:
+              - "allocation_per_position имеет тег scenario"
+              - "keep_period имеет тег scenario"
+              - "open_after_cut_off_days имеет тег scenario"
+
+        - id: task-1.2
+          name: "Добавить поля from и to в YAML сценария"
+          description: "Добавить обязательные поля from и to в конфиг сценария"
+          artifact: "config/scenario/div_farming_allocation_to_keep_period.yaml"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.1"
+          validation: "YAML парсится без ошибок"
+          checkpoint:
+            description: "YAML содержит from и to"
+            criteria:
+              - "Поле from присутствует"
+              - "Поле to присутствует"
+
+    - id: phase-2
+      name: "Создание пакета scenario"
+      description: "Реализовать core логику для работы со сценариями"
+      tasks:
+        - id: task-2.1
+          name: "Создать config.go - парсинг конфига сценария"
+          description: "Реализовать структуры ScenarioConfig, Scenario, Parameter и парсинг YAML"
+          artifact: "internal/scenario/config.go"
+          tests: "internal/scenario/config_test.go"
+          depends_on: ["task-1.2"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-ERR.1"
+          validation: "Unit тест на парсинг YAML"
+          checkpoint:
+            description: "Config парсится корректно"
+            criteria:
+              - "ScenarioConfig содержит from, to, scenarios"
+              - "Scenario содержит name, status, parameters"
+              - "Тесты проходят"
+
+        - id: task-2.2
+          name: "Создать variator.go - генерация значений параметров"
+          description: "Реализовать генерацию значений для progression addition и multiplicative"
+          artifact: "internal/scenario/variator.go"
+          tests: "internal/scenario/variator_test.go"
+          depends_on: ["task-2.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.3"
+            - "AC-EDGE.2"
+            - "AC-EDGE.3"
+          validation: "Unit тесты на генерацию значений"
+          checkpoint:
+            description: "Генерация значений работает корректно"
+            criteria:
+              - "progression: addition дает правильные значения"
+              - "progression: multiplicative дает правильные значения"
+              - "Тесты проходят"
+
+        - id: task-2.3
+          name: "Создать combinator.go - генерация комбинаций"
+          description: "Реализовать декартово произведение значений параметров"
+          artifact: "internal/scenario/combinator.go"
+          tests: "internal/scenario/combinator_test.go"
+          depends_on: ["task-2.2"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.4"
+            - "AC-EDGE.1"
+          validation: "Unit тесты на генерацию комбинаций"
+          checkpoint:
+            description: "Комбинации генерируются корректно"
+            criteria:
+              - "Декартово произведение работает"
+              - "Код комбинации имеет формат name=val"
+              - "Тесты проходят"
+
+        - id: task-2.4
+          name: "Создать modifier.go - применение параметров к конфигу"
+          description: "Реализовать применение значений к полям с тегом scenario"
+          artifact: "internal/scenario/modifier.go"
+          tests: "internal/scenario/modifier_test.go"
+          depends_on: ["task-1.1", "task-2.3"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/trading_system"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.5"
+            - "AC-ERR.3"
+          validation: "Unit тесты на применение параметров"
+          checkpoint:
+            description: "Параметры применяются к конфигу"
+            criteria:
+              - "Значения подставляются в соответствующие поля"
+              - "Неизвестные параметры логируются как warning"
+              - "Тесты проходят"
+
+    - id: phase-3
+      name: "Реализация executor и точки входа"
+      description: "Создать логику выполнения сценариев и агрегации отчетов"
+      tasks:
+        - id: task-3.1
+          name: "Создать executor.go - выполнение сценария"
+          description: "Реализовать выполнение ТС для каждой комбинации параметров"
+          artifact: "internal/scenario/executor.go"
+          tests: "internal/scenario/executor_test.go"
+          depends_on: ["task-2.4"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/trading_system"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.6"
+            - "AC-HAPPY.7"
+            - "AC-ERR.4"
+          validation: "Интеграционный тест"
+          checkpoint:
+            description: "Сценарий выполняется для всех комбинаций"
+            criteria:
+              - "Пропускаются disabled сценарии"
+              - "Создаются CSV отчеты для каждой комбинации"
+              - "Ошибки не прерывают выполнение"
+              - "Тесты проходят"
+
+        - id: task-3.2
+          name: "Реализовать cmd/app/scenario/main.go"
+          description: "Точка входа для запуска сценариев"
+          artifact: "cmd/app/scenario/main.go"
+          depends_on: ["task-3.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading_system"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.7"
+          validation: "Сборка и запуск"
+          checkpoint:
+            description: "Приложение собирается и запускается"
+            criteria:
+              - "Компилируется без ошибок"
+              - "Загружает конфиг сценария"
+              - "Выполняет сценарий"
+          status: completed
+
+        - id: task-3.3
+          name: "Интеграционный тест для cmd/app/scenario/main.go"
+          description: "Написать интеграционный тест, который запускает ТС div_farming с конфигом из config/scenario/div_farming_allocation_to_keep_period.yaml"
+          artifact: "cmd/app/scenario/main_test.go"
+          depends_on: ["task-3.2"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/trading_system"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.7"
+          validation: "Тест проходит"
+          checkpoint:
+            description: "Интеграционный тест работает"
+            criteria:
+              - "Тест использует конфиг из YAML"
+              - "Запускает ТС div_farming"
+              - "Генерирует отчёт"
+              - "Тест проходит"
+          status: completed

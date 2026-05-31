@@ -1,0 +1,230 @@
+plan:
+  name: "Рефакторинг конфигов торговых систем"
+  jira_id: "t-14"
+  service: "finam-downloader"
+  spec_dir: "spec/t-14"
+  phases:
+    - id: phase-1
+      name: "Исправление конфигов YAML"
+      description: "Исправить именование blacklist и заголовки в YAML файлах"
+      tasks:
+        - id: task-1.1
+          name: "Исправить blacklist в div_farming.yaml"
+          description: "Изменить black_list на blacklist в config/trading_systems/div_farming.yaml"
+          artifact: "config/trading_systems/div_farming.yaml"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.1"
+          validation: "Проверить что grep blacklist в файле находит blacklist: []"
+        - id: task-1.2
+          name: "Исправить тег blacklist в ts_config.go"
+          description: "Изменить yaml:\"black_list\" на yaml:\"blacklist\" в DivFarmingConfig"
+          artifact: "internal/trading_system/ts_config.go"
+          depends_on: ["task-1.1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.1"
+          validation: "Проверить что тег соответствует YAML полю"
+        - id: task-1.3
+          name: "Исправить заголовок simple.yaml"
+          description: "Убрать дублирующий комментарий в config/trading_systems/simple.yaml"
+          artifact: "config/trading_systems/simple.yaml"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.1"
+          validation: "Проверить что файл валидный YAML"
+
+    - id: phase-2
+      name: "Обновление MomentumTS"
+      description: "Обновить конструктор MomentumTS для загрузки конфига"
+      tasks:
+        - id: task-2.1
+          name: "Обновить конструктор MomentumTS"
+          description: "Изменить NewMomentumTS для приёма пути к конфигу, добавить загрузку YAML, добавить поле config, добавить GetConfig()"
+          artifact: "internal/trading_system/momentum.go"
+          depends_on: ["task-1.2"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.5"
+          validation: "Создать тестовый конфиг и вызвать NewMomentumTS"
+        - id: task-2.2
+          name: "Упростить сигнатуру Execute в MomentumTS"
+          description: "Убрать параметр config, использовать внутренний mts.config"
+          artifact: "internal/trading_system/momentum.go"
+          depends_on: ["task-2.1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.6"
+          validation: "Проверить что Execute не принимает config"
+
+    - id: phase-3
+      name: "Обновление SimpleTS"
+      description: "Обновить конструктор SimpleTS для загрузки конфига"
+      tasks:
+        - id: task-3.1
+          name: "Обновить конструктор SimpleTS"
+          description: "Изменить NewSimpleTS для приёма пути к конфигу, добавить загрузку YAML, добавить поле config, добавить GetConfig()"
+          artifact: "internal/trading_system/simple_ts.go"
+          depends_on: ["task-1.2"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.3"
+            - "AC-HAPPY.5"
+          validation: "Создать тестовый конфиг и вызвать NewSimpleTS"
+        - id: task-3.2
+          name: "Упростить сигнатуру Execute в SimpleTS"
+          description: "Убрать параметр config, использовать внутренний sts.config"
+          artifact: "internal/trading_system/simple_ts.go"
+          depends_on: ["task-3.1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.6"
+          validation: "Проверить что Execute не принимает config"
+
+    - id: phase-4
+      name: "Обновление DivFarmingTS"
+      description: "Обновить конструктор DivFarmingTS для загрузки конфига"
+      tasks:
+        - id: task-4.1
+          name: "Обновить конструктор DivFarmingTS"
+          description: "Изменить NewDivFarmingTS для приёма пути к конфигу, добавить загрузку YAML, добавить поле config, добавить GetConfig()"
+          artifact: "internal/trading_system/div_farming.go"
+          depends_on: ["task-1.2"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/dividends"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.4"
+            - "AC-HAPPY.5"
+          validation: "Создать тестовый конфиг и вызвать NewDivFarmingTS"
+        - id: task-4.2
+          name: "Упростить сигнатуру Execute в DivFarmingTS"
+          description: "Убрать параметр config, использовать внутренний mts.config"
+          artifact: "internal/trading_system/div_farming.go"
+          depends_on: ["task-4.1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.6"
+          validation: "Проверить что Execute не принимает config"
+
+    - id: phase-5
+      name: "Удаление TradingConfig"
+      description: "Удалить TradingConfig, методы ToTradingConfig и интерфейс TSConfig"
+      tasks:
+        - id: task-5.1
+          name: "Удалить TradingConfig"
+          description: "Удалить тип TradingConfig и DefaultTradingConfig() из trading_system.go"
+          artifact: "internal/trading_system/trading_system.go"
+          depends_on: ["task-2.2", "task-3.2", "task-4.2"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.7"
+          validation: "Убедиться что TradingConfig больше не используется"
+        - id: task-5.2
+          name: "Удалить методы ToTradingConfig"
+          description: "Удалить ToTradingConfig() из SimpleConfig, MomentumConfig, DivFarmingConfig"
+          artifact: "internal/trading_system/ts_config.go"
+          depends_on: ["task-5.1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.7"
+          validation: "Убедиться что ToTradingConfig больше не вызывается"
+        - id: task-5.3
+          name: "Удалить интерфейс TSConfig"
+          description: "Удалить TSConfig интерфейс из factory/config_loader.go"
+          artifact: "internal/trading_system/factory/config_loader.go"
+          depends_on: ["task-5.2"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.7"
+          validation: "Убедиться что TSConfig больше не используется"
+
+    - id: phase-6
+      name: "Обновление Factory"
+      description: "Упростить Factory — убрать работу с конфигом"
+      tasks:
+        - id: task-6.1
+          name: "Упростить Factory"
+          description: "Убрать метод WithConfig, обновить создание ТС в WithDeps для передачи путей к конфигам"
+          artifact: "internal/trading_system/factory/factory.go"
+          depends_on: ["task-5.3"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.7"
+          validation: "Factory.Execute работает без WithConfig"
+
+    - id: phase-7
+      name: "Обновление вызовов"
+      description: "Обновить все вызовы конструкторов и методов в коде"
+      tasks:
+        - id: task-7.1
+          name: "Обновить main.go"
+          description: "Обновить вызовы NewMomentumTS в cmd/app/matador/main.go для передачи пути к конфигу"
+          artifact: "cmd/app/matador/main.go"
+          depends_on: ["task-6.1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.8"
+          validation: "Приложение компилируется"
+        - id: task-7.2
+          name: "Обновить тесты"
+          description: "Обновить все тесты в internal/trading_system/ для работы с новыми конструкторами"
+          artifact: "internal/trading_system/*_test.go"
+          depends_on: ["task-6.1"]
+          skills_to_load:
+            - "core/testing"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.8"
+          validation: "go test ./internal/trading_system/... проходит"
+
+    - id: phase-8
+      name: "Финальная верификация"
+      description: "Запустить тесты и убедиться что всё работает"
+      tasks:
+        - id: task-8.1
+          name: "Запустить тесты"
+          description: "Запустить go test ./internal/trading_system/... и убедиться что все тесты проходят"
+          artifact: ""
+          depends_on: ["task-7.2"]
+          skills_to_load:
+            - "core/testing"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.8"
+            - "AC-EDGE.1"
+            - "AC-EDGE.2"
+            - "AC-EDGE.3"
+            - "AC-ERR.1"
+            - "AC-ERR.2"
+          validation: "go test ./internal/trading_system/... -v"
