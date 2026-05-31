@@ -88,7 +88,7 @@ func main() {
 	priceProvider := provider.NewMoexProvider(moexClient, provider.NewConverter())
 
 	// Инициализация loader
-	priceLoader := loader.NewLoader(securitiesStore, priceCandleStore, priceProvider)
+	priceLoader := loader.NewLoader(securitiesStore, priceCandleStore, priceProvider, exporter.Shares)
 
 	// Получение списка тикеров
 	securities, err := securitiesStore.GetSecurities(ctx, "Акции")
@@ -111,13 +111,14 @@ func main() {
 
 	// Инициализация DividendStore
 	dividendStore := store.NewDividendStore(db)
+	storeDB := store.NewStore(db)
 
 	// Создание Factory для торговых систем
-	momentumTS, err := trading_system.NewMomentumTS("config/trading_systems/momentum.yaml", momentumStore, priceCandleStore, tradingDateStore)
+	momentumTS, err := trading_system.NewMomentumTS("config/trading_systems/momentum.yaml", momentumStore, priceCandleStore, tradingDateStore, storeDB)
 	if err != nil {
 		log.Printf("Warning: could not create MomentumTS: %v", err)
 	}
-	simpleTS, err := trading_system.NewSimpleTS("config/trading_systems/simple.yaml", priceCandleStore)
+	simpleTS, err := trading_system.NewSimpleTS("config/trading_systems/simple.yaml", priceCandleStore, storeDB)
 	if err != nil {
 		log.Printf("Warning: could not create SimpleTS: %v", err)
 	}
@@ -125,7 +126,7 @@ func main() {
 	tsFactory := tsfactory.NewFactory(momentumTS, simpleTS)
 
 	// Создание модели
-	model := matador.NewModel(priceLoader, tradingDateCalc, securitiesStore, smaCalculator, momentumCalculator, dividendStore, tsFactory, priceCandleStore)
+	model := matador.NewModel(priceLoader, tradingDateCalc, securitiesStore, smaCalculator, momentumCalculator, dividendStore, tsFactory, priceCandleStore, priceProvider)
 
 	p := tea.NewProgram(model)
 
