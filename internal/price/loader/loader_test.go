@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/victor-diditskiy/finam-downloader/internal/moex/exporter"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/provider/mock"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	mock_store "github.com/victor-diditskiy/finam-downloader/internal/store/mocks"
@@ -120,7 +121,7 @@ func TestPriceLoader_InitialState(t *testing.T) {
 	mockProvider := mock.NewMockMoexProviderInterface(ctrl)
 
 	// Create loader
-	loader := NewLoader(mockSecuritiesStore, mockPriceCandleStore, mockProvider)
+	loader := NewLoader(mockSecuritiesStore, mockPriceCandleStore, mockProvider, exporter.Shares)
 
 	// Check initial state
 	assert.NotNil(t, loader)

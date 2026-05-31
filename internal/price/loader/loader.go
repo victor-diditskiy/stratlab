@@ -92,6 +92,7 @@ type PriceLoader struct {
 	priceCandleStore   store.PriceCandleStore
 	provider           PriceProvider
 	calculator         candle_num_calculator.CandleNumCalculator
+	securityType       exporter.SecurityType
 	progressCh         chan LoaderProgress
 	lastLoadedDate     time.Time
 	lastCandles1mCount int
@@ -102,12 +103,13 @@ type PriceLoader struct {
 }
 
 // NewLoader creates a new PriceLoader
-func NewLoader(securitiesStore store.SecuritiesStoreInterface, priceCandleStore store.PriceCandleStore, priceProvider PriceProvider) *PriceLoader {
+func NewLoader(securitiesStore store.SecuritiesStoreInterface, priceCandleStore store.PriceCandleStore, priceProvider PriceProvider, securityType exporter.SecurityType) *PriceLoader {
 	return &PriceLoader{
 		securitiesStore:  securitiesStore,
 		priceCandleStore: priceCandleStore,
 		provider:         priceProvider,
 		calculator:       candle_num_calculator.New(),
+		securityType:     securityType,
 		progressCh:       make(chan LoaderProgress, 100),
 	}
 }
@@ -298,7 +300,7 @@ func (l *PriceLoader) loadTicker(savePriceCtx context.Context, ticker string, fr
 	l.loadedDatesMu.Unlock()
 
 	// Получаем канал обновлений от провайдера
-	updateCh := l.provider.Get1MPricesWithProgress(savePriceCtx, ticker, from, to, exporter.Shares, loadedDates)
+	updateCh := l.provider.Get1MPricesWithProgress(savePriceCtx, ticker, from, to, l.securityType, loadedDates)
 
 	savedDays := 0
 	savedCandles := 0
