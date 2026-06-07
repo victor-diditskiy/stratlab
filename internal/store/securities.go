@@ -4,8 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"github.com/pkg/errors"
 	"time"
+
+	"github.com/pkg/errors"
 )
 
 // SecuritiesStoreInterface интерфейс для работы с таблицей securities
@@ -22,6 +23,7 @@ type SecuritiesStoreInterface interface {
 type SecurityFilter struct {
 	Supertype           string     // Тип бумаги (акции, фьючерсы)
 	TradeCode           string     // Тикер
+	InstrumentType      string     // Тип инструмента
 	InstrumentCategory  string     // Категория инструмента
 	LastDayOfAppealFrom *time.Time // Последний день торгов от
 	LastDayOfAppealTo   *time.Time // Последний день торгов до
@@ -42,6 +44,7 @@ type Security struct {
 	TradeCode       string     // Тикер,
 	EmitentFullName *string    // Название
 	LastDayOfAppeal *time.Time // Название
+	PriceStep       *float64   // Шаг цены
 }
 
 type SecurityType string
@@ -58,7 +61,7 @@ func NewSecurities(db *sql.DB) *SecuritiesStore {
 }
 
 func (s *SecuritiesStore) GetSecurities(ctx context.Context, supertype string) ([]*Security, error) {
-	query := "select id, supertype, instrument_type, trade_code, emitent_full_name, last_day_of_appeal from securities where supertype = $1"
+	query := "select id, supertype, instrument_type, trade_code, emitent_full_name, last_day_of_appeal, price_step from securities where supertype = $1"
 
 	if supertype == "Фьючерсы" {
 		//query += " and last_day_of_appeal > NOW()"
@@ -78,6 +81,7 @@ func (s *SecuritiesStore) GetSecurities(ctx context.Context, supertype string) (
 			&security.TradeCode,
 			&security.EmitentFullName,
 			&security.LastDayOfAppeal,
+			&security.PriceStep,
 		)
 		if err != nil {
 			return nil, errors.Wrapf(err, "failed to scan security")
@@ -124,7 +128,7 @@ func (s *SecuritiesStore) GetAllTickers(ctx context.Context) ([]string, error) {
 
 // FindBy возвращает ценные бумаги по фильтру
 func (s *SecuritiesStore) FindBy(ctx context.Context, filter SecurityFilter) ([]*Security, error) {
-	query := "select id, supertype, instrument_type, trade_code, emitent_full_name, last_day_of_appeal from securities where 1=1"
+	query := "select id, supertype, instrument_type, trade_code, emitent_full_name, last_day_of_appeal, price_step from securities where 1=1"
 	args := []interface{}{}
 	argIndex := 1
 
@@ -137,6 +141,12 @@ func (s *SecuritiesStore) FindBy(ctx context.Context, filter SecurityFilter) ([]
 	if filter.TradeCode != "" {
 		query += fmt.Sprintf(" and trade_code = $%d", argIndex)
 		args = append(args, filter.TradeCode)
+		argIndex++
+	}
+
+	if filter.InstrumentType != "" {
+		query += fmt.Sprintf(" and instrument_type = $%d", argIndex)
+		args = append(args, filter.InstrumentType)
 		argIndex++
 	}
 
@@ -174,6 +184,7 @@ func (s *SecuritiesStore) FindBy(ctx context.Context, filter SecurityFilter) ([]
 			&security.TradeCode,
 			&security.EmitentFullName,
 			&security.LastDayOfAppeal,
+			&security.PriceStep,
 		)
 		if err != nil {
 			return nil, errors.Wrapf(err, "failed to scan security")
