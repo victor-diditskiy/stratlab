@@ -55,7 +55,7 @@ func TestStore_CreateExecution(t *testing.T) {
 		ProfitRel:      0,
 	}
 
-	created, err := store.CreateExecution(ctx, exec)
+	created, err := store.Executions.CreateExecution(ctx, exec)
 	require.NoError(t, err, "Failed to create execution")
 	assert.NotEmpty(t, created.ID)
 	assert.Equal(t, "Momentum", created.TSName)
@@ -75,17 +75,17 @@ func TestStore_GetExecutionByIdempotencyKey(t *testing.T) {
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 	}
-	_, err := store.CreateExecution(ctx, exec)
+	_, err := store.Executions.CreateExecution(ctx, exec)
 	require.NoError(t, err)
 
 	// Get by key
-	found, err := store.GetExecutionByIdempotencyKey(ctx, "test_key_002")
+	found, err := store.Executions.GetExecutionByIdempotencyKey(ctx, "test_key_002")
 	require.NoError(t, err)
 	assert.NotNil(t, found)
 	assert.Equal(t, "Momentum", found.TSName)
 
 	// Get non-existent
-	notFound, err := store.GetExecutionByIdempotencyKey(ctx, "non_existent_key")
+	notFound, err := store.Executions.GetExecutionByIdempotencyKey(ctx, "non_existent_key")
 	require.NoError(t, err)
 	assert.Nil(t, notFound)
 }
@@ -104,18 +104,18 @@ func TestStore_UpdateExecution(t *testing.T) {
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 	}
-	created, err := store.CreateExecution(ctx, exec)
+	created, err := store.Executions.CreateExecution(ctx, exec)
 	require.NoError(t, err)
 
 	// Update execution
 	created.TotalDeals = 10
 	created.ProfitRel = 15.5
 
-	err = store.UpdateExecution(ctx, created)
+	err = store.Executions.UpdateExecution(ctx, created)
 	require.NoError(t, err)
 
 	// Verify update
-	updated, err := store.GetExecutionByID(ctx, created.ID)
+	updated, err := store.Executions.GetExecutionByID(ctx, created.ID)
 	require.NoError(t, err)
 	assert.Equal(t, 10, updated.TotalDeals)
 	assert.Equal(t, 15.5, updated.ProfitRel)
@@ -135,11 +135,11 @@ func TestStore_GetExecutionByID(t *testing.T) {
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 	}
-	created, err := store.CreateExecution(ctx, exec)
+	created, err := store.Executions.CreateExecution(ctx, exec)
 	require.NoError(t, err)
 
 	// Get by ID
-	found, err := store.GetExecutionByID(ctx, created.ID)
+	found, err := store.Executions.GetExecutionByID(ctx, created.ID)
 	require.NoError(t, err)
 	assert.NotNil(t, found)
 	assert.Equal(t, "DivFarming", found.TSName)
