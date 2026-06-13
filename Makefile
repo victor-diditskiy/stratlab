@@ -41,3 +41,36 @@ test-db-migrate-down:
 	(cd ./migrations; goose postgres "host=localhost port=$(LOCAL_POSTGRESQL_PORT) user=vdiditskiy database=$(LOCAL_POSTGRESQL_TEST_DB) sslmode=disable timezone=UTC" down)
 
 test-db-reset: test-db-drop test-db-create test-db-migrate-up
+
+SWAG_DIR:=docs
+$(SWAG_DIR): internal/api/*.go
+	go install github.com/swaggo/swag/cmd/swag@v1.16.2
+	$(GOPATH)/bin/swag init -g internal/api/server.go -o $(SWAG_DIR) --parseDependency --parseInternal
+
+.PHONY: swagger
+swagger: $(SWAG_DIR)
+
+.PHONY: swagger-force
+swagger-force:
+	go install github.com/swaggo/swag/cmd/swag@v1.16.2
+	$$(go env GOPATH)/bin/swag init -g internal/api/server.go -o $(SWAG_DIR) --parseDependency --parseInternal
+
+SWAGGER_UI_PORT:=8082
+SWAGGER_UI_DIR:=.swagger-ui
+
+.PHONY: swagger-ui-init
+swagger-ui-init:
+	@if [ ! -d "$(SWAGGER_UI_DIR)" ]; then \
+		git clone --depth 1 https://github.com/swagger-api/swagger-ui.git $(SWAGGER_UI_DIR); \
+	fi
+
+.PHONY: swagger-ui
+swagger-ui: swagger-ui-init
+	@echo ""
+	@echo "=== Swagger UI ==="
+	@echo "Swagger UI склонирован в $(SWAGGER_UI_DIR)/dist"
+	@echo "Запусти на хосте (из корня проекта!):"
+	@echo "  cd .swagger-ui/dist && python3 -m http.server $(SWAGGER_UI_PORT)"
+	@echo ""
+	@echo "Открой http://localhost:$(SWAGGER_UI_PORT)/?url=../docs/swagger.yaml в браузере"
+	@echo "Или вставь содержимое docs/swagger.yaml вручную через \"Paste swagger spec\""

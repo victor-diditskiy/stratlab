@@ -234,7 +234,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if err != nil {
 				m.Error = fmt.Sprintf("Ошибка выбора ТС: %v", err)
 			} else {
-				deals, err := factoryWithTS.Execute(context.Background(), tickers, *m.From, *m.To)
+				deals, err := factoryWithTS.Execute(context.Background())
 				if err != nil {
 					m.Error = fmt.Sprintf("Ошибка запуска ТС: %v", err)
 				} else {

@@ -76,7 +76,7 @@ func (c *Calculator) filterNewDates(candleDates []time.Time, existing *store.Tra
 
 	for _, date := range candleDates {
 		normalizedDate := time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, time.UTC)
-		if _, exists := existing.DatesMap[normalizedDate.Format(time.RFC3339)]; !exists {
+		if _, exists := existing.DatesMap[normalizedDate.Format("2006-01-02")]; !exists {
 			newDates = append(newDates, normalizedDate)
 		}
 	}
