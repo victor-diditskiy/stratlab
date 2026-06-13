@@ -2,69 +2,39 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"log"
-	"os"
 	"time"
 
-	_ "github.com/lib/pq"
+	"github.com/victor-diditskiy/finam-downloader/internal/di"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
-	tsfactory "github.com/victor-diditskiy/finam-downloader/internal/trading_system/factory"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/report"
 )
 
-// Date constants - can be changed as needed
-var (
-	DateFrom = time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
-	DateTo   = time.Date(2026, 5, 17, 0, 0, 0, 0, time.UTC)
-	//DateTo   = time.Date(2026, 4, 30, 20, 59, 59, 0, time.UTC)
-)
-
-const (
-	configPath = "config/trading_systems/div_farming.yaml"
-)
+const ()
 
 func main() {
-	// Подключение к БД
-	dbURL := os.Getenv("DATABASE_URL")
-	if dbURL == "" {
-		dbURL = "postgresql://localhost:5432/shares_analyzer?sslmode=disable"
-	}
-
-	db, err := sql.Open("postgres", dbURL)
+	// Создание контейнера зависимостей
+	c, err := di.BuildContainer()
 	if err != nil {
-		log.Fatalf("Ошибка подключения к БД: %v", err)
+		log.Fatalf("Ошибка создания контейнера: %v", err)
 	}
-	defer db.Close()
-
-	if err := db.Ping(); err != nil {
-		log.Fatalf("Ошибка пинга БД: %v", err)
-	}
+	defer c.DB().Close()
 
 	log.Println("Подключение к БД установлено")
 
-	// Инициализация stores
-	dividendStore := store.NewDividendStore(db)
-	priceCandleStore := store.NewPriceCandleStore(db)
-	securitiesStore := store.NewSecurities(db)
-	storeDB := store.NewStore(db)
-
-	// Загрузка конфигурации из файла
-	config, err := tsfactory.LoadDivFarmingConfig(configPath)
+	divFarmingTS := c.MustResolve("divFarmingTS").(*trading_system.DivFarmingTS)
+	config := divFarmingTS.GetConfig().(*trading_system.DivFarmingConfig)
 	if err != nil {
 		log.Fatalf("Ошибка загрузки конфигурации: %v", err)
 	}
 
-	log.Printf("Загружена конфигурация из %s", configPath)
-
 	// Вывод конфига в формате JSON
 	jsonConfig, err := json.MarshalIndent(config, "", "  ")
 	if err != nil {
-		log.Printf("Ошибка преобразования конфига в JSON: %v", err)
+		log.Fatalf("Ошибка преобразования конфига в JSON: %v", err)
 	} else {
 		fmt.Println("=== Конфигурация ===")
 		fmt.Println(string(jsonConfig))
@@ -75,24 +45,12 @@ func main() {
 		log.Fatalf("Ошибка валидации конфигурации: %v", err)
 	}
 
-	reportGenerator := report.NewReportGenerator(report.ReportConfig{
-		StartCapital: *config.StartCapital,
-		From:         DateFrom,
-		To:           DateTo,
-		RiskFreeRate: 15,
-	})
-
-	// Создание DivFarmingTS с конфигом из файла
-	divFarmingTS, err := trading_system.NewDivFarmingTS(configPath, dividendStore, priceCandleStore, reportGenerator, storeDB)
-	if err != nil {
-		log.Fatalf("Ошибка создания DivFarmingTS: %v", err)
-	}
-
-	// Создание Factory с DivFarmingTS
-	factory := tsfactory.NewFactory(divFarmingTS)
+	dateFrom := config.DateFrom
+	dateTo := config.DateTo
 
 	// Получение списка тикеров
 	ctx := context.Background()
+	securitiesStore := c.MustResolve("securitiesStore").(*store.SecuritiesStore)
 	securities, err := securitiesStore.GetSecurities(ctx, "Акции")
 	if err != nil {
 		log.Fatalf("Ошибка получения тикеров: %v", err)
@@ -104,20 +62,24 @@ func main() {
 	}
 
 	log.Printf("Загружено %d тикеров", len(tickers))
-	log.Printf("Период: %s - %s", DateFrom.Format("2006-01-02"), DateTo.Format("2006-01-02"))
+	log.Printf("Период: %s - %s", dateFrom.Format("2006-01-02"), dateTo.Format("2006-01-02"))
 
-	// Выбор торговой системы
-	factory, err = factory.WithTradingSystem(trading_system.DivFarmingSystemName)
-	if err != nil {
-		log.Fatalf("Ошибка выбора ТС: %v", err)
-	}
+	// Получение Executor и запуск
+	executor := c.TSExecutor()
 
 	// Выполнение торговой системы
 	log.Println("Запуск Div Farming Trading System...")
-	resultDeals, err := factory.Execute(ctx, tickers, DateFrom, DateTo)
+	result, err := executor.Execute(ctx, c.DivFarmingTS())
 	if err != nil {
 		log.Fatalf("Ошибка выполнения ТС: %v", err)
 	}
+
+	// Проверяем, был ли прогон пропущен
+	if result.IsSkipped {
+		log.Printf("Прогон уже существует, пропущен. Execution ID: %s", result.Execution.ID)
+	}
+
+	resultDeals := result.Deals
 
 	// Вывод результатов
 	log.Printf("ТС выполнена успешно. Создано сделок: %d", len(resultDeals))
@@ -125,8 +87,7 @@ func main() {
 	dg := groupDealsByDate(resultDeals)
 	println(len(dg))
 
-	// Получаем конфиг из TS
-	config = divFarmingTS.GetConfig().(*trading_system.DivFarmingConfig)
+	// Получение конфига из TS
 	capital := *config.StartCapital
 	fmt.Println("\n=== Сделки ===")
 	inc := 0

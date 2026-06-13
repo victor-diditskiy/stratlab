@@ -2,55 +2,32 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/report"
+	"github.com/victor-diditskiy/finam-downloader/internal/di"
 	"log"
-	"os"
 	"time"
 
 	_ "github.com/lib/pq"
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
-	tsfactory "github.com/victor-diditskiy/finam-downloader/internal/trading_system/factory"
-)
-
-const (
-	configPath = "config/trading_systems/futures_simple.yaml"
 )
 
 func main() {
-	// Подключение к БД
-	dbURL := os.Getenv("DATABASE_URL")
-	if dbURL == "" {
-		dbURL = "postgresql://localhost:5432/shares_analyzer?sslmode=disable"
-	}
-
-	db, err := sql.Open("postgres", dbURL)
+	// Получение списка тикеров
+	ctx := context.Background()
+	// Создание контейнера зависимостей
+	c, err := di.BuildContainer()
 	if err != nil {
-		log.Fatalf("Ошибка подключения к БД: %v", err)
+		log.Fatalf("Ошибка создания контейнера: %v", err)
 	}
-	defer db.Close()
-
-	if err := db.Ping(); err != nil {
-		log.Fatalf("Ошибка пинга БД: %v", err)
-	}
+	defer c.DB().Close()
 
 	log.Println("Подключение к БД установлено")
 
-	// Инициализация stores
-	priceCandleStore := store.NewPriceCandleStore(db)
-	securitiesStore := store.NewSecurities(db)
-
-	// Загрузка конфигурации из файла
-	config, err := tsfactory.LoadFuturesSimpleConfig(configPath)
-	if err != nil {
-		log.Fatalf("Ошибка загрузки конфигурации: %v", err)
-	}
-
-	log.Printf("Загружена конфигурация из %s", configPath)
+	// Получаем конфиг из TS
+	futureSimpleTS := c.MustResolve("futureSimpleTS").(*trading_system.DivFarmingMomentumTS)
+	config := futureSimpleTS.GetConfig().(*trading_system.DivFarmingMomentumConfig)
 
 	// Вывод конфига в формате JSON
 	jsonConfig, err := json.MarshalIndent(config, "", "  ")
@@ -61,46 +38,27 @@ func main() {
 		fmt.Println(string(jsonConfig))
 	}
 
-	// Валидация конфигурации
-	if err := config.Validate(); err != nil {
-		log.Fatalf("Ошибка валидации конфигурации: %v", err)
-	}
+	dateFrom := config.DateFrom
+	dateTo := config.DateTo
 
-	reportGenerator := report.NewReportGenerator(report.ReportConfig{
-		StartCapital: *config.StartCapital,
-		From:         *config.DateFrom,
-		To:           *config.DateTo,
-		RiskFreeRate: 0,
-	})
+	log.Printf("Период: %s - %s", dateFrom.Format("2006-01-02"), dateTo.Format("2006-01-02"))
 
-	// Используем factory для создания TS с зависимостями
-	factory, err := tsfactory.WithDeps(tsfactory.TradingSystemsDeps{
-		FuturesSimpleConfigPath: configPath,
-		PriceStore:              priceCandleStore,
-		SecuritiesStore:         securitiesStore,
-		ReportGenerator:         reportGenerator,
-	})
-	if err != nil {
-		log.Fatalf("Ошибка создания фабрики: %v", err)
-	}
-
-	log.Printf("Период: %s - %s", config.DateFrom.Format("2006-01-02"), config.DateTo.Format("2006-01-02"))
-
-	// Выбор торговой системы
-	factory, err = factory.WithTradingSystem(trading_system.FuturesSimpleSystemName)
-	if err != nil {
-		log.Fatalf("Ошибка выбора ТС: %v", err)
-	}
-
-	// Получение списка тикеров (для TS, но в FuturesSimpleTS используется securityStore)
-	ctx := context.Background()
+	// Получение Executor и запуск
+	executor := c.TSExecutor()
 
 	// Выполнение торговой системы
-	log.Println("Запуск FuturesSimple Trading System...")
-	resultDeals, err := factory.Execute(ctx, nil, *config.DateFrom, *config.DateTo)
+	log.Println("Запуск Div Farming Momentum Trading System...")
+	result, err := executor.Execute(ctx, nil)
 	if err != nil {
 		log.Fatalf("Ошибка выполнения ТС: %v", err)
 	}
+
+	// Проверяем, был ли прогон пропущен
+	if result.IsSkipped {
+		log.Printf("Прогон уже существует, пропущен. Execution ID: %s", result.Execution.ID)
+	}
+
+	resultDeals := result.Deals
 
 	// Вывод результатов
 	log.Printf("ТС выполнена успешно. Создано сделок: %d", len(resultDeals))
@@ -108,12 +66,6 @@ func main() {
 	dg := groupDealsByDate(resultDeals)
 	println(len(dg))
 
-	// Получаем конфиг из TS
-	ts, err := factory.GetTradingSystem()
-	if err != nil {
-		log.Fatalf("failed to get trading system: %v", err)
-	}
-	config = ts.GetConfig().(*trading_system.FuturesSimpleConfig)
 	capital := *config.StartCapital
 	fmt.Println("\n=== Сделки ===")
 	inc := int(0)

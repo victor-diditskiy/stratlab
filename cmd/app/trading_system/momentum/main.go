@@ -19,8 +19,8 @@ import (
 
 // Date constants - can be changed as needed
 var (
-	DateFrom = time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
-	DateTo   = time.Date(2026, 4, 30, 20, 59, 59, 0, time.UTC)
+	DateFrom = time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	DateTo   = time.Date(2025, 6, 30, 20, 59, 59, 0, time.UTC)
 )
 
 const (
@@ -51,7 +51,8 @@ func main() {
 	priceCandleStore := store.NewPriceCandleStore(db)
 	tradingDateStore := store.NewTradingDateStore(db)
 	securitiesStore := store.NewSecurities(db)
-	storeDB := store.NewStore(db)
+	executionStore := store.NewExecutionStore(db)
+	dealStore := store.NewDealStore(db)
 
 	// Загрузка конфигурации из файла
 	config, err := tsfactory.LoadMomentumConfig(configPath)
@@ -76,7 +77,7 @@ func main() {
 	}
 
 	// Создание MomentumTS с конфигом из файла
-	momentumTS, err := trading_system.NewMomentumTS(configPath, momentumStore, priceCandleStore, tradingDateStore, storeDB)
+	momentumTS, err := trading_system.NewMomentumTS(configPath, momentumStore, priceCandleStore, tradingDateStore, executionStore, dealStore, nil)
 	if err != nil {
 		log.Fatalf("Ошибка создания MomentumTS: %v", err)
 	}
@@ -107,7 +108,7 @@ func main() {
 
 	// Выполнение торговой системы
 	log.Println("Запуск Momentum Trading System...")
-	deals, err := factory.Execute(ctx, tickers, DateFrom, DateTo)
+	deals, err := factory.Execute(ctx)
 	if err != nil {
 		log.Fatalf("Ошибка выполнения ТС: %v", err)
 	}
@@ -174,13 +175,13 @@ func main() {
 		totalCommission/(*config.StartCapital)*100,
 		totalProfit)
 
-	reportGenerator := report.NewReportGenerator(report.ReportConfig{
-		StartCapital: *config.StartCapital,
-		From:         DateFrom,
-		To:           DateTo,
-		RiskFreeRate: 15,
+	reportStore := store.NewReportStore(db)
+	reportGenerator := report.NewReportGenerator(reportStore)
+	err = reportGenerator.GenerateV2(ctx, "momentum", &report.GeneratorConfig{
+		GeneralReportConfig: &report.GeneralReportConfig{DealList: deals},
+		CapitalReportConfig: &report.CapitalReportConfig{DealList: deals},
+		Datetime:            time.Now(),
 	})
-	err = reportGenerator.Generate(ctx, "momentum", deals, time.Now())
 	if err != nil {
 		log.Fatalf("Ошибка генерации отчета: %v", err)
 	}

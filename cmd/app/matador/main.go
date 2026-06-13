@@ -111,14 +111,15 @@ func main() {
 
 	// Инициализация DividendStore
 	dividendStore := store.NewDividendStore(db)
-	storeDB := store.NewStore(db)
+	executionStore := store.NewExecutionStore(db)
+	dealStore := store.NewDealStore(db)
 
 	// Создание Factory для торговых систем
-	momentumTS, err := trading_system.NewMomentumTS("config/trading_systems/momentum.yaml", momentumStore, priceCandleStore, tradingDateStore, storeDB)
+	momentumTS, err := trading_system.NewMomentumTS("config/trading_systems/momentum.yaml", momentumStore, priceCandleStore, tradingDateStore, executionStore, dealStore, nil)
 	if err != nil {
 		log.Printf("Warning: could not create MomentumTS: %v", err)
 	}
-	simpleTS, err := trading_system.NewSimpleTS("config/trading_systems/simple.yaml", priceCandleStore, storeDB)
+	simpleTS, err := trading_system.NewSimpleTS("config/trading_systems/simple.yaml", priceCandleStore, executionStore, dealStore)
 	if err != nil {
 		log.Printf("Warning: could not create SimpleTS: %v", err)
 	}
