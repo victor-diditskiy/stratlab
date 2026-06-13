@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-//go:generate go run go.uber.org/mock/mockgen -destination=mocks/loader_mock.go -package=mock_planner -source=loader.go
+//go:generate mockgen -destination=mocks/loader_mock.go -package=mock_planner -source=loader.go
 
 // Config конфигурация загрузчика дивидендов
 type Config struct {

@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.uber.org/mock/gomock"
+	gomock "github.com/golang/mock/gomock"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/dividend/planner"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"

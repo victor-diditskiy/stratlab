@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-//go:generate go run go.uber.org/mock/mockgen -destination=mocks/parser_mock.go -package=mock_planner -source=parser.go
+//go:generate mockgen -destination=mocks/parser_mock.go -package=mock_planner -source=parser.go
 
 // DividendParser парсит HTML таблицу дивидендов
 type DividendParser interface {

@@ -14,7 +14,7 @@ import (
 	reflect "reflect"
 
 	planner "github.com/victor-diditskiy/finam-downloader/internal/dividend/planner"
-	gomock "go.uber.org/mock/gomock"
+	gomock "github.com/golang/mock/gomock"
 )
 
 // MockDividendParser is a mock of DividendParser interface.
