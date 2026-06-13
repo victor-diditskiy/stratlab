@@ -25,11 +25,11 @@ const (
 
 // Parameter описывает параметр для варьирования
 type Parameter struct {
-	Name        string         `yaml:"name"`        // имя параметра
+	Name        string          `yaml:"name"`        // имя параметра
 	Progression ProgressionType `yaml:"progression"` // тип прогрессии: plus или multiplicative
-	Factor      float64        `yaml:"factor"`      // множитель шага
-	StartValue  float64        `yaml:"start_value"` // начальное значение
-	Iterations  int            `yaml:"iterations"`  // количество итераций
+	Factor      float64         `yaml:"factor"`      // множитель шага
+	StartValue  float64         `yaml:"start_value"` // начальное значение
+	Iterations  int             `yaml:"iterations"`  // количество итераций
 }
 
 // Scenario описывает отдельный сценарий
@@ -37,18 +37,17 @@ type Scenario struct {
 	Name          string      `yaml:"name"`           // имя сценария
 	Status        StatusType  `yaml:"status"`         // enabled или disabled
 	TradingSystem string      `yaml:"trading_system"` // имя ТС
-	BaseConfig    string      `yaml:"base_config"`    // путь к базовому конфигу ТС
 	Parameters    []Parameter `yaml:"parameters"`     // параметры для варьирования
 }
 
 // ScenarioConfig описывает конфигурацию сценария
 type ScenarioConfig struct {
-	Description        string     `yaml:"description"`         // описание сценария
-	EnablePriceCache   bool       `yaml:"enable_price_cache"`  // включить кэширование цен
-	PriceCacheWorkers  int        `yaml:"price_cache_workers"` // количество воркеров для прогрева кэша
-	FromDate           string     `yaml:"from_date"`           // начальная дата периода
-	ToDate             string     `yaml:"to_date"`             // конечная дата периода
-	Scenarios          []Scenario `yaml:"scenarios"`           // список сценариев
+	Description       string     `yaml:"description"`         // описание сценария
+	EnablePriceCache  bool       `yaml:"enable_price_cache"`  // включить кэширование цен
+	PriceCacheWorkers int        `yaml:"price_cache_workers"` // количество воркеров для прогрева кэша
+	DateFrom          string     `yaml:"date_from"`           // начальная дата периода
+	DateTo            string     `yaml:"date_to"`             // конечная дата периода
+	Scenarios         []Scenario `yaml:"scenarios"`           // список сценариев
 }
 
 // Load загружает конфигурацию сценария из YAML файла
@@ -85,9 +84,6 @@ func (c *ScenarioConfig) Validate() error {
 		}
 		if s.TradingSystem == "" {
 			return fmt.Errorf("scenario %d: trading_system is required", i)
-		}
-		if s.BaseConfig == "" {
-			return fmt.Errorf("scenario %d: base_config is required", i)
 		}
 		for j, p := range s.Parameters {
 			if p.Name == "" {

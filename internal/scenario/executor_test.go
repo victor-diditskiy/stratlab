@@ -2,18 +2,16 @@ package scenario
 
 import (
 	"context"
-	"testing"
-	"time"
-
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
+	"testing"
 )
 
 func TestExecutor_Execute_NoEnabledScenarios(t *testing.T) {
 	// Очищаем фабрики перед тестом
 	tsFactories = make(map[string]tsFactoryFunc)
 
-	executor := NewExecutor(nil, nil, nil, nil)
+	executor := NewExecutorWithTSExecutor(nil, nil, nil, nil, nil)
 	config := &ScenarioConfig{
 		Description: "Test",
 		Scenarios: []Scenario{
@@ -34,7 +32,8 @@ func TestExecutor_Execute_UnregisteredTradingSystem(t *testing.T) {
 	// Очищаем фабрики перед тестом
 	tsFactories = make(map[string]tsFactoryFunc)
 
-	executor := NewExecutor(nil, nil, nil, nil)
+	executor := NewExecutorWithTSExecutor(nil, nil, nil, nil, nil)
+	executor.SetEnablePriceCache(false) // отключаем prewarm, чтобы не было nil pointer
 	config := &ScenarioConfig{
 		Description: "Test",
 		Scenarios: []Scenario{
@@ -42,7 +41,6 @@ func TestExecutor_Execute_UnregisteredTradingSystem(t *testing.T) {
 				Name:          "test",
 				Status:        StatusEnabled,
 				TradingSystem: "unknown_ts",
-				BaseConfig:    "config.yaml",
 				Parameters:    []Parameter{},
 			},
 		},
@@ -67,7 +65,7 @@ func TestRegisterTradingSystem(t *testing.T) {
 
 	factory, ok := tsFactories["mock"]
 	if !ok {
-		t.Fatal("Expected factory to be registered")
+		t.Fatal("Expected tsFactory to be registered")
 	}
 
 	ts, err := factory("test_config.yaml")
@@ -79,26 +77,13 @@ func TestRegisterTradingSystem(t *testing.T) {
 	}
 }
 
-func TestCreateTradingSystem_NotRegistered(t *testing.T) {
-	// Очищаем фабрики перед тестом
-	tsFactories = make(map[string]tsFactoryFunc)
-
-	_, err := CreateTradingSystem("nonexistent", "config.yaml")
-	if err == nil {
-		t.Error("Expected error for unregistered TS")
-	}
-	if err.Error() != "unknown trading system: nonexistent (not registered)" {
-		t.Errorf("Unexpected error: %v", err)
-	}
-}
-
 // mockTradingSystem - мок для TradingSystem
 type mockTradingSystem struct {
 	mockDeals []*deals.Deal
 	mockErr   error
 }
 
-func (m *mockTradingSystem) Execute(ctx context.Context, tickers []string, from, to time.Time) ([]*deals.Deal, error) {
+func (m *mockTradingSystem) Execute(ctx context.Context) ([]*deals.Deal, error) {
 	return m.mockDeals, m.mockErr
 }
 
@@ -116,4 +101,8 @@ func (m *mockTradingSystem) GetConfig() interface{} {
 
 func (m *mockTradingSystem) LoadConfig(path string) (interface{}, error) {
 	return nil, nil
+}
+
+func (m *mockTradingSystem) ShouldSaveDeals() bool {
+	return false
 }

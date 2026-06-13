@@ -2,10 +2,10 @@ package scenario
 
 import (
 	"fmt"
-	"log"
 	"reflect"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // ParamMeta метаинформация о параметре из тега scenario
@@ -106,7 +106,7 @@ func ApplyParams(cfg interface{}, params map[string]float64) error {
 		fieldValue := v.Field(i)
 		if !fieldValue.CanSet() {
 			continue
-	}
+		}
 
 		switch meta.Type {
 		case "float64":
@@ -130,8 +130,19 @@ func ApplyParams(cfg interface{}, params map[string]float64) error {
 			if fieldValue.Kind() == reflect.Bool {
 				fieldValue.SetBool(value != 0)
 			}
+		case "time.Time":
+			if fieldValue.Kind() == reflect.Ptr && fieldValue.Type().Elem().Kind() == reflect.Struct && fieldValue.Type().Elem().Name() == "Time" {
+				// *time.Time
+				ts := time.Unix(int64(value), 0).UTC()
+				ptr := &ts
+				fieldValue.Set(reflect.ValueOf(ptr))
+			} else if fieldValue.Kind() == reflect.Struct && fieldValue.Type().Name() == "Time" {
+				// time.Time (без указателя)
+				ts := time.Unix(int64(value), 0).UTC()
+				fieldValue.Set(reflect.ValueOf(ts))
+			}
 		default:
-			log.Printf("WARNING: unknown type %s for field %s", meta.Type, field.Name)
+			return fmt.Errorf("WARNING: unknown type %s for field %s", meta.Type, field.Name)
 		}
 	}
 

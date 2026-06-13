@@ -58,7 +58,6 @@ func TestScenarioConfig_Validate(t *testing.T) {
 					{
 						Name:          "test",
 						TradingSystem: "div_farming",
-						BaseConfig:    "config.yaml",
 					},
 				},
 			},

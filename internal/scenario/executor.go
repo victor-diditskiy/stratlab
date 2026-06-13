@@ -3,8 +3,8 @@ package scenario
 import (
 	"context"
 	"fmt"
+	"github.com/pkg/errors"
 	"log"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -16,14 +16,6 @@ import (
 	tsfactory "github.com/victor-diditskiy/finam-downloader/internal/trading_system/factory"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/report"
 )
-
-// ProjectRootPath - корневая директория проекта
-var ProjectRootPath = "."
-
-// SetProjectRoot устанавливает корневую директорию проекта
-func SetProjectRoot(path string) {
-	ProjectRootPath = path
-}
 
 // ExecutionResult результат выполнения одной комбинации
 type ExecutionResult struct {
@@ -40,7 +32,8 @@ type ResultItem struct {
 
 // Executor выполняет сценарии
 type Executor struct {
-	factory           *tsfactory.Factory
+	tsFactory         *tsfactory.Factory
+	tsExecutor        trading_system.TSExecutorInterface
 	reportGen         *report.ReportGenerator
 	securitiesStore   store.SecuritiesStoreInterface
 	dividendStore     store.DividendStore
@@ -59,13 +52,20 @@ func RegisterTradingSystem(tsType string, factory tsFactoryFunc) {
 	tsFactories[tsType] = factory
 }
 
-// NewExecutor создаёт новый Executor
-func NewExecutor(securitiesStore store.SecuritiesStoreInterface, factory *tsfactory.Factory, dividendStore store.DividendStore, priceCandleStore store.PriceCandleStoreInterface) *Executor {
+// NewExecutorWithTSExecutor создаёт новый Executor с TSExecutor
+func NewExecutorWithTSExecutor(
+	securitiesStore store.SecuritiesStoreInterface,
+	dividendStore store.DividendStore,
+	priceCandleStore store.PriceCandleStoreInterface,
+	tsExecutor trading_system.TSExecutorInterface,
+	tsFactory *tsfactory.Factory,
+) *Executor {
 	return &Executor{
 		securitiesStore:   securitiesStore,
-		factory:           factory,
 		dividendStore:     dividendStore,
 		priceCandleStore:  priceCandleStore,
+		tsFactory:         tsFactory,
+		tsExecutor:        tsExecutor,
 		enablePriceCache:  true,
 		priceCacheWorkers: 5,
 	}
@@ -93,8 +93,8 @@ func (e *Executor) Execute(ctx context.Context, config *ScenarioConfig) error {
 	var from, to time.Time
 	var err error
 
-	if config.FromDate != "" {
-		from, err = time.Parse("2006-01-02", config.FromDate)
+	if config.DateFrom != "" {
+		from, err = time.Parse("2006-01-02", config.DateFrom)
 		if err != nil {
 			return fmt.Errorf("invalid from_date: %w", err)
 		}
@@ -102,8 +102,8 @@ func (e *Executor) Execute(ctx context.Context, config *ScenarioConfig) error {
 		from = time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 	}
 
-	if config.ToDate != "" {
-		to, err = time.Parse("2006-01-02", config.ToDate)
+	if config.DateTo != "" {
+		to, err = time.Parse("2006-01-02", config.DateTo)
 		if err != nil {
 			return fmt.Errorf("invalid to_date: %w", err)
 		}
@@ -134,33 +134,31 @@ func (e *Executor) execute(ctx context.Context, config *ScenarioConfig, from, to
 	// Собираем все результаты для batch отчёта
 	allResults := make([]ResultItem, 0)
 
-	var ts trading_system.TradingSystem
-	if e.factory != nil {
-		var err error
-		ts, err = e.factory.GetTradingSystem()
-		if err != nil {
-			log.Printf("WARNING: failed to get trading system: %v", err)
-			return err
-		}
-	}
-
 	for _, scenario := range enabledScenarios {
-		// Передаём прогретый кэш в фабрику
-		if e.priceCache != nil {
-			e.factory.SetPriceCache(e.priceCache)
+		log.Printf("Executing scenario: %s", scenario.Name)
+
+		// Получаем TS из tsFactory или tsExecutor
+		var ts trading_system.TradingSystem
+		availableTradingSystems := e.tsFactory.GetTradingSystems()
+		for _, availableTS := range availableTradingSystems {
+			if scenario.TradingSystem == string(availableTS.Name()) {
+				ts = availableTS
+			}
 		}
 
-		log.Printf("Executing scenario: %s", scenario.Name)
+		if ts == nil {
+			return fmt.Errorf("not found trading system %s", scenario.TradingSystem)
+		}
+
+		tsConfig := ts.GetConfig()
+
+		if tsWithCache, ok := ts.(interface{ SetPriceCache(*cache.PriceCachePool) }); ok {
+			tsWithCache.SetPriceCache(e.priceCache)
+		}
 
 		// Генерируем комбинации
 		combinations := BuildCombinationsWithValues(scenario.Parameters)
 		log.Printf("Generated %d combinations", len(combinations))
-
-		// Получаем конфиг через GetConfig
-		var tsConfig interface{}
-		if ts != nil {
-			tsConfig = ts.GetConfig()
-		}
 
 		// Выполняем для каждой комбинации
 		for i, combo := range combinations {
@@ -185,36 +183,37 @@ func (e *Executor) execute(ctx context.Context, config *ScenarioConfig, from, to
 				continue
 			}
 
-			// Применяем конфиг к ТС
-			err = ts.ApplyConfig(clonedConfig)
-			if err != nil {
-				log.Printf("    ERROR: failed to apply config to TS: %v", err)
+			// Конвертируем даты в float64 для ApplyParams
+			dateParams := map[string]float64{
+				"date_from": float64(from.Unix()),
+				"date_to":   float64(to.Unix()),
+			}
+			if err := ApplyParams(clonedConfig, dateParams); err != nil {
+				log.Printf("    ERROR: failed to apply date params: %v", err)
 				continue
 			}
 
-			log.Printf("Combination %d/%d", i+1, len(combinations))
-			// Выполняем ТС
-			dealList, err := ts.Execute(ctx,
-				nil,
-				from, to)
+			err = ts.ApplyConfig(clonedConfig)
 			if err != nil {
-				log.Printf("    ERROR: %v", err)
+				log.Printf("failed to apply config to TS %s: %v", ts.Name(), err)
 				continue
 			}
+
+			log.Printf("Combination %d/%d %s", i+1, len(combinations), combo.Code)
+
+			// Выполняем ТС через executor или напрямую
+			var dealList []*deals.Deal
+			result, err := e.tsExecutor.Execute(ctx, ts)
+			if err != nil {
+				return errors.Wrapf(err, "failed to execute ts %s", ts.Name())
+			}
+			dealList = result.Deals
 
 			allResults = append(allResults, ResultItem{
 				Code:     combo.Code,
 				DealList: dealList,
 			})
-
-			// Генерируем индивидуальный отчёт для комбинации
-			e.generateIndividualReport(scenario.TradingSystem, combo.Code, dealList)
 		}
-	}
-
-	// Генерируем batch отчёт
-	if ts != nil {
-		e.generateBatchReport(ts.Name(), allResults)
 	}
 
 	println(fmt.Sprintf("Generate %d scenarios takes %f seconds", len(enabledScenarios), time.Now().Sub(t1).Seconds()))
@@ -291,33 +290,8 @@ func (e *Executor) getDividendTickers(ctx context.Context, from, to time.Time) (
 	return tickers, nil
 }
 
-// CreateTradingSystem создаёт ТС на основе конфига
-// Deprecated: delete≈
-func CreateTradingSystem(tsType, configPath string) (trading_system.TradingSystem, error) {
-	factory, ok := tsFactories[tsType]
-	if !ok {
-		return nil, fmt.Errorf("unknown trading system: %s (not registered)", tsType)
-	}
-	// Разрешаем относительный путь относительно корня проекта
-	originalPath := configPath
-	if !filepath.IsAbs(configPath) {
-		configPath = filepath.Join(ProjectRootPath, configPath)
-	}
-	log.Printf("CreateTradingSystem: %s -> %s (root: %s)", originalPath, configPath, ProjectRootPath)
-	return factory(configPath)
-}
-
 // generateIndividualReport генерирует индивидуальный отчёт для комбинации
 func (e *Executor) generateIndividualReport(tsName, code string, dealList []*deals.Deal) {
-	if e.reportGen == nil {
-		cfg := report.ReportConfig{
-			StartCapital: 100000,
-			From:         time.Now().AddDate(0, -1, 0),
-			To:           time.Now(),
-		}
-		e.reportGen = report.NewReportGenerator(cfg)
-	}
-
 	// TODO: Пока не генерируем - нужна логика
 	_ = tsName
 	_ = code
@@ -326,15 +300,6 @@ func (e *Executor) generateIndividualReport(tsName, code string, dealList []*dea
 
 // generateBatchReport генерирует агрегированный отчёт
 func (e *Executor) generateBatchReport(tsName trading_system.TradingSystemName, results []ResultItem) {
-	if e.reportGen == nil {
-		cfg := report.ReportConfig{
-			StartCapital: 100000,
-			From:         time.Now().AddDate(0, -1, 0),
-			To:           time.Now(),
-		}
-		e.reportGen = report.NewReportGenerator(cfg)
-	}
-
 	batchConfig := &report.GeneralBatchReportConfig{
 		Batches: make([]report.GeneralBatchReportItem, 0, len(results)),
 	}
