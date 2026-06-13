@@ -1,0 +1,99 @@
+definitions:
+  github_com_victor-diditskiy_finam-downloader_internal_store.TradingSystemExecution:
+    properties:
+      created_at:
+        type: string
+      from_date:
+        type: string
+      id:
+        type: string
+      idempotency_key:
+        type: string
+      profit_rel:
+        type: number
+      to_date:
+        type: string
+      total_deals:
+        type: integer
+      ts_name:
+        type: string
+    type: object
+  internal_api.GetAvailableTradingSystemsResponse:
+    properties:
+      trading_systems:
+        items:
+          type: string
+        type: array
+    type: object
+  internal_api.GetExecutionsResponse:
+    properties:
+      executions:
+        items:
+          $ref: '#/definitions/github_com_victor-diditskiy_finam-downloader_internal_store.TradingSystemExecution'
+        type: array
+    type: object
+  internal_api.HealthResponse:
+    properties:
+      status:
+        type: string
+      timestamp:
+        type: string
+    type: object
+info:
+  contact: {}
+paths:
+  /api/v1/available-trading-systems:
+    get:
+      consumes:
+      - application/json
+      description: Возвращает список доступных торговых систем
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_api.GetAvailableTradingSystemsResponse'
+      summary: Получить доступные торговые системы
+      tags:
+      - trading-systems
+  /api/v1/executions:
+    get:
+      consumes:
+      - application/json
+      description: Возвращает прогон по ID или idempotency key
+      parameters:
+      - description: Execution ID
+        in: query
+        name: id
+        type: string
+      - description: Idempotency key
+        in: query
+        name: idempotencyKey
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_api.GetExecutionsResponse'
+      summary: Получить прогон
+      tags:
+      - executions
+  /api/v1/health:
+    get:
+      consumes:
+      - application/json
+      description: Возвращает статус сервиса и текущее время
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_api.HealthResponse'
+      summary: Проверка здоровья сервиса
+      tags:
+      - health
+swagger: "2.0"

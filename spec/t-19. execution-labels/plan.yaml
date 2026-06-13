@@ -1,0 +1,244 @@
+plan:
+  name: "Метки прогонов (execution labels)"
+  jira_id: "t-19"
+  service: "finam-downloader"
+  spec_dir: "spec/t-19. execution-labels"
+
+  phases:
+    - id: phase-1
+      name: "Миграции БД"
+      description: "Создание таблиц для хранения меток (3 отдельные миграции)"
+      status: "completed"
+      tasks:
+        - id: task-1.1
+          name: "Миграция execution_labels"
+          description: "Создать таблицу execution_labels с уникальным индексом на name"
+          artifact: "migrations/20260608000001_create_execution_labels.sql"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: low
+          ac_coverage:
+            - "AC-1"
+            - "AC-1.1"
+            - "AC-4"
+          validation: "goose status показывает применённую миграцию"
+          status: "completed"
+
+        - id: task-1.2
+          name: "Миграция execution_label_values"
+          description: "Создать таблицу execution_label_values с внешним ключом на execution_labels"
+          artifact: "migrations/20260608000002_create_execution_label_values.sql"
+          depends_on:
+            - "task-1.1"
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: low
+          ac_coverage:
+            - "AC-2"
+            - "AC-5"
+          validation: "goose status показывает применённую миграцию"
+          status: "completed"
+
+        - id: task-1.3
+          name: "Миграция execution_label_bindings"
+          description: "Создать таблицу execution_label_bindings с внешними ключами"
+          artifact: "migrations/20260608000003_create_execution_label_bindings.sql"
+          depends_on:
+            - "task-1.2"
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: low
+          ac_coverage:
+            - "AC-3"
+            - "AC-6"
+            - "AC-7"
+          validation: "goose status показывает применённую миграцию"
+          status: "completed"
+
+    - id: phase-2
+      name: "Go-сущности"
+      description: "Определение структур данных"
+      status: "completed"
+      tasks:
+        - id: task-2.1
+          name: "Go-сущности для меток"
+          description: "Создать типы ExecutionLabel, ExecutionLabelValue, ExecutionLabelBinding в internal/store/execution_label.go"
+          artifact: "internal/store/execution_label.go"
+          depends_on:
+            - "task-1.3"
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-10"
+            - "AC-11"
+            - "AC-12"
+          validation: "go build проходит без ошибок"
+          status": "completed"
+
+    - id: phase-3
+      name: "Store-методы"
+      description: "Реализация методов хранилища с интеграционными тестами"
+      status: "completed"
+      tasks:
+        - id: task-3.1
+          name: "ExecutionLabelStore базовые методы"
+          description: "Реализовать GetOrCreateLabel, GetOrCreateLabelsBatch, GetLabelByName, GetOrCreateLabelValue, GetOrCreateLabelValuesBatch, BindLabelValuesBatch как отдельную структуру ExecutionLabelStore"
+          artifact: "internal/store/execution_label_store.go"
+          depends_on:
+            - "task-2.1"
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage:
+            - "AC-20"
+            - "AC-21"
+            - "AC-21.1"
+            - "AC-22"
+            - "AC-23"
+            - "AC-24"
+          validation: "go build проходит"
+          status: "completed"
+
+        - id: task-3.2
+          name: "Интеграционные тесты для task-3.1"
+          description: "Написать интеграционные тесты в internal/store/execution_label_store_test.go по аналогии с существующими тестами в store/ (использовать реальную БД)"
+          artifact: "internal/store/execution_label_store_test.go"
+          depends_on:
+            - "task-3.1"
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage:
+            - "AC-20"
+            - "AC-21"
+            - "AC-21.1"
+            - "AC-22"
+            - "AC-23"
+            - "AC-24"
+          validation: "go test -v ./internal/store/... проходит"
+          status: "completed"
+
+        - id: task-3.3
+          name: "Методы поиска"
+          description: "Реализовать GetExecutionsByLabel, GetExecutionsByLabelWithValue, GetExecutionsByLabels"
+          artifact: "internal/store/execution_label_store.go"
+          depends_on:
+            - "task-3.1"
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: low
+          ac_coverage:
+            - "AC-30"
+            - "AC-31"
+            - "AC-32"
+          validation: "go build проходит"
+          status: "completed"
+
+        - id: task-3.4
+          name: "Интеграционные тесты для методов поиска"
+          description: "Написать интеграционные тесты для GetExecutionsByLabel, GetExecutionsByLabelWithValue, GetExecutionsByLabels"
+          artifact: "internal/store/execution_label_store_test.go"
+          depends_on:
+            - "task-3.3"
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage:
+            - "AC-30"
+            - "AC-31"
+            - "AC-32"
+          validation: "go test -v ./internal/store/... проходит"
+          status: "completed"
+
+    - id: phase-4
+      name: "Парсинг и интеграция"
+      description: "Парсинг idempotencyKey и автоматическое связывание меток"
+      status: "completed"
+      tasks:
+        - id: task-4.1
+          name: "Парсер idempotencyKey"
+          description: "Реализовать парсинг key=value;key2=value2 с поддержкой вложенных параметров key.subkey и пропуском пустых значений"
+          artifact: "internal/store/execution_label_parser.go"
+          depends_on:
+            - "task-3.4"
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-40"
+            - "AC-41"
+            - "AC-42"
+          validation: "go build проходит, unit-тесты проходят"
+          status": "completed"
+
+        - id: task-4.2
+          name: "Интеграционные тесты для парсера"
+          description: "Написать интеграционные тесты для парсера idempotencyKey"
+          artifact: "internal/store/execution_label_store_test.go"
+          depends_on:
+            - "task-4.1"
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: low
+          ac_coverage:
+            - "AC-40"
+            - "AC-41"
+            - "AC-42"
+          validation: "go test проходит"
+          status: "completed"
+
+        - id: task-4.3
+          name: "Интеграция в ExecutionStore"
+          description: "Добавить вызов алгоритма связывания меток при создании прогона. Реализовать двухэтапный алгоритм: GetOrCreateLabelsBatch → GetOrCreateLabelValuesBatch"
+          artifact: "internal/store/execution.go"
+          depends_on:
+            - "task-4.2"
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage:
+            - "AC-51"
+            - "AC-52"
+          validation: "go build проходит"
+          status": "completed"
+
+    - id: phase-5
+      name: "Финальное тестирование"
+      description: "Финальные интеграционные тесты"
+      status: "completed"
+      tasks:
+        - id: task-5.1
+          name: "Финальные интеграционные тесты"
+          description: "Написать финальные интеграционные тесты для всего флоу: создание прогона с метками, поиск по меткам"
+          artifact: "internal/store/execution_label_store_test.go"
+          depends_on:
+            - "task-4.3"
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage:
+            - "AC-51"
+            - "AC-52"
+          validation: "go test -v ./internal/store/... проходит"
+          status: "completed"
+
+checkpoint:
+  description: "Функционал меток прогонов полностью реализован и протестирован"
+  criteria:
+    - "Все AC из acceptance_criteria выполнены"
+    - "go build проходит"
+    - "go test проходит"
+    - "Все 3 миграции применяются к БД"
+  status: "ready"

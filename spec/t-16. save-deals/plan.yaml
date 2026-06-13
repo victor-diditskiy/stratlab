@@ -1,0 +1,187 @@
+plan:
+  name: "Персистентное сохранение сделок"
+  jira_id: "t-16"
+  service: "finam-downloader"
+  spec_dir: "spec/t-16. save-deals"
+  phases:
+    - id: phase-1
+      name: "Миграции БД"
+      description: "Создание таблиц trading_system_executions и deals"
+      tasks:
+        - id: task-1.1
+          name: "Миграция trading_system_executions"
+          description: "Создать SQL миграцию для таблицы trading_system_executions с индексом на idempotency_key"
+          artifact: "migrations/XXXX_create_trading_system_executions.sql"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.1"
+          validation: "Миграция применяется без ошибок"
+        - id: task-1.2
+          name: "Миграция deals"
+          description: "Создать SQL миграцию для таблицы deals с индексами на execution_id и ticker"
+          artifact: "migrations/XXXX_create_deals.sql"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.2"
+          validation: "Миграция применяется без ошибок"
+      checkpoint:
+        description: "Проверить применение миграций"
+        criteria:
+          - "Таблицы созданы в БД"
+
+    - id: phase-2
+      name: "Сущности и репозитории"
+      description: "Создание структур и методов для работы с БД + интеграционные тесты"
+      tasks:
+        - id: task-2.1
+          name: "Сущность Execution + тесты"
+          description: "Создать структуру TradingSystemExecution и методы на Store (CreateExecution, GetExecutionByKey, UpdateExecution). Написать интеграционные тесты"
+          artifact: "internal/store/execution.go, internal/store/execution_test.go"
+          depends_on: ["task-1.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+            - "core/testing"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.3"
+            - "AC-ERR.1"
+          validation: "Интеграционные тесты execution проходят"
+        - id: task-2.2
+          name: "Сущность Deal + тесты"
+          description: "Создать структуру Deal и методы на Store (SaveDeals, FindBy с фильтрацией). Написать интеграционные тесты"
+          artifact: "internal/store/deal.go, internal/store/deal_test.go"
+          depends_on: ["task-1.2"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+            - "core/testing"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.4"
+          validation: "Интеграционные тесты deal проходят"
+
+    - id: phase-3
+      name: "Интеграция с DealFactory"
+      description: "Расширение DealFactory для поддержки execution_id"
+      tasks:
+        - id: task-3.1
+          name: "Добавить WithExecutionID"
+          description: "Добавить метод WithExecutionID(id string) в DealFactory и структуру deal"
+          artifact: "internal/trading_system/deals/deal_factory.go"
+          depends_on: ["task-2.2"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.2"
+          validation: "DealFactory имеет метод WithExecutionID"
+        - id: task-3.2
+          name: "Тест WithExecutionID"
+          description: "Написать unit-тест на WithExecutionID"
+          artifact: "internal/trading_system/deals/deal_factory_test.go"
+          depends_on: ["task-3.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: low
+          validation: "Тест проходит"
+
+    - id: phase-4
+      name: "Интеграция с торговыми системами"
+      description: "Добавление сохранения сделок в каждой ТС"
+      tasks:
+        - id: task-4.1
+          name: "MomentumTS сохранение сделок"
+          description: "Добавить вызов сохранения сделок в MomentumTS.Execute()"
+          artifact: "internal/trading_system/momentum.go"
+          depends_on: ["task-3.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/momentum"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.3"
+            - "AC-ERR.2"
+          validation: "MomentumTS сохраняет сделки в БД"
+        - id: task-4.1-test
+          name: "MomentumTS тест сохранения"
+          description: "Написать unit-тест на сохранение сделок в MomentumTS"
+          artifact: "internal/trading_system/momentum_test.go"
+          depends_on: ["task-4.1"]
+          skills_to_load:
+            - "core/testing"
+            - "domain/momentum"
+          context_budget: low
+          validation: "Тест проходит"
+        - id: task-4.2
+          name: "DivFarmingTS сохранение сделок"
+          description: "Добавить вызов сохранения сделок в DivFarmingTS.Execute()"
+          artifact: "internal/trading_system/div_farming.go"
+          depends_on: ["task-3.1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.3"
+          validation: "DivFarmingTS сохраняет сделки в БД"
+        - id: task-4.2-test
+          name: "DivFarmingTS тест сохранения"
+          description: "Написать unit-тест на сохранение сделок в DivFarmingTS"
+          artifact: "internal/trading_system/div_farming_test.go"
+          depends_on: ["task-4.2"]
+          skills_to_load:
+            - "core/testing"
+          context_budget: low
+          validation: "Тест проходит"
+        - id: task-4.3
+          name: "SimpleTS сохранение сделок"
+          description: "Добавить вызов сохранения сделок в SimpleTS.Execute()"
+          artifact: "internal/trading_system/simple_ts.go"
+          depends_on: ["task-3.1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.3"
+          validation: "SimpleTS сохраняет сделки в БД"
+        - id: task-4.3-test
+          name: "SimpleTS тест сохранения"
+          description: "Написать unit-тест на сохранение сделок в SimpleTS"
+          artifact: "internal/trading_system/simple_ts_test.go"
+          depends_on: ["task-4.3"]
+          skills_to_load:
+            - "core/testing"
+          context_budget: low
+          validation: "Тест проходит"
+        - id: task-4.4
+          name: "FuturesSimpleTS сохранение сделок"
+          description: "Добавить вызов сохранения сделок в FuturesSimpleTS.Execute()"
+          artifact: "internal/trading_system/futures_simple.go"
+          depends_on: ["task-3.1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          validation: "FuturesSimpleTS сохраняет сделки в БД"
+        - id: task-4.4-test
+          name: "FuturesSimpleTS тест сохранения"
+          description: "Написать unit-тест на сохранение сделок в FuturesSimpleTS"
+          artifact: "internal/trading_system/futures_simple_test.go"
+          depends_on: ["task-4.4"]
+          skills_to_load:
+            - "core/testing"
+          context_budget: low
+          validation: "Тест проходит"
