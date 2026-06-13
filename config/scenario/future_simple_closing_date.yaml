@@ -1,8 +1,8 @@
 description: Сценарии для future_simple
 enable_price_cache: false
 price_cache_workers: 5
-from_date: "2025-01-01"
-to_date: "2025-10-30"
+date_from: "2025-01-01"
+date_to: "2025-10-30"
 scenarios:
   - name: Проверка зависимости П/У от даты выхода из сделки
     status: enabled # enabled, disabled - для исключения запуска сценария

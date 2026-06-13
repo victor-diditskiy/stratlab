@@ -2,19 +2,49 @@
 name: "div_farming"
 description: "Dividend farming strategy - trade based on dividend events"
 
+enable_saving_deals: true
+
+idempotencyKey:
+  - date_from
+  - date_to
+  - start_capital
+  - commission_rate
+  - margin_commission_rate
+  - allocation_per_position
+  - filter_by_broker
+  - open_after_cut_off_days
+  - keep_period
+  - entry_candle
+  - exit_candle
+  - enable_slippage
+  - keep_position_if_0_day_is_negative
+  - skip_morning_session
+  - only_morning_session
+  - open_position_after_weekend
+  - close_position_before_weekend
+  - close_position_after_weekend
+
+  # Даты прогона
+date_from: "2025-01-03T00:00:00Z"
+date_to: "2026-06-01T00:00:00Z"
+
 # Common settings
-start_capital: 300_000
+start_capital: 650_000
 commission_rate: 0.00049  # 0.049% commission
-margin_commission_rate: 0 # 25%/year
+#margin_commission_rate: 0.682 # 25%/year
+margin_commission_rate: 0.3145 # 25%/year
 allocation_per_position: 1  # 50% allocation per position
 filter_by_broker: alfa # Filter dividends by broker: alfa or finam
 open_after_cut_off_days: 0 # Открытие позиции через n дней после отсечки
-keep_period: 3 # Период удержания позиции в днях
+keep_period: 4 # Период удержания позиции в днях
 entry_candle: 30 # Номер свечи входа, считается от первой свечи дня
 exit_candle: 30  # Номер свечи выхода, считается от последней свечи дня
 enable_slippage: true # Включить расчёт проскальзывания
 keep_position_if_0_day_is_negative: false # Держать позицию, если 0 день убыточен. Требуется, чтобы keep_period > 0
 skip_morning_session: false # Пропускаем утреннюю сессию для открытия позиции
 only_morning_session: false # Входим только в утреннюю сессию
+open_position_after_weekend: false # Открыть позицию после выходных
+close_position_before_weekend: false # Закрыть позицию до выходных
+close_position_after_weekend: true # Закрыть позицию после выходных
 
 blacklist: [] # List of tickers to exclude from analysis

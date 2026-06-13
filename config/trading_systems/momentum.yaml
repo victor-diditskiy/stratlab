@@ -3,6 +3,7 @@ name: "momentum"
 description: "Momentum-based trading system selecting top N stocks by momentum ratio"
 
 start_capital: 1_000_000
+enable_saving_deals: false
 # Common settings
 enable_slippage: true # Включить расчёт проскальзывания
 commission_rate: 0.00049  # 0.049% commission
