@@ -1,0 +1,349 @@
+package trading_system
+
+import (
+	"context"
+	"fmt"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/report"
+	"log"
+	"time"
+
+	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
+)
+
+// DivFarmingV2TS реализует интерфейс TradingSystem для стратегии дивидендного фарминга
+type DivFarmingV2TS struct {
+	name            TradingSystemName
+	dividendStore   store.DividendStore
+	priceStore      store.PriceCandleStoreInterface
+	dealFactory     deals.DealFactory
+	reportGenerator *report.ReportGenerator
+	config          *DivFarmingConfig
+}
+
+// NewDivFarmingV2TS создает новую торговую систему дивидендного фарминга с конфигом из файла
+func NewDivFarmingV2TS(
+	configPath string,
+	dividendStore store.DividendStore,
+	priceStore store.PriceCandleStoreInterface,
+	reportGenerator *report.ReportGenerator,
+) (*DivFarmingV2TS, error) {
+	config, err := loadDivFarmingConfig(configPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load div farming config: %w", err)
+	}
+
+	if err := config.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid div farming config: %w", err)
+	}
+
+	return &DivFarmingV2TS{
+		name:            DivFarmingSystemName,
+		dividendStore:   dividendStore,
+		priceStore:      priceStore,
+		dealFactory:     deals.NewFactory(),
+		reportGenerator: reportGenerator,
+		config:          config,
+	}, nil
+}
+
+// GetConfig возвращает текущую торговую конфигурацию
+func (mts *DivFarmingV2TS) GetConfig() interface{} {
+	return mts.config
+}
+
+// LoadConfig загружает конфиг из файла
+func (mts *DivFarmingV2TS) LoadConfig(path string) (interface{}, error) {
+	return loadDivFarmingConfig(path)
+}
+
+// Name возвращает название торговой системы
+func (mts *DivFarmingV2TS) Name() TradingSystemName {
+	return mts.name
+}
+
+// ApplyConfig применяет конфиг к существующей ТС
+func (mts *DivFarmingV2TS) ApplyConfig(config interface{}) error {
+	divConfig, ok := config.(*DivFarmingConfig)
+	if !ok {
+		return fmt.Errorf("invalid config type: expected *DivFarmingConfig, got %T", config)
+	}
+	mts.config = divConfig
+	return nil
+}
+
+// ShouldSaveDeals возвращает false - V2 не сохраняет сделки напрямую
+func (mts *DivFarmingV2TS) ShouldSaveDeals() bool {
+	return false
+}
+
+
+// Execute реализует интерфейс TradingSystem
+// Логика:
+//  1. Получить все дивиденды через DividendStore.GetBy с фильтром по дате (from-to)
+//  2. Для каждого дивиденда:
+//     a. Получить список Price{timeframe=1m} для даты cut-off
+//     b. В ценах найти 5-ю цену начала дня (цена входа)
+//     c. В ценах найти 5-ю цену конца дня (цена выхода)
+//     d. Создать сделку на основе этих цен
+func (mts *DivFarmingV2TS) Execute(ctx context.Context) ([]*deals.Deal, error) {
+	config := mts.config
+
+	// Извлекаем даты из конфига
+	from, to := config.DateFrom, config.DateTo
+	if from.IsZero() {
+		from = time.Now().AddDate(0, -1, 0)
+	}
+	if to.IsZero() {
+		to = time.Now()
+	}
+
+	if config.KeepPositionIf0DayIsNegative && config.KeepPeriod == 0 {
+		return nil, fmt.Errorf("KeepPeriod should be > 0 if KeepPositionIf0DayIsNegative is true")
+	}
+
+	// Настройка deal factory с комиссией
+	mts.configureDealFactory(config)
+
+	// Получаем все дивиденды за период
+	filter := store.DividendFilter{
+		FromDate: &from,
+		ToDate:   &to,
+	}
+
+	// Фильтр по брокеру (если указан в конфиге)
+	if config.FilterByBroker != "" {
+		filter.Broker = config.FilterByBroker
+	}
+
+	dividends, err := mts.dividendStore.GetBy(ctx, filter)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get dividends: %w", err)
+	}
+
+	// Фильтруем blacklisted тикеры (исключаем их из списка)
+	if len(config.Blacklist) > 0 {
+		dividends = mts.filterByBlacklist(dividends, config.Blacklist)
+	}
+
+	var dealsList []*deals.Deal
+
+	// Таймфрейм 1 минута
+	timeframe1m := store.Timeframe1m
+
+	divToDealMap := make(map[int64]*deals.Deal)
+	capital := *config.StartCapital
+	inc := 0
+	for _, div := range dividends {
+		inc++
+		capitalPerPosition := capital * *config.AllocationPerPosition
+
+		// Получаем 1м цены для даты cut-off
+		cutOffDate := div.CutOffDate
+		openPositionDate := cutOffDate.Add(24 * time.Hour)
+		if config.OpenAfterCutOffDays != 0 {
+			openPositionDate = openPositionDate.Add(time.Duration(config.OpenAfterCutOffDays) * 24 * time.Hour)
+		}
+		dayStart := time.Date(openPositionDate.Year(), openPositionDate.Month(), openPositionDate.Day(), 0, 0, 0, 0, time.UTC)
+		dayEnd := time.Date(openPositionDate.Year(), openPositionDate.Month(), openPositionDate.Day(), 23, 59, 59, 0, time.UTC).
+			Add(time.Duration(config.KeepPeriod) * 24 * time.Hour)
+
+		priceFilter := store.PriceCandleFilter{
+			Ticker:       &div.Ticker,
+			Timeframe:    &timeframe1m,
+			FromDatetime: &dayStart,
+			ToDatetime:   &dayEnd,
+			OrderBy:      "datetime ASC",
+		}
+		prices, err := mts.priceStore.FindBy(ctx, priceFilter)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get prices for %s: %w", div.Ticker, err)
+		}
+
+		firstDayPrices := 0
+		for _, price := range prices {
+			if price.Datetime.Format(time.DateOnly) != dayStart.Format(time.DateOnly) {
+				break
+			}
+
+			firstDayPrices++
+		}
+		if firstDayPrices < 240 {
+			// Недостаточно цен за день, пропускаем дивиденд
+			continue
+		}
+
+		if config.OnlyMorningSession {
+			if prices[0].Datetime.Hour() >= 10 {
+				continue
+			}
+		}
+
+		// Находим 5-ю цену начала дня (цена входа)
+		entryPrice := prices[config.EntryCandle-1]
+		priceInc := 0
+		if config.SkipMorningSession {
+			for _, price := range prices {
+				if price.Datetime.Hour() < 10 {
+					continue
+				}
+
+				priceInc++
+				if priceInc == config.EntryCandle {
+					entryPrice = price
+					break
+				}
+			}
+		}
+
+		endOfPriceSliceIdx := firstDayPrices - config.ExitCandle
+
+		// Находим 5-ю цену с конца дня (цена выхода)
+		exitPrice := prices[endOfPriceSliceIdx]
+
+		// Если KeepPositionIf0DayIsNegative - false ИЛИ цена выхода < цена входа, то меняем индекс на последнюю цену в диапазоне
+		if !config.KeepPositionIf0DayIsNegative || exitPrice.Close > entryPrice.Close {
+			endOfPriceSliceIdx = len(prices) - config.ExitCandle
+			// Находим 5-ю цену с конца дня (цена выхода)
+			exitPrice = prices[endOfPriceSliceIdx]
+		}
+
+		exitPrice = prices[endOfPriceSliceIdx]
+
+		var hist []*store.PriceCandle
+		for i, price := range prices {
+			if i > 4 && i < endOfPriceSliceIdx {
+				hist = append(hist, &price)
+			}
+		}
+
+		// Get candles for entry (with 30 extra candles for slippage calculation)
+		inCandles, err := mts.getCandlesAfterDate(ctx, div.Ticker, entryPrice.Datetime, 1000)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get in candles for %s: %w", div.Ticker, err)
+		}
+
+		// Get candles for exit (with 30 extra candles for slippage calculation)
+		outCandles, err := mts.getCandlesAfterDate(ctx, div.Ticker, exitPrice.Datetime, 1000)
+		if err != nil {
+			return nil, fmt.Errorf("failed to get out candles for %s: %w", div.Ticker, err)
+		}
+
+		size := int64(capitalPerPosition / entryPrice.Close)
+		if config.EnableSlippage {
+			size = min(size, mts.sumVolume(inCandles), mts.sumVolume(outCandles))
+		}
+
+		// Создаем сделку
+		deal, err := mts.dealFactory.
+			WithInPrice(deals.ConvertSlice(inCandles)).
+			WithOutPrice(deals.ConvertSlice(outCandles)).
+			WithSize(size).
+			WithPositionPrices(deals.ConvertSlice(hist)).
+			MakeDeal(div.Ticker, deals.ShortType)
+
+		if err != nil {
+			return nil, fmt.Errorf("failed to create deal for %s: %w", div.Ticker, err)
+		}
+
+		capital += deal.Profit
+		if capital < 0 {
+			break
+		}
+
+		divToDealMap[div.ID] = deal
+		dealsList = append(dealsList, deal)
+	}
+
+	generateConfig := &report.GeneratorConfig{
+		GeneralReportConfig: &report.GeneralReportConfig{DealList: dealsList},
+		CapitalReportConfig: &report.CapitalReportConfig{DealList: dealsList},
+		DivDispersionReportConfig: &report.DivDispersionReportConfig{
+			StartCapital: *config.StartCapital,
+			Dividends:    dividends,
+			DivToDelMap:  divToDealMap,
+		},
+		DealListReportConfig: &report.DealListReportConfig{DealList: dealsList},
+		Datetime:             time.Now(),
+	}
+
+	// Generate reports only if reportGenerator is provided
+	if mts.reportGenerator != nil {
+		err = mts.reportGenerator.GenerateV2(ctx, "div_farming", generateConfig)
+		if err != nil {
+			log.Fatalf("failed to generate reports: %v", err)
+		}
+	}
+
+	return dealsList, nil
+}
+
+// configureDealFactory настраивает deal factory с настройками комиссии
+func (mts *DivFarmingV2TS) configureDealFactory(config *DivFarmingConfig) {
+	if config.CommissionRate != nil {
+		mts.dealFactory = mts.dealFactory.WithRelatedCommission(*config.CommissionRate)
+	}
+	if config.MarginCommissionRate != nil {
+		mts.dealFactory = mts.dealFactory.WithMarginCommission(*config.MarginCommissionRate)
+	}
+	if config.AbsoluteCommission != nil {
+		mts.dealFactory = mts.dealFactory.WithAbsoluteCommission(*config.AbsoluteCommission)
+	}
+	if config.EnableSlippage {
+		mts.dealFactory = mts.dealFactory.WithSlippage()
+	}
+}
+
+// filterByBlacklist удаляет тикеры из blacklist из списка дивидендов
+func (mts *DivFarmingV2TS) filterByBlacklist(dividends []*store.Dividend, blacklist []string) []*store.Dividend {
+	blacklistMap := make(map[string]bool)
+	for _, t := range blacklist {
+		blacklistMap[t] = true
+	}
+
+	var result []*store.Dividend
+	for _, d := range dividends {
+		if !blacklistMap[d.Ticker] {
+			result = append(result, d)
+		}
+	}
+	return result
+}
+
+// getCandlesAfterDate возвращает свечи начиная с заданной даты с дополнительным буфером
+func (mts *DivFarmingV2TS) getCandlesAfterDate(ctx context.Context, ticker string, date time.Time, extraCount int) ([]*store.PriceCandle, error) {
+	tickerFilter := ticker
+	filter := store.PriceCandleFilter{
+		Ticker:       &tickerFilter,
+		FromDatetime: &date,
+		OrderBy:      "datetime ASC",
+	}
+
+	candles, err := mts.priceStore.FindBy(ctx, filter)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get candles after %s for %s: %w", date, ticker, err)
+	}
+
+	// Берём запрошенное количество свечей (свеча даты + дополнительные)
+	count := 1 + extraCount
+	if len(candles) > count {
+		candles = candles[:count]
+	}
+
+	// Конвертируем в указатели
+	result := make([]*store.PriceCandle, len(candles))
+	for i := range candles {
+		result[i] = &candles[i]
+	}
+
+	return result, nil
+}
+
+func (mts *DivFarmingV2TS) sumVolume(prices []*store.PriceCandle) int64 {
+	var vol int64
+	for _, price := range prices {
+		vol += price.Vol
+	}
+
+	return vol
+}
