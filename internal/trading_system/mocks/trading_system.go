@@ -7,11 +7,10 @@ package mock_trading_system
 import (
 	context "context"
 	reflect "reflect"
-	time "time"
 
-	gomock "go.uber.org/mock/gomock"
+	gomock "github.com/golang/mock/gomock"
+	store "github.com/victor-diditskiy/finam-downloader/internal/store"
 	trading_system "github.com/victor-diditskiy/finam-downloader/internal/trading_system"
-	deals "github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
 )
 
 // MockTradingSystem is a mock of TradingSystem interface.
@@ -52,18 +51,18 @@ func (mr *MockTradingSystemMockRecorder) ApplyConfig(config interface{}) *gomock
 }
 
 // Execute mocks base method.
-func (m *MockTradingSystem) Execute(ctx context.Context, tickers []string, from, to time.Time) ([]*deals.Deal, error) {
+func (m *MockTradingSystem) Execute(ctx context.Context) ([]*store.Deal, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Execute", ctx, tickers, from, to)
-	ret0, _ := ret[0].([]*deals.Deal)
+	ret := m.ctrl.Call(m, "Execute", ctx)
+	ret0, _ := ret[0].([]*store.Deal)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // Execute indicates an expected call of Execute.
-func (mr *MockTradingSystemMockRecorder) Execute(ctx, tickers, from, to interface{}) *gomock.Call {
+func (mr *MockTradingSystemMockRecorder) Execute(ctx interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Execute", reflect.TypeOf((*MockTradingSystem)(nil).Execute), ctx, tickers, from, to)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Execute", reflect.TypeOf((*MockTradingSystem)(nil).Execute), ctx)
 }
 
 // GetConfig mocks base method.
@@ -78,6 +77,20 @@ func (m *MockTradingSystem) GetConfig() interface{} {
 func (mr *MockTradingSystemMockRecorder) GetConfig() *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetConfig", reflect.TypeOf((*MockTradingSystem)(nil).GetConfig))
+}
+
+// ShouldSaveDeals mocks base method.
+func (m *MockTradingSystem) ShouldSaveDeals() bool {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ShouldSaveDeals")
+	ret0, _ := ret[0].(bool)
+	return ret0
+}
+
+// ShouldSaveDeals indicates an expected call of ShouldSaveDeals.
+func (mr *MockTradingSystemMockRecorder) ShouldSaveDeals() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ShouldSaveDeals", reflect.TypeOf((*MockTradingSystem)(nil).ShouldSaveDeals))
 }
 
 // LoadConfig mocks base method.

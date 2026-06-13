@@ -3,9 +3,8 @@ package trading
 import (
 	"context"
 	"testing"
-	"time"
 
-	"go.uber.org/mock/gomock"
+	gomock "github.com/golang/mock/gomock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
@@ -61,8 +60,6 @@ func TestFactory_Execute(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
-	baseTime := time.Now()
-
 	t.Run("executes successfully with valid configuration", func(t *testing.T) {
 		mockSystem := mock_trading_system.NewMockTradingSystem(ctrl)
 		mockSystem.EXPECT().Name().Return(trading_system.TradingSystemName("test_system")).AnyTimes()
@@ -75,11 +72,8 @@ func TestFactory_Execute(t *testing.T) {
 		}
 
 		mockSystem.EXPECT().
-			Execute(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
-			DoAndReturn(func(ctx context.Context, tickers []string, from, to time.Time) ([]*deals.Deal, error) {
-				assert.Equal(t, []string{"AAPL"}, tickers)
-				assert.Equal(t, baseTime, from)
-				assert.Equal(t, baseTime.Add(time.Hour), to)
+			Execute(gomock.Any()).
+			DoAndReturn(func(ctx context.Context) ([]*deals.Deal, error) {
 				return expectedDeals, nil
 			})
 
@@ -88,7 +82,7 @@ func TestFactory_Execute(t *testing.T) {
 		factory, err := factory.WithTradingSystem("test_system")
 		require.NoError(t, err)
 
-		resultDeals, err := factory.Execute(context.Background(), []string{"AAPL"}, baseTime, baseTime.Add(time.Hour))
+		resultDeals, err := factory.Execute(context.Background())
 
 		require.NoError(t, err)
 		assert.Equal(t, expectedDeals, resultDeals)
@@ -97,7 +91,7 @@ func TestFactory_Execute(t *testing.T) {
 	t.Run("returns error when no trading systems registered", func(t *testing.T) {
 		factory := NewFactory()
 
-		resultDeals, err := factory.Execute(context.Background(), []string{"AAPL"}, time.Now(), time.Now())
+		resultDeals, err := factory.Execute(context.Background())
 
 		require.Error(t, err)
 		assert.Nil(t, resultDeals)
@@ -110,7 +104,7 @@ func TestFactory_Execute(t *testing.T) {
 
 		factory := NewFactory(mockSystem)
 
-		resultDeals, err := factory.Execute(context.Background(), []string{"AAPL"}, time.Now(), time.Now())
+		resultDeals, err := factory.Execute(context.Background())
 
 		require.Error(t, err)
 		assert.Nil(t, resultDeals)
@@ -123,7 +117,7 @@ func TestFactory_Execute(t *testing.T) {
 
 		expectedErr := assert.AnError
 		mockSystem.EXPECT().
-			Execute(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+			Execute(gomock.Any()).
 			Return(nil, expectedErr)
 
 		factory := NewFactory(mockSystem)
@@ -131,7 +125,7 @@ func TestFactory_Execute(t *testing.T) {
 		factory, err := factory.WithTradingSystem("test_system")
 		require.NoError(t, err)
 
-		resultDeals, err := factory.Execute(context.Background(), []string{"AAPL"}, time.Now(), time.Now())
+		resultDeals, err := factory.Execute(context.Background())
 
 		require.Error(t, err)
 		assert.Nil(t, resultDeals)
@@ -185,13 +179,13 @@ func TestFactory_Execute_Integration(t *testing.T) {
 		system1 := mock_trading_system.NewMockTradingSystem(ctrl)
 		system1.EXPECT().Name().Return(trading_system.TradingSystemName("system1")).AnyTimes()
 		system1.EXPECT().
-			Execute(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+			Execute(gomock.Any()).
 			Return([]*deals.Deal{{Ticker: "SYSTEM1", Profit: 100.0}}, nil)
 
 		system2 := mock_trading_system.NewMockTradingSystem(ctrl)
 		system2.EXPECT().Name().Return(trading_system.TradingSystemName("system2")).AnyTimes()
 		system2.EXPECT().
-			Execute(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+			Execute(gomock.Any()).
 			Return([]*deals.Deal{{Ticker: "SYSTEM2", Profit: 200.0}}, nil)
 
 		factory := NewFactory(system1, system2)
@@ -200,7 +194,7 @@ func TestFactory_Execute_Integration(t *testing.T) {
 		factory, err := factory.WithTradingSystem("system1")
 		require.NoError(t, err)
 
-		deals1, err := factory.Execute(context.Background(), []string{"AAPL"}, time.Now(), time.Now())
+		deals1, err := factory.Execute(context.Background())
 		require.NoError(t, err)
 		assert.Len(t, deals1, 1)
 		assert.Equal(t, "SYSTEM1", deals1[0].Ticker)
@@ -209,7 +203,7 @@ func TestFactory_Execute_Integration(t *testing.T) {
 		factory, err = factory.WithTradingSystem("system2")
 		require.NoError(t, err)
 
-		deals2, err := factory.Execute(context.Background(), []string{"AAPL"}, time.Now(), time.Now())
+		deals2, err := factory.Execute(context.Background())
 		require.NoError(t, err)
 		assert.Len(t, deals2, 1)
 		assert.Equal(t, "SYSTEM2", deals2[0].Ticker)

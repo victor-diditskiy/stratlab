@@ -3,16 +3,14 @@ package trading_system
 import (
 	"context"
 	"fmt"
-	"os"
-
-	"github.com/victor-diditskiy/finam-downloader/internal/price/cache"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/report"
 	"gopkg.in/yaml.v3"
-	"log"
+	"os"
 	"time"
 
+	"github.com/victor-diditskiy/finam-downloader/internal/price/cache"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/report"
 )
 
 // DivFarmingTS реализует интерфейс TradingSystem для стратегии дивидендного фарминга
@@ -24,7 +22,6 @@ type DivFarmingTS struct {
 	dealFactory     deals.DealFactory
 	reportGenerator *report.ReportGenerator
 	config          *DivFarmingConfig
-	store           *store.Store
 }
 
 // NewDivFarmingTS создает новую торговую систему дивидендного фарминга с конфигом из файла
@@ -33,7 +30,6 @@ func NewDivFarmingTS(
 	dividendStore store.DividendStore,
 	priceStore store.PriceCandleStoreInterface,
 	reportGenerator *report.ReportGenerator,
-	storeDB *store.Store,
 ) (*DivFarmingTS, error) {
 	config, err := loadDivFarmingConfig(configPath)
 	if err != nil {
@@ -51,53 +47,7 @@ func NewDivFarmingTS(
 		dealFactory:     deals.NewFactory(),
 		reportGenerator: reportGenerator,
 		config:          config,
-		store:           storeDB,
 	}, nil
-}
-
-// loadDivFarmingConfig загружает DivFarmingConfig из файла
-func loadDivFarmingConfig(path string) (*DivFarmingConfig, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read config file: %w", err)
-	}
-
-	var config DivFarmingConfig
-	if err := yaml.Unmarshal(data, &config); err != nil {
-		return nil, fmt.Errorf("failed to parse config: %w", err)
-	}
-
-	return &config, nil
-}
-
-// GetConfig возвращает текущую торговую конфигурацию
-func (mts *DivFarmingTS) GetConfig() interface{} {
-	return mts.config
-}
-
-// LoadConfig загружает конфиг из файла
-func (mts *DivFarmingTS) LoadConfig(path string) (interface{}, error) {
-	return loadDivFarmingConfig(path)
-}
-
-// Name возвращает название торговой системы
-func (mts *DivFarmingTS) Name() TradingSystemName {
-	return mts.name
-}
-
-// ApplyConfig применяет конфиг к существующей ТС
-func (mts *DivFarmingTS) ApplyConfig(config interface{}) error {
-	divConfig, ok := config.(*DivFarmingConfig)
-	if !ok {
-		return fmt.Errorf("invalid config type: expected *DivFarmingConfig, got %T", config)
-	}
-	mts.config = divConfig
-	return nil
-}
-
-// SetPriceCache устанавливает price cache для оптимизации запросов
-func (mts *DivFarmingTS) SetPriceCache(priceCache *cache.PriceCachePool) {
-	mts.priceCache = priceCache
 }
 
 // Execute реализует интерфейс TradingSystem
@@ -108,9 +58,18 @@ func (mts *DivFarmingTS) SetPriceCache(priceCache *cache.PriceCachePool) {
 //     b. В ценах найти 5-ю цену начала дня (цена входа)
 //     c. В ценах найти 5-ю цену конца дня (цена выхода)
 //     d. Создать сделку на основе этих цен
-func (mts *DivFarmingTS) Execute(ctx context.Context, _ []string, from, to time.Time) ([]*deals.Deal, error) {
+func (mts *DivFarmingTS) Execute(ctx context.Context) ([]*deals.Deal, error) {
 	start := time.Now()
 	config := mts.config
+
+	// Извлекаем даты из конфига
+	from, to := config.DateFrom, config.DateTo
+	if from.IsZero() {
+		from = time.Now().AddDate(0, -1, 0)
+	}
+	if to.IsZero() {
+		to = time.Now()
+	}
 
 	if config.KeepPositionIf0DayIsNegative && config.KeepPeriod == 0 {
 		return nil, fmt.Errorf("KeepPeriod should be > 0 if KeepPositionIf0DayIsNegative is true")
@@ -163,14 +122,45 @@ func (mts *DivFarmingTS) Execute(ctx context.Context, _ []string, from, to time.
 			openPositionDate = openPositionDate.Add(time.Duration(config.OpenAfterCutOffDays) * 24 * time.Hour)
 		}
 		dayStart := time.Date(openPositionDate.Year(), openPositionDate.Month(), openPositionDate.Day(), 0, 0, 0, 0, time.UTC)
+
+		if config.OpenPositionAfterWeekend {
+			for {
+				if dayStart.Weekday() == time.Sunday || dayStart.Weekday() == time.Saturday {
+					dayStart = dayStart.Add(24 * time.Hour)
+				} else {
+					break
+				}
+			}
+		}
+
 		dayEnd := time.Date(openPositionDate.Year(), openPositionDate.Month(), openPositionDate.Day(), 23, 59, 59, 0, time.UTC).
 			Add(time.Duration(config.KeepPeriod) * 24 * time.Hour)
+
+		if config.ClosePositionBeforeWeekend {
+			for {
+				if dayEnd.Weekday() == time.Sunday || dayEnd.Weekday() == time.Saturday {
+					dayEnd = dayEnd.Add(-24 * time.Hour)
+				} else {
+					break
+				}
+			}
+		}
+
+		if !config.ClosePositionBeforeWeekend && config.ClosePositionAfterWeekend {
+			for {
+				if dayEnd.Weekday() == time.Sunday || dayEnd.Weekday() == time.Saturday {
+					dayEnd = dayEnd.Add(24 * time.Hour)
+				} else {
+					break
+				}
+			}
+		}
 
 		// Используем price cache если доступен
 		var prices []*store.PriceCandle
 		if mts.priceCache != nil {
 			prices = mts.priceCache.FindRange(div.Ticker, dayStart, dayEnd)
-		} else if mts.priceStore != nil {
+		} else {
 			priceFilter := store.PriceCandleFilter{
 				Ticker:       &div.Ticker,
 				Timeframe:    &timeframe1m,
@@ -187,8 +177,6 @@ func (mts *DivFarmingTS) Execute(ctx context.Context, _ []string, from, to time.
 			for i := range rawPrices {
 				prices[i] = &rawPrices[i]
 			}
-		} else {
-			continue
 		}
 
 		firstDayPrices := 0
@@ -265,6 +253,10 @@ func (mts *DivFarmingTS) Execute(ctx context.Context, _ []string, from, to time.
 			size = min(size, mts.sumVolume(inCandles), mts.sumVolume(outCandles))
 		}
 
+		if size < 1 {
+			size = 1
+		}
+
 		// Создаем сделку
 		deal, err := mts.dealFactory.
 			WithInPrice(deals.ConvertSlice(inCandles)).
@@ -285,37 +277,21 @@ func (mts *DivFarmingTS) Execute(ctx context.Context, _ []string, from, to time.
 		divToDealMap[div.ID] = deal
 		dealsList = append(dealsList, deal)
 
+		profitVal := 0.0
+		if div.Profit != nil {
+			profitVal = *div.Profit
+		}
 		println(fmt.Sprintf("%f\t%s\t%s\tdiv-prof %.2f\tprof %.2f\t%.2f\tprof ref %.2f\tcoms %.2f\tslig %.2f",
 			time.Now().Sub(start).Seconds(),
 			div.Ticker,
 			div.CutOffDate.Format(time.DateOnly),
-			*div.Profit,
+			profitVal,
 			deal.InPrice*float64(deal.Size),
 			deal.Profit,
 			deal.ProfitRel,
 			deal.Commission,
 			deal.SlippageRel,
 		))
-	}
-
-	generateConfig := &report.GeneratorConfig{
-		GeneralReportConfig: &report.GeneralReportConfig{DealList: dealsList},
-		CapitalReportConfig: &report.CapitalReportConfig{DealList: dealsList},
-		DivDispersionReportConfig: &report.DivDispersionReportConfig{
-			StartCapital: *config.StartCapital,
-			Dividends:    dividends,
-			DivToDelMap:  divToDealMap,
-		},
-		DealListReportConfig: &report.DealListReportConfig{DealList: dealsList},
-		Datetime:             time.Now(),
-	}
-
-	// Generate reports only if reportGenerator is provided
-	if mts.reportGenerator != nil {
-		err = mts.reportGenerator.GenerateV2(ctx, "div_farming", generateConfig)
-		if err != nil {
-			log.Fatalf("failed to generate reports: %v", err)
-		}
 	}
 
 	return dealsList, nil
@@ -397,4 +373,54 @@ func (mts *DivFarmingTS) sumVolume(prices []*store.PriceCandle) int64 {
 	}
 
 	return vol
+}
+
+// GetConfig возвращает текущую торговую конфигурацию
+func (mts *DivFarmingTS) GetConfig() interface{} {
+	return mts.config
+}
+
+// ShouldSaveDeals возвращает значение из конфига
+func (mts *DivFarmingTS) ShouldSaveDeals() bool {
+	return getEnableSavingDeals(mts.config)
+}
+
+// LoadConfig загружает конфиг из файла
+func (mts *DivFarmingTS) LoadConfig(path string) (interface{}, error) {
+	return loadDivFarmingConfig(path)
+}
+
+// Name возвращает название торговой системы
+func (mts *DivFarmingTS) Name() TradingSystemName {
+	return mts.name
+}
+
+// ApplyConfig применяет конфиг к существующей ТС
+func (mts *DivFarmingTS) ApplyConfig(config interface{}) error {
+	divConfig, ok := config.(*DivFarmingConfig)
+	if !ok {
+		return fmt.Errorf("invalid config type: expected *DivFarmingConfig, got %T", config)
+	}
+	mts.config = divConfig
+	return nil
+}
+
+// SetPriceCache устанавливает price cache для оптимизации запросов
+func (mts *DivFarmingTS) SetPriceCache(priceCache *cache.PriceCachePool) {
+	mts.priceCache = priceCache
+}
+
+// loadDivFarmingConfig загружает DivFarmingConfig из файла
+func loadDivFarmingConfig(path string) (*DivFarmingConfig, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read config file: %w", err)
+	}
+
+	var config DivFarmingConfig
+	if err := yaml.Unmarshal(data, &config); err != nil {
+		return nil, fmt.Errorf("failed to parse config: %w", err)
+	}
+
+	return &config, nil
 }

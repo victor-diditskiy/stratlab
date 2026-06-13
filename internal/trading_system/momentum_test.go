@@ -12,7 +12,7 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	mock_store "github.com/victor-diditskiy/finam-downloader/internal/store/mocks"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
-	"go.uber.org/mock/gomock"
+	gomock "github.com/golang/mock/gomock"
 )
 
 // createMomentumTestConfigFile creates a temporary config file for testing
@@ -157,13 +157,11 @@ start_capital: 100000
 	}, nil).AnyTimes()
 
 	// Create MomentumTS with config path
-	mts, err := NewMomentumTS(configPath, mockMomentumStore, mockPriceStore, mockTradingDatesStore, nil)
+	mts, err := NewMomentumTS(configPath, mockMomentumStore, mockPriceStore, mockTradingDatesStore, nil, nil, nil)
 	require.NoError(t, err)
 
 	// Test data
-	from := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
-	to := time.Date(2024, 1, 13, 0, 0, 0, 0, time.UTC)
-	rebalanceDate := from
+	rebalanceDate := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 	exitDate := time.Date(2024, 1, 13, 0, 0, 0, 0, time.UTC)
 
 	// Setup price store expectations - entry price query
@@ -221,7 +219,7 @@ start_capital: 100000
 		}).AnyTimes()
 
 	// Execute - using new API without config parameter
-	resultDeals, err := mts.Execute(ctx, nil, from, to)
+	resultDeals, err := mts.Execute(ctx)
 
 	require.NoError(t, err)
 	require.Len(t, resultDeals, 2) // First rebalance period only (second exits after to date)
@@ -277,13 +275,10 @@ start_capital: 100000
 		DatesMap:  datesMap,
 	}, nil).AnyTimes()
 
-	mts, err := NewMomentumTS(configPath, mockMomentumStore, mockPriceStore, mockTradingDatesStore, nil)
+	mts, err := NewMomentumTS(configPath, mockMomentumStore, mockPriceStore, mockTradingDatesStore, nil, nil, nil)
 	require.NoError(t, err)
 
-	from := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
-	to := time.Date(2024, 1, 11, 0, 0, 0, 0, time.UTC)
-
-	resultDeals, err := mts.Execute(ctx, nil, from, to)
+	resultDeals, err := mts.Execute(ctx)
 
 	require.NoError(t, err)
 	assert.Len(t, resultDeals, 0)
@@ -302,7 +297,7 @@ start_capital: 100000
 `)
 	defer os.Remove(configPath)
 
-	mts, err := NewMomentumTS(configPath, nil, nil, nil, nil)
+	mts, err := NewMomentumTS(configPath, nil, nil, nil, nil, nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, MomentumSystem, mts.Name())
 }
@@ -317,14 +312,14 @@ func TestMomentumTS_ConfigPath(t *testing.T) {
 		t.Skipf("Config file not found at %s", absPath)
 	}
 
-	mts, err := NewMomentumTS(absPath, nil, nil, nil, nil)
+	mts, err := NewMomentumTS(absPath, nil, nil, nil, nil, nil, nil)
 	require.NoError(t, err)
 	assert.NotNil(t, mts.GetConfig())
 }
 
 // TestMomentumTS_LoadConfig_Error tests error when config file not found
 func TestMomentumTS_LoadConfig_Error(t *testing.T) {
-	_, err := NewMomentumTS("nonexistent.yaml", nil, nil, nil, nil)
+	_, err := NewMomentumTS("nonexistent.yaml", nil, nil, nil, nil, nil, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to read config file")
 }
@@ -341,7 +336,7 @@ top_n: 2
 start_capital: 100000
 `)
 
-	_, err := NewMomentumTS(configPath, nil, nil, nil, nil)
+	_, err := NewMomentumTS(configPath, nil, nil, nil, nil, nil, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "position size must be greater than 0")
 	os.Remove(configPath)
@@ -349,7 +344,7 @@ start_capital: 100000
 
 // TestMomentumTS_Execute_NoConfig tests error when config file not found
 func TestMomentumTS_Execute_NoConfig(t *testing.T) {
-	_, err := NewMomentumTS("nonexistent.yaml", nil, nil, nil, nil)
+	_, err := NewMomentumTS("nonexistent.yaml", nil, nil, nil, nil, nil, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to read config file")
 }
@@ -367,7 +362,7 @@ start_capital: 200000
 `)
 	defer os.Remove(configPath)
 
-	mts, err := NewMomentumTS(configPath, nil, nil, nil, nil)
+	mts, err := NewMomentumTS(configPath, nil, nil, nil, nil, nil, nil)
 	require.NoError(t, err)
 
 	rawCfg := mts.GetConfig()

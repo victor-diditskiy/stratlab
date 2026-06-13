@@ -94,3 +94,33 @@ func LoadFuturesSimpleConfig(path string) (*trading_system.FuturesSimpleConfig, 
 
 	return &config, nil
 }
+
+// LoadDivFarmingLongConfig loads DivFarmingLongConfig from file for DivFarmingLong
+func LoadDivFarmingLongConfig(path string) (*trading_system.DivFarmingLongConfig, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read div farming long config: %w", err)
+	}
+
+	var config trading_system.DivFarmingLongConfig
+	if err := yaml.Unmarshal(data, &config); err != nil {
+		return nil, fmt.Errorf("failed to parse div farming long config: %w", err)
+	}
+
+	return &config, nil
+}
+
+// LoadDivFarmingMomentumConfig loads DivFarmingMomentumConfig from file for DivFarmingMomentum
+func LoadDivFarmingMomentumConfig(path string) (*trading_system.DivFarmingMomentumConfig, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read div farming momentum config: %w", err)
+	}
+
+	var config trading_system.DivFarmingMomentumConfig
+	if err := yaml.Unmarshal(data, &config); err != nil {
+		return nil, fmt.Errorf("failed to parse div farming momentum config: %w", err)
+	}
+
+	return &config, nil
+}

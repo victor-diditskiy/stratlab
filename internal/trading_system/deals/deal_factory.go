@@ -39,7 +39,8 @@ type DealFactory interface {
 	WithPositionPrices(prices []store.PriceCandle) DealFactory
 	// WithSlippage enables slippage calculation based on volume
 	WithSlippage() DealFactory
-	WithSecurityType(securityType store.SecurityType) DealFactory
+	// WithSecurity sets security information (type and price step)
+	WithSecurity(security *store.Security) DealFactory
 	// WithExecutionID sets the execution ID for the deal
 	WithExecutionID(id string) DealFactory
 	// MakeDeal creates a new Deal with all configured parameters
@@ -61,7 +62,8 @@ type dealFactory struct {
 	prices               []store.PriceCandle // Price history between entry and exit (for MFE/MAE)
 	slippageEnabled      bool                // Enable slippage calculation
 	securityType         store.SecurityType
-	executionID          string // Execution ID for storing deals
+	priceStep            *float64 // Price step from security
+	executionID          string   // Execution ID for storing deals
 }
 
 // NewFactory creates a new DealFactory instance
@@ -199,9 +201,12 @@ func (f *dealFactory) WithSlippage() DealFactory {
 	return f
 }
 
-// WithSecurityType Shares or Futures
-func (f *dealFactory) WithSecurityType(securityType store.SecurityType) DealFactory {
-	f.securityType = securityType
+// WithSecurity sets security information (type and price step)
+func (f *dealFactory) WithSecurity(security *store.Security) DealFactory {
+	if security != nil {
+		f.securityType = store.SecurityType(security.Supertype)
+		f.priceStep = security.PriceStep
+	}
 	return f
 }
 
@@ -287,9 +292,8 @@ func (f *dealFactory) validate() error {
 func (f *dealFactory) calculateCommission(inPrice, outPrice float64, size int64) float64 {
 	var commission, realMarginComms float64
 
-	if f.securityType == store.FuturesSecurityType {
-		inPrice *= 1000
-	}
+	inPrice = f.calculatePriceBySecurityType(inPrice)
+	outPrice = f.calculatePriceBySecurityType(outPrice)
 
 	if f.absoluteCommission != nil {
 		// Absolute commission per unit multiplied by size
@@ -365,9 +369,7 @@ func (f *dealFactory) calculateDailyMFEMAE(dealType DealType, inPrice float64) (
 				mfe = 0
 			}
 
-			if f.securityType == store.FuturesSecurityType {
-				mfe *= 1000
-			}
+			mfe = f.calculatePriceBySecurityType(mfe)
 			dailyMFE = append(dailyMFE, mfe)
 
 			// MAE: loss if exited at low of the day
@@ -377,9 +379,7 @@ func (f *dealFactory) calculateDailyMFEMAE(dealType DealType, inPrice float64) (
 				mae = 0
 			}
 
-			if f.securityType == store.FuturesSecurityType {
-				mae *= 1000
-			}
+			mae = f.calculatePriceBySecurityType(mae)
 			dailyMAE = append(dailyMAE, mae)
 		}
 
@@ -392,9 +392,7 @@ func (f *dealFactory) calculateDailyMFEMAE(dealType DealType, inPrice float64) (
 				mfe = 0
 			}
 
-			if f.securityType == store.FuturesSecurityType {
-				mfe *= 1000
-			}
+			mfe = f.calculatePriceBySecurityType(mfe)
 			dailyMFE = append(dailyMFE, mfe)
 
 			// MAE: loss if exited at high of the day
@@ -403,14 +401,25 @@ func (f *dealFactory) calculateDailyMFEMAE(dealType DealType, inPrice float64) (
 				mae = 0
 			}
 
-			if f.securityType == store.FuturesSecurityType {
-				mae *= 1000
-			}
+			mae = f.calculatePriceBySecurityType(mae)
 			dailyMAE = append(dailyMAE, mae)
 		}
 	}
 
 	return dailyMFE, dailyMAE
+}
+
+func (f *dealFactory) calculatePriceBySecurityType(price float64) float64 {
+	if f.priceStep == nil {
+		return price
+	}
+
+	switch f.securityType {
+	case store.FuturesSecurityType:
+		return price / *f.priceStep // Convert to futures price
+	default:
+		return price
+	}
 }
 
 // calculateMFEMAE calculates Maximum Favorable Excursion and Maximum Adverse Excursion
@@ -495,13 +504,10 @@ func (f *dealFactory) calculateMFEMAE(dealType DealType, inPrice float64) (mfe, 
 	mfeRel = mfeSingle / inPrice * 100
 	maeRel = maeSingle / inPrice * 100
 
-	if f.securityType == store.FuturesSecurityType {
-		mfeSingle *= 1000
-		mfe *= 1000
-
-		maeSingle *= 1000
-		mae *= 1000
-	}
+	mfe = f.calculatePriceBySecurityType(mfe)
+	mfeSingle = f.calculatePriceBySecurityType(mfeSingle)
+	mae = f.calculatePriceBySecurityType(mae)
+	maeSingle = f.calculatePriceBySecurityType(maeSingle)
 
 	return
 }
@@ -511,10 +517,8 @@ func (f *dealFactory) calculateProfit(dealType DealType, inPrice, outPrice float
 	var grossProfitSingle float64
 	var grossProfit float64
 
-	if f.securityType == store.FuturesSecurityType {
-		inPrice *= 1000
-		outPrice *= 1000
-	}
+	inPrice = f.calculatePriceBySecurityType(inPrice)
+	outPrice = f.calculatePriceBySecurityType(outPrice)
 
 	switch dealType {
 	case LongType:
@@ -597,8 +601,8 @@ func (f *dealFactory) calculateSideSlippage(candles []store.PriceCandle, expecte
 	}
 
 	if totalVolume < size {
-		// Not enough volume - consider slippage as inPrice
-		return candles[0].Close * float64(size)
+		// Not enough volume - slippage is 0
+		return 0
 	}
 
 	avgPrice := filledPrice / float64(totalVolume)

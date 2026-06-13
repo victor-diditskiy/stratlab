@@ -12,7 +12,7 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	mock_store "github.com/victor-diditskiy/finam-downloader/internal/store/mocks"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
-	"go.uber.org/mock/gomock"
+	gomock "github.com/golang/mock/gomock"
 )
 
 // TestFuturesSimpleTS_Execute_FiveConsecutiveDeals tests that 5 deals are created consecutively day by day
@@ -248,14 +248,11 @@ short_threshold: -0.002
 	gluerInstance := gluer.New()
 
 	// Create FuturesSimpleTS
-	fts, err := NewFuturesSimpleTS(configPath, mockPriceStore, mockSecurityStore, dealFactory, gluerInstance, nil, nil)
+	fts, err := NewFuturesSimpleTS(configPath, mockPriceStore, mockSecurityStore, dealFactory, gluerInstance, nil, nil, nil)
 	require.NoError(t, err)
 
 	// Execute
-	from := time.Date(2025, 1, 6, 0, 0, 0, 0, time.UTC)
-	to := time.Date(2025, 1, 13, 0, 0, 0, 0, time.UTC)
-
-	resultDeals, err := fts.Execute(ctx, nil, from, to)
+	resultDeals, err := fts.Execute(ctx)
 	require.NoError(t, err)
 
 	// Verify 5 deals created

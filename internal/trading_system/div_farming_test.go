@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	mock_store "github.com/victor-diditskiy/finam-downloader/internal/store/mocks"
-	"go.uber.org/mock/gomock"
+	gomock "github.com/golang/mock/gomock"
 )
 
 // createDivFarmingTestConfigFile creates a temporary config file for testing
@@ -68,14 +68,14 @@ blacklist:
 `)
 	defer os.Remove(configPath)
 
-	ts, err := NewDivFarmingTS(configPath, nil, nil, nil, nil)
+	ts, err := NewDivFarmingTS(configPath, nil, nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, DivFarmingSystemName, ts.Name())
 }
 
 // TestDivFarmingTS_LoadConfig_Error tests error when config file not found
 func TestDivFarmingTS_LoadConfig_Error(t *testing.T) {
-	_, err := NewDivFarmingTS("nonexistent.yaml", nil, nil, nil, nil)
+	_, err := NewDivFarmingTS("nonexistent.yaml", nil, nil, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to read config file")
 }
@@ -87,7 +87,7 @@ filter_by_broker: "invalid_broker"
 commission_rate: 0.00049
 `)
 
-	_, err := NewDivFarmingTS(configPath, nil, nil, nil, nil)
+	_, err := NewDivFarmingTS(configPath, nil, nil, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "filter_by_broker must be")
 	os.Remove(configPath)
@@ -105,7 +105,7 @@ start_capital: 500000
 `)
 	defer os.Remove(configPath)
 
-	ts, err := NewDivFarmingTS(configPath, nil, nil, nil, nil)
+	ts, err := NewDivFarmingTS(configPath, nil, nil, nil)
 	require.NoError(t, err)
 
 	cfg := ts.GetConfig()
@@ -133,17 +133,16 @@ start_capital: 100000
 allocation_per_position: 0.5
 entry_candle: 30
 exit_candle: 30
+date_from: "2026-01-01T00:00:00Z"
+date_to: "2026-12-31T23:59:59Z"
 `)
 	defer os.Remove(configPath)
 
 	// Create DivFarmingTS
-	ts, err := NewDivFarmingTS(configPath, mockDividendStore, mockPriceStore, nil, nil)
+	ts, err := NewDivFarmingTS(configPath, mockDividendStore, mockPriceStore, nil)
 	require.NoError(t, err)
 
 	// Test data
-	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	to := time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)
-
 	cutOffDate := time.Date(2026, 6, 15, 0, 0, 0, 0, time.UTC)
 	paymentDate := time.Date(2026, 7, 15, 0, 0, 0, 0, time.UTC)
 
@@ -183,10 +182,7 @@ exit_candle: 30
 	dayEnd := time.Date(2026, 6, 16, 23, 59, 59, 0, time.UTC)
 
 	// Setup expectations
-	mockDividendStore.EXPECT().GetBy(gomock.Any(), store.DividendFilter{
-		FromDate: &from,
-		ToDate:   &to,
-	}).Return(dividends, nil).AnyTimes().AnyTimes()
+	mockDividendStore.EXPECT().GetBy(gomock.Any(), gomock.Any()).Return(dividends, nil).AnyTimes()
 
 	// LKOH prices
 	mockPriceStore.EXPECT().FindBy(gomock.Any(), store.PriceCandleFilter{
@@ -220,7 +216,7 @@ exit_candle: 30
 		}).AnyTimes()
 
 	// Execute
-	result, err := ts.Execute(context.Background(), nil, from, to)
+	result, err := ts.Execute(context.Background())
 	require.NoError(t, err)
 
 	// Verify - both LKOH and SBER have enough prices
@@ -247,14 +243,13 @@ exit_candle: 30
 blacklist:
   - "SBER"
   - "GAZP"
+date_from: "2026-01-01T00:00:00Z"
+date_to: "2026-12-31T23:59:59Z"
 `)
 	defer os.Remove(configPath)
 
-	ts, err := NewDivFarmingTS(configPath, mockDividendStore, mockPriceStore, nil, nil)
+	ts, err := NewDivFarmingTS(configPath, mockDividendStore, mockPriceStore, nil)
 	require.NoError(t, err)
-
-	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	to := time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)
 
 	cutOffDate := time.Date(2026, 6, 15, 0, 0, 0, 0, time.UTC)
 	paymentDate := time.Date(2026, 7, 15, 0, 0, 0, 0, time.UTC)
@@ -266,10 +261,7 @@ blacklist:
 	}
 
 	// Setup expectations
-	mockDividendStore.EXPECT().GetBy(gomock.Any(), store.DividendFilter{
-		FromDate: &from,
-		ToDate:   &to,
-	}).Return(dividends, nil).AnyTimes()
+	mockDividendStore.EXPECT().GetBy(gomock.Any(), gomock.Any()).Return(dividends, nil).AnyTimes()
 
 	// Only LKOH prices (not blacklisted)
 	lkohTicker := "LKOH"
@@ -292,7 +284,7 @@ blacklist:
 	mockPriceStore.EXPECT().FindBy(gomock.Any(), gomock.Any()).Return(lkohPrices, nil).AnyTimes()
 
 	// Execute
-	result, err := ts.Execute(context.Background(), nil, from, to)
+	result, err := ts.Execute(context.Background())
 	require.NoError(t, err)
 
 	// Verify - only LKOH should be processed (blacklisted tickers excluded)
@@ -317,16 +309,15 @@ entry_candle: 30
 exit_candle: 30
 keep_period: 3
 enable_slippage: true
+date_from: "2026-01-01T00:00:00Z"
+date_to: "2026-12-31T23:59:59Z"
 `)
 	defer os.Remove(configPath)
 
-	ts, err := NewDivFarmingTS(configPath, mockDividendStore, mockPriceStore, nil, nil)
+	ts, err := NewDivFarmingTS(configPath, mockDividendStore, mockPriceStore, nil)
 	require.NoError(t, err)
 
 	// Test data - one dividend with prices spanning multiple days (keep_period = 3)
-	from := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	to := time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)
-
 	cutOffDate := time.Date(2026, 6, 15, 0, 0, 0, 0, time.UTC)
 	paymentDate := time.Date(2026, 7, 15, 0, 0, 0, 0, time.UTC)
 
@@ -369,10 +360,7 @@ enable_slippage: true
 	day3End := time.Date(2026, 6, 18, 23, 59, 59, 0, time.UTC)
 
 	// Setup expectations
-	mockDividendStore.EXPECT().GetBy(gomock.Any(), store.DividendFilter{
-		FromDate: &from,
-		ToDate:   &to,
-	}).Return(dividends, nil).AnyTimes()
+	mockDividendStore.EXPECT().GetBy(gomock.Any(), gomock.Any()).Return(dividends, nil).AnyTimes()
 
 	// Day 1 prices
 	mockPriceStore.EXPECT().FindBy(gomock.Any(), store.PriceCandleFilter{
@@ -405,7 +393,7 @@ enable_slippage: true
 	mockPriceStore.EXPECT().FindBy(gomock.Any(), gomock.Any()).Return(lkohPrices, nil).AnyTimes()
 
 	// Execute
-	result, err := ts.Execute(context.Background(), nil, from, to)
+	result, err := ts.Execute(context.Background())
 	require.NoError(t, err)
 
 	// Verify
@@ -456,4 +444,158 @@ func generateTestPricesMultiDay(ticker string, dates []time.Time, candlesPerDay 
 	}
 
 	return prices
+}
+
+// TestDivFarmingConfig_GenerateKey tests GenerateKey method
+func TestDivFarmingConfig_GenerateKey(t *testing.T) {
+	dateFrom := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	dateTo := time.Date(2025, 1, 11, 0, 0, 0, 0, time.UTC)
+	commissionRate := 0.00049
+	marginRate := 0.25
+	allocation := 0.5
+
+	tests := []struct {
+		name        string
+		config      *DivFarmingConfig
+		expectedKey string
+		expectError bool
+	}{
+		{
+			name: "full config with all fields",
+			config: &DivFarmingConfig{
+				DateFrom:                    dateFrom,
+				DateTo:                      dateTo,
+				CommissionRate:              &commissionRate,
+				MarginCommissionRate:        &marginRate,
+				AllocationPerPosition:       &allocation,
+				FilterByBroker:              "alfa",
+				OpenAfterCutOffDays:         5,
+				KeepPeriod:                  10,
+				EntryCandle:                 30,
+				ExitCandle:                  45,
+				EnableSlippage:              true,
+				KeepPositionIf0DayIsNegative: true,
+				SkipMorningSession:          false,
+				OnlyMorningSession:          false,
+				IdempotencyKey: []string{
+					"date_from", "date_to", "commission_rate", "margin_commission_rate",
+					"allocation_per_position", "filter_by_broker", "open_after_cut_off_days",
+					"keep_period", "entry_candle", "exit_candle", "enable_slippage",
+					"keep_position_if_0_day_is_negative", "skip_morning_session", "only_morning_session",
+				},
+			},
+			expectedKey: "date_from=2025-01-01 00:00:00 +0000 UTC;date_to=2025-01-11 00:00:00 +0000 UTC;commission_rate=0.00049;margin_commission_rate=0.25;allocation_per_position=0.5;filter_by_broker=alfa;open_after_cut_off_days=5;keep_period=10;entry_candle=30;exit_candle=45;enable_slippage=true;keep_position_if_0_day_is_negative=true",
+			expectError: false,
+		},
+		{
+			name: "nil config returns error",
+			config: nil,
+			expectedKey: "",
+			expectError: true,
+		},
+		{
+			name: "empty idempotency key returns empty string",
+			config: &DivFarmingConfig{
+				DateFrom:       dateFrom,
+				DateTo:         dateTo,
+				CommissionRate: &commissionRate,
+				IdempotencyKey: []string{},
+			},
+			expectedKey: "",
+			expectError: false,
+		},
+		{
+			name: "skips zero and false values",
+			config: &DivFarmingConfig{
+				CommissionRate:     &commissionRate,
+				OpenAfterCutOffDays: 0,
+				KeepPeriod:         0,
+				EnableSlippage:     false,
+				SkipMorningSession: false,
+				OnlyMorningSession: false,
+				IdempotencyKey: []string{
+					"commission_rate", "open_after_cut_off_days", "keep_period",
+					"enable_slippage", "skip_morning_session", "only_morning_session",
+				},
+			},
+			expectedKey: "commission_rate=0.00049",
+			expectError: false,
+		},
+		{
+			name: "invalid field returns error",
+			config: &DivFarmingConfig{
+				IdempotencyKey: []string{"nonexistent_field"},
+			},
+			expectedKey: "",
+			expectError: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			key, err := tt.config.GenerateKey()
+
+			if tt.expectError {
+				assert.Error(t, err)
+			} else {
+				assert.NoError(t, err)
+				assert.Equal(t, tt.expectedKey, key)
+			}
+		})
+	}
+}
+
+// TestDivFarmingConfig_GenerateKey_YAMLParsing tests that YAML config parses IdempotencyKey correctly
+func TestDivFarmingConfig_GenerateKey_YAMLParsing(t *testing.T) {
+	configPath := createDivFarmingTestConfigFile(t, `
+date_from: "2025-01-01T00:00:00Z"
+date_to: "2025-01-11T00:00:00Z"
+commission_rate: 0.00049
+margin_commission_rate: 0.25
+allocation_per_position: 0.5
+filter_by_broker: alfa
+open_after_cut_off_days: 5
+keep_period: 10
+entry_candle: 30
+exit_candle: 45
+enable_slippage: true
+keep_position_if_0_day_is_negative: false
+skip_morning_session: false
+only_morning_session: false
+
+idempotencyKey:
+  - date_from
+  - date_to
+  - commission_rate
+  - margin_commission_rate
+  - allocation_per_position
+  - filter_by_broker
+  - open_after_cut_off_days
+  - keep_period
+  - entry_candle
+  - exit_candle
+  - enable_slippage
+  - keep_position_if_0_day_is_negative
+  - skip_morning_session
+  - only_morning_session
+`)
+	defer os.Remove(configPath)
+
+	ts, err := NewDivFarmingTS(configPath, nil, nil, nil)
+	require.NoError(t, err)
+
+	cfg := ts.GetConfig()
+	divConfig, ok := cfg.(*DivFarmingConfig)
+	require.True(t, ok)
+
+	// Verify IdempotencyKey was parsed
+	assert.NotNil(t, divConfig.IdempotencyKey)
+	assert.Len(t, divConfig.IdempotencyKey, 14)
+
+	// Generate key
+	key, err := divConfig.GenerateKey()
+	require.NoError(t, err)
+	assert.Contains(t, key, "date_from=")
+	assert.Contains(t, key, "filter_by_broker=alfa")
+	assert.Contains(t, key, "enable_slippage=true")
 }

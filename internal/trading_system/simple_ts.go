@@ -2,12 +2,12 @@ package trading_system
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/report"
 	"gopkg.in/yaml.v3"
 	"sort"
 	"time"
@@ -15,15 +15,22 @@ import (
 
 // SimpleTS реализует простую торговую систему, которая торгует тикеры из конфига
 type SimpleTS struct {
-	name        TradingSystemName
-	priceStore  store.PriceCandleStoreInterface
-	dealFactory deals.DealFactory
-	config      *SimpleConfig
-	store       *store.Store
+	name            TradingSystemName
+	priceStore      store.PriceCandleStoreInterface
+	dealFactory     deals.DealFactory
+	config          *SimpleConfig
+	executions      *store.ExecutionStore
+	dealStore       *store.DealStore
+	reportGenerator *report.ReportGenerator
 }
 
 // NewSimpleTS создаёт новый экземпляр SimpleTS с конфигом из файла
-func NewSimpleTS(configPath string, priceStore store.PriceCandleStoreInterface, storeDB *store.Store) (*SimpleTS, error) {
+func NewSimpleTS(
+	configPath string,
+	priceStore store.PriceCandleStoreInterface,
+	executions *store.ExecutionStore,
+	dealStore *store.DealStore,
+) (*SimpleTS, error) {
 	config, err := loadSimpleConfig(configPath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load simple config: %w", err)
@@ -38,7 +45,8 @@ func NewSimpleTS(configPath string, priceStore store.PriceCandleStoreInterface, 
 		priceStore:  priceStore,
 		dealFactory: deals.NewFactory(),
 		config:      config,
-		store:       storeDB,
+		executions:  executions,
+		dealStore:   dealStore,
 	}, nil
 }
 
@@ -60,6 +68,11 @@ func loadSimpleConfig(path string) (*SimpleConfig, error) {
 // GetConfig возвращает текущую торговую конфигурацию
 func (sts *SimpleTS) GetConfig() interface{} {
 	return sts.config
+}
+
+// ShouldSaveDeals возвращает значение из конфига
+func (sts *SimpleTS) ShouldSaveDeals() bool {
+	return getEnableSavingDeals(sts.config)
 }
 
 // LoadConfig загружает конфиг из файла
@@ -84,15 +97,26 @@ func (sts *SimpleTS) ApplyConfig(config interface{}) error {
 
 // Execute выполняет простую торговую систему
 // Создаёт сделки для всех настроенных тикеров с использованием цен входа и выхода из диапазона дат
-func (sts *SimpleTS) Execute(ctx context.Context, tickers []string, from, to time.Time) ([]*deals.Deal, error) {
+func (sts *SimpleTS) Execute(ctx context.Context) ([]*deals.Deal, error) {
 	config := sts.config
 
-	// Use tickers from config if provided, otherwise use tickers from parameter
-	tradeTickers := config.Tickers
-	if len(tradeTickers) == 0 {
-		tradeTickers = tickers
+	// Извлекаем даты из конфига
+	from, to := time.Time{}, time.Time{}
+	if config.DateFrom != nil {
+		from = *config.DateFrom
+	}
+	if from.IsZero() {
+		from = time.Now().AddDate(0, -1, 0)
+	}
+	if config.DateTo != nil {
+		to = *config.DateTo
+	}
+	if to.IsZero() {
+		to = time.Now()
 	}
 
+	// Use tickers from config
+	tradeTickers := config.Tickers
 	if len(tradeTickers) == 0 {
 		return nil, fmt.Errorf("no tickers provided")
 	}
@@ -121,9 +145,24 @@ func (sts *SimpleTS) Execute(ctx context.Context, tickers []string, from, to tim
 	})
 
 	// Сохраняем сделки в БД, если включено в конфиге
-	if config.EnableSavingDeals && sts.store != nil && len(allDeals) > 0 {
-		if err := sts.saveDealsToStore(ctx, allDeals, from, to); err != nil {
+	var executionID string
+	if config.EnableSavingDeals && len(allDeals) > 0 {
+		execID, err := sts.saveDealsToStore(ctx, allDeals, from, to)
+		if err != nil {
 			return nil, fmt.Errorf("failed to save deals: %w", err)
+		}
+		executionID = execID
+	}
+
+	// Сохраняем отчёты в БД
+	if executionID != "" && sts.reportGenerator != nil {
+		generateConfig := &report.GeneratorConfig{
+			GeneralReportConfig: &report.GeneralReportConfig{DealList: allDeals},
+			CapitalReportConfig: &report.CapitalReportConfig{DealList: allDeals},
+			Datetime:            time.Now(),
+		}
+		if err := sts.reportGenerator.GenerateAndSave(ctx, "simple", generateConfig, executionID); err != nil {
+			fmt.Printf("failed to save reports to store: %v\n", err)
 		}
 	}
 
@@ -131,7 +170,9 @@ func (sts *SimpleTS) Execute(ctx context.Context, tickers []string, from, to tim
 }
 
 // saveDealsToStore сохраняет execution и сделки в БД
-func (sts *SimpleTS) saveDealsToStore(ctx context.Context, allDeals []*deals.Deal, from, to time.Time) error {
+// saveDealsToStore сохраняет execution и сделки в БД
+// Возвращает executionID для использования в отчетах
+func (sts *SimpleTS) saveDealsToStore(ctx context.Context, allDeals []*deals.Deal, from, to time.Time) (string, error) {
 	config := sts.config
 
 	// Вычисляем относительную прибыль
@@ -159,51 +200,22 @@ func (sts *SimpleTS) saveDealsToStore(ctx context.Context, allDeals []*deals.Dea
 		ProfitRel:      profitRel,
 	}
 
-	createdExec, err := sts.store.CreateExecution(ctx, exec)
+	createdExec, err := sts.executions.CreateExecution(ctx, exec)
 	if err != nil {
-		return fmt.Errorf("failed to create execution: %w", err)
+		return "", fmt.Errorf("failed to create execution: %w", err)
 	}
 
-	// Конвертируем deals.Deal в store.Deal
-	storeDeals := make([]*store.Deal, len(allDeals))
-	for i, d := range allDeals {
-		dailyMFE, _ := json.Marshal(d.DailyMFE)
-		dailyMAE, _ := json.Marshal(d.DailyMAE)
-
-		storeDeals[i] = &store.Deal{
-			ExecutionID:  createdExec.ID,
-			Ticker:       d.Ticker,
-			DealType:     d.Type.String(),
-			InDate:       d.InDate.Format(time.RFC3339),
-			OutDate:      d.OutDate.Format(time.RFC3339),
-			Size:         d.Size,
-			Commission:   d.Commission,
-			ProfitSingle: d.ProfitSingle,
-			Profit:       d.Profit,
-			ProfitRel:    d.ProfitRel,
-			MFE:          d.MFE,
-			MFESingle:    d.MFESingle,
-			MFERel:       d.MFERel,
-			MFEDate:      d.MFEDate.Format(time.RFC3339),
-			MAE:          d.MAE,
-			MAESingle:    d.MAESingle,
-			MAERel:       d.MAERel,
-			MAEDate:      d.MAEDate.Format(time.RFC3339),
-			DailyMFE:     dailyMFE,
-			DailyMAE:     dailyMAE,
-			Slippage:     d.Slippage,
-			SlippageRel:  d.SlippageRel,
-			SlippageIn:   d.SlippageIn,
-			SlippageOut:  d.SlippageOut,
-		}
+	// Устанавливаем ExecutionID для всех сделок
+	for _, d := range allDeals {
+		d.ExecutionID = createdExec.ID
 	}
 
 	// Сохраняем сделки
-	if err := sts.store.SaveDeals(ctx, storeDeals); err != nil {
-		return fmt.Errorf("failed to save deals: %w", err)
+	if err := sts.dealStore.SaveDeals(ctx, allDeals); err != nil {
+		return "", fmt.Errorf("failed to save deals: %w", err)
 	}
 
-	return nil
+	return createdExec.ID, nil
 }
 
 // configureDealFactory настраивает deal factory с настройками комиссии

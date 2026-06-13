@@ -7,7 +7,7 @@ package mock_deals
 import (
 	reflect "reflect"
 
-	gomock "go.uber.org/mock/gomock"
+	gomock "github.com/golang/mock/gomock"
 	store "github.com/victor-diditskiy/finam-downloader/internal/store"
 	deals "github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
 )
@@ -92,6 +92,20 @@ func (mr *MockDealFactoryMockRecorder) WithAbsoluteCommission(commission interfa
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithAbsoluteCommission", reflect.TypeOf((*MockDealFactory)(nil).WithAbsoluteCommission), commission)
 }
 
+// WithExecutionID mocks base method.
+func (m *MockDealFactory) WithExecutionID(id string) deals.DealFactory {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "WithExecutionID", id)
+	ret0, _ := ret[0].(deals.DealFactory)
+	return ret0
+}
+
+// WithExecutionID indicates an expected call of WithExecutionID.
+func (mr *MockDealFactoryMockRecorder) WithExecutionID(id interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithExecutionID", reflect.TypeOf((*MockDealFactory)(nil).WithExecutionID), id)
+}
+
 // WithInPrice mocks base method.
 func (m *MockDealFactory) WithInPrice(candles []store.PriceCandle) deals.DealFactory {
 	m.ctrl.T.Helper()
@@ -160,6 +174,20 @@ func (m *MockDealFactory) WithRelatedCommission(rate float64) deals.DealFactory 
 func (mr *MockDealFactoryMockRecorder) WithRelatedCommission(rate interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithRelatedCommission", reflect.TypeOf((*MockDealFactory)(nil).WithRelatedCommission), rate)
+}
+
+// WithSecurity mocks base method.
+func (m *MockDealFactory) WithSecurity(security *store.Security) deals.DealFactory {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "WithSecurity", security)
+	ret0, _ := ret[0].(deals.DealFactory)
+	return ret0
+}
+
+// WithSecurity indicates an expected call of WithSecurity.
+func (mr *MockDealFactoryMockRecorder) WithSecurity(security interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithSecurity", reflect.TypeOf((*MockDealFactory)(nil).WithSecurity), security)
 }
 
 // WithSize mocks base method.

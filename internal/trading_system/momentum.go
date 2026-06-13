@@ -2,7 +2,6 @@ package trading_system
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 
@@ -10,6 +9,7 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/price/cache"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/report"
 	"gopkg.in/yaml.v3"
 	"sort"
 	"time"
@@ -30,7 +30,9 @@ type MomentumTS struct {
 	dealFactory       deals.DealFactory
 	config            *MomentumConfig
 	priceCache        *cache.PriceCachePool
-	store             *store.Store
+	executions        *store.ExecutionStore
+	dealStore         *store.DealStore
+	reportGenerator   *report.ReportGenerator
 }
 
 // NewMomentumTS создаёт новую торговую систему momentum с конфигом из файла
@@ -39,7 +41,9 @@ func NewMomentumTS(
 	momentumStore store.MomentumStoreInterface,
 	priceStore store.PriceCandleStoreInterface,
 	tradingDatesStore store.TradingDateStoreInterface,
-	storeDB *store.Store,
+	executions *store.ExecutionStore,
+	dealStore *store.DealStore,
+	reportGenerator *report.ReportGenerator,
 ) (*MomentumTS, error) {
 	config, err := loadMomentumConfig(configPath)
 	if err != nil {
@@ -56,7 +60,9 @@ func NewMomentumTS(
 		tradingDatesStore: tradingDatesStore,
 		dealFactory:       deals.NewFactory(),
 		config:            config,
-		store:             storeDB,
+		executions:        executions,
+		dealStore:         dealStore,
+		reportGenerator:   reportGenerator,
 	}
 
 	return mts, nil
@@ -87,6 +93,11 @@ func (mts *MomentumTS) GetConfig() interface{} {
 	return mts.config
 }
 
+// ShouldSaveDeals возвращает значение из конфига
+func (mts *MomentumTS) ShouldSaveDeals() bool {
+	return getEnableSavingDeals(mts.config)
+}
+
 // Name возвращает название торговой системы
 func (mts *MomentumTS) Name() TradingSystemName {
 	return mts.name
@@ -103,8 +114,23 @@ func (mts *MomentumTS) ApplyConfig(config interface{}) error {
 }
 
 // Execute реализует интерфейс TradingSystem
-func (mts *MomentumTS) Execute(ctx context.Context, tickers []string, from, to time.Time) ([]*deals.Deal, error) {
+func (mts *MomentumTS) Execute(ctx context.Context) ([]*store.Deal, error) {
 	config := mts.config
+
+	// Извлекаем даты из конфига
+	var from, to time.Time
+	if config.DateFrom != nil {
+		from = *config.DateFrom
+	}
+	if from.IsZero() {
+		from = time.Now().AddDate(0, -1, 0)
+	}
+	if config.DateTo != nil {
+		to = *config.DateTo
+	}
+	if to.IsZero() {
+		to = time.Now()
+	}
 
 	// Настраиваем deal factory с настройками комиссии
 	mts.configureDealFactory(config)
@@ -112,7 +138,7 @@ func (mts *MomentumTS) Execute(ctx context.Context, tickers []string, from, to t
 	// Создаём пул кэшей — для каждого тикера свой кэш, загружается один раз
 	priceCache := cache.NewPool(ctx, mts.priceStore, from, to, store.Timeframe1d)
 
-	allDeals := make([]*deals.Deal, 0)
+	allDeals := make([]*store.Deal, 0)
 
 	tradingDates, err := mts.tradingDatesStore.GetTradingDates(ctx)
 	if err != nil {
@@ -221,9 +247,24 @@ func (mts *MomentumTS) Execute(ctx context.Context, tickers []string, from, to t
 	})
 
 	// Сохраняем сделки в БД, если включено в конфиге
-	if config.EnableSavingDeals && mts.store != nil && len(allDeals) > 0 {
-		if err := mts.saveDealsToStore(ctx, allDeals, from, to); err != nil {
+	var executionID string
+	if config.EnableSavingDeals && len(allDeals) > 0 {
+		execID, err := mts.saveDealsToStore(ctx, allDeals, from, to)
+		if err != nil {
 			return nil, fmt.Errorf("failed to save deals: %w", err)
+		}
+		executionID = execID
+	}
+
+	// Сохраняем отчёты в БД
+	if executionID != "" && mts.reportGenerator != nil {
+		generateConfig := &report.GeneratorConfig{
+			GeneralReportConfig: &report.GeneralReportConfig{DealList: allDeals},
+			CapitalReportConfig: &report.CapitalReportConfig{DealList: allDeals},
+			Datetime:            time.Now(),
+		}
+		if err := mts.reportGenerator.GenerateAndSave(ctx, "momentum", generateConfig, executionID); err != nil {
+			fmt.Printf("failed to save reports to store: %v\n", err)
 		}
 	}
 
@@ -420,7 +461,8 @@ func (mts *MomentumTS) buildTickerMomentumMap(momentums []*store.Momentum) map[s
 }
 
 // saveDealsToStore сохраняет execution и сделки в БД
-func (mts *MomentumTS) saveDealsToStore(ctx context.Context, allDeals []*deals.Deal, from, to time.Time) error {
+// Возвращает executionID для использования в отчетах
+func (mts *MomentumTS) saveDealsToStore(ctx context.Context, allDeals []*deals.Deal, from, to time.Time) (string, error) {
 	// Вычисляем относительную прибыль
 	var initialCapital float64
 	if mts.config.StartCapital != nil {
@@ -445,51 +487,22 @@ func (mts *MomentumTS) saveDealsToStore(ctx context.Context, allDeals []*deals.D
 		ProfitRel:      profitRel,
 	}
 
-	createdExec, err := mts.store.CreateExecution(ctx, exec)
+	createdExec, err := mts.executions.CreateExecution(ctx, exec)
 	if err != nil {
-		return fmt.Errorf("failed to create execution: %w", err)
+		return "", fmt.Errorf("failed to create execution: %w", err)
 	}
 
-	// Конвертируем deals.Deal в store.Deal
-	storeDeals := make([]*store.Deal, len(allDeals))
-	for i, d := range allDeals {
-		dailyMFE, _ := json.Marshal(d.DailyMFE)
-		dailyMAE, _ := json.Marshal(d.DailyMAE)
-
-		storeDeals[i] = &store.Deal{
-			ExecutionID:      createdExec.ID,
-			Ticker:           d.Ticker,
-			DealType:         d.Type.String(),
-			InDate:           d.InDate.Format(time.RFC3339),
-			OutDate:          d.OutDate.Format(time.RFC3339),
-			Size:             d.Size,
-			Commission:       d.Commission,
-			ProfitSingle:     d.ProfitSingle,
-			Profit:           d.Profit,
-			ProfitRel:        d.ProfitRel,
-			MFE:              d.MFE,
-			MFESingle:        d.MFESingle,
-			MFERel:           d.MFERel,
-			MFEDate:          d.MFEDate.Format(time.RFC3339),
-			MAE:              d.MAE,
-			MAESingle:        d.MAESingle,
-			MAERel:           d.MAERel,
-			MAEDate:          d.MAEDate.Format(time.RFC3339),
-			DailyMFE:         dailyMFE,
-			DailyMAE:         dailyMAE,
-			Slippage:         d.Slippage,
-			SlippageRel:      d.SlippageRel,
-			SlippageIn:       d.SlippageIn,
-			SlippageOut:      d.SlippageOut,
-		}
+	// Устанавливаем ExecutionID для всех сделок
+	for _, d := range allDeals {
+		d.ExecutionID = createdExec.ID
 	}
 
 	// Сохраняем сделки
-	if err := mts.store.SaveDeals(ctx, storeDeals); err != nil {
-		return fmt.Errorf("failed to save deals: %w", err)
+	if err := mts.dealStore.SaveDeals(ctx, allDeals); err != nil {
+		return "", fmt.Errorf("failed to save deals: %w", err)
 	}
 
-	return nil
+	return createdExec.ID, nil
 }
 
 // GetMomentumHistory возвращает историю моментума для тикера

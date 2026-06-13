@@ -2,8 +2,8 @@ package trading_system
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
+	"github.com/pkg/errors"
 	"os"
 
 	"github.com/samber/lo"
@@ -25,11 +25,21 @@ type FuturesSimpleTS struct {
 	gluer           gluer.Gluer
 	reportGenerator *report.ReportGenerator
 	config          *FuturesSimpleConfig
-	store           *store.Store
+	executions      *store.ExecutionStore
+	dealStore       *store.DealStore
 }
 
 // NewFuturesSimpleTS создаёт новый экземпляр FuturesSimpleTS с конфигом из файла
-func NewFuturesSimpleTS(configPath string, priceStore store.PriceCandleStoreInterface, securityStore store.SecuritiesStoreInterface, dealFactory deals.DealFactory, gluer gluer.Gluer, reportGenerator *report.ReportGenerator, storeDB *store.Store) (*FuturesSimpleTS, error) {
+func NewFuturesSimpleTS(
+	configPath string,
+	priceStore store.PriceCandleStoreInterface,
+	securityStore store.SecuritiesStoreInterface,
+	dealFactory deals.DealFactory,
+	gluer gluer.Gluer,
+	reportGenerator *report.ReportGenerator,
+	executions *store.ExecutionStore,
+	dealStore *store.DealStore,
+) (*FuturesSimpleTS, error) {
 	config, err := loadFuturesSimpleConfig(configPath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load futures simple config: %w", err)
@@ -47,23 +57,44 @@ func NewFuturesSimpleTS(configPath string, priceStore store.PriceCandleStoreInte
 		gluer:           gluer,
 		reportGenerator: reportGenerator,
 		config:          config,
-		store:           storeDB,
+		executions:      executions,
+		dealStore:       dealStore,
 	}, nil
 }
 
 // Execute выполняет простую торговую систему для фьючерсов
-func (fts *FuturesSimpleTS) Execute(ctx context.Context, _ []string, _, _ time.Time) ([]*deals.Deal, error) {
+func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*deals.Deal, error) {
 	config := fts.config
+
+	// Извлекаем даты из конфига
+	var from, to time.Time
+	if config.DateFrom != nil {
+		from = *config.DateFrom
+	}
+	if from.IsZero() {
+		from = time.Now().AddDate(0, -1, 0)
+	}
+	if config.DateTo != nil {
+		to = *config.DateTo
+	}
+	if to.IsZero() {
+		to = time.Now()
+	}
 
 	// Configure deal factory
 	fts.configureDealFactory(config)
 
 	securities, err := fts.securityStore.FindBy(ctx, store.SecurityFilter{
-		InstrumentCategory:  *config.FutureName,
-		LastDayOfAppealFrom: config.DateFrom,
+		InstrumentType:      config.InstrumentType,
+		LastDayOfAppealFrom: &from,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to find securities: %w", err)
+	}
+
+	securityMap := make(map[string]*store.Security)
+	for _, security := range securities {
+		securityMap[security.TradeCode] = security
 	}
 
 	var priceGroups []gluer.PriceGroup
@@ -71,8 +102,8 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context, _ []string, _, _ time.T
 		prices, err := fts.priceStore.FindBy(ctx, store.PriceCandleFilter{
 			Ticker:       lo.ToPtr(security.TradeCode),
 			Timeframe:    lo.ToPtr(store.Timeframe1m),
-			FromDatetime: config.DateFrom,
-			ToDate:       config.DateTo,
+			FromDatetime: &from,
+			ToDate:       &to,
 			OrderBy:      "datetime ASC",
 		})
 		if err != nil {
@@ -176,8 +207,22 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context, _ []string, _, _ time.T
 			/**
 			  FOR CNY
 			*/
-			size := int64(capitalPerPosition / (1000 * entryPrices[0].Close))
-			history := gluedPrices[entryPriceIdx:exitPriceIdx]
+
+			security := securityMap[price.Ticker]
+
+			if security.PriceStep == nil {
+				return nil, errors.Wrap(err, "price step should be set")
+			}
+			priceStep := *security.PriceStep
+
+			size := int64(capitalPerPosition / (entryPrices[0].Close / priceStep))
+			var history []store.PriceCandle
+			if len(gluedPrices) < entryPriceIdx+exitPriceIdx {
+				history = gluedPrices[entryPriceIdx:]
+			} else {
+				history = gluedPrices[entryPriceIdx:(entryPriceIdx + exitPriceIdx)]
+			}
+
 			// make deal
 			// Создаем сделку
 			deal, err := fts.dealFactory.
@@ -185,7 +230,7 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context, _ []string, _, _ time.T
 				WithOutPrice(exitPrices).
 				WithSize(size).
 				WithPositionPrices(history).
-				WithSecurityType(store.FuturesSecurityType).
+				WithSecurity(security).
 				MakeDeal(ticker, *dealType)
 
 			if err != nil {
@@ -215,11 +260,19 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context, _ []string, _, _ time.T
 	}
 
 	// Сохраняем сделки в БД, если включено в конфиге
-	if config.EnableSavingDeals && fts.store != nil && len(dealsList) > 0 {
-		dateFrom := *config.DateFrom
-		dateTo := *config.DateTo
-		if err := fts.saveDealsToStore(ctx, dealsList, dateFrom, dateTo); err != nil {
+	var executionID string
+	if config.EnableSavingDeals && len(dealsList) > 0 {
+		execID, err := fts.saveDealsToStore(ctx, dealsList, from, to)
+		if err != nil {
 			return nil, fmt.Errorf("failed to save deals: %w", err)
+		}
+		executionID = execID
+	}
+
+	// Сохраняем отчёты в БД
+	if executionID != "" && fts.reportGenerator != nil {
+		if err := fts.reportGenerator.GenerateAndSave(ctx, string(fts.name), generateConfig, executionID); err != nil {
+			log.Printf("failed to save reports to store: %v", err)
 		}
 	}
 
@@ -227,7 +280,8 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context, _ []string, _, _ time.T
 }
 
 // saveDealsToStore сохраняет execution и сделки в БД
-func (fts *FuturesSimpleTS) saveDealsToStore(ctx context.Context, allDeals []*deals.Deal, from, to time.Time) error {
+// Возвращает executionID для использования в отчетах
+func (fts *FuturesSimpleTS) saveDealsToStore(ctx context.Context, allDeals []*deals.Deal, from, to time.Time) (string, error) {
 	config := fts.config
 
 	// Вычисляем относительную прибыль
@@ -254,56 +308,32 @@ func (fts *FuturesSimpleTS) saveDealsToStore(ctx context.Context, allDeals []*de
 		ProfitRel:      profitRel,
 	}
 
-	createdExec, err := fts.store.CreateExecution(ctx, exec)
+	createdExec, err := fts.executions.CreateExecution(ctx, exec)
 	if err != nil {
-		return fmt.Errorf("failed to create execution: %w", err)
+		return "", fmt.Errorf("failed to create execution: %w", err)
 	}
 
-	// Конвертируем deals.Deal в store.Deal
-	storeDeals := make([]*store.Deal, len(allDeals))
-	for i, d := range allDeals {
-		dailyMFE, _ := json.Marshal(d.DailyMFE)
-		dailyMAE, _ := json.Marshal(d.DailyMAE)
-
-		storeDeals[i] = &store.Deal{
-			ExecutionID:      createdExec.ID,
-			Ticker:           d.Ticker,
-			DealType:         d.Type.String(),
-			InDate:           d.InDate.Format(time.RFC3339),
-			OutDate:          d.OutDate.Format(time.RFC3339),
-			Size:             d.Size,
-			Commission:       d.Commission,
-			ProfitSingle:     d.ProfitSingle,
-			Profit:           d.Profit,
-			ProfitRel:        d.ProfitRel,
-			MFE:              d.MFE,
-			MFESingle:        d.MFESingle,
-			MFERel:           d.MFERel,
-			MFEDate:          d.MFEDate.Format(time.RFC3339),
-			MAE:              d.MAE,
-			MAESingle:        d.MAESingle,
-			MAERel:           d.MAERel,
-			MAEDate:          d.MAEDate.Format(time.RFC3339),
-			DailyMFE:         dailyMFE,
-			DailyMAE:         dailyMAE,
-			Slippage:         d.Slippage,
-			SlippageRel:      d.SlippageRel,
-			SlippageIn:       d.SlippageIn,
-			SlippageOut:      d.SlippageOut,
-		}
+	// Устанавливаем ExecutionID для всех сделок
+	for _, d := range allDeals {
+		d.ExecutionID = createdExec.ID
 	}
 
 	// Сохраняем сделки
-	if err := fts.store.SaveDeals(ctx, storeDeals); err != nil {
-		return fmt.Errorf("failed to save deals: %w", err)
+	if err := fts.dealStore.SaveDeals(ctx, allDeals); err != nil {
+		return "", fmt.Errorf("failed to save deals: %w", err)
 	}
 
-	return nil
+	return createdExec.ID, nil
 }
 
 // GetConfig возвращает текущую торговую конфигурацию
 func (fts *FuturesSimpleTS) GetConfig() interface{} {
 	return fts.config
+}
+
+// ShouldSaveDeals возвращает значение из конфига
+func (fts *FuturesSimpleTS) ShouldSaveDeals() bool {
+	return getEnableSavingDeals(fts.config)
 }
 
 // LoadConfig загружает конфиг из файла
