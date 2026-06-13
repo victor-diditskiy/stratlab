@@ -15,6 +15,14 @@ const (
 	ProgressionMultiplicative ProgressionType = "multiplicative"
 )
 
+// ParameterType определяет тип параметра
+type ParameterType string
+
+const (
+	ParameterTypeProgression ParameterType = "progression"
+	ParameterTypeList        ParameterType = "list"
+)
+
 // StatusType определяет статус сценария
 type StatusType string
 
@@ -26,10 +34,12 @@ const (
 // Parameter описывает параметр для варьирования
 type Parameter struct {
 	Name        string          `yaml:"name"`        // имя параметра
-	Progression ProgressionType `yaml:"progression"` // тип прогрессии: plus или multiplicative
-	Factor      float64         `yaml:"factor"`      // множитель шага
-	StartValue  float64         `yaml:"start_value"` // начальное значение
-	Iterations  int             `yaml:"iterations"`  // количество итераций
+	Type        ParameterType   `yaml:"type"`        // тип: progression (default) или list
+	Progression ProgressionType `yaml:"progression"` // тип прогрессии: addition или multiplicative (только для type=progression)
+	Factor      float64         `yaml:"factor"`      // множитель шага (только для type=progression)
+	StartValue  float64         `yaml:"start_value"` // начальное значение (только для type=progression)
+	Iterations  int             `yaml:"iterations"`  // количество итераций (только для type=progression)
+	Values      []interface{}   `yaml:"value"`       // фиксированный список значений (только для type=list)
 }
 
 // Scenario описывает отдельный сценарий
@@ -89,11 +99,26 @@ func (c *ScenarioConfig) Validate() error {
 			if p.Name == "" {
 				return fmt.Errorf("scenario %d, parameter %d: name is required", i, j)
 			}
-			if p.Progression != ProgressionAddition && p.Progression != ProgressionMultiplicative {
-				return fmt.Errorf("scenario %d, parameter %d: invalid progression '%s'", i, j, p.Progression)
+			// Проверка типа параметра
+			if p.Type == "" {
+				p.Type = ParameterTypeProgression // значение по умолчанию
 			}
-			if p.Iterations <= 0 {
-				return fmt.Errorf("scenario %d, parameter %d: iterations must be greater than 0", i, j)
+			if p.Type != ParameterTypeProgression && p.Type != ParameterTypeList {
+				return fmt.Errorf("scenario %d, parameter %d: invalid type '%s'", i, j, p.Type)
+			}
+
+			if p.Type == ParameterTypeProgression {
+				if p.Progression != ProgressionAddition && p.Progression != ProgressionMultiplicative {
+					return fmt.Errorf("scenario %d, parameter %d: invalid progression '%s'", i, j, p.Progression)
+				}
+				if p.Iterations <= 0 {
+					return fmt.Errorf("scenario %d, parameter %d: iterations must be greater than 0", i, j)
+				}
+			}
+			if p.Type == ParameterTypeList {
+				if len(p.Values) == 0 {
+					return fmt.Errorf("scenario %d, parameter %d: values cannot be empty for type list", i, j)
+				}
 			}
 		}
 	}

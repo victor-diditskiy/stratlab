@@ -2,8 +2,21 @@ package scenario
 
 import "sort"
 
-// GenerateValues генерирует массив значений для параметра на основе типа прогрессии
-func GenerateValues(param Parameter) []float64 {
+// GenerateValues генерирует массив значений для параметра на основе типа параметра
+func GenerateValues(param Parameter) []interface{} {
+	// По умолчанию тип progression
+	if param.Type == "" {
+		param.Type = ParameterTypeProgression
+	}
+
+	// Для типа list возвращаем значения напрямую
+	if param.Type == ParameterTypeList {
+		result := make([]interface{}, len(param.Values))
+		copy(result, param.Values)
+		return result
+	}
+
+	// Для типа progression генерируем значения
 	values := make([]float64, param.Iterations)
 
 	for i := 0; i < param.Iterations; i++ {
@@ -18,5 +31,11 @@ func GenerateValues(param Parameter) []float64 {
 	// Сортируем значения по возрастанию
 	sort.Float64s(values)
 
-	return values
+	// Конвертируем в interface{}
+	result := make([]interface{}, len(values))
+	for i, v := range values {
+		result[i] = v
+	}
+
+	return result
 }

@@ -67,15 +67,19 @@ func TestBuildCombinationsWithValues_SingleParam(t *testing.T) {
 		t.Errorf("expected 3 combinations, got %d", len(combinations))
 	}
 
-	// Проверяем конкретные значения
+	// Проверяем конкретные значения (порядок может отличаться из-за сортировки)
 	expected := []string{
-		"allocation=0.5000",
-		"allocation=0.7500",
-		"allocation=1.0000",
+		"allocation=0.5",
+		"allocation=0.75",
+		"allocation=1",
 	}
-	for i, c := range combinations {
-		if c.Code != expected[i] {
-			t.Errorf("combination %d: expected %q, got %q", i, expected[i], c.Code)
+	found := make(map[string]bool)
+	for _, c := range combinations {
+		found[c.Code] = true
+	}
+	for _, exp := range expected {
+		if !found[exp] {
+			t.Errorf("expected to find %q, got codes: %v", exp, found)
 		}
 	}
 }

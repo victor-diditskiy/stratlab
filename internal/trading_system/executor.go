@@ -1,5 +1,7 @@
 package trading_system
 
+//go:generate mockgen -destination=mocks/ts_executor_mock.go -package=mocks -source=$GOFILE
+
 import (
 	"context"
 	"log"

@@ -2,8 +2,78 @@ package scenario
 
 import (
 	"os"
+	"strings"
 	"testing"
 )
+
+// Тест для Load - валидный файл без параметров
+func TestLoad_NoParameters(t *testing.T) {
+	content := `
+description: Test scenario
+scenarios:
+  - name: Test scenario
+    status: enabled
+    trading_system: div_farming
+`
+	tmpFile, err := os.CreateTemp("", "scenario_*.yaml")
+	if err != nil {
+		t.Fatalf("failed to create temp file: %v", err)
+	}
+	defer os.Remove(tmpFile.Name())
+
+	if _, err := tmpFile.WriteString(content); err != nil {
+		t.Fatalf("failed to write temp file: %v", err)
+	}
+	tmpFile.Close()
+
+	config, err := Load(tmpFile.Name())
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+
+	if config.Description != "Test scenario" {
+		t.Errorf("expected description 'Test scenario', got %q", config.Description)
+	}
+}
+
+// Тест для Load - файл с несколькими сценариями
+func TestLoad_MultipleScenarios(t *testing.T) {
+	content := `
+description: Multiple scenarios test
+scenarios:
+  - name: Scenario 1
+    status: enabled
+    trading_system: ts1
+    parameters:
+      - name: param1
+        progression: addition
+        factor: 0.1
+        start_value: 0.5
+        iterations: 3
+  - name: Scenario 2
+    status: disabled
+    trading_system: ts2
+`
+	tmpFile, err := os.CreateTemp("", "scenario_*.yaml")
+	if err != nil {
+		t.Fatalf("failed to create temp file: %v", err)
+	}
+	defer os.Remove(tmpFile.Name())
+
+	if _, err := tmpFile.WriteString(content); err != nil {
+		t.Fatalf("failed to write temp file: %v", err)
+	}
+	tmpFile.Close()
+
+	config, err := Load(tmpFile.Name())
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+
+	if len(config.Scenarios) != 2 {
+		t.Errorf("expected 2 scenarios, got %d", len(config.Scenarios))
+	}
+}
 
 func TestLoad(t *testing.T) {
 	content := `
@@ -124,4 +194,118 @@ func TestLoad_InvalidYAML(t *testing.T) {
 	if err == nil {
 		t.Error("Load() expected error for invalid YAML")
 	}
+}
+
+func TestScenarioConfig_Validate_MissingScenarioName(t *testing.T) {
+	config := ScenarioConfig{
+		Description: "Test",
+		Scenarios: []Scenario{
+			{Name: "", TradingSystem: "ts"},
+		},
+	}
+
+	err := config.Validate()
+	if err == nil {
+		t.Error("Expected error for missing scenario name")
+	}
+	if !contains(err.Error(), "name is required") {
+		t.Errorf("Expected 'name is required' error, got %v", err)
+	}
+}
+
+func TestScenarioConfig_Validate_MissingTradingSystem(t *testing.T) {
+	config := ScenarioConfig{
+		Description: "Test",
+		Scenarios: []Scenario{
+			{Name: "test", TradingSystem: ""},
+		},
+	}
+
+	err := config.Validate()
+	if err == nil {
+		t.Error("Expected error for missing trading_system")
+	}
+	if !contains(err.Error(), "trading_system is required") {
+		t.Errorf("Expected 'trading_system is required' error, got %v", err)
+	}
+}
+
+func TestScenarioConfig_Validate_MissingParamName(t *testing.T) {
+	config := ScenarioConfig{
+		Description: "Test",
+		Scenarios: []Scenario{
+			{
+				Name:          "test",
+				TradingSystem: "ts",
+				Parameters: []Parameter{
+					{Name: "", Progression: ProgressionAddition, Iterations: 1},
+				},
+			},
+		},
+	}
+
+	err := config.Validate()
+	if err == nil {
+		t.Error("Expected error for missing param name")
+	}
+	if !contains(err.Error(), "parameter") && !contains(err.Error(), "name is required") {
+		t.Errorf("Expected 'parameter name is required' error, got %v", err)
+	}
+}
+
+func TestScenarioConfig_Validate_InvalidProgression(t *testing.T) {
+	config := ScenarioConfig{
+		Description: "Test",
+		Scenarios: []Scenario{
+			{
+				Name:          "test",
+				TradingSystem: "ts",
+				Parameters: []Parameter{
+					{Name: "param", Progression: "invalid", Iterations: 1},
+				},
+			},
+		},
+	}
+
+	err := config.Validate()
+	if err == nil {
+		t.Error("Expected error for invalid progression")
+	}
+	if !contains(err.Error(), "invalid progression") {
+		t.Errorf("Expected 'invalid progression' error, got %v", err)
+	}
+}
+
+func TestScenarioConfig_Validate_InvalidIterations(t *testing.T) {
+	config := ScenarioConfig{
+		Description: "Test",
+		Scenarios: []Scenario{
+			{
+				Name:          "test",
+				TradingSystem: "ts",
+				Parameters: []Parameter{
+					{Name: "param", Progression: ProgressionAddition, Iterations: 0},
+				},
+			},
+		},
+	}
+
+	err := config.Validate()
+	if err == nil {
+		t.Error("Expected error for invalid iterations")
+	}
+	if !contains(err.Error(), "iterations") {
+		t.Errorf("Expected 'iterations' error, got %v", err)
+	}
+}
+
+func TestLoad_NonExistentFile(t *testing.T) {
+	_, err := Load("/non/existent/path.yaml")
+	if err == nil {
+		t.Error("Expected error for non-existent file")
+	}
+}
+
+func contains(s, substr string) bool {
+	return strings.Contains(s, substr)
 }

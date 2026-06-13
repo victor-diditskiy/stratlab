@@ -139,10 +139,12 @@ func (e *Executor) execute(ctx context.Context, config *ScenarioConfig, from, to
 
 		// Получаем TS из tsFactory или tsExecutor
 		var ts trading_system.TradingSystem
-		availableTradingSystems := e.tsFactory.GetTradingSystems()
-		for _, availableTS := range availableTradingSystems {
-			if scenario.TradingSystem == string(availableTS.Name()) {
-				ts = availableTS
+		if e.tsFactory != nil {
+			availableTradingSystems := e.tsFactory.GetTradingSystems()
+			for _, availableTS := range availableTradingSystems {
+				if scenario.TradingSystem == string(availableTS.Name()) {
+					ts = availableTS
+				}
 			}
 		}
 
@@ -184,7 +186,7 @@ func (e *Executor) execute(ctx context.Context, config *ScenarioConfig, from, to
 			}
 
 			// Конвертируем даты в float64 для ApplyParams
-			dateParams := map[string]float64{
+			dateParams := map[string]any{
 				"date_from": float64(from.Unix()),
 				"date_to":   float64(to.Unix()),
 			}

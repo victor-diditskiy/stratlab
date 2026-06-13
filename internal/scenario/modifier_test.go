@@ -50,7 +50,7 @@ func TestGetScenarioTags(t *testing.T) {
 
 func TestApplyParams(t *testing.T) {
 	cfg := &TestConfig{}
-	params := map[string]float64{
+	params := map[string]any{
 		"field1": 0.75,
 		"field2": 42,
 		"field3": 10,
@@ -79,7 +79,7 @@ func TestApplyParams(t *testing.T) {
 
 func TestApplyParams_UnknownParam(t *testing.T) {
 	cfg := &TestConfig{}
-	params := map[string]float64{
+	params := map[string]any{
 		"unknown_param": 123.0,
 		"field1":         0.5,
 	}
@@ -151,6 +151,76 @@ func TestGetParamMetaFromTag(t *testing.T) {
 		meta := GetParamMetaFromTag(tt.tag)
 		if meta.Name != tt.expected.Name || meta.Type != tt.expected.Type || meta.Skip != tt.expected.Skip {
 			t.Errorf("test %d: got %+v, want %+v", i, meta, tt.expected)
+		}
+	}
+}
+
+func TestInt64ToFloat64(t *testing.T) {
+	tests := []struct {
+		input    int64
+		expected float64
+	}{
+		{0, 0.0},
+		{42, 42.0},
+		{-10, -10.0},
+		{1000000, 1000000.0},
+	}
+
+	for _, tt := range tests {
+		result := Int64ToFloat64(tt.input)
+		if result != tt.expected {
+			t.Errorf("Int64ToFloat64(%d): got %f, want %f", tt.input, result, tt.expected)
+		}
+	}
+}
+
+func TestParseDate(t *testing.T) {
+	tests := []struct {
+		input       string
+		expectedY   int
+		expectedM   int
+		expectedD   int
+		expectError bool
+	}{
+		{"2024-01-15", 2024, 1, 15, false},
+		{"2023-12-31", 2023, 12, 31, false},
+		{"invalid", 0, 0, 0, true},
+		{"", 0, 0, 0, true},
+	}
+
+	for _, tt := range tests {
+		y, m, d, err := ParseDate(tt.input)
+		if tt.expectError {
+			if err == nil {
+				t.Errorf("ParseDate(%q): expected error, got nil", tt.input)
+			}
+		} else {
+			if err != nil {
+				t.Errorf("ParseDate(%q): unexpected error %v", tt.input, err)
+			}
+			if y != tt.expectedY || m != tt.expectedM || d != tt.expectedD {
+				t.Errorf("ParseDate(%q): got %d-%d-%d, want %d-%d-%d",
+					tt.input, y, m, d, tt.expectedY, tt.expectedM, tt.expectedD)
+			}
+		}
+	}
+}
+
+func TestFormatFloat(t *testing.T) {
+	tests := []struct {
+		input    float64
+		expected string
+	}{
+		{1.0, "1.0000"},
+		{0.5, "0.5000"},
+		{-3.14159, "-3.1416"},
+		{0.123456789, "0.1235"},
+	}
+
+	for _, tt := range tests {
+		result := FormatFloat(tt.input)
+		if result != tt.expected {
+			t.Errorf("FormatFloat(%f): got %s, want %s", tt.input, result, tt.expected)
 		}
 	}
 }

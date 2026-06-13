@@ -78,7 +78,7 @@ func GetScenarioTags(cfg interface{}) map[string]ParamMeta {
 }
 
 // ApplyParams применяет параметры к конфигу ТС
-func ApplyParams(cfg interface{}, params map[string]float64) error {
+func ApplyParams(cfg interface{}, params map[string]any) error {
 	tags := GetScenarioTags(cfg)
 
 	v := reflect.ValueOf(cfg)
@@ -113,32 +113,36 @@ func ApplyParams(cfg interface{}, params map[string]float64) error {
 			if fieldValue.Kind() == reflect.Ptr && fieldValue.Type().Elem().Kind() == reflect.Float64 {
 				// *float64
 				ptr := new(float64)
-				*ptr = value
+				*ptr = toFloat64(value)
 				fieldValue.Set(reflect.ValueOf(ptr))
 			} else if fieldValue.Kind() == reflect.Float64 {
-				fieldValue.SetFloat(value)
+				fieldValue.SetFloat(toFloat64(value))
 			}
 		case "int64":
 			if fieldValue.Kind() == reflect.Int64 {
-				fieldValue.SetInt(int64(value))
+				fieldValue.SetInt(int64(toFloat64(value)))
 			}
 		case "int":
 			if fieldValue.Kind() == reflect.Int {
-				fieldValue.SetInt(int64(value))
+				fieldValue.SetInt(int64(toFloat64(value)))
 			}
 		case "bool":
 			if fieldValue.Kind() == reflect.Bool {
-				fieldValue.SetBool(value != 0)
+				fieldValue.SetBool(toBool(value))
+			}
+		case "string":
+			if fieldValue.Kind() == reflect.String {
+				fieldValue.SetString(toString(value))
 			}
 		case "time.Time":
 			if fieldValue.Kind() == reflect.Ptr && fieldValue.Type().Elem().Kind() == reflect.Struct && fieldValue.Type().Elem().Name() == "Time" {
 				// *time.Time
-				ts := time.Unix(int64(value), 0).UTC()
+				ts := time.Unix(int64(toFloat64(value)), 0).UTC()
 				ptr := &ts
 				fieldValue.Set(reflect.ValueOf(ptr))
 			} else if fieldValue.Kind() == reflect.Struct && fieldValue.Type().Name() == "Time" {
 				// time.Time (без указателя)
-				ts := time.Unix(int64(value), 0).UTC()
+				ts := time.Unix(int64(toFloat64(value)), 0).UTC()
 				fieldValue.Set(reflect.ValueOf(ts))
 			}
 		default:
@@ -147,6 +151,54 @@ func ApplyParams(cfg interface{}, params map[string]float64) error {
 	}
 
 	return nil
+}
+
+// toFloat64 конвертирует значение в float64
+func toFloat64(v any) float64 {
+	switch val := v.(type) {
+	case float64:
+		return val
+	case float32:
+		return float64(val)
+	case int:
+		return float64(val)
+	case int64:
+		return float64(val)
+	case int32:
+		return float64(val)
+	default:
+		return 0
+	}
+}
+
+// toBool конвертирует значение в bool
+func toBool(v any) bool {
+	switch val := v.(type) {
+	case bool:
+		return val
+	case float64:
+		return val != 0
+	case int:
+		return val != 0
+	case string:
+		return val == "true" || val == "1"
+	default:
+		return false
+	}
+}
+
+// toString конвертирует значение в string
+func toString(v any) string {
+	switch val := v.(type) {
+	case string:
+		return val
+	case float64:
+		return fmt.Sprintf("%v", val)
+	case bool:
+		return fmt.Sprintf("%v", val)
+	default:
+		return fmt.Sprintf("%v", val)
+	}
 }
 
 // CloneConfig клонирует конфиг (создает копию указателя)
