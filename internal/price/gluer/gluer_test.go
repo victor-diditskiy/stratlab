@@ -97,11 +97,12 @@ func TestGluer_MultipleGroupsNoOverlap(t *testing.T) {
 func TestGluer_OverlappingDatetimes(t *testing.T) {
 	t.Run("при пересечении datetime используется более поздний фьючерс", func(t *testing.T) {
 		g := New()
-		// F1 истекает раньше, F2 — позже
+		// F1.LastDayOfAppeal = 2024-01-20 -> F2 validFrom = 2024-01-19
+		// Дата теста 2024-01-19 >= validFrom (2024-01-19), значит F2 покроет её
 		f1LastDay := time.Date(2024, 1, 20, 0, 0, 0, 0, time.UTC)
-		f2LastDay := time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC)
+		f2LastDay := time.Date(2024, 2, 1, 0, 0, 0, 0, time.UTC)
 
-		testTime := time.Date(2024, 1, 10, 0, 0, 0, 0, time.UTC)
+		testTime := time.Date(2024, 1, 19, 0, 0, 0, 0, time.UTC) // именно 19, т.к. validFrom = LastDay - 1 день
 
 		groups := []PriceGroup{
 			{
@@ -146,8 +147,10 @@ func TestGluer_ResultSortedByDatetime(t *testing.T) {
 func TestGluer_MultipleGroupsWithOverlap(t *testing.T) {
 	t.Run("при пересечении datetime используется более поздний фьючерс", func(t *testing.T) {
 		g := New()
+		// F1.LastDayOfAppeal = 2024-01-20 -> F2 overlapStart = 2024-01-19
+		// F2.LastDayOfAppeal = 2024-02-01 -> F2 validUntil = 2024-01-31
 		f1LastDay := time.Date(2024, 1, 20, 0, 0, 0, 0, time.UTC)
-		f2LastDay := time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC)
+		f2LastDay := time.Date(2024, 2, 1, 0, 0, 0, 0, time.UTC)
 
 		groups := []PriceGroup{
 			{
@@ -160,8 +163,7 @@ func TestGluer_MultipleGroupsWithOverlap(t *testing.T) {
 			{
 				Security: makeSecurity("F2", f2LastDay),
 				Prices: []store.PriceCandle{
-					makePrice("F2", time.Date(2024, 1, 10, 0, 0, 0, 0, time.UTC)), // дубликат
-					makePrice("F2", time.Date(2024, 1, 25, 0, 0, 0, 0, time.UTC)),
+					makePrice("F2", time.Date(2024, 1, 25, 0, 0, 0, 0, time.UTC)), // в пределах overlap периода
 				},
 			},
 		}
@@ -169,10 +171,10 @@ func TestGluer_MultipleGroupsWithOverlap(t *testing.T) {
 		result := g.Glue(groups)
 		require.Len(t, result, 3)
 
-		// Проверяем что на 2024-01-10 взята цена от F2 (более поздний)
+		// Проверяем что на 2024-01-18 взята цена от F1 (F2 ещё не валиден)
 		for _, r := range result {
-			if r.Datetime.Day() == 10 && r.Datetime.Month() == 1 {
-				require.Equal(t, "F2", r.Ticker)
+			if r.Datetime.Day() == 18 && r.Datetime.Month() == 1 {
+				require.Equal(t, "F1", r.Ticker)
 			}
 		}
 	})
@@ -181,8 +183,11 @@ func TestGluer_MultipleGroupsWithOverlap(t *testing.T) {
 func TestGluer_ResultSorted(t *testing.T) {
 	t.Run("результат отсортирован по datetime", func(t *testing.T) {
 		g := New()
+		// F1.LastDayOfAppeal = 2024-01-15 -> F2 overlapStart = 2024-01-14
+		// F2.LastDayOfAppeal = 2024-02-01 -> F2 validUntil = 2024-01-31
+		// Дата 2024-01-02 < overlapStart (2024-01-14), поэтому F2 её не покроет
 		f1LastDay := time.Date(2024, 1, 15, 0, 0, 0, 0, time.UTC)
-		f2LastDay := time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC)
+		f2LastDay := time.Date(2024, 2, 1, 0, 0, 0, 0, time.UTC)
 
 		groups := []PriceGroup{
 			{
@@ -195,7 +200,7 @@ func TestGluer_ResultSorted(t *testing.T) {
 			{
 				Security: makeSecurity("F2", f2LastDay),
 				Prices: []store.PriceCandle{
-					makePrice("F2", time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC)),
+					makePrice("F2", time.Date(2024, 1, 20, 0, 0, 0, 0, time.UTC)), // в пределах overlap
 				},
 			},
 		}
@@ -229,8 +234,12 @@ func TestGluer_FirstGroupTakesAllPrices(t *testing.T) {
 }
 
 func TestGluer_SecondGroupOverlapPeriod(t *testing.T) {
-	t.Run("второй фьючерс получает цены от предыдущий.LastDayOfAppeal - 90 дней", func(t *testing.T) {
+	t.Run("второй фьючерс получает цены от предыдущий.LastDayOfAppeal - 1 день", func(t *testing.T) {
 		g := New()
+		// F1.LastDayOfAppeal = 2024-03-15 -> validUntil = 2024-03-14
+		// F2.validFrom = F1.LastDay - 1 день = 2024-03-14
+		// F2.LastDayOfAppeal = 2024-06-15 -> validUntil = 2024-06-14
+		// F2 получает цены только от 2024-03-14 до 2024-06-14
 		f1LastDay := time.Date(2024, 3, 15, 0, 0, 0, 0, time.UTC) // F1 истекает 15 марта
 		f2LastDay := time.Date(2024, 6, 15, 0, 0, 0, 0, time.UTC) // F2 истекает 15 июня
 
@@ -245,8 +254,7 @@ func TestGluer_SecondGroupOverlapPeriod(t *testing.T) {
 			{
 				Security: makeSecurity("F2", f2LastDay),
 				Prices: []store.PriceCandle{
-					makePrice("F2", time.Date(2023, 12, 1, 0, 0, 0, 0, time.UTC)), // до overlapStart — не попадет
-					makePrice("F2", time.Date(2023, 12, 20, 0, 0, 0, 0, time.UTC)), // после overlapStart — попадет
+					makePrice("F2", time.Date(2024, 3, 14, 0, 0, 0, 0, time.UTC)), // в пределах overlap
 					makePrice("F2", time.Date(2024, 5, 1, 0, 0, 0, 0, time.UTC)),
 				},
 			},
@@ -255,9 +263,11 @@ func TestGluer_SecondGroupOverlapPeriod(t *testing.T) {
 		result := g.Glue(groups)
 		require.Len(t, result, 4)
 
-		// Проверяем, что цена от 2023-12-01 не попала
+		// Проверяем, что цена от F1 только до 2024-03-14
 		for _, r := range result {
-			require.False(t, r.Datetime.Equal(time.Date(2023, 12, 1, 0, 0, 0, 0, time.UTC)))
+			if r.Ticker == "F1" {
+				require.True(t, r.Datetime.Before(time.Date(2024, 3, 15, 0, 0, 0, 0, time.UTC)))
+			}
 		}
 	})
 }

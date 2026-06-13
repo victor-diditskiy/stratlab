@@ -9,7 +9,7 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/price/provider/mock"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	mock_store "github.com/victor-diditskiy/finam-downloader/internal/store/mocks"
-	"go.uber.org/mock/gomock"
+	gomock "github.com/golang/mock/gomock"
 )
 
 func TestLoad_DateValidation(t *testing.T) {

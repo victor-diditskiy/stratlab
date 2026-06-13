@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/victor-diditskiy/finam-downloader/internal/moex/exporter"
 	"github.com/victor-diditskiy/finam-downloader/internal/moex/exporter/mock"
-	"go.uber.org/mock/gomock"
+	gomock "github.com/golang/mock/gomock"
 )
 
 func TestValidateInput(t *testing.T) {

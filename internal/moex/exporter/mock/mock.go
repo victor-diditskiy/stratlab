@@ -7,7 +7,7 @@ package mock
 import (
 	reflect "reflect"
 
-	gomock "go.uber.org/mock/gomock"
+	gomock "github.com/golang/mock/gomock"
 	exporter "github.com/victor-diditskiy/finam-downloader/internal/moex/exporter"
 )
 

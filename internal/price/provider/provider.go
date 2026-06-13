@@ -119,7 +119,6 @@ func (p *moexProvider) Get1MPrices(ctx context.Context, ticker string, from, to 
 // Канал закрывается после завершения загрузки.
 // loadedDates - map уже загруженных дат (формат YYYY-MM-DD), может быть nil.
 func (p *moexProvider) Get1MPricesWithProgress(ctx context.Context, ticker string, from, to time.Time, securityType exporter.SecurityType, loadedDates map[string]bool) <-chan ProviderUpdate {
-	loadedDates = nil
 	updateCh := make(chan ProviderUpdate, 10)
 
 	if err := validateInput(ticker, from, to); err != nil {
