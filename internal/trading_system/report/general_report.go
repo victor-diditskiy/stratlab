@@ -2,103 +2,167 @@ package report
 
 import (
 	"fmt"
+	"math"
+	"time"
 
+	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
 )
 
 type GeneralReportConfig struct {
-	DealList []*deals.Deal
+	DealList     []*deals.Deal
+	StartCapital float64   // Начальный капитал
+	From         time.Time // Начало периода
+	To           time.Time // Конец периода
+	RiskFreeRate float64   // Годовая безрисковая ставка
 }
 
-// generateGeneralReport создаёт общий статистический отчёт
-func (g *ReportGenerator) generateGeneralReport(config *GeneralReportConfig) (RawReport, error) {
+// generateGeneralReport создаёт общий статистический отчёт и возвращает структуру для БД
+func (g *ReportGenerator) generateGeneralReport(config *GeneralReportConfig) (*store.GeneralReportData, error) {
 	if config == nil {
 		return nil, fmt.Errorf("config is nil")
 	}
 
-	// Конвертация []*deals.Deal в []DealPointer
-	dealPointers := make([]DealPointer, len(config.DealList))
-	for i, d := range config.DealList {
-		dealPointers[i] = d
+	dealList := config.DealList
+	dealCount := len(dealList)
+	startCapital := config.StartCapital
+
+	// Если нет сделок - возвращаем пустую структуру
+	if dealCount == 0 {
+		return &store.GeneralReportData{}, nil
 	}
 
-	// Расчёт всей статистики
-	s := CalculateStats(dealPointers, g.config.StartCapital, g.config.RiskFreeRate, g.config.From, g.config.To)
+	// === Базовые метрики ===
+	totalProfit := SumProfit(dealList)
+	totalCommission := SumCommission(dealList)
+	totalCommissionPercent := 0.0
+	if startCapital > 0 {
+		totalCommissionPercent = (totalCommission / startCapital) * 100
+	}
+	totalSlippage := SumSlippage(dealList)
+	totalSlippagePercent := 0.0
+	if startCapital > 0 {
+		totalSlippagePercent = (totalSlippage / startCapital) * 100
+	}
+	profitPercent := 0.0
+	if startCapital > 0 {
+		profitPercent = (totalProfit / startCapital) * 100
+	}
+	totalMFE := SumMFE(dealList)
+	totalMAE := SumMAE(dealList)
+	totalMFEPercent := 0.0
+	if startCapital > 0 {
+		totalMFEPercent = (totalMFE / startCapital) * 100
+	}
+	totalMAEPercent := 0.0
+	if startCapital > 0 {
+		totalMAEPercent = (totalMAE / startCapital) * 100
+	}
 
-	// Расчёт дополнительных метрик
-	dealCount := len(config.DealList)
+	// === Выигрышные сделки ===
+	wins := FilterWins(dealList)
+	winCount := len(wins)
+	winPercent := float64(winCount) / float64(dealCount) * 100
+	totalWinProfit := SumProfit(wins)
+	avgWinProfit := AvgProfit(wins)
+	avgWinPercent := AvgProfitPercent(wins)
 
-	// Годовая/месячная доходность
+	// === Убыточные сделки ===
+	losses := FilterLosses(dealList)
+	loseCount := len(losses)
+	losePercent := float64(loseCount) / float64(dealCount) * 100
+	totalLoss := SumProfit(losses)
+	avgLoss := AvgProfit(losses)
+	avgLossPercent := AvgProfitPercent(losses)
+
+	// === Max consecutive ===
+	maxConsecutiveWins := MaxConsecutive(dealList, true)
+	maxConsecutiveLosses := MaxConsecutive(dealList, false)
+
+	// === Profit factor ===
+	var profitFactor float64
+	if totalLoss != 0 {
+		profitFactor = math.Abs(totalWinProfit / totalLoss)
+	}
+
+	// === Win rate ===
+	var winRate float64
+	if avgLoss != 0 {
+		winRate = math.Abs(avgWinProfit / avgLoss)
+	}
+
+	// === Годовая/месячная доходность ===
 	var annualReturn, monthlyReturn float64
-	if dealCount > 0 && g.config.To.After(g.config.From) {
-		annualReturn = CalculateAnnualReturn(s.ProfitPercent, g.config.From, g.config.To)
-		monthlyReturn = CalculateMonthlyReturn(s.ProfitPercent, g.config.From, g.config.To)
+	if config.To.After(config.From) {
+		annualReturn = CalculateAnnualReturn(profitPercent, config.From, config.To)
+		monthlyReturn = CalculateMonthlyReturn(profitPercent, config.From, config.To)
 	}
 
-	// Расчёт просадок
-	if dealCount > 0 {
-		capitalPoints := BuildCapitalCurve(dealPointers, g.config.StartCapital, nil)
-		maxDrawdown, maxDrawdownPercent, maxDrawdownDate, fixedMaxDrawdown, fixedMaxDrawdownDate := CalculateDrawdowns(capitalPoints, g.config.StartCapital)
-		s.MaxDrawdown = maxDrawdown
-		s.MaxDrawdownPercent = maxDrawdownPercent
-		s.MaxDrawdownDate = maxDrawdownDate
-		s.FixedMaxDrawdown = fixedMaxDrawdown
-		s.FixedMaxDrawdownDate = fixedMaxDrawdownDate
+	// === Просадки ===
+	capitalPoints := BuildCapitalCurve(dealList, startCapital, nil)
+	maxDrawdown, maxDrawdownPercent, maxDrawdownDate, fixedMaxDrawdown, fixedMaxDrawdownDate := CalculateDrawdowns(capitalPoints, startCapital)
+
+	// === Факторы восстановления ===
+	recoveryFactor := CalculateRecoveryFactor(totalProfit, maxDrawdown)
+	var fixedRecoveryFactor float64
+	if fixedMaxDrawdown > 0 {
+		fixedRecoveryFactor = totalProfit / fixedMaxDrawdown
 	}
 
-	// Факторы восстановления
-	s.RecoveryFactor = CalculateRecoveryFactor(s.TotalProfit, s.MaxDrawdown)
-	if s.FixedMaxDrawdown > 0 {
-		s.FixedRecoveryFactor = s.TotalProfit / s.FixedMaxDrawdown
+	// === Sharpe и Sortino ===
+	// Используем даты из кривой капитала для расчёта дневных доходностей
+	var tradingDates []time.Time
+	for _, cp := range capitalPoints {
+		tradingDates = append(tradingDates, cp.Date)
+	}
+	dailyReturns := CalculateDailyReturns(capitalPoints, tradingDates)
+	var sharpeRatio, sortinoRatio float64
+	if len(dailyReturns) >= 2 {
+		sharpeRatio = CalculateSharpeRatio(dailyReturns, config.RiskFreeRate)
+		sortinoRatio = CalculateSortinoRatio(dailyReturns, config.RiskFreeRate)
 	}
 
-	// Запись данных в формате из требований
-	records := RawReport{
-		{";Все"},
-		{"Чистый П/У", formatFloat(s.TotalProfit)},
-		{"Комиссия", formatFloat(s.TotalCommission)},
-		{"Комиссия %", formatPercent(s.TotalCommissionPercent)},
-		{"Проскальзывание", formatFloat(s.TotalSlippage)},
-		{"Проскальзывание %", formatPercent(s.TotalSlippagePercent)},
-		{"Чистый П/У %", formatPercent(s.ProfitPercent)},
-		{"Общий MFE", formatFloat(s.TotalMFE)},
-		{"Общий MAE", formatFloat(s.TotalMAE)},
-		{"Общий MFE %", formatPercent(s.TotalMFEPercent)},
-		{"Общий MAE %", formatPercent(s.TotalMAEPercent)},
-		{"Доходность в год", formatPercent(annualReturn)},
-		{"Доходность в месяц", formatPercent(monthlyReturn)},
-		{";"},
-		{"Количество сделок", fmt.Sprintf("%d", s.DealCount)},
-		{"Средний П/У", formatFloat(s.AvgProfit)},
-		{"Средний П/У %", formatPercent(s.AvgProfitPercent)},
-		{";"},
-		{"Выиграно сделок", fmt.Sprintf("%d", s.WinCount)},
-		{"Выиграно %", formatPercent(s.WinPercent)},
-		{"Общая прибыль", formatFloat(s.TotalWinProfit)},
-		{"Средняя прибыль", formatFloat(s.AvgWinProfit)},
-		{"Средняя прибыль %", formatPercent(s.AvgWinPercent)},
-		{"Максимум подряд", fmt.Sprintf("%d", s.MaxConsecutiveWins)},
-		{";"},
-		{"Убыточных сделок", fmt.Sprintf("%d", s.LoseCount)},
-		{"Убыточно %", formatPercent(s.LosePercent)},
-		{"Общий убыток", formatFloat(s.TotalLoss)},
-		{"Средний убыток", formatFloat(s.AvgLoss)},
-		{"Средний убыток %", formatPercent(s.AvgLossPercent)},
-		{"Максимум подряд", fmt.Sprintf("%d", s.MaxConsecutiveLosses)},
-		{";"},
-		{"Макс. просадка", formatFloat(s.MaxDrawdown)},
-		{"День макс. просадки", formatDate(s.MaxDrawdownDate)},
-		{"Макс. просадка %", formatPercent(s.MaxDrawdownPercent)},
-		{"Фикс. макс. просадка", formatFloat(s.FixedMaxDrawdown)},
-		{"День фикс. макс. просадки", formatDate(s.FixedMaxDrawdownDate)},
-		{";"},
-		{"Профит фактор", formatFloat(s.ProfitFactor)},
-		{"Фактор восстановления", formatFloat(s.RecoveryFactor)},
-		{"Фикс. Фактор восст.", formatFloat(s.FixedRecoveryFactor)},
-		{"Коэф. выигрыша", formatFloat(s.WinRate)},
-		{"Коэф. Шарпа", formatFloat(s.SharpeRatio)},
-		{"Коэф. Сортино", formatFloat(s.SortinoRatio)},
+	// Заполнение структуры для БД
+	data := &store.GeneralReportData{
+		TotalProfit:            totalProfit,
+		TotalCommission:        totalCommission,
+		TotalCommissionPercent: totalCommissionPercent,
+		TotalSlippage:          totalSlippage,
+		TotalSlippagePercent:   totalSlippagePercent,
+		ProfitPercent:          profitPercent,
+		TotalMFE:               totalMFE,
+		TotalMAE:               totalMAE,
+		TotalMFEPercent:        totalMFEPercent,
+		TotalMAEPercent:        totalMAEPercent,
+		AnnualReturn:           annualReturn,
+		MonthlyReturn:          monthlyReturn,
+		DealCount:              dealCount,
+		AvgProfit:              AvgProfit(dealList),
+		AvgProfitPercent:       AvgProfitPercent(dealList),
+		WinCount:               winCount,
+		WinPercent:             winPercent,
+		TotalWinProfit:         totalWinProfit,
+		AvgWinProfit:           avgWinProfit,
+		AvgWinPercent:          avgWinPercent,
+		MaxConsecutiveWins:     maxConsecutiveWins,
+		LoseCount:              loseCount,
+		LosePercent:            losePercent,
+		TotalLoss:              totalLoss,
+		AvgLoss:                avgLoss,
+		AvgLossPercent:         avgLossPercent,
+		MaxConsecutiveLosses:   maxConsecutiveLosses,
+		MaxDrawdown:            maxDrawdown,
+		MaxDrawdownDate:        maxDrawdownDate,
+		MaxDrawdownPercent:     maxDrawdownPercent,
+		FixedMaxDrawdown:       fixedMaxDrawdown,
+		FixedMaxDrawdownDate:   fixedMaxDrawdownDate,
+		ProfitFactor:           profitFactor,
+		RecoveryFactor:         recoveryFactor,
+		FixedRecoveryFactor:    fixedRecoveryFactor,
+		WinRate:                winRate,
+		SharpeRatio:            sharpeRatio,
+		SortinoRatio:           sortinoRatio,
 	}
 
-	return records, nil
+	return data, nil
 }

@@ -16,7 +16,7 @@ type DivDispersionReportConfig struct {
 
 func (g *ReportGenerator) GenerateDividendProfitDispersionReport(
 	config *DivDispersionReportConfig,
-) (RawReport, error) {
+) (*store.DivDispersionReportData, error) {
 	if config == nil {
 		return nil, fmt.Errorf("config is nil")
 	}
@@ -74,9 +74,7 @@ func (g *ReportGenerator) GenerateDividendProfitDispersionReport(
 
 	sort.Float64s(dispersionRelSl)
 
-	records := RawReport{
-		{"Див. дох, %", "Кол-во дивов, %", "Дох %", "MFE %"},
-	}
+	items := make([]store.DivDispersionItem, 0, len(dispersionRelSl))
 	for _, divProfit := range dispersionRelSl {
 		divCnt := divProfitDispersion[divProfit]
 		divCntRel := fmt.Sprintf("%.2f%%", float64(divCnt)/float64(cnt)*100)
@@ -86,14 +84,15 @@ func (g *ReportGenerator) GenerateDividendProfitDispersionReport(
 
 		maeProfit, _ := mfeProfitDispersion[divProfit]
 		maeProfitRel := fmt.Sprintf("%.2f%%", maeProfit/config.StartCapital*100)
-		record := []string{
-			fmt.Sprintf("%f", divProfit),
-			divCntRel,
-			dealProfitRel,
-			maeProfitRel,
+
+		item := store.DivDispersionItem{
+			DivProfitPercent:  fmt.Sprintf("%f", divProfit),
+			DivCountPercent:   divCntRel,
+			DealProfitPercent: dealProfitRel,
+			MFEPercent:        maeProfitRel,
 		}
-		records = append(records, record)
+		items = append(items, item)
 	}
 
-	return records, nil
+	return &store.DivDispersionReportData{Items: items}, nil
 }

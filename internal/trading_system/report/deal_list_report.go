@@ -8,6 +8,14 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
 )
 
+// sortedDeals сортирует сделки по дате входа (ASC) без копирования
+func sortedDeals(deals []*deals.Deal) []*deals.Deal {
+	sort.SliceStable(deals, func(i, j int) bool {
+		return deals[i].InDate.Before(deals[j].InDate)
+	})
+	return deals
+}
+
 type DealListReportConfig struct {
 	DealList []*deals.Deal
 }
@@ -34,12 +42,8 @@ func (g *ReportGenerator) generateDealListReport(config *DealListReportConfig) (
 		return nil, fmt.Errorf("config is nil")
 	}
 
-	// Сортировка сделок по дате входа (ASC)
-	sortedDeals := make([]*deals.Deal, len(config.DealList))
-	copy(sortedDeals, config.DealList)
-	sort.Slice(sortedDeals, func(i, j int) bool {
-		return sortedDeals[i].InDate.Before(sortedDeals[j].InDate)
-	})
+	// Сортировка сделок по дате входа (ASC) без копирования
+	sortedDeals := sortedDeals(config.DealList)
 
 	// Заголовок
 	records := RawReport{

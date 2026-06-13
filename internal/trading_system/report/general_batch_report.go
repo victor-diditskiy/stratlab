@@ -33,13 +33,13 @@ func (g *ReportGenerator) generateGeneralBatchReport(config *GeneralBatchReportC
 	header := []string{""}
 	var generalReports []RawReport
 	for _, batch := range config.Batches {
-		generalRawReport, err := g.generateGeneralReport(&GeneralReportConfig{DealList: batch.DealList})
+		generalData, err := g.generateGeneralReport(&GeneralReportConfig{DealList: batch.DealList})
 		if err != nil {
 			return nil, err
 		}
 
 		header = append(header, batch.Code)
-		generalReports = append(generalReports, generalRawReport)
+		generalReports = append(generalReports, generalReportToRaw(generalData))
 	}
 
 	rawReport = append(rawReport, header)

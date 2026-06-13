@@ -3,26 +3,27 @@ package report
 import (
 	"fmt"
 
+	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
 )
 
 type CapitalReportConfig struct {
-	DealList []*deals.Deal
+	DealList     []*deals.Deal
+	StartCapital float64
 }
 
 // generateCapitalReport создаёт отчёт об изменении капитала
-func (g *ReportGenerator) generateCapitalReport(config *CapitalReportConfig) (RawReport, error) {
+func (g *ReportGenerator) generateCapitalReport(config *CapitalReportConfig) (*store.CapitalReportData, error) {
 	if config == nil {
 		return nil, fmt.Errorf("config is nil")
 	}
 
-	// Заголовок
-	records := RawReport{
-		{"Дата", "Капитал", "П/У руб", "П/У %"},
+	capitalReport := &store.CapitalReportData{
+		CapitalCurve: make([]store.CapitalPoint, 0),
 	}
 
 	if len(config.DealList) == 0 {
-		return records, nil
+		return capitalReport, nil
 	}
 
 	// Построение кривой капитала
@@ -31,10 +32,10 @@ func (g *ReportGenerator) generateCapitalReport(config *CapitalReportConfig) (Ra
 		dealPointers[i] = d
 	}
 
-	capitalPoints := BuildCapitalCurve(dealPointers, g.config.StartCapital, nil)
+	capitalPoints := BuildCapitalCurve(dealPointers, config.StartCapital, nil)
 
 	var prevCapital float64
-	firstCapital := g.config.StartCapital
+	firstCapital := config.StartCapital
 
 	for i, cp := range capitalPoints {
 		var profitRub, profitPercent float64
@@ -48,17 +49,17 @@ func (g *ReportGenerator) generateCapitalReport(config *CapitalReportConfig) (Ra
 			profitPercent = (profitRub / prevCapital) * 100
 		}
 
-		record := []string{
-			formatDate(cp.Date),
-			formatFloat(cp.Capital),
-			formatFloat(profitRub),
-			formatPercent(profitPercent),
+		point := store.CapitalPoint{
+			Date:          cp.Date,
+			Capital:       cp.Capital,
+			ProfitRub:     profitRub,
+			ProfitPercent: profitPercent,
 		}
 
-		records = append(records, record)
+		capitalReport.CapitalCurve = append(capitalReport.CapitalCurve, point)
 
 		prevCapital = cp.Capital
 	}
 
-	return records, nil
+	return capitalReport, nil
 }

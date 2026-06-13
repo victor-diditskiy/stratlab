@@ -2,6 +2,7 @@ package report
 
 import (
 	"math"
+	"sort"
 	"time"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
@@ -9,127 +10,6 @@ import (
 
 // DealPointer is a type alias to work around import issues
 type DealPointer = *deals.Deal
-
-// Stats содержит рассчитанную статистику по набору сделок
-type Stats struct {
-	// Базовые метрики
-	TotalProfit            float64 // SUM(Deal.Profit)
-	TotalCommission        float64 // SUM(Deal.Commission)
-	TotalCommissionPercent float64 // SUM(Deal.Commission) / StartCapital) * 100%
-	TotalSlippage          float64 // SUM(Deal.Slippage)
-	TotalSlippagePercent   float64 // SUM(Deal.Slippage) / StartCapital * 100%
-	ProfitPercent          float64 // (SUM(Deal.Profit) / StartCapital) * 100%
-	TotalMFE               float64 // SUM(Deal.MFE)
-	TotalMAE               float64 // SUM(Deal.MAE)
-	TotalMFEPercent        float64 // SUM(Deal.MFERel)/StartCapital
-	TotalMAEPercent        float64 // SUM(Deal.MAERel)/StartCapital
-	DealCount              int     // COUNT(Deals)
-	AvgProfit              float64 // AVG(Deal.Profit)
-	AvgProfitPercent       float64 // AVG(Deal.ProfitRel)
-
-	// Выигрышные сделки
-	WinCount           int     // COUNT(Deals WHERE Profit > 0)
-	WinPercent         float64 // WinCount / DealCount * 100%
-	TotalWinProfit     float64 // SUM(Deals WHERE Profit > 0)
-	AvgWinProfit       float64 // AVG(Deals WHERE Profit > 0)
-	AvgWinPercent      float64 // AVG(Deals WHERE Profit > 0).ProfitRel
-	MaxConsecutiveWins int     // Max consecutive Profit > 0
-
-	// Убыточные сделки
-	LoseCount            int     // COUNT(Deals WHERE Profit < 0)
-	LosePercent          float64 // LoseCount / DealCount * 100%
-	TotalLoss            float64 // SUM(Deals WHERE Profit < 0)
-	AvgLoss              float64 // AVG(Deals WHERE Profit < 0)
-	AvgLossPercent       float64 // AVG(Deals WHERE Profit < 0).ProfitRel
-	MaxConsecutiveLosses int     // Max consecutive Profit < 0
-
-	// Продвинутые метрики
-	MaxDrawdown            float64   // MIN(capital)
-	MaxDrawdownDate        time.Time // Date at MIN(capital)
-	MaxDrawdownPercent     float64   // (MAX(peak - capital) / peak) * 100%
-	MaxDrawdownDatePercent time.Time // Date of max drawdown percent
-	FixedMaxDrawdown       float64   // (peak - min) / peak * 100%
-	FixedMaxDrawdownDate   time.Time // Date of recovery
-
-	ProfitFactor        float64 // ABS(TotalWinProfit / TotalLoss), 0 if TotalLoss = 0
-	RecoveryFactor      float64 // TotalProfit / MaxDrawdown, 0 if MaxDrawdown = 0
-	FixedRecoveryFactor float64 // TotalProfit / FixedMaxDrawdown
-	WinRate             float64 // ABS(AvgWinProfit / AvgLoss), 0 if AvgLoss = 0
-
-	SharpeRatio  float64 // (avgDailyReturn - riskFreeRate/365) / stdDev
-	SortinoRatio float64 // Similar to Sharpe, but stdDev only of negative returns
-}
-
-// CalculateStats рассчитывает всю статистику для переданных сделок
-func CalculateStats(dealList []DealPointer, startCapital, riskFreeRate float64, from, to time.Time) Stats {
-	s := Stats{}
-
-	if len(dealList) == 0 {
-		return s
-	}
-
-	// Basic metrics
-	s.TotalProfit = SumProfit(dealList)
-	s.TotalCommission = SumCommission(dealList)
-	s.TotalCommissionPercent = (s.TotalCommission / startCapital) * 100
-	s.TotalSlippage = SumSlippage(dealList)
-	s.TotalSlippagePercent = (s.TotalSlippage / startCapital) * 100
-	s.DealCount = len(dealList)
-
-	if startCapital > 0 {
-		s.ProfitPercent = (s.TotalProfit / startCapital) * 100
-	}
-
-	s.AvgProfit = AvgProfit(dealList)
-	s.AvgProfitPercent = AvgProfitPercent(dealList)
-	s.TotalMFE = SumMFE(dealList)
-	s.TotalMAE = SumMAE(dealList)
-	// TotalMFEPercent = (TotalMFE / StartCapital) * 100%
-	if startCapital > 0 {
-		s.TotalMFEPercent = (s.TotalMFE / startCapital) * 100
-		s.TotalMAEPercent = (s.TotalMAE / startCapital) * 100
-	}
-
-	// Winning deals
-	wins := FilterWins(dealList)
-	s.WinCount = len(wins)
-	if s.DealCount > 0 {
-		s.WinPercent = float64(s.WinCount) / float64(s.DealCount) * 100
-	}
-	if s.WinCount > 0 {
-		s.TotalWinProfit = SumProfit(wins)
-		s.AvgWinProfit = AvgProfit(wins)
-		s.AvgWinPercent = AvgProfitPercent(wins)
-	}
-
-	// Losing deals
-	losses := FilterLosses(dealList)
-	s.LoseCount = len(losses)
-	if s.DealCount > 0 {
-		s.LosePercent = float64(s.LoseCount) / float64(s.DealCount) * 100
-	}
-	if s.LoseCount > 0 {
-		s.TotalLoss = SumProfit(losses)
-		s.AvgLoss = AvgProfit(losses)
-		s.AvgLossPercent = AvgProfitPercent(losses)
-	}
-
-	// Max consecutive
-	s.MaxConsecutiveWins = MaxConsecutive(dealList, true)
-	s.MaxConsecutiveLosses = MaxConsecutive(dealList, false)
-
-	// Profit factor (handle division by zero)
-	if s.TotalLoss != 0 {
-		s.ProfitFactor = math.Abs(s.TotalWinProfit / s.TotalLoss)
-	}
-
-	// Win rate (handle division by zero)
-	if s.AvgLoss != 0 {
-		s.WinRate = math.Abs(s.AvgWinProfit / s.AvgLoss)
-	}
-
-	return s
-}
 
 // SumProfit возвращает сумму всех прибылей
 func SumProfit(deals []DealPointer) float64 {
@@ -231,7 +111,7 @@ func MaxConsecutive(deals []DealPointer, wins bool) int {
 
 		if wins && isWin {
 			currentCount++
-		} else if !wins && !isWin && d.Profit < 0 {
+		} else if !wins && !isWin { // !isWin already means Profit <= 0
 			currentCount++
 		} else {
 			if currentCount > maxCount {
@@ -298,13 +178,9 @@ func BuildCapitalCurve(deals []DealPointer, startCapital float64, tradingDates [
 	}
 
 	// Sort by date
-	for i := 0; i < len(capitalPoints)-1; i++ {
-		for j := i + 1; j < len(capitalPoints); j++ {
-			if capitalPoints[j].Date.Before(capitalPoints[i].Date) {
-				capitalPoints[i], capitalPoints[j] = capitalPoints[j], capitalPoints[i]
-			}
-		}
-	}
+	sort.Slice(capitalPoints, func(i, j int) bool {
+		return capitalPoints[i].Date.Before(capitalPoints[j].Date)
+	})
 
 	return capitalPoints
 }
@@ -322,7 +198,7 @@ func CalculateDrawdowns(capitalPoints []CapitalPoint, startCapital float64) (
 
 	// Track max drawdown (minimum capital)
 	minCapital := capitalPoints[0].Capital
-	minCapitalDate := time.Time{} // placeholder, will be updated
+	minCapitalDate := capitalPoints[0].Date // инициализируем первой датой
 	maxDrawdown = startCapital - minCapital // absolute drawdown from start
 
 	// Track fixed max drawdown (peak to trough)
