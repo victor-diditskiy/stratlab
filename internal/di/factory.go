@@ -1,0 +1,163 @@
+package di
+
+import (
+	"database/sql"
+	"fmt"
+	"os"
+
+	_ "github.com/lib/pq"
+
+	"github.com/victor-diditskiy/finam-downloader/internal/price/gluer"
+	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/config"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
+	tsfactory "github.com/victor-diditskiy/finam-downloader/internal/trading_system/factory"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/report"
+)
+
+// BuildContainer создаёт контейнер с зависимостями для DivFarming TS
+func BuildContainer() (*Container, error) {
+	c := New()
+
+	// 1. Подключение к БД
+	db, err := initDB()
+	if err != nil {
+		return nil, fmt.Errorf("failed to connect to DB: %w", err)
+	}
+	c.Register("db", db)
+
+	// 2. Stores
+	dividendStore := store.NewDividendStore(db)
+	priceCandleStore := store.NewPriceCandleStore(db)
+	securitiesStore := store.NewSecurities(db)
+	executionStore := store.NewExecutionStore(db)
+	dealStore := store.NewDealStore(db)
+	momentumStore := store.NewMomentumStore(db)
+	tradingDatesStore := store.NewTradingDateStore(db)
+	reportStore := store.NewReportStore(db)
+	labelStore := store.NewExecutionLabelStore(db)
+
+	c.Register("dividendStore", dividendStore)
+	c.Register("priceCandleStore", priceCandleStore)
+	c.Register("securitiesStore", securitiesStore)
+	c.Register("executionStore", executionStore)
+	c.Register("dealStore", dealStore)
+	c.Register("momentumStore", momentumStore)
+	c.Register("tradingDatesStore", tradingDatesStore)
+	c.Register("reportStore", reportStore)
+	c.Register("labelStore", labelStore)
+
+	reportGen := report.NewReportGenerator(reportStore)
+	c.Register("reportGenerator", reportGen)
+
+	dealFactory := deals.NewFactory()
+	c.Register("dealFactory", dealFactory)
+
+	gluerInstance := gluer.NewGluer()
+	c.Register("gluer", gluerInstance)
+
+	divFarmingTS, err := trading_system.NewDivFarmingTS(
+		config.DivFarmingConfigPath,
+		c.MustResolve("dividendStore").(store.DividendStore),
+		c.MustResolve("priceCandleStore").(store.PriceCandleStoreInterface),
+		reportGen,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create DivFarmingTS: %w", err)
+	}
+	c.Register("divFarmingTS", divFarmingTS)
+
+	divFarmingLongTS, err := trading_system.NewDivFarmingLongTS(
+		config.DivFarmingLongConfigPath,
+		c.MustResolve("dividendStore").(store.DividendStore),
+		c.MustResolve("priceCandleStore").(store.PriceCandleStoreInterface),
+		reportGen,
+		c.MustResolve("executionStore").(*store.ExecutionStore),
+		c.MustResolve("dealStore").(*store.DealStore),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create DivFarmingLongTS: %w", err)
+	}
+	c.Register("divFarmingLongTS", divFarmingLongTS)
+
+	divFarmingMomentumTS, err := trading_system.NewDivFarmingMomentumTS(
+		config.DivFarmingMomentumConfigPath,
+		c.MustResolve("dividendStore").(store.DividendStore),
+		c.MustResolve("priceCandleStore").(store.PriceCandleStoreInterface),
+		reportGen,
+		c.MustResolve("executionStore").(*store.ExecutionStore),
+		c.MustResolve("dealStore").(*store.DealStore),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create DivFarmingMomentumTS: %w", err)
+	}
+	c.Register("divFarmingMomentumTS", divFarmingMomentumTS)
+
+	futuresSimpleTS, err := trading_system.NewFuturesSimpleTS(
+		config.FutureSimpleConfigPath,
+		c.MustResolve("priceCandleStore").(store.PriceCandleStoreInterface),
+		c.MustResolve("securitiesStore").(*store.SecuritiesStore),
+		dealFactory,
+		gluerInstance,
+		reportGen,
+		c.MustResolve("executionStore").(*store.ExecutionStore),
+		c.MustResolve("dealStore").(*store.DealStore),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create FuturesSimpleTS: %w", err)
+	}
+	c.Register("futuresSimpleTS", futuresSimpleTS)
+
+	momentumTS, err := trading_system.NewMomentumTS(
+		config.MomentumConfigPath,
+		c.MustResolve("momentumStore").(store.MomentumStoreInterface),
+		c.MustResolve("priceCandleStore").(store.PriceCandleStoreInterface),
+		c.MustResolve("tradingDatesStore").(store.TradingDateStoreInterface),
+		c.MustResolve("executionStore").(*store.ExecutionStore),
+		c.MustResolve("dealStore").(*store.DealStore),
+		reportGen,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create MomentumTS: %w", err)
+	}
+	c.Register("momentumTS", momentumTS)
+
+	tsFactory := tsfactory.NewFactory(
+		divFarmingTS,
+		divFarmingLongTS,
+		divFarmingMomentumTS,
+		futuresSimpleTS,
+		momentumTS,
+	)
+	c.Register("tsFactory", tsFactory)
+
+	executor := trading_system.NewTradingSystemExecutor(
+		c.MustResolve("executionStore").(*store.ExecutionStore),
+		c.MustResolve("dealStore").(*store.DealStore),
+		c.MustResolve("reportStore").(*store.ReportStore),
+		reportGen,
+	)
+	c.Register("tsExecutor", executor)
+
+	return c, nil
+}
+
+// initDB инициализирует подключение к БД
+func initDB() (*sql.DB, error) {
+	dbURL := os.Getenv("DATABASE_URL")
+	if dbURL == "" {
+		dbURL = "postgresql://localhost:5432/shares_analyzer?sslmode=disable"
+	}
+
+	db, err := sql.Open("postgres", dbURL)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open DB: %w", err)
+	}
+
+	if err := db.Ping(); err != nil {
+		return nil, fmt.Errorf("failed to ping DB: %w", err)
+	}
+
+	return db, nil
+}
