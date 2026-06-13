@@ -90,7 +90,7 @@ func (s *TradingDateStore) GetTradingDates(ctx context.Context) (*TradingDates, 
 		}
 
 		result.DatesList = append(result.DatesList, date)
-		result.DatesMap[date.Format(time.RFC3339)] = struct{}{}
+		result.DatesMap[date.Format("2006-01-02")] = struct{}{}
 	}
 
 	if err = rows.Err(); err != nil {

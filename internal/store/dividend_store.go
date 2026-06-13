@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"fmt"
 	"time"
+
+	"github.com/lib/pq"
 )
 
 //go:generate go run go.uber.org/mock/mockgen -destination=mocks/dividend_store_mock.go -package=mock_store -source=dividend_store.go
@@ -183,7 +185,7 @@ func (s *dividendStoreImpl) GetBy(ctx context.Context, filter DividendFilter) ([
 
 	if len(filter.Tickers) > 0 {
 		query += fmt.Sprintf(" AND pd.ticker = ANY($%d)", argIndex)
-		args = append(args, filter.Tickers)
+		args = append(args, pq.Array(filter.Tickers))
 		argIndex++
 	}
 

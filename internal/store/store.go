@@ -10,7 +10,10 @@ import (
 )
 
 type Store struct {
-	db *sql.DB
+	db          *sql.DB
+	Reports     *ReportStore
+	Deals       *DealStore
+	Executions  *ExecutionStore
 }
 
 type MomentumKoefs struct {
@@ -52,7 +55,11 @@ type MomentumPrice struct {
 }
 
 func NewStore(db *sql.DB) *Store {
-	return &Store{db: db}
+	s := &Store{db: db}
+	s.Reports = NewReportStore(db)
+	s.Deals = NewDealStore(db)
+	s.Executions = NewExecutionStore(db)
+	return s
 }
 
 func (s *Store) GetMomentumKoefs(ctx context.Context, ticker string) ([]*MomentumKoefs, error) {

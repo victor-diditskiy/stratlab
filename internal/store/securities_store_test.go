@@ -53,7 +53,12 @@ func setupSecuritiesTestDB(t *testing.T) (*sql.DB, func()) {
 		_, err := db.Exec(`
             INSERT INTO securities (id, trade_code, isin, emitent_full_name, list_section, npp, supertype, instrument_type, instrument_category, registry_number, nominal, currency, issue_amount)
             VALUES ($1, $2, $3, $4, 'q', 1, $5, $6, $7, '1-00000000-A', 1, 'RUB', 1000000)
-            ON CONFLICT (id) DO NOTHING
+            ON CONFLICT (trade_code) DO UPDATE SET
+                isin = EXCLUDED.isin,
+                emitent_full_name = EXCLUDED.emitent_full_name,
+                supertype = EXCLUDED.supertype,
+                instrument_type = EXCLUDED.instrument_type,
+                instrument_category = EXCLUDED.instrument_category
         `, sec.id, sec.tradeCode, sec.tradeCode+"ISIN", sec.fullName, sec.supertype, sec.instrumentType, sec.instrumentCategory)
 		if err != nil {
 			t.Logf("Failed to insert test security %s: %v", sec.tradeCode, err)
@@ -132,9 +137,9 @@ func TestSecuritiesStore_FindBy_InstrumentCategory(t *testing.T) {
 	// Should find securities with common category
 	assert.GreaterOrEqual(t, len(securities), 3, "Should find at least 3 securities with common category")
 
-	// Verify all returned securities have instrument_type = "common"
+	// Verify all returned securities have instrument_category = "common"
 	for _, sec := range securities {
-		assert.Equal(t, "common", sec.InstrumentType, "All securities should have instrument_type 'common'")
+		assert.Equal(t, "common", sec.InstrumentCategory, "All securities should have instrument_category 'common'")
 	}
 }
 
@@ -160,7 +165,7 @@ func TestSecuritiesStore_FindBy_CombinedFilters(t *testing.T) {
 	// Verify all returned securities match both filters
 	for _, sec := range securities {
 		assert.Equal(t, "stock", sec.Supertype)
-		assert.Equal(t, "common", sec.InstrumentType)
+		assert.Equal(t, "common", sec.InstrumentCategory)
 	}
 }
 

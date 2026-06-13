@@ -127,13 +127,17 @@ func TestAddTradingDates_Integration(t *testing.T) {
 
 	// AC-HAPPY.3: Idempotency - повторный вызов не создаёт дубликаты
 	t.Run("AC-HAPPY.3 no duplicates on repeated call", func(t *testing.T) {
+		// Очистка перед тестом
+		_, err := db.ExecContext(ctx, "TRUNCATE TABLE trading_dates CASCADE")
+		require.NoError(t, err, "failed to truncate table")
+
 		testDates := []time.Time{
 			time.Date(2024, 2, 1, 0, 0, 0, 0, time.UTC),
 			time.Date(2024, 2, 2, 0, 0, 0, 0, time.UTC),
 		}
 
 		// Первый вызов
-		err := storeInstance.AddTradingDates(ctx, testDates)
+		err = storeInstance.AddTradingDates(ctx, testDates)
 		require.NoError(t, err, "first AddTradingDates failed")
 
 		// Повторный вызов с теми же датами

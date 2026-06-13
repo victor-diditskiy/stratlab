@@ -20,6 +20,14 @@ func NewDealStore(db *sql.DB) *DealStore {
 	return &DealStore{db: db}
 }
 
+// getDB returns db or transaction from context
+func (s *DealStore) getDB(ctx context.Context) dbQuerier {
+	if tx, ok := GetTx(ctx); ok {
+		return tx
+	}
+	return s.db
+}
+
 // SaveDeals saves a list of deals to the database
 func (s *DealStore) SaveDeals(ctx context.Context, dealList []*Deal) error {
 	if len(dealList) == 0 {
@@ -73,7 +81,8 @@ func (s *DealStore) SaveDeals(ctx context.Context, dealList []*Deal) error {
 	}
 
 	query += strings.Join(rows, ",")
-	_, err := s.db.ExecContext(ctx, query, args...)
+	db := s.getDB(ctx)
+	_, err := db.ExecContext(ctx, query, args...)
 	if err != nil {
 		return errors.Wrap(err, "failed to save deals")
 	}
@@ -83,6 +92,8 @@ func (s *DealStore) SaveDeals(ctx context.Context, dealList []*Deal) error {
 
 // FindBy finds deals by filter
 func (s *DealStore) FindBy(ctx context.Context, filter DealFilter) ([]*Deal, error) {
+	db := s.getDB(ctx)
+
 	query := `
 		SELECT id, execution_id, ticker, deal_type, in_date, out_date,
 			size, commission, profit_single, profit, profit_rel,
@@ -115,7 +126,7 @@ func (s *DealStore) FindBy(ctx context.Context, filter DealFilter) ([]*Deal, err
 
 	query += " ORDER BY in_date ASC"
 
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to find deals")
 	}

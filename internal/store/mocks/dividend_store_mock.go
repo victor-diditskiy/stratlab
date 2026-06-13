@@ -14,7 +14,7 @@ import (
 	reflect "reflect"
 
 	store "github.com/victor-diditskiy/finam-downloader/internal/store"
-	gomock "go.uber.org/mock/gomock"
+	gomock "github.com/golang/mock/gomock"
 )
 
 // MockDividendStore is a mock of DividendStore interface.

@@ -11,6 +11,17 @@ type ExecutionStoreInterface interface {
 	GetExecutionByIdempotencyKey(ctx context.Context, key string) (*TradingSystemExecution, error)
 	GetExecutionByID(ctx context.Context, id string) (*TradingSystemExecution, error)
 	UpdateExecution(ctx context.Context, exec *TradingSystemExecution) error
+	DeleteBatch(ctx context.Context, ids []string) (int, error)
+	FindBy(ctx context.Context, filters ExecutionFilters) ([]*TradingSystemExecution, error)
+}
+
+// ExecutionFilters defines filters for getting executions
+type ExecutionFilters struct {
+	ExecutionID string
+	LabelNames  []string
+	LabelValues []string
+	TSName      string
+	Limit       int
 }
 
 type TradingSystemExecution struct {

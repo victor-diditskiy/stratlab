@@ -68,7 +68,7 @@ func (s *MomentumStore) saveBatchInternal(ctx context.Context, data []Momentum) 
 		placeholders = append(placeholders, fmt.Sprintf("($%d, $%d, $%d, $%d, $%d, $%d)",
 			i*6+1, i*6+2, i*6+3, i*6+4, i*6+5, i*6+6))
 
-		date, err := time.Parse(time.RFC3339, m.Date)
+		date, err := time.Parse(time.DateOnly, m.Date)
 		if err != nil {
 			return errors.Wrapf(err, "failed to parse date: %s", m.Date)
 		}
@@ -176,7 +176,7 @@ func (s *MomentumStore) GetBy(ctx context.Context, filter *MomentumFilter) ([]*M
 	}
 	defer rows.Close()
 
-	var result []*Momentum
+	result := []*Momentum{}
 	for rows.Next() {
 		var m Momentum
 		if err := rows.Scan(&m.ID, &m.Ticker, &m.Datetime, &m.Date, &m.Ratio, &m.Value); err != nil {

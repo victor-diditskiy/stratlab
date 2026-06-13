@@ -38,13 +38,14 @@ type SecuritiesStore struct {
 var _ SecuritiesStoreInterface = (*SecuritiesStore)(nil)
 
 type Security struct {
-	ID              int64
-	Supertype       string     // Тип бумаги
-	InstrumentType  string     // Тип инструмента
-	TradeCode       string     // Тикер,
-	EmitentFullName *string    // Название
-	LastDayOfAppeal *time.Time // Название
-	PriceStep       *float64   // Шаг цены
+	ID                int64
+	Supertype         string     // Тип бумаги
+	InstrumentType    string     // Тип инструмента
+	InstrumentCategory string   // Категория инструмента
+	TradeCode         string     // Тикер,
+	EmitentFullName   *string    // Название
+	LastDayOfAppeal   *time.Time // Название
+	PriceStep         *float64   // Шаг цены
 }
 
 type SecurityType string
@@ -128,7 +129,7 @@ func (s *SecuritiesStore) GetAllTickers(ctx context.Context) ([]string, error) {
 
 // FindBy возвращает ценные бумаги по фильтру
 func (s *SecuritiesStore) FindBy(ctx context.Context, filter SecurityFilter) ([]*Security, error) {
-	query := "select id, supertype, instrument_type, trade_code, emitent_full_name, last_day_of_appeal, price_step from securities where 1=1"
+	query := "select id, supertype, instrument_type, instrument_category, trade_code, emitent_full_name, last_day_of_appeal, price_step from securities where 1=1"
 	args := []interface{}{}
 	argIndex := 1
 
@@ -181,6 +182,7 @@ func (s *SecuritiesStore) FindBy(ctx context.Context, filter SecurityFilter) ([]
 			&security.ID,
 			&security.Supertype,
 			&security.InstrumentType,
+			&security.InstrumentCategory,
 			&security.TradeCode,
 			&security.EmitentFullName,
 			&security.LastDayOfAppeal,
