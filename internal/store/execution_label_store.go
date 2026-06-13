@@ -328,6 +328,45 @@ func (s *ExecutionLabelStore) GetAll(ctx context.Context) ([]ExecutionLabel, err
 	return labels, nil
 }
 
+// LabelWithValue представляет метку с её значением
+type LabelWithValue struct {
+	LabelName string
+	Value     string
+}
+
+// GetLabelsByExecutionID возвращает все метки и их значения для указанного execution
+func (s *ExecutionLabelStore) GetLabelsByExecutionID(ctx context.Context, executionID string) ([]LabelWithValue, error) {
+	db := s.getDB(ctx)
+
+	rows, err := db.QueryContext(ctx,
+		`SELECT l.name, v.value
+		 FROM execution_label_bindings b
+		 JOIN execution_label_values v ON b.label_value_id = v.id
+		 JOIN execution_labels l ON v.label_id = l.id
+		 WHERE b.execution_id = $1`,
+		executionID,
+	)
+	if err != nil {
+		return nil, errors.Wrapf(err, "failed to get labels for execution %s", executionID)
+	}
+	defer rows.Close()
+
+	var labels []LabelWithValue
+	for rows.Next() {
+		var l LabelWithValue
+		if err := rows.Scan(&l.LabelName, &l.Value); err != nil {
+			return nil, errors.Wrap(err, "failed to scan label with value")
+		}
+		labels = append(labels, l)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, errors.Wrap(err, "error iterating labels")
+	}
+
+	return labels, nil
+}
+
 func init() {
 	_ = time.Time{}
 }

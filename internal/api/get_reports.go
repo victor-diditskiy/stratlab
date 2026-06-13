@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 )
@@ -43,15 +44,21 @@ func (s *Server) handleGetReports(w http.ResponseWriter, r *http.Request) {
 		Limit: 500,
 	}
 
+	// Store raw filter params for API-level filtering
+	var rawLabels []string
+	var rawLabelValues []string
+
 	if executionID := r.URL.Query().Get("execution_id"); executionID != "" {
 		filters.ExecutionID = executionID
 	}
 
 	if labels := r.URL.Query()["labels"]; len(labels) > 0 {
+		rawLabels = labels
 		filters.LabelNames = labels
 	}
 
 	if labelValues := r.URL.Query()["label_values"]; len(labelValues) > 0 {
+		rawLabelValues = labelValues
 		filters.LabelValues = labelValues
 	}
 
@@ -70,6 +77,12 @@ func (s *Server) handleGetReports(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+
+	// Apply API-level filtering if needed (labels AND, label_values OR inside/AND between)
+	// Skip filtering if labelStore is not available
+	if s.labelStore != nil && (len(rawLabels) > 0 || len(rawLabelValues) > 0) {
+		reports = filterReportsByLabels(ctx, s.labelStore, reports, rawLabels, rawLabelValues)
 	}
 
 	// Build response
@@ -92,4 +105,88 @@ func (s *Server) handleGetReports(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(resp)
+}
+
+// filterReportsByLabels applies AND filtering for labels and OR inside/AND between for label_values
+func filterReportsByLabels(ctx context.Context, labelStore *store.ExecutionLabelStore, reports []*store.Report, rawLabels []string, rawLabelValues []string) []*store.Report {
+	if len(reports) == 0 {
+		return reports
+	}
+
+	// Parse label_values: group by label name
+	// Format: "keep_period:90,keep_period:180" -> map["keep_period"] = ["90", "180"]
+	labelValuesMap := make(map[string][]string)
+	for _, lv := range rawLabelValues {
+		parts := strings.SplitN(lv, ":", 2)
+		if len(parts) == 2 {
+			labelValuesMap[parts[0]] = append(labelValuesMap[parts[0]], parts[1])
+		}
+	}
+
+	var filtered []*store.Report
+
+	for _, rpt := range reports {
+		// Get labels for this execution
+		labels, err := labelStore.GetLabelsByExecutionID(ctx, rpt.ExecutionID)
+		if err != nil {
+			// Skip on error, treat as no match
+			continue
+		}
+
+		// Build set of label names and label->value pairs
+		labelNamesSet := make(map[string]bool)
+		labelValuesSet := make(map[string]map[string]bool) // map[labelName] -> set of values
+
+		for _, l := range labels {
+			labelNamesSet[l.LabelName] = true
+			if labelValuesSet[l.LabelName] == nil {
+				labelValuesSet[l.LabelName] = make(map[string]bool)
+			}
+			labelValuesSet[l.LabelName][l.Value] = true
+		}
+
+		// Filter by labels (AND): must have ALL requested labels
+		keepReport := true
+		if len(rawLabels) > 0 {
+			for _, requiredLabel := range rawLabels {
+				if !labelNamesSet[requiredLabel] {
+					keepReport = false
+					break
+				}
+			}
+		}
+
+		// Filter by label_values (OR inside, AND between)
+		// For each label name in label_values, must have AT LEAST ONE matching value
+		if keepReport && len(labelValuesMap) > 0 {
+			for labelName, requiredValues := range labelValuesMap {
+				// Get values for this label name in this report
+				reportValues, exists := labelValuesSet[labelName]
+				if !exists {
+					// Report doesn't have this label at all
+					keepReport = false
+					break
+				}
+
+				// Check if report has ANY of the required values
+				hasValue := false
+				for _, reqValue := range requiredValues {
+					if reportValues[reqValue] {
+						hasValue = true
+						break
+					}
+				}
+				if !hasValue {
+					keepReport = false
+					break
+				}
+			}
+		}
+
+		if keepReport {
+			filtered = append(filtered, rpt)
+		}
+	}
+
+	return filtered
 }
