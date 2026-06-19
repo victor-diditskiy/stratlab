@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useCallback } from 'react'
 import { Routes, Route, NavLink, useSearchParams, Link } from 'react-router-dom'
 import { config } from './config'
 import { LabelFilter, MultiFilter, ReportModal } from './components'
 import { GraphExample } from './pages/GraphExample'
 import type { LabelFilterState, Report, ExecutionLabel, ComparisonSource, GeneralReportData } from './types'
+import { ConfigModal } from './components'
 import './App.css'
 
 // Метрики для отображения в таблице сравнения (по порядку как в CSV)
@@ -42,10 +43,10 @@ const METRICS = [
   { key: 'max_consecutive_losses', label: 'Максимум подряд', format: 'number' },
   // Группа 6: Просадка
   { key: 'max_drawdown', label: 'Макс. просадка', format: 'number' },
-  { key: 'max_drawdown_date', label: 'День макс. просадки', format: 'string' },
+  { key: 'max_drawdown_date', label: 'День макс. просадки', format: 'date' },
   { key: 'max_drawdown_percent', label: 'Макс. просадка %', format: 'percent' },
   { key: 'fixed_max_drawdown', label: 'Фикс. макс. просадка', format: 'number' },
-  { key: 'fixed_max_drawdown_date', label: 'День фикс. макс. просадки', format: 'string' },
+  { key: 'fixed_max_drawdown_date', label: 'День фикс. макс. просадки', format: 'date' },
   // Группа 7: Коэффициенты
   { key: 'profit_factor', label: 'Профит фактор', format: 'number' },
   { key: 'recovery_factor', label: 'Фактор восстановления', format: 'number' },
@@ -65,6 +66,28 @@ const METRIC_GROUPS = [
   ['max_drawdown', 'max_drawdown_date', 'max_drawdown_percent', 'fixed_max_drawdown', 'fixed_max_drawdown_date'],
   ['profit_factor', 'recovery_factor', 'fixed_recovery_factor', 'win_rate', 'sharpe_ratio', 'sortino_ratio'],
 ]
+
+// Утилиты для тепловой карты
+function calculatePercentile(value: number, sortedValues: number[]): number {
+  if (sortedValues.length === 0) return 50
+  const idx = sortedValues.findIndex(v => v >= value)
+  if (idx === -1) return 100
+  return (idx / sortedValues.length) * 100
+}
+
+function getHeatmapColor(value: number, sortedValues: number[]): string {
+  const percentile = calculatePercentile(value, sortedValues)
+  if (percentile <= 10) return '#DC3545'  // красный
+  if (percentile <= 30) return '#E85D75' // розовый
+  if (percentile <= 60) return '#FFFFFF' // нейтральный
+  if (percentile <= 90) return '#90EE90' // светло-зелёный
+  return '#28A745'                        // зелёный
+}
+
+function isHeatmapColorDark(color: string): boolean {
+  // Тёмные цвета - красный и розовый
+  return color === '#DC3545' || color === '#E85D75'
+}
 
 // Parse idempotencyKey в формате key=value;key2=value2
 function parseIdempotencyKey(key: string): Record<string, string> {
@@ -105,6 +128,12 @@ function ComparisonPage() {
   const [selectedReportType, setSelectedReportType] = useState<string>('')
   const [source, setSource] = useState<ComparisonSource>('all')
   const [limit, setLimit] = useState(500)
+  const [tableScale, setTableScale] = useState<number>(() => {
+    const saved = localStorage.getItem('comparisonTableScale')
+    return saved ? Number(saved) : 100
+  })
+  const [expandedColumnConfig, setExpandedColumnConfig] = useState<Set<string>>(new Set())
+  const [selectedConfigReport, setSelectedConfigReport] = useState<Report | null>(null)
 
   // Получить отфильтрованные отчеты по типу и source
   const filteredReports = selectedReportType
@@ -117,10 +146,15 @@ function ComparisonPage() {
       })
     : []
 
-  // Получить метку колонки из idempotencyKey — название ТС + параметры, соответствующие меткам из поиска
-  function getColumnLabels(report: Report, labels: string[], labelValues: string[]): string {
+  // Получить название ТС из отчёта
+  function getColumnTsName(report: Report): string {
+    return report.ts_name
+  }
+
+  // Получить метки колонки из idempotencyKey — параметры, соответствующие меткам из поиска
+  function getColumnLabels(report: Report, labels: string[], labelValues: string[]): string[] {
     const config = parseIdempotencyKey(report.idempotency_key)
-    const result = new Set<string>()
+    const result: string[] = []
 
     // Исключаем date_from и date_to из заголовков
     const excludedLabels = ['date_from', 'date_to']
@@ -129,7 +163,7 @@ function ComparisonPage() {
     for (const label of labels) {
       if (excludedLabels.includes(label)) continue
       if (config[label]) {
-        result.add(`${label}=${config[label]}`)
+        result.push(`${label}=${config[label]}`)
       }
     }
 
@@ -140,15 +174,11 @@ function ComparisonPage() {
       const label = labelValue.substring(0, idx)
       if (excludedLabels.includes(label)) continue
       if (config[label]) {
-        result.add(`${label}=${config[label]}`)
+        result.push(`${label}=${config[label]}`)
       }
     }
 
-    // Если есть параметры — добавляем их, иначе только название ТС
-    if (result.size > 0) {
-      return `${report.ts_name}\n${Array.from(result).join('\n')}`
-    }
-    return report.ts_name
+    return result
   }
 
   // Форматировать значение метрики
@@ -160,7 +190,22 @@ function ComparisonPage() {
     if (isNaN(num)) {
       return String(value)
     }
-    if (format === 'string' || format === 'date') {
+    if (format === 'date') {
+      if (typeof value === 'string') {
+        // Проверяем, содержит ли строка дату (YYYY-MM-DD или полная ISO)
+        const dateMatch = value.match(/^(\d{4}-\d{2}-\d{2})/)
+        if (dateMatch) {
+          return dateMatch[1]
+        }
+        // Если полная ISO дата - извлекаем только дату
+        const fullDateMatch = value.match(/^(\d{4}-\d{2}-\d{2})T/)
+        if (fullDateMatch) {
+          return fullDateMatch[1]
+        }
+      }
+      return String(value)
+    }
+    if (format === 'string') {
       return String(value)
     }
     if (format === 'percent') {
@@ -202,6 +247,14 @@ function ComparisonPage() {
 
   // Get unique report types from found reports
   const reportTypes = Array.from(new Set(reports.map(r => r.report_type)))
+
+  // Auto-select 'general' report type when reports are loaded
+  useEffect(() => {
+    console.log('ComparisonPage: reports:', reports.length, 'reportTypes:', reportTypes, 'selectedReportType:', selectedReportType)
+    if (reports.length > 0 && !selectedReportType && reportTypes.includes('general')) {
+      setSelectedReportType('general')
+    }
+  }, [reports, reportTypes, selectedReportType])
 
   // Update URL when filter changes
   const handleFilterChange = (newFilter: LabelFilterState) => {
@@ -263,7 +316,6 @@ function ComparisonPage() {
       const res = await fetch(`${config.apiBaseUrl}/api/v1/reports?${params}`)
       const data = await res.json()
       setReports(data.reports || [])
-      setSelectedReportType('general')
     } catch (err) {
       console.error('Failed to fetch reports:', err)
       setReports([])
@@ -281,6 +333,9 @@ function ComparisonPage() {
         labelValuesMap={labelValuesMap}
         value={labelFilter}
         onChange={handleFilterChange}
+        onSaveFilter={() => {}}
+        onApplyFilter={handleFilterChange}
+        filterKey="reports"
       />
       <button
         className="search-button"
@@ -362,18 +417,72 @@ function ComparisonPage() {
                       />
                       Short
                     </label>
+                    <span className="source-scale-divider"></span>
+                    <span className="scale-control">
+                      Масштаб:
+                      <input
+                        type="number"
+                        min="10"
+                        max="200"
+                        value={tableScale}
+                        onChange={(e) => {
+                          let newScale = Number(e.target.value)
+                          if (newScale < 10) newScale = 10
+                          if (newScale > 200) newScale = 200
+                          setTableScale(newScale)
+                          localStorage.setItem('comparisonTableScale', String(newScale))
+                        }}
+                        className="scale-input"
+                      />
+                      <input
+                        type="range"
+                        min="10"
+                        max="200"
+                        value={tableScale}
+                        onChange={(e) => {
+                          const newScale = Number(e.target.value)
+                          setTableScale(newScale)
+                          localStorage.setItem('comparisonTableScale', String(newScale))
+                        }}
+                        className="scale-slider"
+                      />
+                      <span className="scale-value">{tableScale}%</span>
+                    </span>
                   </div>
                   {filteredReports.length > 0 && (
-                    <div className="comparison-table-wrapper">
+                    <div className="comparison-table-wrapper" style={{ transform: `scale(${tableScale / 100})`, transformOrigin: 'top left' }}>
                       <table className="comparison-table">
                         <thead>
                           <tr>
                             <th>Метрика</th>
-                            {filteredReports.map(report => (
-                              <th key={report.id}>
-                                {getColumnLabels(report, labelFilter.labels, labelFilter.labelValues)}
-                              </th>
-                            ))}
+                            {filteredReports.map(report => {
+                              const labels = getColumnLabels(report, labelFilter.labels, labelFilter.labelValues)
+                              return (
+                                <th key={report.id}>
+                                  <div className="column-header">
+                                    <div className="ts-name-row">
+                                      <span className="ts-name">{getColumnTsName(report)}</span>
+                                      {report.idempotency_key && (
+                                        <button
+                                          className="config-toggle"
+                                          onClick={() => setSelectedConfigReport(report)}
+                                          title="Показать конфиг"
+                                        >
+                                          ⚙️
+                                        </button>
+                                      )}
+                                    </div>
+                                    {labels.length > 0 && (
+                                      <span className="column-labels">
+                                        {labels.map((label, idx) => (
+                                          <span key={idx} className="column-label">{label}</span>
+                                        ))}
+                                      </span>
+                                    )}
+                                  </div>
+                                </th>
+                              )
+                            })}
                           </tr>
                         </thead>
                         <tbody>
@@ -418,7 +527,15 @@ function ComparisonPage() {
               )}
             </div>
           )}
-        </div>
+        {loading && <div className="spinner"></div>}
+      </div>
+      )}
+      {selectedConfigReport && (
+        <ConfigModal
+          config={parseIdempotencyKey(selectedConfigReport.idempotency_key)}
+          tsName={selectedConfigReport.ts_name}
+          onClose={() => setSelectedConfigReport(null)}
+        />
       )}
     </div>
   )
@@ -563,6 +680,9 @@ function ExecutionsPage() {
         labelValuesMap={labelValuesMap}
         value={labelFilter}
         onChange={handleFilterChange}
+        onSaveFilter={() => {}}
+        onApplyFilter={handleFilterChange}
+        filterKey="executions"
       />
       <button
         className="search-button"
@@ -611,9 +731,7 @@ function ExecutionsPage() {
         </div>
       )}
 
-      {loading ? (
-        <p>Загрузка...</p>
-      ) : executions.length > 0 ? (
+      {executions.length > 0 ? (
         <table className="reports-table">
           <thead>
             <tr>
@@ -651,6 +769,8 @@ function ExecutionsPage() {
       ) : (
         <p>Нет прогонов</p>
       )}
+
+      {loading && <div className="spinner"></div>}
     </div>
   )
 }
@@ -695,6 +815,7 @@ function App() {
           <NavLink to="/reports"><span>Отчеты</span></NavLink>
           <NavLink to="/analytics"><span>Аналитика</span></NavLink>
           <NavLink to="/analytics/comparison" className="sub-nav"><span>Сравнение отчетов</span></NavLink>
+          <NavLink to="/analytics/cube" className="sub-nav"><span>3D куб</span></NavLink>
           <NavLink to="/graph_example"><span>Графики</span></NavLink>
         </nav>
         <div className="sidebar-footer">
@@ -721,6 +842,7 @@ function App() {
           <Route path="/reports" element={<Page title="Отчеты" />} />
           <Route path="/analytics" element={<Page title="Аналитика" />} />
           <Route path="/analytics/comparison" element={<ComparisonPage />} />
+          <Route path="/analytics/cube" element={<CubePage />} />
           <Route path="/graph_example" element={<GraphExample />} />
         </Routes>
       </main>
@@ -728,8 +850,703 @@ function App() {
   )
 }
 
+function CubePage() {
+  const [searchParams, setSearchParams] = useSearchParams()
+
+  const [labelFilter, setLabelFilter] = useState<LabelFilterState>(() => {
+    const labels = searchParams.getAll('labels')
+    const labelValues = searchParams.getAll('label_values')
+    const tsName = searchParams.get('ts_name') || undefined
+    return { labels, labelValues, tsName }
+  })
+
+  const [availableLabels, setAvailableLabels] = useState<string[]>([])
+  const [availableTradingSystems, setAvailableTradingSystems] = useState<string[]>([])
+  const [labelValuesMap, setLabelValuesMap] = useState<Record<string, string[]>>({})
+  const [loading, setLoading] = useState(false)
+  const [labelsLoading, setLabelsLoading] = useState(true)
+
+  // State для 3D куба - загружаем из URL
+  const [cubeLabels, setCubeLabels] = useState<[string, string, string]>(() => {
+    const cubeLabelParams = searchParams.getAll('cube_labels')
+    return [
+      cubeLabelParams[0] || '',
+      cubeLabelParams[1] || '',
+      cubeLabelParams[2] || '',
+    ] as [string, string, string]
+  })
+  const [cubeData, setCubeData] = useState<Record<string, Record<string, Record<string, number>>>>({})
+  const [viewMode, setViewMode] = useState<'all' | 'selectX' | 'selectY'>('all')
+  const [heatmapMode, setHeatmapMode] = useState<'layer' | 'table'>('layer') // 'layer' - по всему слою, 'table' - по отдельной таблице
+  const [cubeMetric, setCubeMetric] = useState<string>(() => {
+    return localStorage.getItem('cubeMetric') || 'profit_percent'
+  })
+
+  // Сохраняем метрику куба в localStorage
+  useEffect(() => {
+    localStorage.setItem('cubeMetric', cubeMetric)
+  }, [cubeMetric])
+
+  const [heatmapData, setHeatmapData] = useState<Record<string, Record<string, Record<string, string>>>>({}) // zValue -> xValue -> yValue -> color
+  const [heatmapCalculating, setHeatmapCalculating] = useState(false)
+  const [selectedXValue, setSelectedXValue] = useState<string>('')
+  const [selectedYValue, setSelectedYValue] = useState<string>('')
+
+  // Сбор уникальных значений X и Y из cubeData
+  const getUniqueXValues = useCallback(() => {
+    const xValues = new Set<string>()
+    Object.values(cubeData).forEach(xyData => {
+      Object.keys(xyData).forEach(x => xValues.add(x))
+    })
+    return Array.from(xValues).sort((a, b) => Number(a) - Number(b))
+  }, [cubeData])
+
+  const getUniqueYValues = useCallback(() => {
+    const yValues = new Set<string>()
+    Object.values(cubeData).forEach(xyData => {
+      Object.values(xyData).forEach(yData => {
+        Object.keys(yData).forEach(y => yValues.add(y))
+      })
+    })
+    return Array.from(yValues).sort((a, b) => Number(a) - Number(b))
+  }, [cubeData])
+
+  // Асинхронный расчёт тепловой карты
+  const calculateHeatmapAsync = useCallback(async (mode: 'layer' | 'table', cube?: Record<string, Record<string, Record<string, number>>>) => {
+    const data = cube || cubeData
+    console.log('calculateHeatmapAsync called', { mode, cubeDataLength: Object.keys(data).length })
+    if (Object.keys(data).length === 0) {
+      console.log('cubeData is empty, returning')
+      return
+    }
+
+    setHeatmapCalculating(true)
+    setHeatmapData({})
+
+    // Даём UI обновиться перед тяжёлым расчётом
+    await new Promise(resolve => setTimeout(resolve, 50))
+
+    const newHeatmapData: Record<string, Record<string, Record<string, string>>> = {}
+
+    // Вычисляем sortedValues в зависимости от режима
+    const sortedValues = mode === 'layer'
+      ? (() => {
+          const layerValues: number[] = []
+          Object.values(data).forEach(xyData => {
+            Object.values(xyData).forEach(yData => {
+              Object.values(yData).forEach(v => layerValues.push(v))
+            })
+          })
+          return layerValues.sort((a, b) => a - b)
+        })()
+      : null
+
+    for (const [zValue, xyData] of Object.entries(data)) {
+      newHeatmapData[zValue] = {}
+      const tableValues = mode === 'table'
+        ? (() => {
+            const tv: number[] = []
+            Object.values(xyData).forEach(yData => {
+              Object.values(yData).forEach(v => tv.push(v))
+            })
+            return tv.sort((a, b) => a - b)
+          })()
+        : sortedValues
+
+      for (const [xValue, yData] of Object.entries(xyData)) {
+        newHeatmapData[zValue][xValue] = {}
+        for (const [yValue, value] of Object.entries(yData)) {
+          const values = mode === 'table' ? tableValues : sortedValues!
+          newHeatmapData[zValue][xValue][yValue] = getHeatmapColor(value, values)
+        }
+      }
+    }
+
+    setHeatmapData(newHeatmapData)
+    setHeatmapCalculating(false)
+  }, [cubeData])
+
+  const handleFilterChange = (newFilter: LabelFilterState) => {
+    setLabelFilter(newFilter)
+
+    // Синхронизируем cubeLabels с labelFilter.labels
+    const newCubeLabels: [string, string, string] = [...newFilter.labels, '', '', ''].slice(0, 3) as [string, string, string]
+    setCubeLabels(newCubeLabels)
+
+    const params = new URLSearchParams()
+    newCubeLabels.forEach(l => params.append('cube_labels', l))
+    newFilter.labels.forEach(l => params.append('labels', l))
+    newFilter.labelValues.forEach(lv => params.append('label_values', lv))
+    if (newFilter.tsName) {
+      params.set('ts_name', newFilter.tsName)
+    }
+    setSearchParams(params, { replace: true })
+  }
+
+  const handleCubeLabelChange = (index: number, value: string) => {
+    // Создаем новые метки с учетом изменения
+    const tempLabels: [string, string, string] = [...cubeLabels] as [string, string, string]
+    tempLabels[index] = value
+
+    // Сбрасываем выбранные значения при изменении меток осей
+    setSelectedXValue('')
+    setSelectedYValue('')
+
+    // Обновляем labelFilter - заменяем метку на соответствующей позиции
+    // Убедимся что массив имеет 3 элемента
+    let newLabels = [...labelFilter.labels]
+    while (newLabels.length < 3) {
+      newLabels.push('')
+    }
+
+    // Удаляем старую метку с этой позиции если она была
+    const oldLabel = cubeLabels[index]
+    if (oldLabel) {
+      const idx = newLabels.indexOf(oldLabel)
+      if (idx >= 0) newLabels.splice(idx, 1)
+    }
+    // Добавляем новую метку на нужную позицию
+    if (value) {
+      newLabels[index] = value
+    }
+    const newFilter: LabelFilterState = {
+      ...labelFilter,
+      labels: newLabels.filter(l => l), // убираем пустые
+    }
+    setLabelFilter(newFilter)
+
+    // Обновляем URL
+    const params = new URLSearchParams()
+    newFilter.labels.forEach(l => params.append('labels', l))
+    newFilter.labelValues.forEach(lv => params.append('label_values', lv))
+    if (newFilter.tsName) {
+      params.set('ts_name', newFilter.tsName)
+    }
+    tempLabels.forEach(l => params.append('cube_labels', l))
+
+    setCubeLabels(tempLabels)
+    setSearchParams(params, { replace: true })
+  }
+
+  const buildCube = async () => {
+    const [label1, label2, label3] = cubeLabels
+    if (!label1 || !label2 || !label3) {
+      alert('Выберите ровно 3 метки для построения куба')
+      return
+    }
+
+    setLoading(true)
+    try {
+      // Загружаем отчеты с фильтром
+      const params = new URLSearchParams()
+      labelFilter.labels.forEach(l => params.append('labels', l))
+      labelFilter.labelValues.forEach(lv => params.append('label_values', lv))
+      if (labelFilter.tsName) {
+        params.set('ts_name', labelFilter.tsName)
+      }
+      params.set('report_type', 'general')
+      params.set('limit', '1000')
+
+      const res = await fetch(`${config.apiBaseUrl}/api/v1/reports?${params}`)
+      const data = await res.json()
+      const reports: Report[] = data.reports || []
+
+      // Формируем куб
+      const cube: Record<string, Record<string, Record<string, number>>> = {}
+
+      for (const report of reports) {
+        const parsedKey = parseIdempotencyKey(report.idempotency_key)
+        const value1 = parsedKey[label1]
+        const value2 = parsedKey[label2]
+        const value3 = parsedKey[label3]
+
+        if (!value1 || !value2 || !value3) continue
+
+        // Извлекаем метрику из data
+        let metricValue: number | null = null
+        try {
+          const parsedData = typeof report.data === 'string' ? JSON.parse(report.data) : report.data as GeneralReportData
+          metricValue = (parsedData as any)[cubeMetric] ?? null
+        } catch {
+          continue
+        }
+
+        if (metricValue === null) continue
+
+        // Структура: cube[label1_value][label2_value][label3_value] = metricValue
+        if (!cube[value1]) cube[value1] = {}
+        if (!cube[value1][value2]) cube[value1][value2] = {}
+        cube[value1][value2][value3] = metricValue
+      }
+
+      setCubeData(cube)
+      // Запускаем асинхронный расчёт тепловой карты
+      calculateHeatmapAsync(heatmapMode, cube)
+    } catch (err) {
+      console.error('Failed to build cube:', err)
+      setCubeData({})
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    const fetchLabels = async () => {
+      setLabelsLoading(true)
+      try {
+        const [labelsRes, tsRes, labelValuesRes] = await Promise.all([
+          fetch(`${config.apiBaseUrl}/api/v1/execution_labels`),
+          fetch(`${config.apiBaseUrl}/api/v1/available-trading-systems`),
+          fetch(`${config.apiBaseUrl}/api/v1/label_values`),
+        ])
+        const labelsData = await labelsRes.json()
+        const tsData = await tsRes.json()
+        const labelValuesData = await labelValuesRes.json()
+
+        setAvailableLabels(labelsData.labels?.map((l: ExecutionLabel) => l.name) || [])
+        setAvailableTradingSystems(tsData.trading_systems || [])
+
+        const map: Record<string, string[]> = {}
+        labelValuesData.labels?.forEach((item: { label: string; values: string[] }) => {
+          map[item.label] = item.values || []
+        })
+        setLabelValuesMap(map)
+      } catch (err) {
+        console.error('Failed to fetch labels:', err)
+        setAvailableLabels([])
+        setAvailableTradingSystems([])
+        setLabelValuesMap({})
+      } finally {
+        setLabelsLoading(false)
+      }
+    }
+    fetchLabels()
+  }, [])
+
+  // Автоматически строим куб при загрузке, если cube_labels уже указаны в URL
+  const [autoLoadDone, setAutoLoadDone] = useState(false)
+
+  useEffect(() => {
+    if (labelsLoading || autoLoadDone) return
+    const [label1, label2, label3] = cubeLabels
+    if (!label1 || !label2 || !label3) return
+
+    setAutoLoadDone(true)
+    buildCube()
+  }, [labelsLoading, autoLoadDone, cubeLabels])
+
+  // Перестраиваем куб при изменении фильтра
+  useEffect(() => {
+    const [label1, label2, label3] = cubeLabels
+    if (!label1 || !label2 || !label3) return
+
+    // Не перестраиваем при initial load
+    if (!autoLoadDone) return
+
+    buildCube()
+  }, [labelFilter.labels, labelFilter.labelValues, labelFilter.tsName])
+
+  // Перестраиваем куб при изменении метрики
+  useEffect(() => {
+    const [label1, label2, label3] = cubeLabels
+    if (!label1 || !label2 || !label3) return
+
+    if (!autoLoadDone) return
+
+    buildCube()
+  }, [cubeMetric])
+
+  return (
+    <div className="page">
+      <h2>3D куб</h2>
+      <MultiFilter
+        availableLabels={labelsLoading ? [] : availableLabels}
+        availableTradingSystems={availableTradingSystems}
+        labelValuesMap={labelValuesMap}
+        value={labelFilter}
+        onChange={handleFilterChange}
+        onSaveFilter={() => {}}
+        onApplyFilter={handleFilterChange}
+        onApplySavedFilter={(filter, savedCubeLabels) => {
+          handleFilterChange(filter)
+          if (savedCubeLabels) {
+            setCubeLabels(savedCubeLabels)
+          }
+        }}
+        filterKey="cube"
+        maxLabels={3}
+        onMaxLabelsError={(msg) => alert(msg)}
+        cubeLabels={cubeLabels}
+        disableLabelsOnly={true}
+      />
+      {/* Селекторы для осей куба */}
+      <div className="cube-labels-selector">
+        <h3>Выберите 3 метки для осей куба</h3>
+        <div className="cube-labels-row">
+          <div className="cube-label-select">
+            <label>Ось Z (слои):</label>
+            <select
+              value={cubeLabels[0]}
+              onChange={(e) => handleCubeLabelChange(0, e.target.value)}
+            >
+              <option value="">Выберите метку</option>
+              {availableLabels.map(label => (
+                <option key={label} value={label}>{label}</option>
+              ))}
+            </select>
+          </div>
+          <div className="cube-label-select">
+            <label>Ось Y (колонки):</label>
+            <select
+              value={cubeLabels[1]}
+              onChange={(e) => handleCubeLabelChange(1, e.target.value)}
+            >
+              <option value="">Выберите метку</option>
+              {availableLabels.filter(l =>
+                l !== cubeLabels[0] &&
+                l !== (cubeLabels[1] === '' ? '' : cubeLabels[2])
+              ).map(label => (
+                <option key={label} value={label}>{label}</option>
+              ))}
+            </select>
+          </div>
+          <div className="cube-label-select">
+            <label>Ось X (строки):</label>
+            <select
+              value={cubeLabels[2]}
+              onChange={(e) => handleCubeLabelChange(2, e.target.value)}
+            >
+              <option value="">Выберите метку</option>
+              {availableLabels.filter(l =>
+                l !== cubeLabels[0] &&
+                l !== cubeLabels[1]
+              ).map(label => (
+                <option key={label} value={label}>{label}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <button
+        className="search-button"
+        onClick={buildCube}
+        disabled={loading || !cubeLabels[0] || !cubeLabels[1] || !cubeLabels[2]}
+      >
+        {loading ? 'Загрузка...' : 'Построить куб'}
+      </button>
+
+      {/* Переключатель режимов отображения */}
+      {Object.keys(cubeData).length > 0 && (
+        <div className="view-mode-selector">
+          <label>
+            <input
+              type="radio"
+              name="viewMode"
+              value="all"
+              checked={viewMode === 'all'}
+              onChange={() => {
+                setViewMode('all')
+                setSelectedXValue('')
+                setSelectedYValue('')
+              }}
+            />
+            Все слои Z
+          </label>
+          <label>
+            <input
+              type="radio"
+              name="viewMode"
+              value="selectX"
+              checked={viewMode === 'selectX'}
+              onChange={() => setViewMode('selectX')}
+            />
+            Выбрать {cubeLabels[1]} (X)
+          </label>
+          <label>
+            <input
+              type="radio"
+              name="viewMode"
+              value="selectY"
+              checked={viewMode === 'selectY'}
+              onChange={() => setViewMode('selectY')}
+            />
+            Выбрать {cubeLabels[2]} (Y)
+          </label>
+        </div>
+      )}
+
+      {/* Переключатель режима тепловой карты для Z слоя */}
+      {viewMode === 'all' && Object.keys(cubeData).length > 0 && (
+        <div className="heatmap-mode-selector">
+          <label>
+            <input
+              type="radio"
+              name="heatmapMode"
+              value="layer"
+              checked={heatmapMode === 'layer'}
+              onChange={() => {
+                setHeatmapMode('layer')
+                calculateHeatmapAsync('layer')
+              }}
+            />
+            По всему слою
+          </label>
+          <label>
+            <input
+              type="radio"
+              name="heatmapMode"
+              value="table"
+              checked={heatmapMode === 'table'}
+              onChange={() => {
+                setHeatmapMode('table')
+                calculateHeatmapAsync('table')
+              }}
+            />
+            По отдельной таблице
+          </label>
+        </div>
+      )}
+
+      {/* Селектор значения X */}
+      {viewMode === 'selectX' && Object.keys(cubeData).length > 0 && (
+        <div className="value-selector">
+          <label>Выберите значение {cubeLabels[1]}: </label>
+          <select
+            value={selectedXValue}
+            onChange={(e) => setSelectedXValue(e.target.value)}
+          >
+            <option value="">-- Выберите --</option>
+            {getUniqueXValues().map(x => (
+              <option key={x} value={x}>{x}</option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      {/* Селектор значения Y */}
+      {viewMode === 'selectY' && Object.keys(cubeData).length > 0 && (
+        <div className="value-selector">
+          <label>Выберите значение {cubeLabels[2]}: </label>
+          <select
+            value={selectedYValue}
+            onChange={(e) => setSelectedYValue(e.target.value)}
+          >
+            <option value="">-- Выберите --</option>
+            {getUniqueYValues().map(y => (
+              <option key={y} value={y}>{y}</option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      {/* Срез по X: строки = Z, колонки = Y для выбранного X */}
+      {viewMode === 'selectX' && selectedXValue && Object.keys(cubeData).length > 0 && (
+        <div className="cube-container">
+          <div className="cube-layer">
+            <h3>Срез по {cubeLabels[1]} = {selectedXValue}</h3>
+            {(() => {
+              // Собираем все значения для тепловой карты
+              const allValues: number[] = []
+              Object.entries(cubeData).forEach(([, xyData]) => {
+                getUniqueYValues().forEach(yValue => {
+                  const value = xyData[selectedXValue]?.[yValue]
+                  if (value !== undefined) allValues.push(value)
+                })
+              })
+              const sortedValues = [...allValues].sort((a, b) => a - b)
+
+              return (
+                <table className="cube-table">
+                  <thead>
+                    <tr>
+                      <th></th>
+                      <th colSpan={getUniqueYValues().length}>{cubeLabels[2]} (Y)</th>
+                    </tr>
+                    <tr>
+                      <th className="row-header" title={cubeLabels[0]}>{cubeLabels[0]} (Z)</th>
+                      {getUniqueYValues().map(yValue => (
+                        <th key={yValue}>{yValue}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {Object.entries(cubeData)
+                      .sort(([a], [b]) => Number(a) - Number(b))
+                      .map(([zValue, xyData]) => (
+                        <tr key={zValue}>
+                          <td className="row-header" title={zValue}>{zValue}</td>
+                          {getUniqueYValues().map(yValue => {
+                            const value = xyData[selectedXValue]?.[yValue]
+                            const bgColor = value !== undefined ? getHeatmapColor(value, sortedValues) : undefined
+                            const isDark = value !== undefined && isHeatmapColorDark(bgColor || '')
+                            return (
+                              <td
+                                key={yValue}
+                                className={value !== undefined ? 'heatmap-cell' : 'empty'}
+                                style={bgColor ? { backgroundColor: bgColor } : undefined}
+                              >
+                                {value !== undefined ? value.toFixed(2) + '%' : '-'}
+                              </td>
+                            )
+                          })}
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              )
+            })()}
+          </div>
+        </div>
+      )}
+
+      {/* Срез по Y: строки = Z, колонки = X для выбранного Y */}
+      {viewMode === 'selectY' && selectedYValue && Object.keys(cubeData).length > 0 && (
+        <div className="cube-container">
+          <div className="cube-layer">
+            <h3>Срез по {cubeLabels[2]} = {selectedYValue}</h3>
+            {(() => {
+              // Собираем все значения для тепловой карты
+              const allValues: number[] = []
+              Object.entries(cubeData).forEach(([, xyData]) => {
+                getUniqueXValues().forEach(xValue => {
+                  const value = xyData[xValue]?.[selectedYValue]
+                  if (value !== undefined) allValues.push(value)
+                })
+              })
+              const sortedValues = [...allValues].sort((a, b) => a - b)
+
+              return (
+                <table className="cube-table">
+                  <thead>
+                    <tr>
+                      <th></th>
+                      <th colSpan={getUniqueXValues().length}>{cubeLabels[1]} (X)</th>
+                    </tr>
+                    <tr>
+                      <th className="row-header" title={cubeLabels[0]}>{cubeLabels[0]} (Z)</th>
+                      {getUniqueXValues().map(xValue => (
+                        <th key={xValue}>{xValue}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {Object.entries(cubeData)
+                      .sort(([a], [b]) => Number(a) - Number(b))
+                      .map(([zValue, xyData]) => (
+                        <tr key={zValue}>
+                          <td className="row-header" title={zValue}>{zValue}</td>
+                          {getUniqueXValues().map(xValue => {
+                            const value = xyData[xValue]?.[selectedYValue]
+                            const bgColor = value !== undefined ? getHeatmapColor(value, sortedValues) : undefined
+                            const isDark = value !== undefined && isHeatmapColorDark(bgColor || '')
+                            return (
+                              <td
+                                key={xValue}
+                                className={value !== undefined ? 'heatmap-cell' : 'empty'}
+                                style={bgColor ? { backgroundColor: bgColor } : undefined}
+                              >
+                                {value !== undefined ? value.toFixed(2) + '%' : '-'}
+                              </td>
+                            )
+                          })}
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              )
+            })()}
+          </div>
+        </div>
+      )}
+
+      {/* Режим "Все слои Z" - оригинальное отображение */}
+      {viewMode === 'all' && Object.keys(cubeData).length > 0 && (
+        <div className="cube-container">
+          {Object.entries(cubeData)
+            .sort(([a], [b]) => Number(a) - Number(b))
+            .map(([zValue, xyData]) => {
+              return (
+                <div key={zValue} className="cube-layer">
+                  <h3>
+                    <Link
+                      to={`/analytics/comparison?${(() => {
+                        const layerParams = new URLSearchParams()
+                        labelFilter.labels.forEach(l => layerParams.append('labels', l))
+                        // Добавляем вторую и третью метки куба как labels (без значений)
+                        layerParams.append('labels', cubeLabels[1])
+                        layerParams.append('labels', cubeLabels[2])
+                        labelFilter.labelValues.forEach(lv => layerParams.append('label_values', lv))
+                        // Добавляем метку со значением в формате key:value
+                        layerParams.append('label_values', `${cubeLabels[0]}:${zValue}`)
+                        if (labelFilter.tsName) {
+                          layerParams.set('ts_name', labelFilter.tsName)
+                        }
+                        return layerParams.toString()
+                      })()}`}
+                    >
+                      {cubeLabels[0]} = {zValue}
+                    </Link>
+                  </h3>
+                  <table className="cube-table">
+                    <thead>
+                      <tr>
+                        <th></th>
+                        <th colSpan={Object.keys(xyData).length}>{cubeLabels[1]} (X)</th>
+                      </tr>
+                      <tr>
+                        <th className="row-header" title={cubeLabels[2]}>{cubeLabels[2]} (Y)</th>
+                        {Object.keys(xyData).sort((a, b) => Number(a) - Number(b)).map(xValue => (
+                          <th key={xValue}>{xValue}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(() => {
+                        // Собираем все уникальные значения Y
+                        const yValues = new Set<string>()
+                        Object.values(xyData).forEach(yData => {
+                          Object.keys(yData).forEach(y => yValues.add(y))
+                        })
+                        const sortedYValues = Array.from(yValues).sort((a, b) => Number(a) - Number(b))
+
+                        return sortedYValues.map(yValue => (
+                          <tr key={yValue}>
+                            <td className="row-header" title={yValue}>{yValue}</td>
+                            {Object.keys(xyData).sort((a, b) => Number(a) - Number(b)).map(xValue => {
+                              const value = xyData[xValue]?.[yValue]
+                              const bgColor = heatmapData[zValue]?.[xValue]?.[yValue]
+                              return (
+                                <td
+                                  key={xValue}
+                                  className={value !== undefined ? 'heatmap-cell' : 'empty'}
+                                  style={bgColor ? { backgroundColor: bgColor } : undefined}
+                                >
+                                  {value !== undefined ? value.toFixed(2) + '%' : '-'}
+                                </td>
+                              )
+                            })}
+                          </tr>
+                        ))
+                      })()}
+                    </tbody>
+                  </table>
+                </div>
+              )
+            })}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function Page({ title }: { title: string }) {
   const [expandedConfig, setExpandedConfig] = useState<Set<string>>(new Set())
+
+  // Установить заголовок страницы
+  useEffect(() => {
+    document.title = title
+  }, [title])
   const [searchParams, setSearchParams] = useSearchParams()
 
   // Initialize filter from URL
@@ -873,7 +1690,7 @@ function Page({ title }: { title: string }) {
             </label>
           </div>
           {loading ? (
-            <p>Загрузка...</p>
+            <div className="spinner"></div>
           ) : reports.length > 0 ? (
             <>
               <table className="reports-table">
@@ -949,6 +1766,16 @@ function Page({ title }: { title: string }) {
           ) : (
             <p>Нет отчетов</p>
           )}
+
+          {loading && <div className="spinner"></div>}
+
+        {/* Плашка расчёта тепловой карты */}
+        {heatmapCalculating && (
+          <div className="heatmap-calculating-banner">
+            <span className="spinner-small"></span>
+            Расчёт тепловой карты...
+          </div>
+        )}
         </>
       )}
       {!showLabelFilter && <p>Страница {title.toLowerCase()}</p>}

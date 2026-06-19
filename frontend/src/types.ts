@@ -17,12 +17,32 @@ export interface LabelFilterProps {
   onChange: (value: LabelFilterState) => void
 }
 
+export interface SavedFilter {
+  id: string
+  name: string
+  labels: string[]
+  labelValues: string[]
+  tsName?: string
+  cubeLabels?: [string, string, string]
+  createdAt: string
+}
+
 export interface MultiFilterProps {
   availableLabels: string[]
   availableTradingSystems?: string[]
   labelValuesMap: Record<string, string[]>
   value: LabelFilterState
   onChange: (value: LabelFilterState) => void
+  onSaveFilter?: (name: string) => void
+  savedFilters?: SavedFilter[]
+  onApplyFilter?: (filter: LabelFilterState) => void
+  onApplySavedFilter?: (filter: LabelFilterState, cubeLabels?: [string, string, string]) => void
+  onDeleteFilter?: (id: string) => void
+  filterKey?: string
+  maxLabels?: number
+  onMaxLabelsError?: (message: string) => void
+  cubeLabels?: [string, string, string]
+  disableLabelsOnly?: boolean
 }
 
 // Report types
