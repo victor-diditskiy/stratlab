@@ -17,6 +17,53 @@
   to { transform: rotate(360deg); }
 }
 
+/* Глобальный лоадер поверх всех окон */
+.global-loader-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 9999;
+}
+
+.global-loader {
+  background: var(--bg-primary);
+  padding: 32px 48px;
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  box-shadow: var(--shadow-md);
+  position: relative;
+}
+
+.global-loader .search-button {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+
+.global-loader-spinner {
+  width: 48px;
+  height: 48px;
+  border: 4px solid var(--bg-secondary);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+}
+
+.global-loader-text {
+  font-size: 16px;
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
 .spinner {
   width: 32px;
   height: 32px;
@@ -90,6 +137,7 @@ body {
 .layout {
   display: flex;
   min-height: 100vh;
+  position: relative;
 }
 
 .sidebar {
@@ -231,11 +279,50 @@ body {
 }
 
 .page h2 {
-  margin-bottom: 8px;
+  margin: -16px 0 0 -16px;
   font-size: 28px;
   font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--text-primary);
+}
+
+.page-with-title {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+.page-title {
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+  margin: 13px 0 16px 0;
+}
+
+.filter-buttons {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 16px;
+  margin-top: 20px;
+}
+
+.filter-btn {
+  background: var(--secondary-bg);
+  border: 1px solid var(--border-color);
+  color: var(--text-primary);
+  padding: 8px 12px;
+  cursor: pointer;
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+.filter-btn:hover {
+  background: var(--border-color);
+}
+
+.filter-btn:hover {
+  background: var(--sidebar-hover);
 }
 
 .page p {
@@ -246,6 +333,60 @@ body {
 /* LabelFilter */
 .label-filter {
   margin-bottom: 24px;
+}
+
+.filter-buttons-inline {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 16px;
+  margin-top: 20px;
+}
+
+.filter-buttons-inline .filter-btn {
+  background: var(--accent);
+  color: white;
+  border: none;
+  padding: 10px 16px;
+  cursor: pointer;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.filter-buttons-inline .filter-btn:hover {
+  background: var(--accent-hover, var(--accent));
+}
+
+.filter-panel {
+  background: var(--bg-primary, #fff);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 16px;
+  margin-bottom: 16px;
+}
+
+.filter-panel-content {
+  padding: 8px;
+}
+
+.filter-panel-empty {
+  color: var(--text-secondary);
+  font-style: italic;
+}
+
+.filter-buttons-inline .saved-filter-btn {
+  background: var(--accent);
+  color: white;
+  border: none;
+  padding: 10px 16px;
+  cursor: pointer;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.filter-buttons-inline .saved-filter-btn:hover {
+  background: var(--accent-hover, var(--accent));
 }
 
 .label-filter-inputs {
@@ -356,39 +497,51 @@ body {
   border-radius: 8px;
 }
 
-.view-mode-selector {
+.cube-controls-row {
   display: flex;
   gap: 20px;
+  align-items: center;
+  flex-wrap: wrap;
   margin: 16px 0;
   padding: 12px 16px;
   background: var(--bg-secondary);
   border-radius: 8px;
-  flex-wrap: wrap;
 }
 
-.view-mode-selector label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-  font-size: 14px;
-}
-
+.cube-metric-selector,
+.view-mode-selector,
 .heatmap-mode-selector {
   display: flex;
-  gap: 20px;
-  margin: 12px 0;
-  padding: 8px 12px;
-  background: var(--bg-secondary);
-  border-radius: 6px;
+  align-items: center;
+  gap: 8px;
 }
 
+.cube-metric-selector label,
+.view-mode-selector label,
 .heatmap-mode-selector label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.cube-metric-selector select,
+.view-mode-selector select,
+.heatmap-mode-selector select {
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: 14px;
+  min-width: 150px;
   cursor: pointer;
-  font-size: 13px;
+}
+
+.cube-metric-selector select:hover,
+.view-mode-selector select:hover,
+.heatmap-mode-selector select:hover {
+  border-color: var(--accent);
 }
 
 .value-selector {
@@ -552,6 +705,14 @@ html.dark .cube-table td {
   color: #000;
   text-align: center;
   background: #fff;
+  cursor: pointer;
+}
+
+.comparison-star {
+  color: #ff6b00;
+  font-weight: bold;
+  font-size: 1.2em;
+  margin-right: 2px;
 }
 
 html.dark .cube-table td.heatmap-cell {
@@ -857,9 +1018,13 @@ html.dark .cube-table td.heatmap-cell {
   position: -webkit-sticky;
   left: 0 !important;
   background: var(--bg-primary) !important;
-  min-width: 180px;
+  width: 300px;
+  max-width: 300px;
   border-right: 2px solid var(--border-color);
   z-index: 10;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .comparison-table td.positive {
@@ -980,8 +1145,8 @@ html.dark .cube-table td.heatmap-cell {
 .saved-filter-item {
   display: flex;
   align-items: center;
-  padding: 10px 12px;
-  border-radius: 6px;
+  padding: 4px 6px;
+  border-radius: 3px;
 }
 
 .saved-filter-item:hover {
@@ -1047,6 +1212,39 @@ html.dark .cube-table td.heatmap-cell {
   color: #e74c3c;
 }
 
+.saved-filter-expand {
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 4px 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-right: 4px;
+}
+
+.saved-filter-expand:hover {
+  color: var(--accent);
+}
+
+.saved-filter-params {
+  margin-top: 8px;
+  padding: 8px 12px;
+  background: var(--bg-secondary);
+  border-radius: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-left: 24px;
+  width: 90%;
+}
+
+.saved-filter-params div {
+  margin-bottom: 4px;
+}
+
+.saved-filter-params div:last-child {
+  margin-bottom: 0;
+}
+
 .saved-filter-edit-row {
   display: flex;
   align-items: center;
@@ -1090,6 +1288,77 @@ html.dark .cube-table td.heatmap-cell {
 
 .saved-filter-edit-cancel:hover {
   color: #e74c3c;
+}
+
+.saved-filter-exact-match {
+  background: var(--sidebar-active);
+}
+
+.saved-filter-exact-match .saved-filter-name {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.standard-filters-list {
+  list-style: none;
+  padding: 0;
+}
+
+.standard-filters-list li {
+  padding: 8px;
+  border-bottom: 1px solid var(--border-color);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-radius: 4px;
+}
+
+.standard-filters-list li:hover {
+  background: var(--sidebar-hover);
+}
+
+.standard-filter-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.standard-filter-name {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.standard-filter-meta {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.modal-standard-filters {
+  width: 1600px;
+  max-width: 95vw;
+}
+
+.modal-custom-filters {
+  width: 600px;
+  max-height: 70vh;
+}
+
+.saved-filter-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.saved-filter-list .saved-filter-item {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-color);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.saved-filter-list .saved-filter-item:last-child {
+  border-bottom: none;
 }
 
 .reports-table {
@@ -1168,6 +1437,11 @@ html.dark .cube-table td.heatmap-cell {
   width: 500px;
 }
 
+.modal-config {
+  width: 750px;
+  max-height: 180vh;
+}
+
 .config-display {
   padding: 12px;
   background: var(--bg-secondary);
@@ -1181,7 +1455,7 @@ html.dark .cube-table td.heatmap-cell {
 
 .modal-wide {
   width: auto;
-  min-width: 800px;
+  min-width: 1000px;
   max-width: 95vw;
 }
 
@@ -1345,6 +1619,20 @@ html.dark .cube-table td.heatmap-cell {
   color: var(--text-primary);
 }
 
+.remove-from-comparison {
+  background: none;
+  border: none;
+  color: #999;
+  cursor: pointer;
+  padding: 2px 6px;
+  margin-left: 4px;
+  font-size: 14px;
+}
+
+.remove-from-comparison:hover {
+  color: #f00;
+}
+
 .config-row td {
   padding: 0 16px 12px 16px;
   background: var(--sidebar-hover);
@@ -1381,6 +1669,43 @@ html.dark .cube-table td.heatmap-cell {
   font-weight: 600;
   margin-bottom: 16px;
   color: var(--text-primary);
+}
+
+/* Контекстное меню для ячеек куба */
+.context-menu-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 10000;
+}
+
+.context-menu {
+  position: fixed;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  box-shadow: var(--shadow-md);
+  min-width: 220px;
+  padding: 8px 0;
+  z-index: 10001;
+}
+
+.context-menu button {
+  display: block;
+  width: 100%;
+  padding: 10px 16px;
+  text-align: left;
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-size: 14px;
+  color: var(--text-primary);
+}
+
+.context-menu button:hover {
+  background: var(--bg-secondary);
 }
 
 @media (max-width: 768px) {
