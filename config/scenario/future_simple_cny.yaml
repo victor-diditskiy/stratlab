@@ -1,0 +1,236 @@
+description: Сценарии для FutureSimple
+price_cache: "futures"
+price_cache_workers: 5
+combination_workers: 1
+date_from: "2024-01-01"
+date_to: "2026-06-01"
+scenarios:
+  # Оценка кол-ва комбинаций
+  # 8 * 24 * 21 * 2= 8064
+  - name: CNY - start_window_time + end_window_time&open_deal_time + close_deal_time #
+    status: disabled # enabled, disabled - для исключения запуска сценария
+    trading_system: FuturesSimple
+    parameters:
+      - name: instrument_type
+        type: list
+        value: [ CNY ]
+
+      - name: allocation_per_position
+        type: list
+        value: [ 1, 2 ]
+
+      - name: start_window_time
+        type: progression # progression, list
+        progression: addition # addition or multiplicative
+        start_value: 600
+        factor: 15
+        iterations: 8
+
+      - name: both
+        type: both
+        params:
+          - name: end_window_time
+            type: progression
+            progression: addition
+            start_value: 720
+            factor: 30
+            iterations: 24
+
+          - name: open_deal_time
+            type: progression
+            progression: addition
+            start_value: 721
+            factor: 30
+            iterations: 24
+
+      - name: close_deal_time
+        type: list
+        value: [ 605, 615, 630, 645, 660, 675, 690, 705, 720, 735, 750, 765, 780, 795, 810, 825, 840, 855, 870, 885, 900]
+
+      - name: close_before_weekend
+        type: list
+        value: [ true, false ]
+
+  # Оценка кол-ва комбинаций
+  # 4 * 10 * 10 * 2 * 9 = 7200
+  - name: CNY - long_threshold + short_threshold + start_window_time & end_window_time & open_deal_time & close_deal_time
+    status: disabled # enabled, disabled - для исключения запуска сценария
+    trading_system: FuturesSimple
+    parameters:
+      - name: instrument_type
+        type: list
+        value: [ CNY ]
+
+      - name: allocation_per_position
+        type: list
+        value: [ 1, 2, 3 ]
+
+      - name: both
+        type: both
+        params:
+          - name: start_window_time
+            type: list
+            value: [600, 630, 645, 660]
+
+          - name: end_window_time
+            type: list
+            value: [750, 810, 870, 930]
+
+          - name: open_deal_time
+            type: list
+            value: [751, 811, 871, 931]
+
+          - name: close_deal_time
+            type: list
+            value: [605, 750, 810, 870]
+
+      - name: long_threshold
+        type: progression
+        progression: addition
+        start_value: 0
+        factor: 0.001
+        iterations: 10
+
+      - name: short_threshold
+        type: progression
+        progression: addition
+        start_value: 0
+        factor: -0.001
+        iterations: 10
+
+      - name: take_profit_or_stop_loss
+        type: or
+        or:
+          - name: take_profit
+            type: list
+            value: [ null, 0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.07, 0.1 ]
+
+          - name: stop_loss
+            type: list
+            value: [ null, 0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.07, 0.1 ]
+
+  - name: CNY - start_window_time + end_window_time&open_deal_time + close_deal_time #
+    status: enabled # enabled, disabled - для исключения запуска сценария
+    trading_system: FuturesSimple
+    parameters:
+      - name: instrument_type
+        type: list
+        value: [ CNY ]
+
+      - name: allocation_per_position
+        type: list
+        value: [ 1]
+
+      - name: start_window_time
+        type: list
+        value: [540, 570, 600, 630, 660]
+
+      - name: both
+        type: both
+        params:
+          - name: end_window_time
+            type: list
+            value: [ 810, 870, 900, 930, 940, 990 ]
+
+          - name: open_deal_time
+            type: list
+            value: [ 811, 871, 901, 931, 941, 991 ]
+
+      - name: close_deal_time
+        type: list
+        value: [540, 570, 600, 605, 630, 660, 690, 720, 750,  810, 870  ]
+
+      - name: close_before_weekend
+        type: list
+        value: [ true, false ]
+
+      - name: long_threshold
+        type: list
+        value: [ 0, 0.001, 0.002, 0.003, 0.004, 0.006 ]
+
+      - name: short_threshold
+        type: list
+        value: [ 0, -0.001, -0.002, -0.003, -0.004, -0.006 ]
+
+  # Необходимость такого "тяжолого теста под большим вопросом"
+  # Кол-во комбинаций: 12 * 12 * 12 * 10 * 2 * 9 * 2 = 622080
+  # Кол-во комбинаций: 6 * 12 * 8 * 10 * 2 * 9 * 2 =
+  - name: CNY
+    status: disabled # enabled, disabled - для исключения запуска сценария
+    trading_system: FuturesSimple
+    parameters:
+
+      - name: instrument_type
+        type: list
+        value: [ CNY ]
+
+      - name: allocation_per_position
+        type: list
+        value: [ 1 ]
+
+      - name: start_window_time
+        type: progression # progression, list
+        progression: addition # addition or multiplicative
+        start_value: 600
+        factor: 15
+        iterations: 6
+
+      - name: both
+        type: both
+        params:
+          - name: end_window_time
+            type: progression
+            progression: addition
+            start_value: 720
+            factor: 30
+            iterations: 12
+
+          - name: open_deal_time
+            type: progression
+            progression: addition
+            start_value: 721
+            factor: 30
+            iterations: 12
+
+      - name: close_deal_time
+        type: list
+        value: [ 605, 630, 720, 780, 810, 840, 870, 900]
+
+      - name: close_deal_time
+        type: progression # progression, list
+        progression: addition # addition or multiplicative
+        start_value: 605
+        factor: 15
+        iterations: 12
+
+      - name: long_threshold_and_short_threshold
+        type: both
+        params:
+          - name: long_threshold
+            type: progression
+            progression: addition
+            start_value: 0
+            factor: 0.001
+            iterations: 10
+
+          - name: short_threshold
+            type: progression
+            progression: addition
+            start_value: 0
+            factor: -0.001
+            iterations: 10
+
+      - name: close_before_weekend
+        type: list
+        value: [ true, false ]
+
+      - name: take_profit_or_stop_loss
+        type: or
+        or:
+          - name: take_profit
+            type: list
+            value: [ null, 0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.07, 0.1 ]
+
+          - name: stop_loss
+            type: list
+            value: [ null, 0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.07, 0.1 ]

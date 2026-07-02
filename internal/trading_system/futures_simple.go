@@ -7,20 +7,73 @@ import (
 	"os"
 
 	"github.com/samber/lo"
+	"github.com/victor-diditskiy/finam-downloader/internal/price/cache"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/gluer"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/report"
 	"gopkg.in/yaml.v3"
-	"log"
 	"time"
 )
+
+const (
+	// PriceSliceLen длина слайсов EntryPrices, ExitPrices
+	PriceSliceLen          = 30
+	eveningClosingPriceIdx = 90
+)
+
+type FutureSimplePosition struct {
+	Type                deals.DealType
+	StartWindowPriceIdx int
+	CloseWindowPriceIdx int
+	EntryPriceIdx       int
+	EntryPrices         []*store.PriceCandle
+	ExitPriceIdx        int
+	ExitPrices          []*store.PriceCandle
+	Koef                float64
+}
+
+func NewFutureSimplePosition(koef float64, shortThreshold, longThreshold float64, startWindowPriceIdx, closeWindowPriceIdx int) *FutureSimplePosition {
+	var dealType deals.DealType
+	if koef <= shortThreshold {
+		dealType = deals.ShortType
+	} else if koef >= longThreshold {
+		dealType = deals.LongType
+	}
+
+	return &FutureSimplePosition{
+		Type:                dealType,
+		Koef:                koef,
+		StartWindowPriceIdx: startWindowPriceIdx,
+		CloseWindowPriceIdx: closeWindowPriceIdx,
+	}
+}
+
+func (f *FutureSimplePosition) IsSkipped() bool {
+	if f.Type == "" {
+		return true
+	}
+
+	return false
+}
+
+func (f *FutureSimplePosition) IsOpened() bool {
+	return f.EntryPrices != nil
+}
+
+func (f *FutureSimplePosition) IsClosed() bool {
+	return f.ExitPrices != nil
+}
+
+func (f *FutureSimplePosition) IsCompleted() bool {
+	return f.EntryPrices != nil && f.ExitPrices != nil
+}
 
 // FuturesSimpleTS реализует простую торговую систему для фьючерсов
 type FuturesSimpleTS struct {
 	name            TradingSystemName
 	securityStore   store.SecuritiesStoreInterface
-	priceStore      store.PriceCandleStoreInterface
+	gluedPriceCache *cache.GluedPriceCachePool
 	dealFactory     deals.DealFactory
 	gluer           gluer.Gluer
 	reportGenerator *report.ReportGenerator
@@ -32,7 +85,6 @@ type FuturesSimpleTS struct {
 // NewFuturesSimpleTS создаёт новый экземпляр FuturesSimpleTS с конфигом из файла
 func NewFuturesSimpleTS(
 	configPath string,
-	priceStore store.PriceCandleStoreInterface,
 	securityStore store.SecuritiesStoreInterface,
 	dealFactory deals.DealFactory,
 	gluer gluer.Gluer,
@@ -51,7 +103,6 @@ func NewFuturesSimpleTS(
 
 	return &FuturesSimpleTS{
 		name:            FuturesSimpleSystemName,
-		priceStore:      priceStore,
 		securityStore:   securityStore,
 		dealFactory:     dealFactory,
 		gluer:           gluer,
@@ -71,14 +122,17 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*deals.Deal, error) 
 	if config.DateFrom != nil {
 		from = *config.DateFrom
 	}
+
 	if from.IsZero() {
-		from = time.Now().AddDate(0, -1, 0)
+		return nil, fmt.Errorf("date_from has not been set")
 	}
+
 	if config.DateTo != nil {
 		to = *config.DateTo
 	}
+
 	if to.IsZero() {
-		to = time.Now()
+		return nil, fmt.Errorf("date_to has not been set")
 	}
 
 	// Configure deal factory
@@ -97,26 +151,17 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*deals.Deal, error) 
 		securityMap[security.TradeCode] = security
 	}
 
-	var priceGroups []gluer.PriceGroup
-	for _, security := range securities {
-		prices, err := fts.priceStore.FindBy(ctx, store.PriceCandleFilter{
-			Ticker:       lo.ToPtr(security.TradeCode),
-			Timeframe:    lo.ToPtr(store.Timeframe1m),
-			FromDatetime: &from,
-			ToDate:       &to,
-			OrderBy:      "datetime ASC",
-		})
+	var gluedPrices []*store.PriceCandle
+	// Используем кэш склеенных цен если доступен
+	if fts.gluedPriceCache != nil {
+		var err error
+		gluedPrices, err = fts.gluedPriceCache.Get(ctx, config.InstrumentType, from, to)
 		if err != nil {
-			return nil, fmt.Errorf("failed to get prices for security %d: %w", security.ID, err)
+			return nil, fmt.Errorf("failed to get glued prices from cache: %w", err)
 		}
-
-		priceGroups = append(priceGroups, gluer.PriceGroup{
-			Security: security,
-			Prices:   prices,
-		})
+	} else {
+		return nil, fmt.Errorf("gluedPriceCache is not set - fallback removed")
 	}
-
-	gluedPrices := fts.gluer.Glue(priceGroups)
 
 	dealsList := make([]*deals.Deal, 0)
 	// map[price.Datetime.Format(RFC3339)]*store.PriceCandle*
@@ -124,206 +169,172 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*deals.Deal, error) 
 	// TODO creating map
 
 	var startWindowSMA, endWindowSMA *float64
-	var entryPriceIdx, exitPriceIdx int
-	var entryPrices, exitPrices []store.PriceCandle
-	var koef *float64
+	var startWindowPriceIdx, closeWindowPriceIdx int
 	// shouldOpenDeal := false
 
-	var dealType *deals.DealType
 	capital := *config.StartCapital
+	var position *FutureSimplePosition
+	var koef *float64
 	for i, price := range gluedPrices {
-		priceHour := price.Datetime.Hour()
-		priceMin := price.Datetime.Minute()
-		if priceHour == config.StartWindowTime.Hour && priceMin == config.StartWindowTime.Minute {
+		timeInMinutes := fts.getPriceTime(price)
+
+		if timeInMinutes == *config.StartWindowTime {
 			startWindowSMA = calculateSMA(gluedPrices, i, 5)
-			entryPriceIdx = i
+			startWindowPriceIdx = i
 		}
 
-		if priceHour == config.EndWindowTime.Hour && priceMin == config.EndWindowTime.Minute {
+		if timeInMinutes == *config.EndWindowTime {
 			endWindowSMA = calculateSMA(gluedPrices, i, 5)
-			exitPriceIdx = i
+			closeWindowPriceIdx = i
 
 			if startWindowSMA != nil && endWindowSMA != nil && *startWindowSMA > 0 {
 				koef = lo.ToPtr((*endWindowSMA - *startWindowSMA) / *startWindowSMA)
+				startWindowSMA, endWindowSMA = nil, nil
 			}
 		}
 
-		if koef != nil && *koef != 0 && priceHour == config.OpenDealTime.Hour && priceMin == config.OpenDealTime.Minute {
+		if koef != nil && timeInMinutes == *config.OpenDealTime {
 			// Берём 30 свечей вперёд от текущей позиции
-			endIdx := i + 30
+			endIdx := i + PriceSliceLen
 			if endIdx > len(gluedPrices) {
 				endIdx = len(gluedPrices)
 			}
-			// Наличие entryPrices фактически означает открытие сделки
-			entryPrices = gluedPrices[i:endIdx]
 
-			if *koef <= config.ShortThreshold {
-				dealType = lo.ToPtr(deals.ShortType)
-			} else if *koef >= config.LongThreshold {
-				dealType = lo.ToPtr(deals.LongType)
-			} else {
-				println(fmt.Sprintf("%s, koef %.5f, short tr %.4f, long tr %.4f, skip deal", entryPrices[0].Datetime.Format(time.DateOnly), *koef, config.ShortThreshold, config.LongThreshold))
+			// TODO: подумать над удалением startWindowPriceIdx и closeWindowPriceIdx
+			position = NewFutureSimplePosition(*koef, config.ShortThreshold, config.LongThreshold, startWindowPriceIdx, closeWindowPriceIdx)
+			position.EntryPriceIdx = i
+			position.EntryPrices = gluedPrices[i:endIdx]
 
-				entryPrices = nil
-				exitPrices = nil
-				koef = nil
-				entryPriceIdx, exitPriceIdx = 0, 0
-				continue
-			}
-
-			startWindowSMA, endWindowSMA = nil, nil
 			koef = nil
 		}
 
-		if entryPrices != nil &&
-			priceHour == config.CloseDealTime.Hour && priceMin == config.CloseDealTime.Minute {
-			// Берём 30 свечей вперёд от текущей позиции
-			endIdx := i + 30
-			if endIdx > len(gluedPrices) {
-				endIdx = len(gluedPrices)
-			}
-			exitPrices = gluedPrices[i:endIdx]
+		if position != nil {
+			if position.IsSkipped() {
+				//println(fmt.Sprintf("%s, koef %.5f, short tr %.4f, long tr %.4f, skip deal",
+				//	gluedPrices[i].Datetime.Format(time.DateOnly), position.Koef, config.ShortThreshold, config.LongThreshold))
 
-			if entryPrices[0].Ticker != exitPrices[0].Ticker {
-				// Если тикеры цены входа и цены выхода не равны, значит произошла смена контракта и сделку открывать нельзя
-				entryPrices = nil
-				exitPrices = nil
-				koef = nil
-				entryPriceIdx, exitPriceIdx = 0, 0
-
+				position = nil
 				continue
 			}
-		}
 
-		if entryPrices != nil && exitPrices != nil {
-			ticker := entryPrices[0].Ticker
+			{
+				var rawProfit float64
+				switch position.Type {
+				case deals.ShortType:
+					rawProfit = (position.EntryPrices[0].Close - price.Close) / position.EntryPrices[0].Close
+				case deals.LongType:
+					rawProfit = (price.Close - position.EntryPrices[0].Close) / position.EntryPrices[0].Close
+				}
 
-			capitalPerPosition := capital * *config.AllocationPerPosition
+				if config.TakeProfit != nil {
+					if rawProfit >= *config.TakeProfit {
+						endIdx := i + PriceSliceLen
+						position.ExitPriceIdx = i
+						position.ExitPrices = gluedPrices[i:endIdx]
+						//println(fmt.Sprintf("%s take profit procs %.2f", position.EntryPrices[0].Datetime.Format(time.DateOnly), rawProfit))
+					}
+				}
 
-			/**
-			  FOR SI
-			  size := int64(capitalPerPosition / entryPrices[0].Close)
-			*/
-			/**
-			  FOR CNY
-			*/
-
-			security := securityMap[price.Ticker]
-
-			if security.PriceStep == nil {
-				return nil, errors.Wrap(err, "price step should be set")
-			}
-			priceStep := *security.PriceStep
-
-			size := int64(capitalPerPosition / (entryPrices[0].Close / priceStep))
-			var history []store.PriceCandle
-			if len(gluedPrices) < entryPriceIdx+exitPriceIdx {
-				history = gluedPrices[entryPriceIdx:]
-			} else {
-				history = gluedPrices[entryPriceIdx:(entryPriceIdx + exitPriceIdx)]
-			}
-
-			// make deal
-			// Создаем сделку
-			deal, err := fts.dealFactory.
-				WithInPrice(entryPrices).
-				WithOutPrice(exitPrices).
-				WithSize(size).
-				WithPositionPrices(history).
-				WithSecurity(security).
-				MakeDeal(ticker, *dealType)
-
-			if err != nil {
-				return nil, fmt.Errorf("failed to make deal: %w", err)
+				if config.StopLoss != nil {
+					if rawProfit <= *config.StopLoss {
+						endIdx := i + PriceSliceLen
+						position.ExitPriceIdx = i
+						position.ExitPrices = gluedPrices[i:endIdx]
+						//println(fmt.Sprintf("%s stop loss procs %.2f", position.EntryPrices[0].Datetime.Format(time.DateOnly), rawProfit))
+					}
+				}
 			}
 
-			dealsList = append(dealsList, deal)
+			if !position.IsCompleted() && config.CloseBeforeWeekend {
+				if i+eveningClosingPriceIdx >= len(gluedPrices)-1 {
+					continue
+				}
 
-			exitPrices = nil
-			exitPriceIdx = 0
-		}
-	}
+				tomorrowDate := price.Datetime.Add(24 * time.Hour).Format(time.DateOnly)
+				lastDayPrice := gluedPrices[i+eveningClosingPriceIdx-1]
+				tomorrowPrice := gluedPrices[i+eveningClosingPriceIdx]
+				// Ищем последнюю цену дня и первую цену следующего дня
+				if price.Date == lastDayPrice.Date && price.Date != tomorrowPrice.Date {
+					// Если цена след дня не выпадает на следующий день текущей цены по календарю
+					if tomorrowPrice.Date != tomorrowDate {
+						endIdx := i + PriceSliceLen
+						position.ExitPriceIdx = i
+						position.ExitPrices = gluedPrices[i:endIdx]
+						//println(fmt.Sprintf("%s set closing before weekend", position.EntryPrices[0].Datetime.Format(time.DateOnly)))
+					}
+				}
+			}
 
-	generateConfig := &report.GeneratorConfig{
-		GeneralReportConfig:  &report.GeneralReportConfig{DealList: dealsList},
-		CapitalReportConfig:  &report.CapitalReportConfig{DealList: dealsList},
-		DealListReportConfig: &report.DealListReportConfig{DealList: dealsList},
-		Datetime:             time.Now(),
-	}
+			if !position.IsCompleted() && timeInMinutes == *config.CloseDealTime {
+				// Берём 30 свечей вперёд от текущей позиции
+				endIdx := i + PriceSliceLen
+				if endIdx > len(gluedPrices) {
+					endIdx = len(gluedPrices)
+				}
+				position.ExitPriceIdx = i
+				position.ExitPrices = gluedPrices[i:endIdx]
+			}
 
-	// Generate reports only if reportGenerator is provided
-	if fts.reportGenerator != nil {
-		err = fts.reportGenerator.GenerateV2(ctx, string(fts.name), generateConfig)
-		if err != nil {
-			log.Fatalf("failed to generate reports: %v", err)
-		}
-	}
+			if position.IsCompleted() {
+				if position.EntryPrices[0].Ticker != position.ExitPrices[0].Ticker {
+					// Если тикеры цены входа и цены выхода не равны, значит произошла смена контракта и сделку открывать нельзя
+					position = nil
 
-	// Сохраняем сделки в БД, если включено в конфиге
-	var executionID string
-	if config.EnableSavingDeals && len(dealsList) > 0 {
-		execID, err := fts.saveDealsToStore(ctx, dealsList, from, to)
-		if err != nil {
-			return nil, fmt.Errorf("failed to save deals: %w", err)
-		}
-		executionID = execID
-	}
+					continue
+				}
 
-	// Сохраняем отчёты в БД
-	if executionID != "" && fts.reportGenerator != nil {
-		if err := fts.reportGenerator.GenerateAndSave(ctx, string(fts.name), generateConfig, executionID); err != nil {
-			log.Printf("failed to save reports to store: %v", err)
+				ticker := position.EntryPrices[0].Ticker
+
+				capitalPerPosition := capital * *config.AllocationPerPosition
+
+				security := securityMap[price.Ticker]
+
+				if security.PriceStep == nil {
+					return nil, errors.Wrap(err, "price step should be set")
+				}
+				priceStep := *security.PriceStep
+
+				if capitalPerPosition < (position.EntryPrices[0].Close / priceStep) {
+					// Капитал меньше цены 1 фьюча
+					break
+				}
+				size := int64(capitalPerPosition / (position.EntryPrices[0].Close / priceStep))
+				var history []*store.PriceCandle
+				if len(gluedPrices) < position.EntryPriceIdx+position.ExitPriceIdx {
+					history = gluedPrices[position.EntryPriceIdx:]
+				} else {
+					history = gluedPrices[position.EntryPriceIdx:(position.EntryPriceIdx + position.ExitPriceIdx)]
+				}
+
+				// make deal
+				// Создаем сделку
+				deal, err := fts.dealFactory.
+					WithInPrice(position.EntryPrices).
+					WithOutPrice(position.ExitPrices).
+					WithSize(size).
+					WithPositionPrices(history).
+					WithSecurity(security).
+					MakeDeal(ticker, position.Type)
+
+				if err != nil {
+					return nil, fmt.Errorf("failed to make deal: %w", err)
+				}
+
+				dealsList = append(dealsList, deal)
+
+				position = nil
+			}
 		}
 	}
 
 	return dealsList, nil
 }
 
-// saveDealsToStore сохраняет execution и сделки в БД
-// Возвращает executionID для использования в отчетах
-func (fts *FuturesSimpleTS) saveDealsToStore(ctx context.Context, allDeals []*deals.Deal, from, to time.Time) (string, error) {
-	config := fts.config
-
-	// Вычисляем относительную прибыль
-	var initialCapital float64
-	if config.StartCapital != nil {
-		initialCapital = *config.StartCapital
-	}
-	var profitRel float64
-	if initialCapital > 0 {
-		var totalProfit float64
-		for _, d := range allDeals {
-			totalProfit += d.Profit
-		}
-		profitRel = totalProfit / initialCapital
-	}
-
-	// Создаём execution
-	exec := &store.TradingSystemExecution{
-		TSName:         string(fts.name),
-		IdempotencyKey: fmt.Sprintf("%s_%s_%s", fts.name, from.Format("2006-01-02"), to.Format("2006-01-02")),
-		FromDate:       from,
-		ToDate:         to,
-		TotalDeals:     len(allDeals),
-		ProfitRel:      profitRel,
-	}
-
-	createdExec, err := fts.executions.CreateExecution(ctx, exec)
-	if err != nil {
-		return "", fmt.Errorf("failed to create execution: %w", err)
-	}
-
-	// Устанавливаем ExecutionID для всех сделок
-	for _, d := range allDeals {
-		d.ExecutionID = createdExec.ID
-	}
-
-	// Сохраняем сделки
-	if err := fts.dealStore.SaveDeals(ctx, allDeals); err != nil {
-		return "", fmt.Errorf("failed to save deals: %w", err)
-	}
-
-	return createdExec.ID, nil
+func (fts *FuturesSimpleTS) getPriceTime(price *store.PriceCandle) int {
+	priceHour := price.Datetime.Hour()
+	priceMin := price.Datetime.Minute()
+	timeInMinutes := priceHour*60 + priceMin
+	return timeInMinutes
 }
 
 // GetConfig возвращает текущую торговую конфигурацию
@@ -346,6 +357,11 @@ func (fts *FuturesSimpleTS) Name() TradingSystemName {
 	return fts.name
 }
 
+// SetGluedPriceCache устанавливает кэш склеенных цен
+func (fts *FuturesSimpleTS) SetGluedPriceCache(gluedPriceCache *cache.GluedPriceCachePool) {
+	fts.gluedPriceCache = gluedPriceCache
+}
+
 // ApplyConfig применяет конфиг к существующей ТС
 func (fts *FuturesSimpleTS) ApplyConfig(config interface{}) error {
 	futuresSimpleConfig, ok := config.(*FuturesSimpleConfig)
@@ -365,108 +381,6 @@ func (fts *FuturesSimpleTS) configureDealFactory(config *FuturesSimpleConfig) {
 	}
 }
 
-// getPriceAtTime получает цену на заданное время
-func (fts *FuturesSimpleTS) getPriceAtTime(ctx context.Context, ticker string, date time.Time, timeConfig *TimeConfig) (*store.PriceCandle, error) {
-	if timeConfig == nil {
-		return fts.getEntryPrice(ctx, ticker, date)
-	}
-
-	targetTime := time.Date(date.Year(), date.Month(), date.Day(), timeConfig.Hour, timeConfig.Minute, 0, 0, time.UTC)
-	tickerFilter := ticker
-
-	filter := store.PriceCandleFilter{
-		Ticker:       &tickerFilter,
-		FromDatetime: &targetTime,
-		ToDatetime:   &targetTime,
-		Limit:        1,
-		OrderBy:      "datetime ASC",
-	}
-
-	candles, err := fts.priceStore.FindBy(ctx, filter)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get price at time: %w", err)
-	}
-
-	if len(candles) == 0 {
-		// Fallback to closest price
-		return fts.getEntryPrice(ctx, ticker, date)
-	}
-
-	return &candles[0], nil
-}
-
-// getEntryPrice получает цену входа
-func (fts *FuturesSimpleTS) getEntryPrice(ctx context.Context, ticker string, date time.Time) (*store.PriceCandle, error) {
-	tickerFilter := ticker
-	filter := store.PriceCandleFilter{
-		Ticker:   &tickerFilter,
-		FromDate: &date,
-		Limit:    1,
-		OrderBy:  "datetime ASC",
-	}
-
-	candles, err := fts.priceStore.FindBy(ctx, filter)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get entry price: %w", err)
-	}
-
-	if len(candles) == 0 {
-		return nil, fmt.Errorf("no price found for %s from %v", ticker, date)
-	}
-
-	return &candles[0], nil
-}
-
-// getPriceHistory получает все цены между датами входа и выхода
-func (fts *FuturesSimpleTS) getPriceHistory(ctx context.Context, ticker string, entryDate, exitDate time.Time) ([]*store.PriceCandle, error) {
-	tickerFilter := ticker
-	filter := store.PriceCandleFilter{
-		Ticker:   &tickerFilter,
-		FromDate: &entryDate,
-		ToDate:   &exitDate,
-		OrderBy:  "datetime ASC",
-	}
-
-	candles, err := fts.priceStore.FindBy(ctx, filter)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get price history: %w", err)
-	}
-
-	result := make([]*store.PriceCandle, len(candles))
-	for i := range candles {
-		result[i] = &candles[i]
-	}
-
-	return result, nil
-}
-
-// getCandlesAfterDate возвращает свечи начиная с заданной даты с дополнительным буфером
-func (fts *FuturesSimpleTS) getCandlesAfterDate(ctx context.Context, ticker string, date time.Time, extraCount int) ([]*store.PriceCandle, error) {
-	tickerFilter := ticker
-	filter := store.PriceCandleFilter{
-		Ticker:       &tickerFilter,
-		FromDatetime: &date,
-		OrderBy:      "datetime ASC",
-	}
-
-	candles, err := fts.priceStore.FindBy(ctx, filter)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get candles after %s for %s: %w", date, ticker, err)
-	}
-
-	count := 1 + extraCount
-	if len(candles) > count {
-		candles = candles[:count]
-	}
-
-	result := make([]*store.PriceCandle, len(candles))
-	for i := range candles {
-		result[i] = &candles[i]
-	}
-
-	return result, nil
-}
-
 // loadFuturesSimpleConfig загружает FuturesSimpleConfig из файла
 func loadFuturesSimpleConfig(path string) (*FuturesSimpleConfig, error) {
 	data, err := os.ReadFile(path)
@@ -484,7 +398,7 @@ func loadFuturesSimpleConfig(path string) (*FuturesSimpleConfig, error) {
 
 // calculateSMA вычисляет простое скользящее среднее для period баров назад от currentIdx (не включая currentIdx)
 // Если i-period < 0, то берём от 0 до i (не включая i)
-func calculateSMA(prices []store.PriceCandle, currentIdx, period int) *float64 {
+func calculateSMA(prices []*store.PriceCandle, currentIdx, period int) *float64 {
 	if currentIdx <= 0 || len(prices) == 0 {
 		return nil
 	}
@@ -505,4 +419,41 @@ func calculateSMA(prices []store.PriceCandle, currentIdx, period int) *float64 {
 	}
 	sma := sum / float64(available)
 	return &sma
+}
+
+// GetInstrumentType возвращает тип инструмента для кэша склеенных цен
+func (fts *FuturesSimpleTS) GetInstrumentType() string {
+	if fts.config == nil {
+		return ""
+	}
+	return fts.config.InstrumentType
+}
+
+// GetTickersForCache возвращает тикеры для прогрева кэша цен
+// Использует securityStore для получения списка фьючерсов
+func (fts *FuturesSimpleTS) GetTickersForCache(ctx context.Context) ([]string, error) {
+	config := fts.config
+	if config == nil {
+		return nil, fmt.Errorf("config is not set")
+	}
+
+	from := config.DateFrom
+	if from == nil || from.IsZero() {
+		return nil, fmt.Errorf("date_from is not set in config")
+	}
+
+	securities, err := fts.securityStore.FindBy(ctx, store.SecurityFilter{
+		InstrumentType:      config.InstrumentType,
+		LastDayOfAppealFrom: from,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to find securities: %w", err)
+	}
+
+	tickers := make([]string, 0, len(securities))
+	for _, s := range securities {
+		tickers = append(tickers, s.TradeCode)
+	}
+
+	return tickers, nil
 }

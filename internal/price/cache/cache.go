@@ -22,14 +22,27 @@ type PriceCachePool struct {
 
 // NewPool создаёт пул кэшей с lazy loading по каждому тикеру
 func NewPool(ctx context.Context, priceStore store.PriceCandleStoreInterface, from, to time.Time, timeframe store.Timeframe) *PriceCachePool {
+	defaultPoolSize := getDefaultPoolSize(to.Unix()-from.Unix(), timeframe)
+
 	return &PriceCachePool{
 		ctx:        ctx,
 		priceStore: priceStore,
 		from:       from,
 		to:         to,
 		timeframe:  timeframe,
-		caches:     make(map[string]*TickerCache),
+		caches:     make(map[string]*TickerCache, defaultPoolSize),
 	}
+}
+
+func getDefaultPoolSize(seconds int64, timeframe store.Timeframe) int64 {
+	var defaultPoolSize int64
+	switch timeframe {
+	case store.Timeframe1m:
+		defaultPoolSize = seconds / 60
+	default:
+	}
+
+	return defaultPoolSize
 }
 
 // loader создаёт функцию загрузки для тикера
@@ -66,8 +79,10 @@ func (p *PriceCachePool) getOrCreate(ticker string) *TickerCache {
 		return c
 	}
 
+	defaultPoolSize := getDefaultPoolSize(p.to.Unix()-p.from.Unix(), p.timeframe)
+
 	c = &TickerCache{
-		byDate: make(map[time.Time]*store.PriceCandle),
+		byDate: make(map[int64]*store.PriceCandle, defaultPoolSize),
 	}
 	p.caches[ticker] = c
 	return c
@@ -76,8 +91,8 @@ func (p *PriceCachePool) getOrCreate(ticker string) *TickerCache {
 // TickerCache кэш цен для одного тикера
 type TickerCache struct {
 	mu          sync.RWMutex
-	byDate      map[time.Time]*store.PriceCandle
-	sortedDates []time.Time
+	byDate      map[int64]*store.PriceCandle // unix timestamp as key
+	sortedDates []int64                      // unix timestamps sorted
 	loaded      bool
 }
 
@@ -105,16 +120,16 @@ func (tc *TickerCache) ensureLoaded(loader func() ([]store.PriceCandle, error)) 
 
 	for i := range candles {
 		c := &candles[i]
-		// Используем полный datetime как ключ
-		tc.byDate[c.Datetime] = c
+		// Используем unix timestamp как ключ
+		tc.byDate[c.Datetime.Unix()] = c
 	}
 
 	if len(candles) > 0 {
-		tc.sortedDates = make([]time.Time, 0, len(candles))
-		for dt := range tc.byDate {
-			tc.sortedDates = append(tc.sortedDates, dt)
+		tc.sortedDates = make([]int64, 0, len(candles))
+		for ts := range tc.byDate {
+			tc.sortedDates = append(tc.sortedDates, ts)
 		}
-		sort.Slice(tc.sortedDates, func(i, j int) bool { return tc.sortedDates[i].Before(tc.sortedDates[j]) })
+		sort.Slice(tc.sortedDates, func(i, j int) bool { return tc.sortedDates[i] < tc.sortedDates[j] })
 	}
 
 	tc.loaded = true
@@ -130,10 +145,16 @@ func (p *PriceCachePool) FindExact(ticker string, date time.Time) (*store.PriceC
 	tc.mu.RLock()
 	defer tc.mu.RUnlock()
 
-	// Ищем свечу с датой без времени (начало дня)
+	// Ищем свечу с датой без времени (начало дня) — используем unix timestamp
 	targetDate := time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, time.UTC)
-	for dt, candle := range tc.byDate {
-		if dt.Year() == targetDate.Year() && dt.Month() == targetDate.Month() && dt.Day() == targetDate.Day() {
+	targetUnix := targetDate.Unix()
+	for ts, candle := range tc.byDate {
+		candleDate := time.Unix(ts, 0).UTC()
+		if candleDate.Year() == targetDate.Year() && candleDate.Month() == targetDate.Month() && candleDate.Day() == targetDate.Day() {
+			return candle, true
+		}
+		// Также проверяем точный матч по timestamp
+		if ts == targetUnix {
 			return candle, true
 		}
 	}
@@ -149,32 +170,35 @@ func (p *PriceCachePool) FindRange(ticker string, from, to time.Time) []*store.P
 	tc.mu.RLock()
 	defer tc.mu.RUnlock()
 
-	// Приводим к датам без времени
-	fromDate := time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, time.UTC)
-	toDate := time.Date(to.Year(), to.Month(), to.Day(), 23, 59, 59, 0, time.UTC)
+	// Приводим к unix timestamp
+	fromUnix := time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, time.UTC).Unix()
+	toUnix := time.Date(to.Year(), to.Month(), to.Day(), 23, 59, 59, 0, time.UTC).Unix()
 
 	if len(tc.sortedDates) == 0 {
 		return nil
 	}
 
 	startIdx := sort.Search(len(tc.sortedDates), func(i int) bool {
-		return !tc.sortedDates[i].Before(fromDate)
+		return tc.sortedDates[i] >= fromUnix
 	})
 	endIdx := sort.Search(len(tc.sortedDates), func(i int) bool {
-		return tc.sortedDates[i].After(toDate)
+		return tc.sortedDates[i] > toUnix
 	})
 
 	if startIdx >= endIdx {
 		return nil
 	}
 
-	result := make([]*store.PriceCandle, 0, endIdx-startIdx)
+	// Pre-allocate exact size to avoid append resizing
+	result := make([]*store.PriceCandle, endIdx-startIdx)
+	idx := 0
 	for i := startIdx; i < endIdx; i++ {
 		if c := tc.byDate[tc.sortedDates[i]]; c != nil {
-			result = append(result, c)
+			result[idx] = c
+			idx++
 		}
 	}
-	return result
+	return result[:idx]
 }
 
 // FindAfter ищет N свечей начиная с даты (включительно)
@@ -190,8 +214,9 @@ func (p *PriceCachePool) FindAfter(ticker string, date time.Time, count int) []*
 		return nil
 	}
 
+	dateUnix := date.Unix()
 	idx := sort.Search(len(tc.sortedDates), func(i int) bool {
-		return tc.sortedDates[i].Equal(date) || tc.sortedDates[i].After(date)
+		return tc.sortedDates[i] >= dateUnix
 	})
 
 	if idx >= len(tc.sortedDates) {
@@ -203,11 +228,24 @@ func (p *PriceCachePool) FindAfter(ticker string, date time.Time, count int) []*
 		endIdx = len(tc.sortedDates)
 	}
 
-	result := make([]*store.PriceCandle, 0, endIdx-idx)
+	// Pre-allocate exact size to avoid append resizing
+	result := make([]*store.PriceCandle, endIdx-idx)
+	resultIdx := 0
 	for i := idx; i < endIdx; i++ {
 		if c := tc.byDate[tc.sortedDates[i]]; c != nil {
-			result = append(result, c)
+			result[resultIdx] = c
+			resultIdx++
 		}
 	}
-	return result
+	return result[:resultIdx]
+}
+
+// From возвращает начальную дату периода кэша
+func (p *PriceCachePool) From() time.Time {
+	return p.from
+}
+
+// To возвращает конечную дату периода кэша
+func (p *PriceCachePool) To() time.Time {
+	return p.to
 }

@@ -4,7 +4,27 @@ name: "FuturesSimple"
 description: "Simple futures trading system"
 
 # Common settings
-enable_saving_deals: false
+enable_saving_deals: true
+
+idempotencyKey:
+  - version
+  - date_from
+  - date_to
+  - instrument_type
+  - start_capital
+  - absolute_commission
+  - allocation_per_position
+  - start_window_time
+  - end_window_time
+  - open_deal_time
+  - close_deal_time
+  - long_threshold
+  - short_threshold
+  - close_before_weekend
+  - take_profit
+  - stop_loss
+
+version: 1
 instrument_type: "CNY"
 start_capital: 100000
 absolute_commission: 0.45 # 0.45 RUB per contract
@@ -21,20 +41,15 @@ date_to: "2026-05-18T23:59:59Z"
 #date_to: "2026-05-18T23:59:59Z"
 
 
-start_window_time:
-  hour: 10
-  minute: 30
-end_window_time:
-  hour: 14
-  minute: 30
-open_deal_time:
-  hour: 14
-  minute: 31
-close_deal_time:
-  hour: 10
-  minute: 5
+start_window_time: 630
+end_window_time: 870
+open_deal_time: 871
+close_deal_time: 605
 
-long_threshold: 0.002 # 0.4 %
-short_threshold: -0.000 # 0.2 %
+long_threshold: 0.011 # 0.4 %
+short_threshold: 0 # 0.2 %
 
+close_before_weekend: true
+take_profit: null
+stop_loss: null
 
