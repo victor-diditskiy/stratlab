@@ -7,6 +7,7 @@ import {
   updateFilterName,
   deleteFilter as deleteFilterFromStorage,
 } from '../utils/savedFilters'
+import {config} from "../config.ts";
 
 interface LabelValuesMap {
   [label: string]: string[]
@@ -27,13 +28,49 @@ export function MultiFilter({
   onMaxLabelsError,
   cubeLabels,
   disableLabelsOnly,
+  hideButtons,
 }: MultiFilterProps) {
   const [savedFilters, setSavedFilters] = useState<SavedFilter[]>([])
-  const [showSavedDropdown, setShowSavedDropdown] = useState(false)
   const [saveName, setSaveName] = useState('')
+  const [editingFilterId, setEditingFilterId] = useState<string | null>(null)
+  const [editingFilterName, setEditingFilterName] = useState('')
   const [showSaveModal, setShowSaveModal] = useState(false)
-  const [editingId, setEditingId] = useState<string | null>(null)
-  const [editingName, setEditingName] = useState('')
+  const [showStandardFilters, setShowStandardFilters] = useState(false)
+  const [showSavedDropdown, setShowSavedDropdown] = useState(false)
+  const [filtersTrigger, setFiltersTrigger] = useState(0)
+  const [standardFilters, setStandardFilters] = useState<{name: string, trading_system: string, parameters: {name: string, type: string, values?: string[]}[]}[]>([])
+  const [standardFiltersLoading, setStandardFiltersLoading] = useState(false)
+  const [expandedFilters, setExpandedFilters] = useState<Set<string>>(new Set())
+
+  const toggleFilterExpand = (filterId: string) => {
+    setExpandedFilters(prev => {
+      const next = new Set(prev)
+      if (next.has(filterId)) {
+        next.delete(filterId)
+      } else {
+        next.add(filterId)
+      }
+      return next
+    })
+  }
+
+  // Кастомные фильтры стандартных фильтров с API
+  useEffect(() => {
+    console.log('showStandardFilters:', showStandardFilters, 'standardFilters.length:', standardFilters.length)
+    if (!showStandardFilters || standardFilters.length > 0) return
+
+    setStandardFiltersLoading(true)
+    fetch(`${config.apiBaseUrl}/api/v1/scenario-filters`)
+      .then(res => res.json())
+      .then(data => {
+        console.log('Scenario filters response:', data)
+        if (data.scenarios) {
+          setStandardFilters(data.scenarios)
+        }
+      })
+      .catch(err => console.error('Failed to load standard filters:', err))
+      .finally(() => setStandardFiltersLoading(false))
+  }, [showStandardFilters])
 
   // Показываем все фильтры (cube и reports) для cube и reports страниц
   // Порядок: для cube - cube->reports, для reports - reports->cube
@@ -49,7 +86,7 @@ export function MultiFilter({
       return [...reports, ...cubes]
     }
     return getSavedFiltersForKey(filterKey)
-  }, [filterKey])
+  }, [filterKey, filtersTrigger])
 
   // Проверяем применимость фильтра: только для куба нужно labels <= 3
   const isFilterApplicable = (filter: SavedFilter): boolean => {
@@ -58,7 +95,7 @@ export function MultiFilter({
 
   useEffect(() => {
     setSavedFilters(allSavedFilters)
-  }, [filterKey, allSavedFilters])
+  }, [filterKey, allSavedFilters, filtersTrigger])
 
   // Обновляем при изменении filterKey или при монтировании
   useEffect(() => {
@@ -76,6 +113,7 @@ export function MultiFilter({
     document.addEventListener('click', handleClickOutside)
     return () => document.removeEventListener('click', handleClickOutside)
   }, [showSavedDropdown])
+
   const [selectedLabel, setSelectedLabel] = useState<string>('')
   const [labelValue, setLabelValue] = useState<string>('')
   const [showLabelDropdown, setShowLabelDropdown] = useState(false)
@@ -83,7 +121,10 @@ export function MultiFilter({
   const [showDateFromDropdown, setShowDateFromDropdown] = useState(false)
   const [showDateToDropdown, setShowDateToDropdown] = useState(false)
   const [showLabelValueDropdown, setShowLabelValueDropdown] = useState(false)
+  const [showExecutionIDDropdown, setShowExecutionIDDropdown] = useState(false)
+  const [executionIDSearch, setExecutionIDSearch] = useState('')
   const [tsSearch, setTsSearch] = useState(value.tsName || '')
+
   const [labelSearch, setLabelSearch] = useState('')
   const [dateFromSearch, setDateFromSearch] = useState('')
   const [dateToSearch, setDateToSearch] = useState('')
@@ -161,6 +202,17 @@ export function MultiFilter({
     setTsSearch('')
   }
 
+  const handleSelectExecutionID = (execID: string) => {
+    onChange({ ...value, executionID: execID })
+    setExecutionIDSearch(execID)
+    setShowExecutionIDDropdown(false)
+  }
+
+  const handleRemoveExecutionID = () => {
+    onChange({ ...value, executionID: undefined })
+    setExecutionIDSearch('')
+  }
+
   const handleSelectDateFrom = (val: string) => {
     const originalDate = dateFromMap[val] || val
     const labelValueStr = `date_from:${originalDate}`
@@ -182,6 +234,20 @@ export function MultiFilter({
   }
 
   const handleAddFilter = () => {
+    // Обработка названия ТС
+    if (tsSearch.trim() && onApplyFilter) {
+      onApplyFilter({ ...value, tsName: tsSearch.trim() })
+      setTsSearch('')
+      return
+    }
+
+    // Обработка executionID
+    if (executionIDSearch.trim() && onApplyFilter) {
+      onApplyFilter({ ...value, executionID: executionIDSearch.trim() })
+      setExecutionIDSearch('')
+      return
+    }
+
     if (!selectedLabel) return
     const newState = { ...value }
     if (labelValue.trim()) {
@@ -242,6 +308,7 @@ export function MultiFilter({
       labels: filter.labels,
       labelValues: filter.labelValues,
       tsName: filter.tsName,
+      executionID: filter.executionID,
     }
     // Используем onApplySavedFilter если есть (для куба), иначе обычный onApplyFilter
     if (onApplySavedFilter) {
@@ -252,29 +319,29 @@ export function MultiFilter({
     setShowSavedDropdown(false)
   }
 
-  const handleEditFilter = (filter: SavedFilter) => {
-    setEditingId(filter.id)
-    setEditingName(filter.name)
-  }
-
   const handleDeleteFilter = (filterId: string) => {
     deleteFilterFromStorage(filterId)
     onDeleteFilter?.(filterId)
-    setSavedFilters(getSavedFiltersForKey(filterKey))
+    setFiltersTrigger(t => t + 1)
   }
 
-  const handleSaveFilterName = () => {
-    if (editingId && editingName.trim()) {
-      updateFilterName(editingId, editingName.trim())
-      setEditingId(null)
-      setEditingName('')
-      setSavedFilters(getSavedFiltersForKey(filterKey))
+  const handleStartEdit = (filter: SavedFilter) => {
+    setEditingFilterId(filter.id)
+    setEditingFilterName(filter.name)
+  }
+
+  const handleSaveEdit = () => {
+    if (editingFilterId && editingFilterName.trim()) {
+      updateFilterName(editingFilterId, editingFilterName.trim())
+      setFiltersTrigger(t => t + 1)
+      setEditingFilterId(null)
+      setEditingFilterName('')
     }
   }
 
   const handleCancelEdit = () => {
-    setEditingId(null)
-    setEditingName('')
+    setEditingFilterId(null)
+    setEditingFilterName('')
   }
 
   const handleSaveNewFilter = () => {
@@ -283,14 +350,232 @@ export function MultiFilter({
       onSaveFilter?.(saveName.trim())
       setShowSaveModal(false)
       setSaveName('')
-      setSavedFilters(getSavedFiltersForKey(filterKey))
+      setFiltersTrigger(t => t + 1)
     }
   }
 
   return (
     <div className="label-filter">
+      {!hideButtons && (
+        <div className="filter-buttons-inline">
+          <button
+            type="button"
+            className="filter-btn"
+            onClick={() => setShowStandardFilters(true)}
+          >
+            Стандартные фильтры
+          </button>
+          {onApplyFilter && (
+            <div className="saved-filter-dropdown-container" onClick={(e) => e.stopPropagation()}>
+              <button type="button" className="saved-filter-btn" onClick={(e) => {
+                e.stopPropagation()
+                setShowSavedDropdown(true)
+              }}>
+                Кастомные фильтры
+              </button>
+
+              {showSavedDropdown && (
+                <div className="modal-overlay" onClick={() => setShowSavedDropdown(false)}>
+                  <div className="modal-content modal-custom-filters" onClick={(e) => e.stopPropagation()}>
+                    <div className="modal-header">
+                      <h3>Кастомные фильтры</h3>
+                      <button className="modal-close" onClick={() => setShowSavedDropdown(false)}>×</button>
+                    </div>
+                    <div className="modal-body">
+                      {savedFilters.length > 0 ? (
+                        <ul className="saved-filter-list">
+                          {savedFilters.map(filter => {
+                            const applicable = isFilterApplicable(filter)
+                            const filterType = filter.id.startsWith('cube:') ? 'Куб' : 'Отчеты'
+                            return (
+                              <li key={filter.id} className={`saved-filter-item ${!applicable ? 'saved-filter-disabled' : ''}`}>
+                                <button
+                                  type="button"
+                                  className="saved-filter-expand"
+                                  onClick={() => toggleFilterExpand(filter.id)}
+                                  aria-label={expandedFilters.has(filter.id) ? 'Свернуть' : 'Развернуть'}
+                                >
+                                  {expandedFilters.has(filter.id) ? '▼' : '▶'}
+                                </button>
+                                {editingFilterId === filter.id ? (
+                                  <div className="saved-filter-edit-row">
+                                    <input
+                                      type="text"
+                                      className="saved-filter-edit-input"
+                                      value={editingFilterName}
+                                      onChange={(e) => setEditingFilterName(e.target.value)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') handleSaveEdit()
+                                        if (e.key === 'Escape') handleCancelEdit()
+                                      }}
+                                      autoFocus
+                                    />
+                                    <button
+                                      type="button"
+                                      className="saved-filter-edit-save"
+                                      onClick={handleSaveEdit}
+                                    >
+                                      ✓
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="saved-filter-edit-cancel"
+                                      onClick={handleCancelEdit}
+                                    >
+                                      ✕
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <>
+                                    <span className="saved-filter-name" title={!applicable ? 'Фильтр неприменим: более 3 меток' : ''}>
+                                      [{filterType}] {filter.name}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      className="saved-filter-apply"
+                                      onClick={() => handleApplySavedFilter(filter)}
+                                      disabled={!applicable}
+                                    >
+                                      Применить
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="saved-filter-edit"
+                                      onClick={() => handleStartEdit(filter)}
+                                      title="Редактировать"
+                                    >
+                                      ✏️
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="saved-filter-delete"
+                                      onClick={() => handleDeleteFilter(filter.id)}
+                                      title="Удалить"
+                                    >
+                                      🗑️
+                                    </button>
+                                  </>
+                                )}
+                                {expandedFilters.has(filter.id) && (
+                                  <div className="saved-filter-params">
+                                    {filter.tsName && <div>ТС: {filter.tsName}</div>}
+                                    {filter.executionID && <div>Execution ID: {filter.executionID.slice(0, 8)}...</div>}
+                                    {filter.labels.length > 0 && <div>Метки: {filter.labels.join(', ')}</div>}
+                                    {filter.labelValues.length > 0 && (
+                                      <div>
+                                        Значения:
+                                        {filter.labelValues.map((lv, i) => (
+                                          <div key={i} style={{ marginLeft: '12px' }}>{lv}</div>
+                                        ))}
+                                      </div>
+                                    )}
+                                    {filter.cubeLabels && filter.cubeLabels.length > 0 && <div>Куб: [{filter.cubeLabels.join(', ')}]</div>}
+                                  </div>
+                                )}
+                              </li>
+                            )
+                          })}
+                        </ul>
+                      ) : (
+                        <p>Нет сохранённых фильтров</p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Модальное окно стандартных фильтров */}
+      {showStandardFilters && (
+        <div className="modal-overlay" onClick={() => setShowStandardFilters(false)}>
+          <div className="modal-content modal-custom-filters" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>Стандартные фильтры</h3>
+              <button className="modal-close" onClick={() => setShowStandardFilters(false)}>×</button>
+            </div>
+            <div className="modal-body">
+              {standardFiltersLoading ? (
+                <p>Загрузка...</p>
+              ) : standardFilters.length > 0 ? (
+                <ul className="saved-filter-list">
+                  {standardFilters.map((sf, idx) => (
+                    <li key={idx} className="saved-filter-item">
+                      <button
+                        type="button"
+                        className="saved-filter-expand"
+                        onClick={() => toggleFilterExpand(`standard-${idx}`)}
+                        aria-label={expandedFilters.has(`standard-${idx}`) ? 'Свернуть' : 'Развернуть'}
+                      >
+                        {expandedFilters.has(`standard-${idx}`) ? '▼' : '▶'}
+                      </button>
+                      <span className="saved-filter-name">
+                        [{sf.trading_system}] {sf.name}
+                      </span>
+                      <button
+                        type="button"
+                        className="saved-filter-apply"
+                        onClick={() => {
+                          // Собираем метки и значения из параметров
+                          const labels: string[] = []
+                          const labelValues: string[] = []
+                          sf.parameters.forEach(p => {
+                            if (p.type === 'label') {
+                              labels.push(p.name)
+                            } else if (p.type === 'label_value' && p.values) {
+                              if (p.values.length === 1) {
+                                // Одно значение - добавляем метку и значение в формате label:value
+                                labelValues.push(`${p.name}:${p.values[0]}`)
+                              } else {
+                                // Более 1 значения - добавляем только метку
+                                labels.push(p.name)
+                              }
+                            }
+                          })
+                          onChange({
+                            labels,
+                            labelValues,
+                            tsName: sf.trading_system,
+                          })
+                          setShowStandardFilters(false)
+                        }}
+                      >
+                        Применить
+                      </button>
+                      {expandedFilters.has(`standard-${idx}`) && (
+                        <div className="saved-filter-params">
+                          <div>ТС: {sf.trading_system}</div>
+                          {sf.parameters.filter(p => p.type === 'label').length > 0 && (
+                            <div>Метки: {sf.parameters.filter(p => p.type === 'label').map(p => p.name).join(', ')}</div>
+                          )}
+                          {sf.parameters.filter(p => p.type === 'label_value').length > 0 && (
+                            <div>
+                              Значения:
+                              {sf.parameters.filter(p => p.type === 'label_value').map(p => (
+                                <div key={p.name} style={{ marginLeft: '12px' }}>
+                                  {p.name}: {p.values?.join(', ')}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p>Нет стандартных фильтров</p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+
       <div className="label-filter-inputs">
-        {availableTradingSystems && (
+        {(availableTradingSystems && availableTradingSystems.length > 0) && (
           <>
             <div className="label-filter-autocomplete label-filter-ts">
               <input
@@ -320,6 +605,19 @@ export function MultiFilter({
             )}
           </>
         )}
+
+        <div className="label-filter-autocomplete label-filter-date">
+          <input
+            type="text"
+            placeholder="Execution ID..."
+            value={executionIDSearch}
+            onChange={(e) => {
+              setExecutionIDSearch(e.target.value)
+              setShowExecutionIDDropdown(true)
+            }}
+            onBlur={() => setTimeout(() => setShowExecutionIDDropdown(false), 150)}
+          />
+        </div>
 
         <div className="label-filter-autocomplete label-filter-date">
           <input
@@ -410,7 +708,7 @@ export function MultiFilter({
         <button
           type="button"
           onClick={handleAddFilter}
-          disabled={!selectedLabel || (maxLabels !== undefined && value.labels.length >= maxLabels)}
+          disabled={(!selectedLabel && !executionIDSearch.trim() && !tsSearch.trim()) || (selectedLabel && labelValue.trim() === '' && !executionIDSearch.trim() && !tsSearch.trim() && maxLabels !== undefined && value.labels.length >= maxLabels)}
         >
           Добавить
         </button>
@@ -419,74 +717,6 @@ export function MultiFilter({
           <button type="button" className="saved-filter-btn" onClick={() => setShowSaveModal(true)}>
             Сохранить
           </button>
-        )}
-
-        {onApplyFilter && (
-          <div className="saved-filter-dropdown-container" onClick={(e) => e.stopPropagation()}>
-            <button type="button" className="saved-filter-btn" onClick={(e) => {
-              e.stopPropagation()
-              setShowSavedDropdown(!showSavedDropdown)
-            }}>
-              Загрузить
-            </button>
-            {showSavedDropdown && savedFilters.length > 0 && (
-              <ul className="saved-filter-dropdown">
-                {savedFilters.map(filter => {
-                  const applicable = isFilterApplicable(filter)
-                  const filterType = filter.id.startsWith('cube:') ? 'Куб' : 'Отчеты'
-                  return (
-                    <li key={filter.id} className={`saved-filter-item ${!applicable ? 'saved-filter-disabled' : ''}`}>
-                      {editingId === filter.id ? (
-                        <div className="saved-filter-edit-row">
-                          <input
-                            type="text"
-                            className="saved-filter-edit-input"
-                            value={editingName}
-                            onChange={(e) => setEditingName(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') handleSaveFilterName()
-                            }}
-                            autoFocus
-                          />
-                          <button
-                            type="button"
-                            className="saved-filter-edit-save"
-                            onClick={handleSaveFilterName}
-                          >
-                            Сохранить
-                          </button>
-                          <button
-                            type="button"
-                            className="saved-filter-edit-cancel"
-                            onClick={handleCancelEdit}
-                            aria-label="Отмена"
-                          >
-                            ×
-                          </button>
-                        </div>
-                      ) : (
-                        <>
-                          <span className="saved-filter-name" title={!applicable ? 'Фильтр неприменим: более 3 меток' : ''}>
-                            [{filterType}] {filter.name}
-                          </span>
-                          <button
-                            type="button"
-                            className="saved-filter-apply"
-                            onClick={() => handleApplySavedFilter(filter)}
-                            disabled={!applicable}
-                          >
-                            Применить
-                          </button>
-                          <button type="button" className="saved-filter-edit" onClick={() => handleEditFilter(filter)} aria-label="Редактировать">✎</button>
-                          <button type="button" className="saved-filter-delete" onClick={() => handleDeleteFilter(filter.id)} aria-label="Удалить">×</button>
-                        </>
-                      )}
-                    </li>
-                  )
-                })}
-              </ul>
-            )}
-          </div>
         )}
       </div>
 
@@ -542,6 +772,16 @@ export function MultiFilter({
               <button type="button" onClick={() => handleRemoveLabelValue(lv)} aria-label="Удалить">×</button>
             </span>
           ))}
+        </div>
+      )}
+
+      {value.executionID && (
+        <div className="label-filter-list">
+          <span className="label-filter-label">Execution ID:</span>
+          <span className="label-filter-chip">
+            {value.executionID.slice(0, 8)}...
+            <button type="button" onClick={handleRemoveExecutionID} aria-label="Удалить">×</button>
+          </span>
         </div>
       )}
     </div>

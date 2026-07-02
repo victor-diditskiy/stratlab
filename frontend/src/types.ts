@@ -2,6 +2,7 @@ export interface LabelFilterState {
   labels: string[]
   labelValues: string[]
   tsName?: string
+  executionID?: string
 }
 
 export interface ExecutionLabel {
@@ -23,6 +24,7 @@ export interface SavedFilter {
   labels: string[]
   labelValues: string[]
   tsName?: string
+  executionID?: string
   cubeLabels?: [string, string, string]
   createdAt: string
 }
@@ -43,6 +45,9 @@ export interface MultiFilterProps {
   onMaxLabelsError?: (message: string) => void
   cubeLabels?: [string, string, string]
   disableLabelsOnly?: boolean
+  hideButtons?: boolean
+  externalStandardFiltersOpen?: boolean
+  externalCustomFiltersOpen?: boolean
 }
 
 // Report types
@@ -100,6 +105,7 @@ export interface GeneralReportData {
   max_drawdown_percent: number
   max_drawdown_date_percent: string
   fixed_max_drawdown: number
+  fixed_max_drawdown_percent: number
   fixed_max_drawdown_date: string
   profit_factor: number
   recovery_factor: number
@@ -144,6 +150,22 @@ export interface DealReportItem {
 
 export interface DealListReportData {
   deals: DealReportItem[]
+}
+
+export interface DealItem {
+  id: string
+  execution_id: string
+  ticker: string
+  deal_type: string
+  in_date: string
+  out_date: string
+  size: number
+  commission: number
+  profit: number
+  profit_rel: number
+  mfe: number
+  mae: number
+  slippage: number
 }
 
 // Comparison types

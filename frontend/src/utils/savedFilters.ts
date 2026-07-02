@@ -25,6 +25,7 @@ export function saveFilter(key: string, name: string, filter: LabelFilterState, 
     labels: filter.labels,
     labelValues: filter.labelValues,
     tsName: filter.tsName,
+    executionID: filter.executionID,
     cubeLabels,
     createdAt: new Date().toISOString(),
   }
