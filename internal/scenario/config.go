@@ -21,6 +21,8 @@ type ParameterType string
 const (
 	ParameterTypeProgression ParameterType = "progression"
 	ParameterTypeList        ParameterType = "list"
+	ParameterTypeBoth        ParameterType = "both"
+	ParameterTypeOr           ParameterType = "or"
 )
 
 // StatusType определяет статус сценария
@@ -34,12 +36,14 @@ const (
 // Parameter описывает параметр для варьирования
 type Parameter struct {
 	Name        string          `yaml:"name"`        // имя параметра
-	Type        ParameterType   `yaml:"type"`        // тип: progression (default) или list
+	Type        ParameterType   `yaml:"type"`        // тип: progression (default) или list или both или or
 	Progression ProgressionType `yaml:"progression"` // тип прогрессии: addition или multiplicative (только для type=progression)
 	Factor      float64         `yaml:"factor"`      // множитель шага (только для type=progression)
 	StartValue  float64         `yaml:"start_value"` // начальное значение (только для type=progression)
 	Iterations  int             `yaml:"iterations"`  // количество итераций (только для type=progression)
 	Values      []interface{}   `yaml:"value"`       // фиксированный список значений (только для type=list)
+	Params      []Parameter     `yaml:"params"`      // вложенные параметры (только для type=both)
+	OrParams    []Parameter     `yaml:"or"`         // вложенные параметры (только для type=or)
 }
 
 // Scenario описывает отдельный сценарий
@@ -52,12 +56,13 @@ type Scenario struct {
 
 // ScenarioConfig описывает конфигурацию сценария
 type ScenarioConfig struct {
-	Description       string     `yaml:"description"`         // описание сценария
-	EnablePriceCache  bool       `yaml:"enable_price_cache"`  // включить кэширование цен
-	PriceCacheWorkers int        `yaml:"price_cache_workers"` // количество воркеров для прогрева кэша
-	DateFrom          string     `yaml:"date_from"`           // начальная дата периода
-	DateTo            string     `yaml:"date_to"`             // конечная дата периода
-	Scenarios         []Scenario `yaml:"scenarios"`           // список сценариев
+	Description            string     `yaml:"description"`              // описание сценария
+	PriceCache             *string    `yaml:"price_cache"`             // nil - не прогревать кэш, "default" - кэш тикеров, "futures" - + кэш склеенных цен
+	PriceCacheWorkers     int        `yaml:"price_cache_workers"`     // количество воркеров для прогрева кэша
+	CombinationWorkers    int        `yaml:"combination_workers"`     // количество воркеров для выполнения прогонов (по умолчанию 1 - последовательно)
+	DateFrom              string     `yaml:"date_from"`                // начальная дата периода
+	DateTo                string     `yaml:"date_to"`                  // конечная дата периода
+	Scenarios             []Scenario `yaml:"scenarios"`               // список сценариев
 }
 
 // Load загружает конфигурацию сценария из YAML файла
@@ -103,7 +108,7 @@ func (c *ScenarioConfig) Validate() error {
 			if p.Type == "" {
 				p.Type = ParameterTypeProgression // значение по умолчанию
 			}
-			if p.Type != ParameterTypeProgression && p.Type != ParameterTypeList {
+			if p.Type != ParameterTypeProgression && p.Type != ParameterTypeList && p.Type != ParameterTypeBoth && p.Type != ParameterTypeOr {
 				return fmt.Errorf("scenario %d, parameter %d: invalid type '%s'", i, j, p.Type)
 			}
 
@@ -118,6 +123,38 @@ func (c *ScenarioConfig) Validate() error {
 			if p.Type == ParameterTypeList {
 				if len(p.Values) == 0 {
 					return fmt.Errorf("scenario %d, parameter %d: values cannot be empty for type list", i, j)
+				}
+			}
+			if p.Type == ParameterTypeBoth {
+				if len(p.Params) == 0 {
+					return fmt.Errorf("scenario %d, parameter %d: params cannot be empty for type both", i, j)
+				}
+				// Проверяем, что все вложенные параметры имеют одинаковое количество значений
+				var expectedLen int = -1
+				for k, nested := range p.Params {
+					if nested.Name == "" {
+						return fmt.Errorf("scenario %d, parameter %d, nested %d: name is required", i, j, k)
+					}
+					nestedLen := len(GenerateValues(nested))
+					if expectedLen == -1 {
+						expectedLen = nestedLen
+					} else if nestedLen != expectedLen {
+						return fmt.Errorf("scenario %d, parameter %d: nested parameter '%s' has %d values, expected %d", i, j, nested.Name, nestedLen, expectedLen)
+					}
+				}
+			}
+			if p.Type == ParameterTypeOr {
+				if len(p.OrParams) == 0 {
+					return fmt.Errorf("scenario %d, parameter %d: or cannot be empty for type or", i, j)
+				}
+				// Проверяем, что вложенные параметры не содержат тип 'or'
+				for k, nested := range p.OrParams {
+					if nested.Name == "" {
+						return fmt.Errorf("scenario %d, parameter %d, or param %d: name is required", i, j, k)
+					}
+					if nested.Type == ParameterTypeOr {
+						return fmt.Errorf("scenario %d, parameter %d, or param %d: nested 'or' is not allowed", i, j, k)
+					}
 				}
 			}
 		}

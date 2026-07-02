@@ -19,8 +19,12 @@ func BuildCombinationsWithValues(params []Parameter) []Combination {
 	}
 
 	// Вычисляем значения для каждого параметра
+	// Для типа "both" и "or" значения не нужны, так как они раскрываются отдельно
 	values := make(map[string][]any)
 	for _, p := range params {
+		if p.Type == ParameterTypeBoth || p.Type == ParameterTypeOr {
+			continue // пропускаем "both" и "or" параметры
+		}
 		values[p.Name] = GenerateValues(p)
 	}
 
@@ -30,10 +34,40 @@ func BuildCombinationsWithValues(params []Parameter) []Combination {
 	return result
 }
 
+// expandParamsWithBoth возвращает плоский список параметров, заменяя "both" на вложенные параметры
+func expandParamsWithBoth(params []Parameter) []Parameter {
+	result := make([]Parameter, 0, len(params))
+	for _, p := range params {
+		if p.Type == ParameterTypeBoth {
+			// Добавляем все вложенные параметры вместо "both"
+			result = append(result, p.Params...)
+		} else {
+			result = append(result, p)
+		}
+	}
+	return result
+}
+
+// expandParamsWithOr возвращает плоский список параметров, заменяя "or" на вложенные параметры
+func expandParamsWithOr(params []Parameter) []Parameter {
+	result := make([]Parameter, 0, len(params))
+	for _, p := range params {
+		if p.Type == ParameterTypeOr {
+			result = append(result, p.OrParams...)
+		} else {
+			result = append(result, p)
+		}
+	}
+	return result
+}
+
 // buildRecursive рекурсивно генерирует все комбинации
 func buildRecursive(params []Parameter, index int, current map[string]any, result *[]Combination, values map[string][]any) {
 	if index == len(params) {
-		code := buildCode(current, params)
+		// Расширяем параметры: заменяем "or" и "both" на вложенные параметры
+		expandedParams := expandParamsWithOr(params)
+		expandedParams = expandParamsWithBoth(expandedParams)
+		code := buildCode(current, expandedParams)
 		// Копируем map
 		paramsCopy := make(map[string]any)
 		for k, v := range current {
@@ -44,6 +78,46 @@ func buildRecursive(params []Parameter, index int, current map[string]any, resul
 	}
 
 	param := params[index]
+
+	// Обработка типа "both" - раскрываем вложенные параметры
+	if param.Type == ParameterTypeBoth {
+		bothValues := GetBothParamValues(param)
+		// Используем количество значений первого вложенного параметра
+		var iterCount int
+		for _, v := range bothValues {
+			iterCount = len(v)
+			break
+		}
+
+		for i := 0; i < iterCount; i++ {
+			// Добавляем все вложенные параметры с соответствующими значениями по индексу
+			for name, vals := range bothValues {
+				current[name] = vals[i]
+			}
+			buildRecursive(params, index+1, current, result, values)
+		}
+		return
+	}
+
+	// Обработка типа "or" - генерируем отдельные комбинации для каждого вложенного параметра
+	if param.Type == ParameterTypeOr {
+		orValues := GenerateOrParamValues(param)
+		// Для каждого вложенного параметра создаём отдельные комбинации
+		for name, vals := range orValues {
+			for _, val := range vals {
+				// Создаём новую комбинацию только с этим параметром
+				currentCopy := make(map[string]any)
+				for k, v := range current {
+					currentCopy[k] = v
+				}
+				currentCopy[name] = val
+				// Продолжаем с остальными параметрами после or
+				buildRecursive(params, index+1, currentCopy, result, values)
+			}
+		}
+		return
+	}
+
 	paramValues := values[param.Name]
 
 	for _, val := range paramValues {

@@ -141,3 +141,26 @@ func TestGenerateValues_ListWithString(t *testing.T) {
 		t.Errorf("GenerateValues() = %v, want %v", values, expected)
 	}
 }
+
+// TestGenerateValues_NegativeFactor проверяет, что progression с отрицательным factor
+// сохраняет порядок значений (не сортируется по возрастанию)
+// Это важно для типа both, где параметры должны браться по соответствующим индексам
+func TestGenerateValues_NegativeFactor(t *testing.T) {
+	param := Parameter{
+		Name:        "threshold",
+		Type:        ParameterTypeProgression,
+		Progression: ProgressionAddition,
+		StartValue:  0,
+		Factor:      -0.001,
+		Iterations:  2,
+	}
+
+	values := GenerateValues(param)
+
+	// Ожидаем [0, -0.001], а не [-0.001, 0]
+	// Без сортировки: i=0 → 0 + 0*(-0.001) = 0, i=1 → 0 + 1*(-0.001) = -0.001
+	expected := []any{0.0, -0.001}
+	if !reflect.DeepEqual(values, expected) {
+		t.Errorf("GenerateValues() = %v, want %v", values, expected)
+	}
+}

@@ -306,6 +306,90 @@ func TestLoad_NonExistentFile(t *testing.T) {
 	}
 }
 
+func TestParameterBothValidation(t *testing.T) {
+	config := ScenarioConfig{
+		Description: "Test",
+		Scenarios: []Scenario{
+			{
+				Name:          "test",
+				TradingSystem: "ts",
+				Parameters: []Parameter{
+					{
+						Name: "both_param",
+						Type: ParameterTypeBoth,
+						Params: []Parameter{
+							{Name: "param1", Type: ParameterTypeList, Values: []any{1, 2, 3}},
+							{Name: "param2", Type: ParameterTypeProgression, Progression: ProgressionAddition, StartValue: 5, Factor: 5, Iterations: 3},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	err := config.Validate()
+	if err != nil {
+		t.Errorf("Expected valid config, got error: %v", err)
+	}
+}
+
+func TestParameterBothValidationError_EmptyParams(t *testing.T) {
+	config := ScenarioConfig{
+		Description: "Test",
+		Scenarios: []Scenario{
+			{
+				Name:          "test",
+				TradingSystem: "ts",
+				Parameters: []Parameter{
+					{
+						Name: "both_param",
+						Type: ParameterTypeBoth,
+						Params: []Parameter{},
+					},
+				},
+			},
+		},
+	}
+
+	err := config.Validate()
+	if err == nil {
+		t.Error("Expected error for empty params in 'both' type")
+	}
+	if !contains(err.Error(), "params cannot be empty") {
+		t.Errorf("Expected 'params cannot be empty' error, got %v", err)
+	}
+}
+
+func TestParameterBothValidationError_DifferentValueCounts(t *testing.T) {
+	config := ScenarioConfig{
+		Description: "Test",
+		Scenarios: []Scenario{
+			{
+				Name:          "test",
+				TradingSystem: "ts",
+				Parameters: []Parameter{
+					{
+						Name: "both_param",
+						Type: ParameterTypeBoth,
+						Params: []Parameter{
+							{Name: "param1", Type: ParameterTypeList, Values: []any{1, 2, 3}},
+							{Name: "param2", Type: ParameterTypeList, Values: []any{1, 2}},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	err := config.Validate()
+	if err == nil {
+		t.Error("Expected error for different value counts in 'both' type")
+	}
+	if !contains(err.Error(), "has") && !contains(err.Error(), "values") {
+		t.Errorf("Expected error about different value counts, got %v", err)
+	}
+}
+
 func contains(s, substr string) bool {
 	return strings.Contains(s, substr)
 }

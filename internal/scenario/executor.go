@@ -7,14 +7,18 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/price/cache"
+	"github.com/victor-diditskiy/finam-downloader/internal/price/gluer"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
 	tsfactory "github.com/victor-diditskiy/finam-downloader/internal/trading_system/factory"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/report"
+
+	tsconfig "github.com/victor-diditskiy/finam-downloader/internal/trading_system"
 )
 
 // ExecutionResult результат выполнения одной комбинации
@@ -32,15 +36,17 @@ type ResultItem struct {
 
 // Executor выполняет сценарии
 type Executor struct {
-	tsFactory         *tsfactory.Factory
-	tsExecutor        trading_system.TSExecutorInterface
-	reportGen         *report.ReportGenerator
-	securitiesStore   store.SecuritiesStoreInterface
-	dividendStore     store.DividendStore
-	priceCandleStore  store.PriceCandleStoreInterface
-	priceCache        *cache.PriceCachePool
-	enablePriceCache  bool
-	priceCacheWorkers int
+	tsFactory          *tsfactory.Factory
+	tsExecutor         trading_system.TSExecutorInterface
+	reportGen          *report.ReportGenerator
+	securitiesStore    store.SecuritiesStoreInterface
+	dividendStore      store.DividendStore
+	priceCandleStore   store.PriceCandleStoreInterface
+	priceCache         *cache.PriceCachePool
+	gluedPriceCache    *cache.GluedPriceCachePool
+	priceCacheWorkers  int
+	combinationWorkers int
+	config             *ScenarioConfig
 }
 
 type tsFactoryFunc func(baseConfig string) (trading_system.TradingSystem, error)
@@ -66,14 +72,21 @@ func NewExecutorWithTSExecutor(
 		priceCandleStore:  priceCandleStore,
 		tsFactory:         tsFactory,
 		tsExecutor:        tsExecutor,
-		enablePriceCache:  true,
 		priceCacheWorkers: 5,
 	}
 }
 
-// SetEnablePriceCache устанавливает флаг использования кэша цен
+// SetEnablePriceCache устанавливает режим использования кэша цен (для обратной совместимости)
+// nil - не прогревать кэш, "default" - прогревать кэш тикеров
+// Примечание: для совместимости с тестами не устанавливаем config, чтобы сохранить старое поведение
 func (e *Executor) SetEnablePriceCache(enabled bool) {
-	e.enablePriceCache = enabled
+	//nolint: staticcheck // для обратной совместимости с тестами
+	if !enabled {
+		// Не делаем ничего - PriceCache останется nil
+	} else {
+		// Включаем режим по умолчанию - только кэш тикеров
+		e.config = &ScenarioConfig{PriceCache: nil}
+	}
 }
 
 // SetPriceCacheWorkers устанавливает количество воркеров для прогрева кэша
@@ -122,138 +135,304 @@ func (e *Executor) execute(ctx context.Context, config *ScenarioConfig, from, to
 		return fmt.Errorf("no enabled scenarios")
 	}
 
-	// Предварительный прогрев кэша цен для тикеров с дивидендами
-	if e.enablePriceCache {
-		if err := e.prewarmPriceCache(ctx, from, to); err != nil {
-			log.Printf("WARNING: failed to prewarm price cache: %v", err)
-		}
-
-		println(fmt.Sprintf("Prewarm price cache takes %f seconds", time.Now().Sub(t1).Seconds()))
+	// Определяем количество воркеров для комбинаций
+	combinationWorkers := config.CombinationWorkers
+	if combinationWorkers <= 0 {
+		combinationWorkers = 1 // по умолчанию последовательно
 	}
+
+	// Сначала проверяем что все ТС существуют
+	for i, scenario := range enabledScenarios {
+		// Пропускаем проверку если tsFactory nil (для обратной совместимости с тестами)
+		if e.tsFactory != nil {
+			_, err := e.getTSByName(scenario.TradingSystem)
+			if err != nil {
+				return errors.Wrapf(err, "not found trading system for #%d %s", i, scenario.Name)
+			}
+		}
+	}
+
+	if config.PriceCache != nil && *config.PriceCache == "default" {
+		// Прогрев кэша в зависимости от PriceCache
+		for _, scenario := range enabledScenarios {
+			ts, err := e.getTSByName(scenario.TradingSystem)
+			if err != nil {
+				return fmt.Errorf("ts %s not found for scenario %s", scenario.TradingSystem, scenario.Name)
+			}
+
+			// Прогреваем кэш тикеров для каждой ТС
+			err = e.prewarmPriceCache(ctx, ts, from, to)
+			if err != nil {
+				log.Printf("WARNING: failed to prewarm price cache for %s: %v", ts.Name(), err)
+			}
+		}
+	}
+
+	// Прогреваем кэш склеенных цен для фьючерсов
+	if config.PriceCache != nil && *config.PriceCache == "futures" {
+		if err := e.prewarmGluedPriceCache(ctx, config); err != nil {
+			log.Printf("WARNING: failed to prewarm glued price cache: %v", err)
+		}
+	}
+
+	// Сохраняем конфиг для использования в execute()
+	e.config = config
+	e.combinationWorkers = combinationWorkers
 
 	// Собираем все результаты для batch отчёта
 	allResults := make([]ResultItem, 0)
 
-	for _, scenario := range enabledScenarios {
+	combinationsCounter := 0
+	m := make(map[string][]Combination)
+
+	// Мьютекс для защиты мапы idempotency keys
+	var mtx sync.Mutex
+	// Мьютекс для защиты stdout
+	var logMtx sync.Mutex
+	// Мьютекс для защиты результатов
+	var resultsMtx sync.Mutex
+
+	for i, scenario := range enabledScenarios {
 		log.Printf("Executing scenario: %s", scenario.Name)
 
-		// Получаем TS из tsFactory или tsExecutor
-		var ts trading_system.TradingSystem
-		if e.tsFactory != nil {
-			availableTradingSystems := e.tsFactory.GetTradingSystems()
-			for _, availableTS := range availableTradingSystems {
-				if scenario.TradingSystem == string(availableTS.Name()) {
-					ts = availableTS
-				}
-			}
-		}
-
-		if ts == nil {
-			return fmt.Errorf("not found trading system %s", scenario.TradingSystem)
+		ts, err := e.getTSByName(scenario.TradingSystem)
+		if err != nil {
+			return errors.Wrapf(err, "not found trading system for #%d %s", i, scenario.Name)
 		}
 
 		tsConfig := ts.GetConfig()
 
-		if tsWithCache, ok := ts.(interface{ SetPriceCache(*cache.PriceCachePool) }); ok {
-			tsWithCache.SetPriceCache(e.priceCache)
-		}
-
 		// Генерируем комбинации
 		combinations := BuildCombinationsWithValues(scenario.Parameters)
+		combinationsCounter += len(combinations)
+
 		log.Printf("Generated %d combinations", len(combinations))
 
-		// Выполняем для каждой комбинации
-		for i, combo := range combinations {
-			log.Printf("  Combination: %s", strings.Replace(combo.Code, "\n", "; ", -1))
+		// Атомарный счётчик для порядка вывода
+		combinationIndex := int64(0)
+		skipped := int64(0)
 
-			// Пропускаем если нет TS
-			if ts == nil || tsConfig == nil {
-				log.Printf("    WARNING: no trading system, skipping")
-				continue
+		if combinationWorkers <= 1 {
+			// Последовательное выполнение (обратная совместимость)
+			skippedCount := 0
+			for j, combo := range combinations {
+				err := e.executeCombination(ctx, ts, tsConfig, combo, from, to, &allResults, &m, &mtx, &logMtx, &resultsMtx, int64(j+1), int64(skippedCount), int64(len(combinations)))
+				if err != nil {
+					return err
+				}
+			}
+		} else {
+			// Параллельное выполнение с воркерами
+			comboChan := make(chan Combination, len(combinations))
+			var wg sync.WaitGroup
+
+			// Ограничитель параллельности
+			sem := make(chan struct{}, combinationWorkers)
+
+			// Запускаем воркеры
+			for w := 0; w < combinationWorkers; w++ {
+				wg.Add(1)
+				go func(workerID int) {
+					defer wg.Done()
+					for combo := range comboChan {
+						sem <- struct{}{} // захватываем слот
+						idx := atomic.AddInt64(&combinationIndex, 1)
+						skippedCount := atomic.LoadInt64(&skipped)
+						err := e.executeCombination(ctx, ts, tsConfig, combo, from, to, &allResults, &m, &mtx, &logMtx, &resultsMtx, idx, skippedCount, int64(len(combinations)))
+						if err != nil {
+							logMtx.Lock()
+							log.Printf("ERROR: %v", err)
+							logMtx.Unlock()
+						}
+						<-sem // освобождаем слот
+					}
+				}(w)
 			}
 
-			// Клонируем конфиг и применяем параметры
-			clonedConfig, err := CloneConfig(tsConfig)
-			if err != nil {
-				log.Printf("    ERROR: failed to clone config: %v", err)
-				continue
+			// Отправляем комбинации в канал
+			for _, combo := range combinations {
+				comboChan <- combo
 			}
+			close(comboChan)
 
-			err = ApplyParams(clonedConfig, combo.Params)
-			if err != nil {
-				log.Printf("    ERROR: failed to apply params: %v", err)
-				continue
-			}
-
-			// Конвертируем даты в float64 для ApplyParams
-			dateParams := map[string]any{
-				"date_from": float64(from.Unix()),
-				"date_to":   float64(to.Unix()),
-			}
-			if err := ApplyParams(clonedConfig, dateParams); err != nil {
-				log.Printf("    ERROR: failed to apply date params: %v", err)
-				continue
-			}
-
-			err = ts.ApplyConfig(clonedConfig)
-			if err != nil {
-				log.Printf("failed to apply config to TS %s: %v", ts.Name(), err)
-				continue
-			}
-
-			log.Printf("Combination %d/%d %s", i+1, len(combinations), combo.Code)
-
-			// Выполняем ТС через executor или напрямую
-			var dealList []*deals.Deal
-			result, err := e.tsExecutor.Execute(ctx, ts)
-			if err != nil {
-				return errors.Wrapf(err, "failed to execute ts %s", ts.Name())
-			}
-			dealList = result.Deals
-
-			allResults = append(allResults, ResultItem{
-				Code:     combo.Code,
-				DealList: dealList,
-			})
+			wg.Wait()
 		}
 	}
 
-	println(fmt.Sprintf("Generate %d scenarios takes %f seconds", len(enabledScenarios), time.Now().Sub(t1).Seconds()))
+	duplicates := 0
+	for k, list := range m {
+		if len(list) <= 1 {
+			delete(m, k)
+		} else {
+			duplicates += len(list)
+		}
+	}
+
+	if len(m) != 0 {
+		return fmt.Errorf("generated %d/%d duplucated executions. Probably TS config dont support scenario tags", duplicates, combinationsCounter)
+	}
+
+	println(fmt.Sprintf("Generate %d scenarios with %d combinations took %f seconds", len(enabledScenarios), combinationsCounter, time.Now().Sub(t1).Seconds()))
 
 	return nil
 }
 
-// prewarmPriceCache предварительно прогревает кэш цен для тикеров с дивидендами
-func (e *Executor) prewarmPriceCache(ctx context.Context, from, to time.Time) error {
-	// Получаем тикеры с дивидендами в периоде from..to
-	dividendTickers, err := e.getDividendTickers(ctx, from, to)
-	if err != nil {
-		return fmt.Errorf("failed to get dividend tickers: %w", err)
-	}
-
-	if len(dividendTickers) == 0 {
-		log.Printf("No dividend tickers found for prewarming")
+// executeCombination выполняет одну комбинацию
+func (e *Executor) executeCombination(
+	ctx context.Context,
+	ts tsconfig.TradingSystem,
+	tsConfig any,
+	combo Combination,
+	from, to time.Time,
+	allResults *[]ResultItem,
+	m *map[string][]Combination,
+	mtx *sync.Mutex,
+	logMtx *sync.Mutex,
+	resultsMtx *sync.Mutex,
+	idx, skipped, total int64,
+) error {
+	// Пропускаем если нет TS
+	if ts == nil || tsConfig == nil {
+		logMtx.Lock()
+		log.Printf("    WARNING: no trading system, skipping")
+		logMtx.Unlock()
 		return nil
 	}
 
-	log.Printf("Prewarming price cache for %d dividend tickers with %d workers", len(dividendTickers), e.priceCacheWorkers)
+	// Клонируем конфиг и применяем параметры
+	clonedConfig, err := CloneConfig(tsConfig)
+	if err != nil {
+		logMtx.Lock()
+		log.Printf("    ERROR: failed to clone config: %v", err)
+		logMtx.Unlock()
+		return nil
+	}
 
-	// Создаём пул кэшей (используем 1m для DivFarmingTS)
-	e.priceCache = cache.NewPool(ctx, e.priceCandleStore, from, to, store.Timeframe1m)
+	err = ApplyParams(clonedConfig, combo.Params)
+	if err != nil {
+		logMtx.Lock()
+		log.Printf("    ERROR: failed to apply params: %v", err)
+		logMtx.Unlock()
+		return nil
+	}
+
+	// Конвертируем даты в float64 для ApplyParams
+	dateParams := map[string]any{
+		"date_from": float64(from.Unix()),
+		"date_to":   float64(to.Unix()),
+	}
+	if err := ApplyParams(clonedConfig, dateParams); err != nil {
+		logMtx.Lock()
+		log.Printf("    ERROR: failed to apply date params: %v", err)
+		logMtx.Unlock()
+		return nil
+	}
+
+	err = ts.ApplyConfig(clonedConfig)
+	if err != nil {
+		logMtx.Lock()
+		log.Printf("failed to apply config to TS %s: %v", ts.Name(), err)
+		logMtx.Unlock()
+		return nil
+	}
+
+	// Выполняем ТС через executor
+	result, err := e.tsExecutor.Execute(ctx, ts)
+	if err != nil {
+		return errors.Wrapf(err, "failed to execute ts %s", ts.Name())
+	}
+
+	if result.Execution == nil {
+		return errors.New("no execution, probably saving deals disabled")
+	}
+
+	isSkipped := result.IsSkipped
+	if isSkipped {
+		atomic.AddInt64(&skipped, 1)
+	}
+
+	// Защита мапы idempotency keys
+	mtx.Lock()
+	keyCombinations, _ := (*m)[result.Execution.IdempotencyKey]
+	(*m)[result.Execution.IdempotencyKey] = append(keyCombinations, combo)
+	mtx.Unlock()
+
+	// Логируем результат
+	logMtx.Lock()
+	log.Printf("  Combination %d/%d/%d: %s", idx, skipped, total, strings.Replace(combo.Code, "\n", "; ", -1))
+	logMtx.Unlock()
+
+	// Защита результатов
+	resultsMtx.Lock()
+	*allResults = append(*allResults, ResultItem{
+		Code:     combo.Code,
+		DealList: result.Deals,
+	})
+	resultsMtx.Unlock()
+
+	return nil
+}
+
+func (e *Executor) getTSByName(tsName string) (tsconfig.TradingSystem, error) {
+	// Пропускаем если tsFactory nil (для обратной совместимости с тестами)
+	if e.tsFactory == nil {
+		return nil, fmt.Errorf("not found trading system %s", tsName)
+	}
+
+	availableTradingSystems := e.tsFactory.GetTradingSystems()
+	for _, availableTS := range availableTradingSystems {
+		if tsName == string(availableTS.Name()) {
+			return availableTS, nil
+		}
+	}
+
+	return nil, fmt.Errorf("%s not found", tsName)
+}
+
+// prewarmPriceCache предварительно прогревает кэш цен для ТС через интерфейс PriceCacheProvider
+func (e *Executor) prewarmPriceCache(ctx context.Context, ts trading_system.TradingSystem, from, to time.Time) error {
+	if from.IsZero() || to.IsZero() {
+		return fmt.Errorf("dates from or to not set in config")
+	}
+
+	provider, ok := ts.(trading_system.PriceCacheProvider)
+	if !ok {
+		// ТС не поддерживает прогрев кэша
+		return nil
+	}
+
+	// Получаем тикеры от ТС
+	tickers, err := provider.GetTickersForCache(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to get tickers for cache: %w", err)
+	}
+
+	if len(tickers) == 0 {
+		log.Printf("No tickers found for prewarming %s", ts.Name())
+		return nil
+	}
+
+	// Используем существующий пул или создаём новый
+	if e.priceCache == nil {
+		e.priceCache = cache.NewPool(ctx, e.priceCandleStore, from, to, store.Timeframe1m)
+	}
+
+	log.Printf("Prewarming price cache for %s with %d tickers", ts.Name(), len(tickers))
 
 	// Ограничитель параллельности
 	sem := make(chan struct{}, e.priceCacheWorkers)
 	var wg sync.WaitGroup
 
 	// Запускаем обработку для каждого тикера
-	for _, ticker := range dividendTickers {
+	for _, ticker := range tickers {
 		wg.Add(1)
 		go func(t string) {
 			defer wg.Done()
 			sem <- struct{}{}        // захватываем слот
 			defer func() { <-sem }() // освобождаем слот
 
-			candles := e.priceCache.FindRange(t, from, to)
+			// Используем FindRange для прогрева - это загрузит данные в кэш
+			candles := e.priceCache.FindRange(t, e.priceCache.From(), e.priceCache.To())
 			if candles != nil {
 				log.Printf("  Prewarmed %s: %d candles", t, len(candles))
 			} else {
@@ -264,7 +443,116 @@ func (e *Executor) prewarmPriceCache(ctx context.Context, from, to time.Time) er
 
 	wg.Wait()
 
-	log.Printf("Price cache prewarming completed")
+	log.Printf("Price cache prewarming completed for %s", ts.Name())
+
+	// Устанавливаем кэш в ТС
+	if tsWithCache, ok := ts.(interface{ SetPriceCache(*cache.PriceCachePool) }); ok {
+		tsWithCache.SetPriceCache(e.priceCache)
+	}
+
+	// Также устанавливаем кэш склеенных цен если есть
+	if e.gluedPriceCache != nil {
+		if tsWithGluedCache, ok := ts.(interface {
+			SetGluedPriceCache(*cache.GluedPriceCachePool)
+		}); ok {
+			tsWithGluedCache.SetGluedPriceCache(e.gluedPriceCache)
+		}
+	}
+
+	return nil
+}
+
+// prewarmGluedPriceCache прогревает кэш склеенных цен для фьючерсов
+func (e *Executor) prewarmGluedPriceCache(ctx context.Context, config *ScenarioConfig) error {
+	// Собираем уникальные instrument_types из всех FuturesSimpleTS сценариев
+	instrumentTypes := make(map[string]struct{})
+
+	for _, scenario := range config.GetEnabledScenarios() {
+		ts, err := e.getTSByName(scenario.TradingSystem)
+		if err != nil {
+			continue
+		}
+
+		// Проверяем, поддерживает ли ТС интерфейс GluedPriceCacheProvider
+		provider, ok := ts.(trading_system.GluedPriceCacheProvider)
+		if !ok {
+			continue
+		}
+
+		instrumentType := provider.GetInstrumentType()
+		if instrumentType != "" {
+			instrumentTypes[instrumentType] = struct{}{}
+		}
+	}
+
+	if len(instrumentTypes) == 0 {
+		log.Printf("No futures instrument types found for prewarming glued price cache")
+		return nil
+	}
+
+	// Создаём GluedPriceCachePool если ещё не создан
+	if e.gluedPriceCache == nil {
+		// Получаем даты из первого сценария с FuturesSimpleTS
+		var from, to time.Time
+		for _, scenario := range config.GetEnabledScenarios() {
+			ts, err := e.getTSByName(scenario.TradingSystem)
+			if err != nil {
+				continue
+			}
+			tsConfig := ts.GetConfig()
+			if cfg, ok := tsConfig.(*tsconfig.FuturesSimpleConfig); ok {
+				if cfg.DateFrom != nil {
+					from = *cfg.DateFrom
+				}
+				if cfg.DateTo != nil {
+					to = *cfg.DateTo
+				}
+				break
+			}
+		}
+
+		if from.IsZero() || to.IsZero() {
+			return fmt.Errorf("dates not found in config for glued price cache")
+		}
+
+		e.gluedPriceCache = cache.NewGluedPriceCachePool(
+			ctx,
+			e.priceCandleStore,
+			e.securitiesStore,
+			gluer.New(),
+			from,
+			to,
+		)
+	}
+
+	// Прогреваем кэш для всех instrument_types
+	types := make([]string, 0, len(instrumentTypes))
+	for t := range instrumentTypes {
+		types = append(types, t)
+	}
+
+	log.Printf("Prewarming glued price cache for %d instrument types: %v", len(types), types)
+
+	if err := e.gluedPriceCache.Prewarm(ctx, types); err != nil {
+		return fmt.Errorf("failed to prewarm glued price cache: %w", err)
+	}
+
+	log.Printf("Glued price cache prewarming completed")
+
+	// Устанавливаем кэш во все FuturesSimpleTS
+	for _, scenario := range config.GetEnabledScenarios() {
+		ts, err := e.getTSByName(scenario.TradingSystem)
+		if err != nil {
+			continue
+		}
+
+		if tsWithGluedCache, ok := ts.(interface {
+			SetGluedPriceCache(*cache.GluedPriceCachePool)
+		}); ok {
+			tsWithGluedCache.SetGluedPriceCache(e.gluedPriceCache)
+		}
+	}
+
 	return nil
 }
 

@@ -112,34 +112,78 @@ func ApplyParams(cfg interface{}, params map[string]any) error {
 		case "float64":
 			if fieldValue.Kind() == reflect.Ptr && fieldValue.Type().Elem().Kind() == reflect.Float64 {
 				// *float64
-				ptr := new(float64)
-				*ptr = toFloat64(value)
-				fieldValue.Set(reflect.ValueOf(ptr))
+				if value == nil {
+					fieldValue.Set(reflect.Zero(fieldValue.Type())) // установить nil
+				} else {
+					ptr := new(float64)
+					*ptr = toFloat64(value)
+					fieldValue.Set(reflect.ValueOf(ptr))
+				}
 			} else if fieldValue.Kind() == reflect.Float64 {
 				fieldValue.SetFloat(toFloat64(value))
 			}
 		case "int64":
-			if fieldValue.Kind() == reflect.Int64 {
+			if fieldValue.Kind() == reflect.Ptr && fieldValue.Type().Elem().Kind() == reflect.Int64 {
+				// *int64
+				if value == nil {
+					fieldValue.Set(reflect.Zero(fieldValue.Type()))
+				} else {
+					ptr := new(int64)
+					*ptr = int64(toFloat64(value))
+					fieldValue.Set(reflect.ValueOf(ptr))
+				}
+			} else if fieldValue.Kind() == reflect.Int64 {
 				fieldValue.SetInt(int64(toFloat64(value)))
 			}
 		case "int":
-			if fieldValue.Kind() == reflect.Int {
+			if fieldValue.Kind() == reflect.Ptr && fieldValue.Type().Elem().Kind() == reflect.Int {
+				// *int
+				if value == nil {
+					fieldValue.Set(reflect.Zero(fieldValue.Type()))
+				} else {
+					ptr := new(int)
+					*ptr = int(toFloat64(value))
+					fieldValue.Set(reflect.ValueOf(ptr))
+				}
+			} else if fieldValue.Kind() == reflect.Int {
 				fieldValue.SetInt(int64(toFloat64(value)))
 			}
 		case "bool":
-			if fieldValue.Kind() == reflect.Bool {
+			if fieldValue.Kind() == reflect.Ptr && fieldValue.Type().Elem().Kind() == reflect.Bool {
+				// *bool
+				if value == nil {
+					fieldValue.Set(reflect.Zero(fieldValue.Type()))
+				} else {
+					ptr := new(bool)
+					*ptr = toBool(value)
+					fieldValue.Set(reflect.ValueOf(ptr))
+				}
+			} else if fieldValue.Kind() == reflect.Bool {
 				fieldValue.SetBool(toBool(value))
 			}
 		case "string":
-			if fieldValue.Kind() == reflect.String {
+			if fieldValue.Kind() == reflect.Ptr && fieldValue.Type().Elem().Kind() == reflect.String {
+				// *string
+				if value == nil {
+					fieldValue.Set(reflect.Zero(fieldValue.Type()))
+				} else {
+					ptr := new(string)
+					*ptr = toString(value)
+					fieldValue.Set(reflect.ValueOf(ptr))
+				}
+			} else if fieldValue.Kind() == reflect.String {
 				fieldValue.SetString(toString(value))
 			}
 		case "time.Time":
 			if fieldValue.Kind() == reflect.Ptr && fieldValue.Type().Elem().Kind() == reflect.Struct && fieldValue.Type().Elem().Name() == "Time" {
 				// *time.Time
-				ts := time.Unix(int64(toFloat64(value)), 0).UTC()
-				ptr := &ts
-				fieldValue.Set(reflect.ValueOf(ptr))
+				if value == nil {
+					fieldValue.Set(reflect.Zero(fieldValue.Type())) // установить nil
+				} else {
+					ts := time.Unix(int64(toFloat64(value)), 0).UTC()
+					ptr := &ts
+					fieldValue.Set(reflect.ValueOf(ptr))
+				}
 			} else if fieldValue.Kind() == reflect.Struct && fieldValue.Type().Name() == "Time" {
 				// time.Time (без указателя)
 				ts := time.Unix(int64(toFloat64(value)), 0).UTC()
