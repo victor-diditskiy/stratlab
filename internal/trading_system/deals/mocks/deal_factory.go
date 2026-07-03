@@ -92,6 +92,20 @@ func (mr *MockDealFactoryMockRecorder) WithAbsoluteCommission(commission interfa
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithAbsoluteCommission", reflect.TypeOf((*MockDealFactory)(nil).WithAbsoluteCommission), commission)
 }
 
+// WithAlfaBroker mocks base method.
+func (m *MockDealFactory) WithAlfaBroker(enabled bool) deals.DealFactory {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "WithAlfaBroker", enabled)
+	ret0, _ := ret[0].(deals.DealFactory)
+	return ret0
+}
+
+// WithAlfaBroker indicates an expected call of WithAlfaBroker.
+func (mr *MockDealFactoryMockRecorder) WithAlfaBroker(enabled interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithAlfaBroker", reflect.TypeOf((*MockDealFactory)(nil).WithAlfaBroker), enabled)
+}
+
 // WithExecutionID mocks base method.
 func (m *MockDealFactory) WithExecutionID(id string) deals.DealFactory {
 	m.ctrl.T.Helper()
@@ -106,8 +120,22 @@ func (mr *MockDealFactoryMockRecorder) WithExecutionID(id interface{}) *gomock.C
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithExecutionID", reflect.TypeOf((*MockDealFactory)(nil).WithExecutionID), id)
 }
 
+// WithDailyMFEMAE mocks base method.
+func (m *MockDealFactory) WithDailyMFEMAE() deals.DealFactory {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "WithDailyMFEMAE")
+	ret0, _ := ret[0].(deals.DealFactory)
+	return ret0
+}
+
+// WithDailyMFEMAE indicates an expected call of WithDailyMFEMAE.
+func (mr *MockDealFactoryMockRecorder) WithDailyMFEMAE() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithDailyMFEMAE", reflect.TypeOf((*MockDealFactory)(nil).WithDailyMFEMAE))
+}
+
 // WithInPrice mocks base method.
-func (m *MockDealFactory) WithInPrice(candles []store.PriceCandle) deals.DealFactory {
+func (m *MockDealFactory) WithInPrice(candles []*store.PriceCandle) deals.DealFactory {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "WithInPrice", candles)
 	ret0, _ := ret[0].(deals.DealFactory)
@@ -135,7 +163,7 @@ func (mr *MockDealFactoryMockRecorder) WithMarginCommission(rate interface{}) *g
 }
 
 // WithOutPrice mocks base method.
-func (m *MockDealFactory) WithOutPrice(candles []store.PriceCandle) deals.DealFactory {
+func (m *MockDealFactory) WithOutPrice(candles []*store.PriceCandle) deals.DealFactory {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "WithOutPrice", candles)
 	ret0, _ := ret[0].(deals.DealFactory)
@@ -149,7 +177,7 @@ func (mr *MockDealFactoryMockRecorder) WithOutPrice(candles interface{}) *gomock
 }
 
 // WithPositionPrices mocks base method.
-func (m *MockDealFactory) WithPositionPrices(prices []store.PriceCandle) deals.DealFactory {
+func (m *MockDealFactory) WithPositionPrices(prices []*store.PriceCandle) deals.DealFactory {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "WithPositionPrices", prices)
 	ret0, _ := ret[0].(deals.DealFactory)

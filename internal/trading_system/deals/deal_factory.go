@@ -7,19 +7,8 @@ import (
 	"time"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/finam-downloader/internal/tariff/margin"
 )
-
-// ConvertSlice converts []*store.PriceCandle to []store.PriceCandle
-func ConvertSlice(src []*store.PriceCandle) []store.PriceCandle {
-	if src == nil {
-		return nil
-	}
-	result := make([]store.PriceCandle, len(src))
-	for i, c := range src {
-		result[i] = *c
-	}
-	return result
-}
 
 // DealFactory defines the interface for creating deals with builder pattern
 type DealFactory interface {
@@ -29,20 +18,24 @@ type DealFactory interface {
 	WithMarginCommission(rate float64) DealFactory
 	// WithAbsoluteCommission sets absolute commission per unit
 	WithAbsoluteCommission(commission float64) DealFactory
+	// WithAlfaBroker enables Alfa broker tariffs for margin commission calculation
+	WithAlfaBroker(enabled bool) DealFactory
 	// WithInPrice sets entry candles slice (first element is entry candle with date and price)
-	WithInPrice(candles []store.PriceCandle) DealFactory
+	WithInPrice(candles []*store.PriceCandle) DealFactory
 	// WithOutPrice sets exit candles slice (first element is exit candle with date and price)
-	WithOutPrice(candles []store.PriceCandle) DealFactory
+	WithOutPrice(candles []*store.PriceCandle) DealFactory
 	// WithSize sets position size
 	WithSize(size int64) DealFactory
 	// WithPositionPrices sets the price history between entry and exit
-	WithPositionPrices(prices []store.PriceCandle) DealFactory
+	WithPositionPrices(prices []*store.PriceCandle) DealFactory
 	// WithSlippage enables slippage calculation based on volume
 	WithSlippage() DealFactory
 	// WithSecurity sets security information (type and price step)
 	WithSecurity(security *store.Security) DealFactory
 	// WithExecutionID sets the execution ID for the deal
 	WithExecutionID(id string) DealFactory
+	// WithDailyMFEMAE enables daily MFE/MAE calculation (expensive, used only by DivFarming)
+	WithDailyMFEMAE() DealFactory
 	// MakeDeal creates a new Deal with all configured parameters
 	MakeDeal(ticker string, dealType DealType) (*Deal, error)
 	// Reset resets all configured parameters to create a new deal
@@ -53,23 +46,43 @@ type DealFactory interface {
 
 // dealFactory implements the DealFactory interface
 type dealFactory struct {
-	commissionRate       *float64
-	marginCommissionRate *float64
-	absoluteCommission   *float64            // Commission per unit
-	inCandles            []store.PriceCandle // Entry candles (first element is entry candle)
-	outCandles           []store.PriceCandle // Exit candles (first element is exit candle)
-	size                 *int64
-	prices               []store.PriceCandle // Price history between entry and exit (for MFE/MAE)
-	slippageEnabled      bool                // Enable slippage calculation
-	securityType         store.SecurityType
-	priceStep            *float64 // Price step from security
-	executionID          string   // Execution ID for storing deals
+	commissionRate            *float64
+	marginCommissionRate      *float64
+	absoluteCommission        *float64             // Commission per unit
+	useAlfaBroker             bool                 // Use Alfa broker tariffs for margin commission
+	inCandles                 []*store.PriceCandle // Entry candles (first element is entry candle)
+	outCandles                []*store.PriceCandle // Exit candles (first element is exit candle)
+	size                      *int64
+	prices                    []*store.PriceCandle // Price history between entry and exit (for MFE/MAE)
+	slippageEnabled           bool                 // Enable slippage calculation
+	securityType              store.SecurityType
+	priceStep                 *float64 // Price step from security
+	executionID               string   // Execution ID for storing deals
+	calculateDailyMFEMAEEnabled bool // Enable daily MFE/MAE calculation (expensive, used only by DivFarming)
+}
+
+// ConvertSlice converts []*store.PriceCandle to []store.PriceCandle
+func ConvertSlice(ptrs []*store.PriceCandle) []store.PriceCandle {
+	result := make([]store.PriceCandle, len(ptrs))
+	for i, p := range ptrs {
+		result[i] = *p
+	}
+	return result
+}
+
+// ConvertToPointerSlice converts []store.PriceCandle to []*store.PriceCandle
+func ConvertToPointerSlice(candles []store.PriceCandle) []*store.PriceCandle {
+	result := make([]*store.PriceCandle, len(candles))
+	for i := range candles {
+		result[i] = &candles[i]
+	}
+	return result
 }
 
 // NewFactory creates a new DealFactory instance
 func NewFactory() DealFactory {
 	return &dealFactory{
-		prices: make([]store.PriceCandle, 0),
+		prices: make([]*store.PriceCandle, 0),
 	}
 }
 
@@ -115,8 +128,11 @@ func (f *dealFactory) MakeDeal(ticker string, dealType DealType) (*Deal, error) 
 	// Calculate MFE and MAE if price history is available
 	mfe, mfeSingle, mfeRel, mae, maeSingle, maeRel, mfeDate, maeDate := f.calculateMFEMAE(dealType, inPrice)
 
-	// Calculate daily MFE and MAE
-	dailyMFE, dailyMAE := f.calculateDailyMFEMAE(dealType, inPrice)
+	// Calculate daily MFE and MAE only if enabled (expensive operation, used only by DivFarming)
+	var dailyMFE, dailyMAE []float64
+	if f.calculateDailyMFEMAEEnabled {
+		dailyMFE, dailyMAE = f.calculateDailyMFEMAE(dealType, inPrice)
+	}
 
 	// Create the deal with calculated values
 	deal := &Deal{
@@ -171,14 +187,20 @@ func (f *dealFactory) WithAbsoluteCommission(commission float64) DealFactory {
 	return f
 }
 
+// WithAlfaBroker enables Alfa broker tariffs for margin commission calculation
+func (f *dealFactory) WithAlfaBroker(enabled bool) DealFactory {
+	f.useAlfaBroker = enabled
+	return f
+}
+
 // WithInPrice sets entry candles slice (first element is entry candle with date and price)
-func (f *dealFactory) WithInPrice(candles []store.PriceCandle) DealFactory {
+func (f *dealFactory) WithInPrice(candles []*store.PriceCandle) DealFactory {
 	f.inCandles = candles
 	return f
 }
 
 // WithOutPrice sets exit candles slice (first element is exit candle with date and price)
-func (f *dealFactory) WithOutPrice(candles []store.PriceCandle) DealFactory {
+func (f *dealFactory) WithOutPrice(candles []*store.PriceCandle) DealFactory {
 	f.outCandles = candles
 	return f
 }
@@ -190,7 +212,7 @@ func (f *dealFactory) WithSize(size int64) DealFactory {
 }
 
 // WithPositionPrices sets the price history between entry and exit
-func (f *dealFactory) WithPositionPrices(prices []store.PriceCandle) DealFactory {
+func (f *dealFactory) WithPositionPrices(prices []*store.PriceCandle) DealFactory {
 	f.prices = prices
 	return f
 }
@@ -216,25 +238,35 @@ func (f *dealFactory) WithExecutionID(id string) DealFactory {
 	return f
 }
 
+// WithDailyMFEMAE enables daily MFE/MAE calculation (expensive, used only by DivFarming)
+func (f *dealFactory) WithDailyMFEMAE() DealFactory {
+	f.calculateDailyMFEMAEEnabled = true
+	return f
+}
+
 // Reset resets all configured parameters to create a new deal
 func (f *dealFactory) Reset() DealFactory {
 	f.commissionRate = nil
 	f.absoluteCommission = nil
+	f.useAlfaBroker = false
 	f.inCandles = nil
 	f.outCandles = nil
 	f.size = nil
-	f.prices = make([]store.PriceCandle, 0)
+	f.prices = make([]*store.PriceCandle, 0)
 	f.slippageEnabled = false
 	f.executionID = ""
+	f.calculateDailyMFEMAEEnabled = false
 	return f
 }
 
 // Clone creates a copy of the factory with all current settings
 func (f *dealFactory) Clone() DealFactory {
 	clone := &dealFactory{
-		prices:     make([]store.PriceCandle, len(f.prices)),
-		inCandles:  make([]store.PriceCandle, len(f.inCandles)),
-		outCandles: make([]store.PriceCandle, len(f.outCandles)),
+		prices:                       make([]*store.PriceCandle, len(f.prices)),
+		inCandles:                    make([]*store.PriceCandle, len(f.inCandles)),
+		outCandles:                   make([]*store.PriceCandle, len(f.outCandles)),
+		useAlfaBroker:                f.useAlfaBroker,
+		calculateDailyMFEMAEEnabled: f.calculateDailyMFEMAEEnabled,
 	}
 
 	if f.commissionRate != nil {
@@ -304,7 +336,23 @@ func (f *dealFactory) calculateCommission(inPrice, outPrice float64, size int64)
 		commission = float64(size) * *f.commissionRate * (inPrice + outPrice)
 	}
 
-	if f.marginCommissionRate != nil && len(f.inCandles) > 0 && len(f.outCandles) > 0 {
+	// Маржинальная комиссия
+	// Взаимоисключающие: если useAlfaBroker == true, НЕ используем marginCommissionRate
+	if f.useAlfaBroker {
+		// Используем тарифы Alfa для маржинальной комиссии
+		if len(f.inCandles) > 0 && len(f.outCandles) > 0 {
+			inDate := f.inCandles[0].Datetime
+			outDate := f.outCandles[0].Datetime
+			diffTimestamp := outDate.Unix() - inDate.Unix()
+			diffDays := int(diffTimestamp / (60 * 60 * 24))
+
+			if diffDays > 0 {
+				positionValue := inPrice * float64(size)
+				realMarginComms = margin.CalculateAlfaMarginCommission(positionValue, diffDays)
+			}
+		}
+	} else if f.marginCommissionRate != nil && len(f.inCandles) > 0 && len(f.outCandles) > 0 {
+		// Стандартный расчёт маржинальной комиссии по процентной ставке
 		inDate := f.inCandles[0].Datetime
 		outDate := f.outCandles[0].Datetime
 		diffTimestamp := outDate.Unix() - inDate.Unix()
@@ -325,14 +373,24 @@ func (f *dealFactory) calculateDailyMFEMAE(dealType DealType, inPrice float64) (
 		return nil, nil
 	}
 
-	// Group minute candles by day
-	dailyData := make(map[time.Time]struct {
+	var dailyCandlesLen int
+	switch f.prices[0].Timeframe {
+	case store.Timeframe1d:
+		dailyCandlesLen = 1
+	case store.Timeframe1h:
+		dailyCandlesLen = 60
+	case store.Timeframe5m, store.Timeframe15m:
+		dailyCandlesLen = 15
+	}
+
+	// Group minute candles by day using int64 (unix timestamp of day) as key
+	dailyData := make(map[int64]struct {
 		high float64
 		low  float64
-	})
+	}, dailyCandlesLen)
 
 	for _, price := range f.prices {
-		day := price.Datetime.Truncate(24 * time.Hour)
+		day := price.Datetime.Unix() / 86400
 		if existing, ok := dailyData[day]; ok {
 			if price.High > existing.high {
 				existing.high = price.High
@@ -350,11 +408,11 @@ func (f *dealFactory) calculateDailyMFEMAE(dealType DealType, inPrice float64) (
 	}
 
 	// Sort days and calculate MFE/MAE
-	days := make([]time.Time, 0, len(dailyData))
+	days := make([]int64, 0, len(dailyData))
 	for day := range dailyData {
 		days = append(days, day)
 	}
-	sort.Slice(days, func(i, j int) bool { return days[i].Before(days[j]) })
+	sort.Slice(days, func(i, j int) bool { return days[i] < days[j] })
 
 	dailyMFE = make([]float64, 0, len(days))
 	dailyMAE = make([]float64, 0, len(days))
@@ -570,7 +628,7 @@ func (f *dealFactory) calculateProfit(dealType DealType, inPrice, outPrice float
 // calculateSideSlippage calculates slippage for one side of the deal (entry or exit)
 // It uses the worst price (High for LONG, Low for SHORT) to simulate market impact
 // candles parameter: slice where first element is the entry/exit candle
-func (f *dealFactory) calculateSideSlippage(candles []store.PriceCandle, expectedPrice float64, size int64, dealType DealType) float64 {
+func (f *dealFactory) calculateSideSlippage(candles []*store.PriceCandle, expectedPrice float64, size int64, dealType DealType) float64 {
 	if len(candles) == 0 || size <= 0 {
 		return 0
 	}
@@ -654,20 +712,20 @@ func ExampleUsage() {
 	outDate := time.Date(2023, 12, 31, 16, 0, 0, 0, time.UTC)
 
 	// Create entry and exit candles (first element contains entry/exit date and price)
-	inCandles := []store.PriceCandle{
+	inCandles := []*store.PriceCandle{
 		{Datetime: inDate, High: 101.0, Low: 99.0, Close: 100.0, Vol: 1000},
 		{Datetime: inDate.Add(10 * time.Minute), High: 102.0, Low: 99.5, Close: 101.0, Vol: 500},
 		{Datetime: inDate.Add(20 * time.Minute), High: 103.0, Low: 100.0, Close: 102.0, Vol: 800},
 	}
 
-	outCandles := []store.PriceCandle{
+	outCandles := []*store.PriceCandle{
 		{Datetime: outDate, High: 151.0, Low: 149.0, Close: 150.0, Vol: 1000},
 		{Datetime: outDate.Add(10 * time.Minute), High: 152.0, Low: 149.5, Close: 151.0, Vol: 500},
 		{Datetime: outDate.Add(20 * time.Minute), High: 153.0, Low: 150.0, Close: 152.0, Vol: 800},
 	}
 
 	// Create price history between entry and exit (for MFE/MAE calculation)
-	prices := []store.PriceCandle{
+	prices := []*store.PriceCandle{
 		{Datetime: time.Date(2023, 1, 15, 0, 0, 0, 0, time.UTC), High: 105.0, Low: 98.0, Close: 102.0},
 		{Datetime: time.Date(2023, 2, 1, 0, 0, 0, 0, time.UTC), High: 110.0, Low: 101.0, Close: 108.0},
 		{Datetime: time.Date(2023, 2, 15, 0, 0, 0, 0, time.UTC), High: 115.0, Low: 107.0, Close: 112.0},
@@ -709,17 +767,17 @@ func ExampleUsage() {
 	fmt.Println("\n=== Example 2: Short Position with MFE/MAE Calculation ===")
 	factory.Reset()
 
-	shortInCandles := []store.PriceCandle{
+	shortInCandles := []*store.PriceCandle{
 		{Datetime: inDate, High: 201.0, Low: 199.0, Close: 200.0, Vol: 1000},
 		{Datetime: inDate.Add(10 * time.Minute), High: 202.0, Low: 199.5, Close: 201.0, Vol: 500},
 	}
 
-	shortOutCandles := []store.PriceCandle{
+	shortOutCandles := []*store.PriceCandle{
 		{Datetime: outDate, High: 151.0, Low: 149.0, Close: 150.0, Vol: 1000},
 		{Datetime: outDate.Add(10 * time.Minute), High: 152.0, Low: 149.5, Close: 151.0, Vol: 500},
 	}
 
-	shortPrices := []store.PriceCandle{
+	shortPrices := []*store.PriceCandle{
 		{Datetime: time.Date(2023, 1, 15, 0, 0, 0, 0, time.UTC), High: 205.0, Low: 195.0, Close: 198.0},
 		{Datetime: time.Date(2023, 2, 1, 0, 0, 0, 0, time.UTC), High: 210.0, Low: 190.0, Close: 195.0},
 		{Datetime: time.Date(2023, 2, 15, 0, 0, 0, 0, time.UTC), High: 198.0, Low: 180.0, Close: 185.0},
@@ -758,15 +816,15 @@ func ExampleUsage() {
 	fmt.Println("\n=== Example 3: Long Position with Volatile Price1m History ===")
 	factory.Reset()
 
-	volatileInCandles := []store.PriceCandle{
+	volatileInCandles := []*store.PriceCandle{
 		{Datetime: inDate, High: 101.0, Low: 99.0, Close: 100.0, Vol: 1000},
 	}
 
-	volatileOutCandles := []store.PriceCandle{
+	volatileOutCandles := []*store.PriceCandle{
 		{Datetime: outDate, High: 111.0, Low: 109.0, Close: 110.0, Vol: 1000},
 	}
 
-	volatilePrices := []store.PriceCandle{
+	volatilePrices := []*store.PriceCandle{
 		{Datetime: time.Date(2023, 1, 15, 0, 0, 0, 0, time.UTC), High: 110.0, Low: 95.0, Close: 102.0},
 		{Datetime: time.Date(2023, 2, 1, 0, 0, 0, 0, time.UTC), High: 108.0, Low: 85.0, Close: 90.0},
 		{Datetime: time.Date(2023, 2, 15, 0, 0, 0, 0, time.UTC), High: 95.0, Low: 80.0, Close: 85.0},
