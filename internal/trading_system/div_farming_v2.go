@@ -41,7 +41,7 @@ func NewDivFarmingV2TS(
 		name:            DivFarmingSystemName,
 		dividendStore:   dividendStore,
 		priceStore:      priceStore,
-		dealFactory:     deals.NewFactory(),
+		dealFactory:     deals.NewFactory().WithDailyMFEMAE(),
 		reportGenerator: reportGenerator,
 		config:          config,
 	}, nil
@@ -236,10 +236,10 @@ func (mts *DivFarmingV2TS) Execute(ctx context.Context) ([]*deals.Deal, error) {
 
 		// Создаем сделку
 		deal, err := mts.dealFactory.
-			WithInPrice(deals.ConvertSlice(inCandles)).
-			WithOutPrice(deals.ConvertSlice(outCandles)).
+			WithInPrice(inCandles).
+			WithOutPrice(outCandles).
 			WithSize(size).
-			WithPositionPrices(deals.ConvertSlice(hist)).
+			WithPositionPrices(hist).
 			MakeDeal(div.Ticker, deals.ShortType)
 
 		if err != nil {

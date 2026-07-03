@@ -10,6 +10,7 @@ idempotencyKey:
   - start_capital
   - commission_rate
   - margin_commission_rate
+  - margin_commission_alfa_broker
   - allocation_per_position
   - filter_by_broker
   - open_after_cut_off_days
@@ -23,6 +24,11 @@ idempotencyKey:
   - open_position_after_weekend
   - close_position_before_weekend
   - close_position_after_weekend
+  - align_position_by_alfa_tariff
+  - change_position_size_by_alfa_tariff_threshold
+  - div_size_from
+  - div_size_to
+  - cut_off_by_profit
 
   # Даты прогона
 date_from: "2025-01-03T00:00:00Z"
@@ -32,7 +38,8 @@ date_to: "2026-06-01T00:00:00Z"
 start_capital: 650_000
 commission_rate: 0.00049  # 0.049% commission
 #margin_commission_rate: 0.682 # 25%/year
-margin_commission_rate: 0.3145 # 25%/year
+#margin_commission_rate: 0.3145 # 25%/year
+margin_commission_alfa_broker: true
 allocation_per_position: 1  # 50% allocation per position
 filter_by_broker: alfa # Filter dividends by broker: alfa or finam
 open_after_cut_off_days: 0 # Открытие позиции через n дней после отсечки
@@ -45,6 +52,11 @@ skip_morning_session: false # Пропускаем утреннюю сессию
 only_morning_session: false # Входим только в утреннюю сессию
 open_position_after_weekend: false # Открыть позицию после выходных
 close_position_before_weekend: false # Закрыть позицию до выходных
-close_position_after_weekend: true # Закрыть позицию после выходных
+close_position_after_weekend: false # Закрыть позицию после выходных
+align_position_by_alfa_tariff: false # Для альфы держим сайз по верхней крышке предыдущего тарифа
+change_position_size_by_alfa_tariff_threshold: 0.5 # Порог изменения позиции относительно тарифов альфы
+div_size_from: null
+div_size_to: null
+cut_off_by_profit: 0.01 # в %, 0.01 = 1%
 
 blacklist: [] # List of tickers to exclude from analysis

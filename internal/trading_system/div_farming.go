@@ -3,6 +3,7 @@ package trading_system
 import (
 	"context"
 	"fmt"
+	"github.com/victor-diditskiy/finam-downloader/internal/tariff/margin"
 	"gopkg.in/yaml.v3"
 	"os"
 	"time"
@@ -44,7 +45,7 @@ func NewDivFarmingTS(
 		name:            DivFarmingSystemName,
 		dividendStore:   dividendStore,
 		priceStore:      priceStore,
-		dealFactory:     deals.NewFactory(),
+		dealFactory:     deals.NewFactory().WithDailyMFEMAE(),
 		reportGenerator: reportGenerator,
 		config:          config,
 	}, nil
@@ -59,7 +60,7 @@ func NewDivFarmingTS(
 //     c. В ценах найти 5-ю цену конца дня (цена выхода)
 //     d. Создать сделку на основе этих цен
 func (mts *DivFarmingTS) Execute(ctx context.Context) ([]*deals.Deal, error) {
-	start := time.Now()
+	//	start := time.Now()
 	config := mts.config
 
 	// Извлекаем даты из конфига
@@ -103,16 +104,22 @@ func (mts *DivFarmingTS) Execute(ctx context.Context) ([]*deals.Deal, error) {
 		dividends = mts.filterByBlacklist(dividends, config.Blacklist)
 	}
 
-	var dealsList []*deals.Deal
+	dealsList := make([]*deals.Deal, 0, len(dividends))
 
 	// Таймфрейм 1 минута
 	timeframe1m := store.Timeframe1m
 
-	divToDealMap := make(map[int64]*deals.Deal)
+	divToDealMap := make(map[int64]*deals.Deal, len(dividends))
 	capital := *config.StartCapital
 	inc := 0
+
+	if config.DivSizeFrom != nil && config.DivSizeTo != nil {
+		dividends = mts.filterByDivSize(dividends, *config.DivSizeFrom, *config.DivSizeTo)
+	}
+
 	for _, div := range dividends {
 		inc++
+
 		capitalPerPosition := capital * *config.AllocationPerPosition
 
 		// Получаем 1м цены для даты cut-off
@@ -144,9 +151,7 @@ func (mts *DivFarmingTS) Execute(ctx context.Context) ([]*deals.Deal, error) {
 					break
 				}
 			}
-		}
-
-		if !config.ClosePositionBeforeWeekend && config.ClosePositionAfterWeekend {
+		} else if !config.ClosePositionBeforeWeekend && config.ClosePositionAfterWeekend {
 			for {
 				if dayEnd.Weekday() == time.Sunday || dayEnd.Weekday() == time.Saturday {
 					dayEnd = dayEnd.Add(24 * time.Hour)
@@ -181,7 +186,10 @@ func (mts *DivFarmingTS) Execute(ctx context.Context) ([]*deals.Deal, error) {
 
 		firstDayPrices := 0
 		for _, price := range prices {
-			if price.Datetime.Format(time.DateOnly) != dayStart.Format(time.DateOnly) {
+			pdt := price.Datetime
+
+			if !(pdt.Year() == dayStart.Year() && pdt.Month() == dayStart.Month() && pdt.Day() == dayStart.Day()) {
+				//if price.Datetime.Format(time.DateOnly) != dayStart.Format(time.DateOnly) {
 				break
 			}
 
@@ -199,7 +207,7 @@ func (mts *DivFarmingTS) Execute(ctx context.Context) ([]*deals.Deal, error) {
 		}
 
 		// Находим 5-ю цену начала дня (цена входа)
-		entryPrice := prices[config.EntryCandle-1]
+		entryPrice := prices[config.EntryCandle]
 		priceInc := 0
 		if config.SkipMorningSession {
 			for _, price := range prices {
@@ -217,22 +225,37 @@ func (mts *DivFarmingTS) Execute(ctx context.Context) ([]*deals.Deal, error) {
 
 		endOfPriceSliceIdx := firstDayPrices - config.ExitCandle
 
+		if endOfPriceSliceIdx <= config.EntryCandle {
+			// Пропускаем сделку, если свеча выхода более ранняя свечи входа
+			continue
+		}
+
 		// Находим 5-ю цену с конца дня (цена выхода)
-		exitPrice := prices[endOfPriceSliceIdx]
+		exitPrice := prices[endOfPriceSliceIdx-1]
 
 		// Если KeepPositionIf0DayIsNegative - false ИЛИ цена выхода < цена входа, то меняем индекс на последнюю цену в диапазоне
 		if !config.KeepPositionIf0DayIsNegative || exitPrice.Close > entryPrice.Close {
 			endOfPriceSliceIdx = len(prices) - config.ExitCandle
 			// Находим 5-ю цену с конца дня (цена выхода)
-			exitPrice = prices[endOfPriceSliceIdx]
+			exitPrice = prices[endOfPriceSliceIdx-1]
 		}
 
-		exitPrice = prices[endOfPriceSliceIdx]
-
-		var hist []*store.PriceCandle
+		hist := make([]*store.PriceCandle, 0, endOfPriceSliceIdx)
 		for i, price := range prices {
 			if i > 4 && i < endOfPriceSliceIdx {
 				hist = append(hist, price)
+			}
+		}
+
+		if config.CutOffByProfit != nil {
+			for i, priceCandle := range hist {
+				localProfit := (entryPrice.Close - priceCandle.Close) / entryPrice.Close
+
+				if localProfit > *config.CutOffByProfit {
+					exitPrice = priceCandle
+					hist = hist[:i]
+					break
+				}
 			}
 		}
 
@@ -248,7 +271,16 @@ func (mts *DivFarmingTS) Execute(ctx context.Context) ([]*deals.Deal, error) {
 			return nil, fmt.Errorf("failed to get out candles for %s: %w", div.Ticker, err)
 		}
 
-		size := int64(capitalPerPosition / entryPrice.Close)
+		alignedCapital := capitalPerPosition
+		if config.AlignPositionByAlfaTariff {
+			threshold := config.ChangePositionSizeByAlfaTariffThreshold
+			if threshold <= 0 {
+				threshold = 0.5 // По умолчанию 50%
+			}
+			recommendedSize := margin.RecommendedPositionSize(capitalPerPosition, threshold)
+			alignedCapital = float64(recommendedSize)
+		}
+		size := int64(alignedCapital / entryPrice.Close)
 		if config.EnableSlippage {
 			size = min(size, mts.sumVolume(inCandles), mts.sumVolume(outCandles))
 		}
@@ -259,10 +291,10 @@ func (mts *DivFarmingTS) Execute(ctx context.Context) ([]*deals.Deal, error) {
 
 		// Создаем сделку
 		deal, err := mts.dealFactory.
-			WithInPrice(deals.ConvertSlice(inCandles)).
-			WithOutPrice(deals.ConvertSlice(outCandles)).
+			WithInPrice(inCandles).
+			WithOutPrice(outCandles).
 			WithSize(size).
-			WithPositionPrices(deals.ConvertSlice(hist)).
+			WithPositionPrices(hist).
 			MakeDeal(div.Ticker, deals.ShortType)
 
 		if err != nil {
@@ -277,6 +309,7 @@ func (mts *DivFarmingTS) Execute(ctx context.Context) ([]*deals.Deal, error) {
 		divToDealMap[div.ID] = deal
 		dealsList = append(dealsList, deal)
 
+		/**
 		profitVal := 0.0
 		if div.Profit != nil {
 			profitVal = *div.Profit
@@ -292,6 +325,8 @@ func (mts *DivFarmingTS) Execute(ctx context.Context) ([]*deals.Deal, error) {
 			deal.Commission,
 			deal.SlippageRel,
 		))
+
+		*/
 	}
 
 	return dealsList, nil
@@ -299,11 +334,17 @@ func (mts *DivFarmingTS) Execute(ctx context.Context) ([]*deals.Deal, error) {
 
 // configureDealFactory настраивает deal factory с настройками комиссии
 func (mts *DivFarmingTS) configureDealFactory(config *DivFarmingConfig) {
+	// Маржинальная комиссия: взаимоисключающие настройки
+	// Если MarginCommissionAlfaBroker == true, используем тарифы Alfa
+	// Иначе используем стандартный marginCommissionRate
+	if config.MarginCommissionAlfaBroker {
+		mts.dealFactory = mts.dealFactory.WithAlfaBroker(true)
+	} else if config.MarginCommissionRate != nil {
+		mts.dealFactory = mts.dealFactory.WithMarginCommission(*config.MarginCommissionRate)
+	}
+
 	if config.CommissionRate != nil {
 		mts.dealFactory = mts.dealFactory.WithRelatedCommission(*config.CommissionRate)
-	}
-	if config.MarginCommissionRate != nil {
-		mts.dealFactory = mts.dealFactory.WithMarginCommission(*config.MarginCommissionRate)
 	}
 	if config.AbsoluteCommission != nil {
 		mts.dealFactory = mts.dealFactory.WithAbsoluteCommission(*config.AbsoluteCommission)
@@ -327,6 +368,27 @@ func (mts *DivFarmingTS) filterByBlacklist(dividends []*store.Dividend, blacklis
 		}
 	}
 	return result
+}
+
+func (mts *DivFarmingTS) filterByDivSize(dividends []*store.Dividend, divSizeFrom, divSizeTo float64) []*store.Dividend {
+	var divs []*store.Dividend
+	for _, div := range dividends {
+		if div.Profit == nil {
+			continue
+		}
+
+		if *div.Profit < divSizeFrom {
+			continue
+		}
+
+		if *div.Profit >= divSizeTo {
+			continue
+		}
+
+		divs = append(divs, div)
+	}
+
+	return divs
 }
 
 // getCandlesAfterDate возвращает свечи начиная с заданной даты с дополнительным буфером
@@ -408,6 +470,44 @@ func (mts *DivFarmingTS) ApplyConfig(config interface{}) error {
 // SetPriceCache устанавливает price cache для оптимизации запросов
 func (mts *DivFarmingTS) SetPriceCache(priceCache *cache.PriceCachePool) {
 	mts.priceCache = priceCache
+}
+
+// GetTickersForCache возвращает тикеры для прогрева кэша цен
+// Использует dividendStore для получения списка тикеров с дивидендами
+func (mts *DivFarmingTS) GetTickersForCache(ctx context.Context) ([]string, error) {
+	config := mts.config
+	if config == nil {
+		return nil, fmt.Errorf("config is not set")
+	}
+
+	from, to := config.DateFrom, config.DateTo
+	if from.IsZero() {
+		from = time.Now().AddDate(0, -1, 0)
+	}
+	if to.IsZero() {
+		to = time.Now()
+	}
+
+	dividends, err := mts.dividendStore.GetBy(ctx, store.DividendFilter{
+		FromDate: &from,
+		ToDate:   &to,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to get dividends: %w", err)
+	}
+
+	// Собираем уникальные тикеры
+	tickerSet := make(map[string]struct{})
+	for _, d := range dividends {
+		tickerSet[d.Ticker] = struct{}{}
+	}
+
+	tickers := make([]string, 0, len(tickerSet))
+	for t := range tickerSet {
+		tickers = append(tickers, t)
+	}
+
+	return tickers, nil
 }
 
 // loadDivFarmingConfig загружает DivFarmingConfig из файла

@@ -1,0 +1,197 @@
+description: Сценарии для div_farming
+price_cache: "default"
+price_cache_workers: 5
+date_from: "2025-01-01"
+date_to: "2026-06-01"
+scenarios:
+  - name: margin_commission_rate + keep_period + open_position_after_weekend + close_position_before_weekend
+    status: disabled # enabled, disabled - для исключения запуска сценария
+    trading_system: DivFarming
+    parameters:
+      #      - name: start_capital
+      #        type: list
+      #        value: [300000, 650000, 1000000, 1500000, 3000000, 6000000]
+
+      - name: allocation_per_position
+        type: list
+        value: [ 1, 2, 3 ]
+
+      - name: margin_commission_rate
+        type: list
+        value: [ 0.3145 ]
+
+      - name: margin_commission_alfa_broker
+        type: list
+        value: [ false ]
+
+      - name: keep_period
+        type: progression
+        progression: addition
+        factor: 1
+        start_value: 0
+        iterations: 14
+
+      - name: open_position_after_weekend
+        type: list
+        value: [ true, false ]
+
+      - name: close_position_before_weekend
+        type: list
+        value: [ true, false ]
+
+      - name: entry_candle
+        progression: addition
+        start_value: 0
+        factor: 30
+        iterations: 7
+
+      - name: exit_candle
+        progression: addition
+        start_value: 0
+        factor: 30
+        iterations: 7
+
+  - name: margin_commission_rate + keep_period + open_position_after_weekend + close_position_after_weekend
+    status: disabled # enabled, disabled - для исключения запуска сценария
+    trading_system: DivFarming
+    parameters:
+      - name: allocation_per_position
+        type: list
+        value: [ 1, 2, 3 ]
+
+      - name: margin_commission_rate
+        type: list
+        value: [ 0.3145 ]
+
+      - name: margin_commission_alfa_broker
+        type: list
+        value: [ false ]
+
+      - name: keep_period
+        type: progression # progression, list
+        progression: addition # addition or multiplicative
+        factor: 1
+        start_value: 0
+        iterations: 14
+
+      - name: open_position_after_weekend
+        type: list # progression, list
+        value: [ true, false ]
+
+      - name: close_position_after_weekend
+        type: list # progression, list
+        value: [ true, false ]
+
+      - name: entry_candle
+        progression: addition
+        start_value: 0
+        factor: 30
+        iterations: 7
+
+      - name: exit_candle
+        progression: addition
+        start_value: 0
+        factor: 30
+        iterations: 7
+
+  - name: margin_commission_alfa_broker + keep_period + open_position_after_weekend + close_position_before_weekend
+    status: enabled # enabled, disabled - для исключения запуска сценария
+    trading_system: DivFarming
+    parameters:
+      - name: allocation_per_position
+        type: list
+        value: [ 1, 2 ]
+
+      - name: margin_commission_rate
+        type: list
+        value: [ 0 ]
+
+      - name: margin_commission_alfa_broker
+        type: list
+        value: [ true ]
+
+      - name: keep_period
+        type: progression
+        progression: addition
+        factor: 1
+        start_value: 0
+        iterations: 14
+
+      - name: open_position_after_weekend
+        type: list
+        value: [ true, false ]
+
+      - name: close_position_before_weekend
+        type: list
+        value: [ true, false ]
+
+      - name: align_position_by_alfa_tariff
+        type: list
+        value: [ true, false ]
+
+      - name: change_position_size_by_alfa_tariff_threshold
+        type: list
+        value: [ 0.1, 0.25, 0.5, 0.75, 0.9 ]
+
+      - name: entry_candle
+        progression: addition
+        start_value: 0
+        factor: 30
+        iterations: 7
+
+      - name: exit_candle
+        progression: addition
+        start_value: 0
+        factor: 30
+        iterations: 7
+
+  - name: margin_commission_alfa_broker + keep_period + open_position_after_weekend + close_position_after_weekend
+    status: disabled # enabled, disabled - для исключения запуска сценария
+    trading_system: DivFarming
+    parameters:
+      - name: allocation_per_position
+        type: list
+        value: [ 1, 2 ]
+
+      - name: margin_commission_rate
+        type: list
+        value: [ 0 ]
+
+      - name: margin_commission_alfa_broker
+        type: list
+        value: [ true ]
+
+      - name: keep_period
+        type: progression # progression, list
+        progression: addition # addition or multiplicative
+        factor: 1
+        start_value: 0
+        iterations: 14
+
+      - name: open_position_after_weekend
+        type: list # progression, list
+        value: [ true, false ]
+
+      - name: close_position_after_weekend
+        type: list # progression, list
+        value: [ true, false ]
+
+      - name: align_position_by_alfa_tariff
+        type: list
+        value: [ true, false ]
+
+      - name: change_position_size_by_alfa_tariff_threshold
+        type: list
+        value: [ 0.1, 0.25, 0.5, 0.75, 0.9 ]
+
+      - name: entry_candle
+        progression: addition
+        start_value: 0
+        factor: 30
+        iterations: 7
+
+      - name: exit_candle
+        progression: addition
+        start_value: 0
+        factor: 30
+        iterations: 7

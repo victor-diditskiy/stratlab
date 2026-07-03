@@ -50,7 +50,7 @@ func NewDivFarmingMomentumTS(
 		name:            DivFarmingMomentumSystemName,
 		dividendStore:   dividendStore,
 		priceStore:      priceStore,
-		dealFactory:     deals.NewFactory(),
+		dealFactory:     deals.NewFactory().WithDailyMFEMAE(),
 		reportGenerator: reportGenerator,
 		config:          config,
 		executions:      executions,
@@ -257,10 +257,10 @@ func (mts *DivFarmingMomentumTS) Execute(ctx context.Context) ([]*deals.Deal, er
 		}
 		// Создаем сделку (Long)
 		deal, err := mts.dealFactory.
-			WithInPrice(deals.ConvertSlice(inCandles)).
-			WithOutPrice(deals.ConvertSlice(outCandles)).
+			WithInPrice(inCandles).
+			WithOutPrice(outCandles).
 			WithSize(size).
-			WithPositionPrices(deals.ConvertSlice(hist)).
+			WithPositionPrices(hist).
 			MakeDeal(div.Ticker, dealType)
 
 		if err != nil {
@@ -491,6 +491,44 @@ func (mts *DivFarmingMomentumTS) ApplyConfig(config any) error {
 // SetPriceCache устанавливает price cache для оптимизации запросов
 func (mts *DivFarmingMomentumTS) SetPriceCache(priceCache *cache.PriceCachePool) {
 	mts.priceCache = priceCache
+}
+
+// GetTickersForCache возвращает тикеры для прогрева кэша цен
+// Использует dividendStore для получения списка тикеров с дивидендами
+func (mts *DivFarmingMomentumTS) GetTickersForCache(ctx context.Context) ([]string, error) {
+	config := mts.config
+	if config == nil {
+		return nil, fmt.Errorf("config is not set")
+	}
+
+	from, to := config.DateFrom, config.DateTo
+	if from.IsZero() {
+		from = time.Now().AddDate(0, -1, 0)
+	}
+	if to.IsZero() {
+		to = time.Now()
+	}
+
+	dividends, err := mts.dividendStore.GetBy(ctx, store.DividendFilter{
+		FromDate: &from,
+		ToDate:   &to,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to get dividends: %w", err)
+	}
+
+	// Собираем уникальные тикеры
+	tickerSet := make(map[string]struct{})
+	for _, d := range dividends {
+		tickerSet[d.Ticker] = struct{}{}
+	}
+
+	tickers := make([]string, 0, len(tickerSet))
+	for t := range tickerSet {
+		tickers = append(tickers, t)
+	}
+
+	return tickers, nil
 }
 
 // loadDivFarmingMomentumConfig загружает DivFarmingMomentumConfig из файла

@@ -1,0 +1,90 @@
+description: Сценарии для div_farming
+price_cache: "default"
+price_cache_workers: 5
+date_from: "2025-01-01"
+date_to: "2026-06-01"
+scenarios:
+  - name: test
+    status: disabled # enabled, disabled - для исключения запуска сценария
+    trading_system: DivFarming
+    parameters:
+      - name: both
+        type: both
+        params:
+          - name: div_size_from
+            type: list
+            value: [ 0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 15, 50 ]
+
+          - name: div_size_to
+            type: list
+            value: [ 1, 2, 3, 5, 6, 7, 8, 9, 10, 15, 50, 100 ]
+
+      - name: cut_off_by_profit
+        type: list
+        value: [ null, 0.005, 0.01, 0.02, 0.03, 0.04, 0.05 ]
+
+  - name: keep_period + div_size_from & div_size_to
+    status: enabled # enabled, disabled - для исключения запуска сценария
+    trading_system: DivFarming
+    parameters:
+      - name: allocation_per_position
+        type: list
+        value: [ 1 ]
+
+      - name: margin_commission_rate
+        type: list
+        value: [ 0 ]
+
+      - name: align_position_by_alfa_tariff
+        type: list
+        value: [ true ]
+
+      - name: change_position_size_by_alfa_tariff_threshold
+        type: list
+        value: [ 0.5]
+
+      - name: margin_commission_alfa_broker
+        type: list
+        value: [ true ]
+
+      - name: keep_period
+        type: progression # progression, list
+        progression: addition # addition or multiplicative
+        factor: 1
+        start_value: 0
+        iterations: 14
+
+      - name: open_position_after_weekend
+        type: list # progression, list
+        value: [ true]
+
+      - name: close_position_before_weekend
+        type: list # progression, list
+        value: [ true ]
+
+      - name: entry_candle
+        progression: addition
+        start_value: 15
+        factor: 15
+        iterations: 3
+
+      - name: exit_candle
+        progression: addition
+        start_value: 60
+        factor: 30
+        iterations: 3
+
+      - name: cut_off_by_profit
+        type: list
+        value: [ null, 0.005, 0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.07, 0.1 ]
+
+      - name: both
+        type: both
+        params:
+          - name: div_size_from
+            type: list
+            value: [null, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 50 ]
+
+          - name: div_size_to
+            type: list
+            value: [null, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 50, 100 ]
