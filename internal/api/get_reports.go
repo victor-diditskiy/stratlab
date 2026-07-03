@@ -16,11 +16,14 @@ type GetReportsRequest struct {
 	Labels      []string `json:"labels"`
 	LabelValues []string `json:"label_values"`
 	TSName      string   `json:"ts_name"`
+	IDs         []string `json:"ids"`
+	ReportType  string   `json:"report_type"`
 	Limit       int      `json:"limit"`
 }
 
 // GetReportsResponse defines response for getting reports
 type GetReportsResponse struct {
+	Total   int          `json:"total"`
 	Reports []ReportItem `json:"reports"`
 }
 
@@ -40,9 +43,7 @@ func (s *Server) handleGetReports(w http.ResponseWriter, r *http.Request) {
 	ctx := context.Background()
 
 	// Parse query parameters
-	filters := store.ReportFilters{
-		Limit: 500,
-	}
+	filters := store.ReportFilters{}
 
 	// Store raw filter params for API-level filtering
 	var rawLabels []string
@@ -66,6 +67,14 @@ func (s *Server) handleGetReports(w http.ResponseWriter, r *http.Request) {
 		filters.TSName = tsName
 	}
 
+	if ids := r.URL.Query()["ids"]; len(ids) > 0 {
+		filters.IDs = ids
+	}
+
+	if reportType := r.URL.Query().Get("report_type"); reportType != "" {
+		filters.ReportType = reportType
+	}
+
 	if limitStr := r.URL.Query().Get("limit"); limitStr != "" {
 		if limit, err := strconv.Atoi(limitStr); err == nil {
 			filters.Limit = limit
@@ -81,12 +90,13 @@ func (s *Server) handleGetReports(w http.ResponseWriter, r *http.Request) {
 
 	// Apply API-level filtering if needed (labels AND, label_values OR inside/AND between)
 	// Skip filtering if labelStore is not available
-	if s.labelStore != nil && (len(rawLabels) > 0 || len(rawLabelValues) > 0) {
-		reports = filterReportsByLabels(ctx, s.labelStore, reports, rawLabels, rawLabelValues)
+	if len(rawLabels) > 0 || len(rawLabelValues) > 0 {
+		//		reports = filterReportsByLabels(ctx, s.labelStore, reports, rawLabels, rawLabelValues)
 	}
 
 	// Build response
 	resp := GetReportsResponse{
+		Total:   len(reports),
 		Reports: make([]ReportItem, 0, len(reports)),
 	}
 
@@ -156,6 +166,19 @@ func filterReportsByLabels(ctx context.Context, labelStore *store.ExecutionLabel
 			}
 		}
 
+		hasCap := hasLabelVal(labelValuesSet, "start_capital", "650000")
+		hasMCR := hasLabelVal(labelValuesSet, "margin_commission_rate", "0.3145")
+		hasOPAW := hasLabelVal(labelValuesSet, "open_position_after_weekend", "true")
+		hasCPBW := hasLabelVal(labelValuesSet, "close_position_before_weekend", "true")
+		hasEntryCandle30 := hasLabelVal(labelValuesSet, "entry_candle", "30")
+
+		hasEntryCandle30 = true
+
+		if hasCap && hasMCR && hasOPAW && hasCPBW && hasEntryCandle30 {
+
+			println(hasEntryCandle30)
+		}
+
 		// Filter by label_values (OR inside, AND between)
 		// For each label name in label_values, must have AT LEAST ONE matching value
 		if keepReport && len(labelValuesMap) > 0 {
@@ -189,4 +212,18 @@ func filterReportsByLabels(ctx context.Context, labelStore *store.ExecutionLabel
 	}
 
 	return filtered
+}
+
+func hasLabelVal(set map[string]map[string]bool, label, value string) bool {
+	v, ok := set[label]
+	if !ok {
+		return false
+	}
+
+	_, ok = v[value]
+	if !ok {
+		return false
+	}
+
+	return true
 }

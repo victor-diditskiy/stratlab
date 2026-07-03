@@ -12,15 +12,17 @@ type Server struct {
 	executionStore store.ExecutionStoreInterface
 	labelStore     *store.ExecutionLabelStore
 	reportStore    *store.ReportStore
+	dealStore      *store.DealStore
 	factory        *trading.Factory
 }
 
-func NewServer(execStore store.ExecutionStoreInterface, labelStore *store.ExecutionLabelStore, reportStore *store.ReportStore, factory *trading.Factory) *Server {
+func NewServer(execStore store.ExecutionStoreInterface, labelStore *store.ExecutionLabelStore, reportStore *store.ReportStore, dealStore *store.DealStore, factory *trading.Factory) *Server {
 	s := &Server{
 		router:         http.NewServeMux(),
 		executionStore: execStore,
 		labelStore:     labelStore,
 		reportStore:    reportStore,
+		dealStore:      dealStore,
 		factory:        factory,
 	}
 	s.routes()
@@ -33,8 +35,10 @@ func (s *Server) routes() {
 	s.router.HandleFunc("DELETE /api/v1/executions", cors(s.handleDeleteExecutions))
 	s.router.HandleFunc("GET /api/v1/available-trading-systems", cors(s.handleGetAvailableTradingSystems))
 	s.router.HandleFunc("GET /api/v1/reports", cors(s.handleGetReports))
+	s.router.HandleFunc("GET /api/v1/deals", cors(s.handleGetDeals))
 	s.router.HandleFunc("GET /api/v1/execution_labels", cors(s.handleGetExecutionLabels))
 	s.router.HandleFunc("GET /api/v1/label_values", cors(s.handleGetLabelValues))
+	s.router.HandleFunc("GET /api/v1/scenario-filters", cors(s.handleGetScenarioFilters))
 }
 
 func cors(next http.HandlerFunc) http.HandlerFunc {
