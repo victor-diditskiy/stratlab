@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
-	mock_trading_system "github.com/victor-diditskiy/finam-downloader/internal/trading_system/mocks"
+	mocks "github.com/victor-diditskiy/finam-downloader/internal/trading_system/mocks"
 )
 
 // TestFactory_WithTradingSystem tests the WithTradingSystem method
@@ -17,7 +17,7 @@ func TestFactory_WithTradingSystem(t *testing.T) {
 	ctrl := gomock.NewController(t)
 
 	t.Run("sets active system when valid name provided", func(t *testing.T) {
-		mockSystem := mock_trading_system.NewMockTradingSystem(ctrl)
+		mockSystem := mocks.NewMockTradingSystem(ctrl)
 		mockSystem.EXPECT().Name().Return(trading_system.TradingSystemName("valid_system")).AnyTimes()
 
 		factory := NewFactory(mockSystem)
@@ -30,7 +30,7 @@ func TestFactory_WithTradingSystem(t *testing.T) {
 	})
 
 	t.Run("returns error when system name not found", func(t *testing.T) {
-		mockSystem := mock_trading_system.NewMockTradingSystem(ctrl)
+		mockSystem := mocks.NewMockTradingSystem(ctrl)
 		mockSystem.EXPECT().Name().Return(trading_system.TradingSystemName("existing_system")).AnyTimes()
 
 		factory := NewFactory(mockSystem)
@@ -61,7 +61,7 @@ func TestFactory_Execute(t *testing.T) {
 	defer ctrl.Finish()
 
 	t.Run("executes successfully with valid configuration", func(t *testing.T) {
-		mockSystem := mock_trading_system.NewMockTradingSystem(ctrl)
+		mockSystem := mocks.NewMockTradingSystem(ctrl)
 		mockSystem.EXPECT().Name().Return(trading_system.TradingSystemName("test_system")).AnyTimes()
 
 		expectedDeals := []*deals.Deal{
@@ -99,7 +99,7 @@ func TestFactory_Execute(t *testing.T) {
 	})
 
 	t.Run("returns error when no trading system selected", func(t *testing.T) {
-		mockSystem := mock_trading_system.NewMockTradingSystem(ctrl)
+		mockSystem := mocks.NewMockTradingSystem(ctrl)
 		mockSystem.EXPECT().Name().Return(trading_system.TradingSystemName("test_system")).AnyTimes()
 
 		factory := NewFactory(mockSystem)
@@ -112,7 +112,7 @@ func TestFactory_Execute(t *testing.T) {
 	})
 
 	t.Run("propagates errors from trading system execution", func(t *testing.T) {
-		mockSystem := mock_trading_system.NewMockTradingSystem(ctrl)
+		mockSystem := mocks.NewMockTradingSystem(ctrl)
 		mockSystem.EXPECT().Name().Return(trading_system.TradingSystemName("test_system")).AnyTimes()
 
 		expectedErr := assert.AnError
@@ -147,13 +147,13 @@ func TestFactory_ListTradingSystems(t *testing.T) {
 	})
 
 	t.Run("returns all registered trading systems", func(t *testing.T) {
-		mock1 := mock_trading_system.NewMockTradingSystem(ctrl)
+		mock1 := mocks.NewMockTradingSystem(ctrl)
 		mock1.EXPECT().Name().Return(trading_system.TradingSystemName("system1")).AnyTimes()
 
-		mock2 := mock_trading_system.NewMockTradingSystem(ctrl)
+		mock2 := mocks.NewMockTradingSystem(ctrl)
 		mock2.EXPECT().Name().Return(trading_system.TradingSystemName("system2")).AnyTimes()
 
-		mock3 := mock_trading_system.NewMockTradingSystem(ctrl)
+		mock3 := mocks.NewMockTradingSystem(ctrl)
 		mock3.EXPECT().Name().Return(trading_system.TradingSystemName("system3")).AnyTimes()
 
 		factory := NewFactory(mock1, mock2, mock3)
@@ -176,13 +176,13 @@ func TestFactory_Execute_Integration(t *testing.T) {
 	defer ctrl.Finish()
 
 	t.Run("executes multiple systems with same factory", func(t *testing.T) {
-		system1 := mock_trading_system.NewMockTradingSystem(ctrl)
+		system1 := mocks.NewMockTradingSystem(ctrl)
 		system1.EXPECT().Name().Return(trading_system.TradingSystemName("system1")).AnyTimes()
 		system1.EXPECT().
 			Execute(gomock.Any()).
 			Return([]*deals.Deal{{Ticker: "SYSTEM1", Profit: 100.0}}, nil)
 
-		system2 := mock_trading_system.NewMockTradingSystem(ctrl)
+		system2 := mocks.NewMockTradingSystem(ctrl)
 		system2.EXPECT().Name().Return(trading_system.TradingSystemName("system2")).AnyTimes()
 		system2.EXPECT().
 			Execute(gomock.Any()).

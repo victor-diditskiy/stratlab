@@ -124,3 +124,18 @@ func LoadDivFarmingMomentumConfig(path string) (*trading_system.DivFarmingMoment
 
 	return &config, nil
 }
+
+// LoadFuturesRTCConfig loads FuturesRTCConfig from file
+func LoadFuturesRTCConfig(path string) (*trading_system.FuturesRTCConfig, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read futures rtc config: %w", err)
+	}
+
+	var config trading_system.FuturesRTCConfig
+	if err := yaml.Unmarshal(data, &config); err != nil {
+		return nil, fmt.Errorf("failed to parse futures rtc config: %w", err)
+	}
+
+	return &config, nil
+}

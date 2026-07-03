@@ -10,6 +10,7 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/price/gluer"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/future_rtc"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/config"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
 	tsfactory "github.com/victor-diditskiy/finam-downloader/internal/trading_system/factory"
@@ -96,7 +97,6 @@ func BuildContainer() (*Container, error) {
 
 	futuresSimpleTS, err := trading_system.NewFuturesSimpleTS(
 		config.FutureSimpleConfigPath,
-		c.MustResolve("priceCandleStore").(store.PriceCandleStoreInterface),
 		c.MustResolve("securitiesStore").(*store.SecuritiesStore),
 		dealFactory,
 		gluerInstance,
@@ -108,6 +108,20 @@ func BuildContainer() (*Container, error) {
 		return nil, fmt.Errorf("failed to create FuturesSimpleTS: %w", err)
 	}
 	c.Register("futuresSimpleTS", futuresSimpleTS)
+
+	futuresRTC, err := future_rtc.NewFuturesRTC(
+		config.FuturesRTCConfigPath,
+		c.MustResolve("securitiesStore").(*store.SecuritiesStore),
+		dealFactory,
+		gluerInstance,
+		reportGen,
+		c.MustResolve("executionStore").(*store.ExecutionStore),
+		c.MustResolve("dealStore").(*store.DealStore),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create FuturesRTC: %w", err)
+	}
+	c.Register("futuresRTC", futuresRTC)
 
 	momentumTS, err := trading_system.NewMomentumTS(
 		config.MomentumConfigPath,
@@ -128,6 +142,7 @@ func BuildContainer() (*Container, error) {
 		divFarmingLongTS,
 		divFarmingMomentumTS,
 		futuresSimpleTS,
+		futuresRTC,
 		momentumTS,
 	)
 	c.Register("tsFactory", tsFactory)
