@@ -1,0 +1,21 @@
+description: Test both parameter type
+combination_workers: 2  # параллельное выполнение с 2 воркерами
+date_from: "2024-01-01"
+date_to: "2024-12-31"
+scenarios:
+  - name: test_both
+    status: enabled
+    trading_system: simple
+    parameters:
+      - name: both_param1_param2
+        type: both
+        params:
+          - name: param1
+            type: list
+            value: [1, 2, 3]
+          - name: param2
+            type: progression
+            progression: addition
+            start_value: 5
+            factor: 5
+            iterations: 3

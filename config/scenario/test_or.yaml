@@ -1,0 +1,29 @@
+description: Test or parameter type
+date_from: "2024-01-01"
+date_to: "2024-12-31"
+scenarios:
+  - name: test_or
+    status: enabled
+    trading_system: simple
+    parameters:
+      - name: or_param
+        type: or
+        or:
+          - name: param1
+            type: list
+            value: [1, 2, 3]
+          - name: param2
+            type: progression
+            progression: addition
+            start_value: 5
+            factor: 5
+            iterations: 3
+          - name: param3
+            type: both
+            params:
+              - name: both_param1
+                type: list
+                value: [1, 2]
+              - name: both_param2
+                type: list
+                value: [3, 4]
