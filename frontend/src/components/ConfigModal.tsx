@@ -17,7 +17,7 @@ export function ConfigModal({ config, tsName, onClose }: ConfigModalProps) {
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-content modal-small" onClick={e => e.stopPropagation()}>
+      <div className="modal-content modal-config" onClick={e => e.stopPropagation()}>
         <div className="modal-header">
           <h3>Конфиг: {tsName}</h3>
           <button className="modal-close" onClick={onClose}>×</button>

@@ -72,6 +72,52 @@ export interface Execution {
   created_at: string
 }
 
+// GeneralReportItem - response from /api/v1/reports/general
+export interface GeneralReportItem {
+  id: string
+  execution_id: string
+  ts_name: string
+  idempotency_key: string
+  created_at: string
+  total_profit: number
+  total_commission: number
+  total_commission_percent: number
+  total_slippage: number
+  total_slippage_percent: number
+  profit_percent: number
+  total_mfe: number
+  total_mae: number
+  total_mfe_percent: number
+  total_mae_percent: number
+  annual_return: number
+  monthly_return: number
+  deal_count: number
+  avg_profit: number
+  avg_profit_percent: number
+  win_count: number
+  win_percent: number
+  total_win_profit: number
+  avg_win_profit: number
+  avg_win_percent: number
+  max_consecutive_wins: number
+  lose_count: number
+  lose_percent: number
+  total_loss: number
+  avg_loss: number
+  avg_loss_percent: number
+  max_consecutive_losses: number
+  max_drawdown: number
+  max_drawdown_percent: number
+  fixed_max_drawdown: number
+  fixed_max_drawdown_percent: number
+  profit_factor: number
+  recovery_factor: number
+  fixed_recovery_factor: number
+  win_rate: number
+  sharpe_ratio: number
+  sortino_ratio: number
+}
+
 export interface GeneralReportData {
   total_profit: number
   total_commission: number

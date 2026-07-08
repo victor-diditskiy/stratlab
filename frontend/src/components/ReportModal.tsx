@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useMemo } from 'react'
 import type { GeneralReportData, CapitalReportData, DealListReportData, DealReportItem, CapitalPoint, Report } from '../types'
 import { CapitalChart } from './charts/CapitalChart'
 
@@ -151,7 +151,8 @@ function GeneralReportView({ data }: { data: GeneralReportData }) {
           <tbody>
             <tr><td>Max просадка</td><td>{formatNum(data.max_drawdown)}</td></tr>
             <tr><td>Max просадка %</td><td>{formatPercent(data.max_drawdown_percent)}</td></tr>
-            <tr><td>Исправленная просадка %</td><td>{formatPercent(data.fixed_max_drawdown)}</td></tr>
+            <tr><td>Фикс. макс. просадка</td><td>{formatNum(data.fixed_max_drawdown)}</td></tr>
+            <tr><td>Фикс. макс. просадка %</td><td>{formatPercent(data.fixed_max_drawdown_percent || 0)}</td></tr>
             <tr><td>Profit Factor</td><td>{formatNum(data.profit_factor)}</td></tr>
             <tr><td>Recovery Factor</td><td>{formatNum(data.recovery_factor)}</td></tr>
             <tr><td>Sharpe Ratio</td><td>{formatNum(data.sharpe_ratio)}</td></tr>
@@ -188,11 +189,49 @@ function CapitalReportView({ data }: { data: CapitalReportData }) {
 }
 
 function DealListReportView({ data }: { data: DealListReportData }) {
+  const [sortField, setSortField] = useState<'in_date' | 'profit_rel' | null>(null)
+  const [sortAsc, setSortAsc] = useState(true)
+
   if (!data.deals || data.deals.length === 0) {
     return <p>Нет сделок</p>
   }
 
   const deals = data.deals as DealReportItem[]
+
+  const sortedDeals = useMemo(() => {
+    if (!sortField) return deals
+    return [...deals].sort((a, b) => {
+      const aCalc = a.profit_rel === 0 || Math.abs(a.profit) >= 100
+        ? a.size > 0 && a.in_price > 0 ? a.profit / (a.size * a.in_price) : a.profit_rel
+        : a.profit_rel
+      const bCalc = b.profit_rel === 0 || Math.abs(b.profit) >= 100
+        ? b.size > 0 && b.in_price > 0 ? b.profit / (b.size * b.in_price) : b.profit_rel
+        : b.profit_rel
+      if (sortField === 'in_date') {
+        return sortAsc
+          ? new Date(a.in_date).getTime() - new Date(b.in_date).getTime()
+          : new Date(b.in_date).getTime() - new Date(a.in_date).getTime()
+      }
+      if (sortField === 'profit_rel') {
+        return sortAsc ? aCalc - bCalc : bCalc - aCalc
+      }
+      return 0
+    })
+  }, [deals, sortField, sortAsc])
+
+  const handleSort = (field: 'in_date' | 'profit_rel') => {
+    if (sortField === field) {
+      setSortAsc(!sortAsc)
+    } else {
+      setSortField(field)
+      setSortAsc(true)
+    }
+  }
+
+  const getSortIcon = (field: 'in_date' | 'profit_rel') => {
+    if (sortField !== field) return ''
+    return sortAsc ? ' ▲' : ' ▼'
+  }
 
   return (
     <div className="deals-report">
@@ -203,32 +242,43 @@ function DealListReportView({ data }: { data: DealListReportData }) {
             <th>#</th>
             <th>Тикер</th>
             <th>Тип</th>
-            <th>Вход</th>
+            <th onClick={() => handleSort('in_date')} style={{ cursor: 'pointer' }}>
+              Вход{getSortIcon('in_date')}
+            </th>
             <th>Выход</th>
             <th>Цена вх.</th>
             <th>Цена вых.</th>
             <th>Размер</th>
             <th>Ком.</th>
             <th>Прибыль</th>
-            <th>Прибыль %</th>
+            <th onClick={() => handleSort('profit_rel')} style={{ cursor: 'pointer' }}>
+              Прибыль %{getSortIcon('profit_rel')}
+            </th>
           </tr>
         </thead>
         <tbody>
-          {deals.map(deal => (
-            <tr key={deal.num}>
-              <td>{deal.num}</td>
-              <td>{deal.ticker}</td>
-              <td>{deal.type}</td>
-              <td>{new Date(deal.in_date).toLocaleDateString('ru-RU')}</td>
-              <td>{new Date(deal.out_date).toLocaleDateString('ru-RU')}</td>
-              <td>{deal.in_price.toFixed(2)}</td>
-              <td>{deal.out_price.toFixed(2)}</td>
-              <td>{deal.size}</td>
-              <td>{deal.commission.toFixed(2)}</td>
-              <td className={deal.profit >= 0 ? 'profit' : 'loss'}>{deal.profit.toFixed(2)}</td>
-              <td className={deal.profit_rel >= 0 ? 'profit' : 'loss'}>{(deal.profit_rel * 100).toFixed(2)}%</td>
-            </tr>
-          ))}
+          {sortedDeals.map(deal => {
+            // Расчёт profit_rel если он равен 0 или |прибыль| >= 100%
+            const isCalculated = deal.profit_rel === 0 || Math.abs(deal.profit) >= 100
+            const profitRel = isCalculated && deal.size > 0 && deal.in_price > 0
+              ? deal.profit / (deal.size * deal.in_price)
+              : deal.profit_rel
+            return (
+              <tr key={deal.num}>
+                <td>{deal.num}</td>
+                <td>{deal.ticker}</td>
+                <td>{deal.type}</td>
+                <td>{new Date(deal.in_date).toLocaleDateString('ru-RU')}</td>
+                <td>{new Date(deal.out_date).toLocaleDateString('ru-RU')}</td>
+                <td>{deal.in_price.toFixed(2)}</td>
+                <td>{deal.out_price.toFixed(2)}</td>
+                <td>{deal.size}</td>
+                <td>{deal.commission.toFixed(2)}</td>
+                <td className={deal.profit >= 0 ? 'profit' : 'loss'}>{deal.profit.toFixed(2)}</td>
+                <td className={profitRel >= 0 ? 'profit' : 'loss'}>{(profitRel * 100).toFixed(2)}%{isCalculated && deal.size > 0 && deal.in_price > 0 ? ' *' : ''}</td>
+              </tr>
+            )
+          })}
         </tbody>
       </table>
     </div>

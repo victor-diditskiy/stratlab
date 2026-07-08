@@ -3,7 +3,7 @@ import { Routes, Route, NavLink, useSearchParams, Link } from 'react-router-dom'
 import { config } from './config'
 import { LabelFilter, MultiFilter, ReportModal, DealsModal } from './components'
 import { GraphExample } from './pages/GraphExample'
-import type { LabelFilterState, Report, ExecutionLabel, ComparisonSource, GeneralReportData } from './types'
+import type { LabelFilterState, Report, ExecutionLabel, ComparisonSource, GeneralReportData, GeneralReportItem } from './types'
 import { ConfigModal } from './components'
 import {
   useComparisonReportIds,
@@ -18,50 +18,50 @@ import './App.css'
 // Метрики для отображения в таблице сравнения (по порядку как в CSV)
 const METRICS = [
   // Группа 1: Проценты
-  { key: 'profit_percent', label: 'Чистый П/У %', format: 'percent' },
+  { key: 'profit_percent', label: 'Прибыль %', format: 'percent' },
   { key: 'total_commission_percent', label: 'Комиссия %', format: 'percent' },
   { key: 'total_slippage_percent', label: 'Проскальзывание %', format: 'percent' },
-  { key: 'total_mfe_percent', label: 'Общий MFE %', format: 'percent' },
-  { key: 'total_mae_percent', label: 'Общий MAE %', format: 'percent' },
+  { key: 'total_mfe_percent', label: 'MFE %', format: 'percent' },
+  { key: 'total_mae_percent', label: 'MAE %', format: 'percent' },
   // Группа 2: Абсолютные значения
-  { key: 'total_profit', label: 'Чистый П/У', format: 'number' },
+  { key: 'total_profit', label: 'Прибыль', format: 'number' },
   { key: 'total_commission', label: 'Комиссия', format: 'number' },
   { key: 'total_slippage', label: 'Проскальзывание', format: 'number' },
-  { key: 'total_mfe', label: 'Общий MFE', format: 'number' },
-  { key: 'total_mae', label: 'Общий MAE', format: 'number' },
-  { key: 'annual_return', label: 'Доходность в год', format: 'percent' },
-  { key: 'monthly_return', label: 'Доходность в месяц', format: 'percent' },
+  { key: 'total_mfe', label: 'MFE', format: 'number' },
+  { key: 'total_mae', label: 'MAE', format: 'number' },
+  { key: 'annual_return', label: 'Годовая доходность', format: 'percent' },
+  { key: 'monthly_return', label: 'Месячная доходность', format: 'percent' },
   // Группа 3: Сделки
   { key: 'deal_count', label: 'Количество сделок', format: 'number' },
-  { key: 'avg_profit', label: 'Средний П/У', format: 'number' },
-  { key: 'avg_profit_percent', label: 'Средний П/У %', format: 'percent' },
+  { key: 'avg_profit', label: 'Средняя прибыль', format: 'number' },
+  { key: 'avg_profit_percent', label: 'Средняя прибыль %', format: 'percent' },
   // Группа 4: Выигрыши
-  { key: 'win_count', label: 'Выиграно сделок', format: 'number' },
+  { key: 'win_count', label: 'Количество', format: 'number' },
   { key: 'win_percent', label: 'Выиграно %', format: 'percent' },
   { key: 'total_win_profit', label: 'Общая прибыль', format: 'number' },
   { key: 'avg_win_profit', label: 'Средняя прибыль', format: 'number' },
   { key: 'avg_win_percent', label: 'Средняя прибыль %', format: 'percent' },
-  { key: 'max_consecutive_wins', label: 'Максимум подряд', format: 'number' },
+  { key: 'max_consecutive_wins', label: 'Max побед подряд', format: 'number' },
   // Группа 5: Убытки
-  { key: 'lose_count', label: 'Убыточных сделок', format: 'number' },
+  { key: 'lose_count', label: 'Количество', format: 'number' },
   { key: 'lose_percent', label: 'Убыточно %', format: 'percent' },
   { key: 'total_loss', label: 'Общий убыток', format: 'number' },
   { key: 'avg_loss', label: 'Средний убыток', format: 'number' },
   { key: 'avg_loss_percent', label: 'Средний убыток %', format: 'percent' },
-  { key: 'max_consecutive_losses', label: 'Максимум подряд', format: 'number' },
+  { key: 'max_consecutive_losses', label: 'Max поражений подряд', format: 'number' },
   // Группа 6: Просадка
-  { key: 'max_drawdown', label: 'Макс. просадка', format: 'number' },
+  { key: 'max_drawdown', label: 'Max просадка', format: 'number' },
   { key: 'max_drawdown_date', label: 'День макс. просадки', format: 'date' },
   { key: 'max_drawdown_percent', label: 'Макс. просадка %', format: 'percent' },
   { key: 'fixed_max_drawdown', label: 'Фикс. макс. просадка', format: 'number' },
   { key: 'fixed_max_drawdown_date', label: 'День фикс. макс. просадки', format: 'date' },
   // Группа 7: Коэффициенты
-  { key: 'profit_factor', label: 'Профит фактор', format: 'number' },
-  { key: 'recovery_factor', label: 'Фактор восстановления', format: 'number' },
+  { key: 'profit_factor', label: 'Profit Factor', format: 'number' },
+  { key: 'recovery_factor', label: 'Recovery Factor', format: 'number' },
   { key: 'fixed_recovery_factor', label: 'Фикс. Фактор восст.', format: 'number' },
   { key: 'win_rate', label: 'Коэф. выигрыша', format: 'number' },
-  { key: 'sharpe_ratio', label: 'Коэф. Шарпа', format: 'number' },
-  { key: 'sortino_ratio', label: 'Коэф. Сортино', format: 'number' },
+  { key: 'sharpe_ratio', label: 'Sharpe Ratio', format: 'number' },
+  { key: 'sortino_ratio', label: 'Sortino Ratio', format: 'number' },
 ]
 
 // Группы метрик для разделителей
@@ -699,6 +699,8 @@ function ExecutionsPage() {
   const [selectedExecutions, setSelectedExecutions] = useState<Set<string>>(new Set())
   const [deleteMessage, setDeleteMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
   const [selectedDealsExecution, setSelectedDealsExecution] = useState<string | null>(null)
+  const [selectedGeneralReport, setSelectedGeneralReport] = useState<GeneralReportItem | null>(null)
+  const [generalReportLoading, setGeneralReportLoading] = useState(false)
 
   // Установить заголовок страницы
   useEffect(() => {
@@ -908,10 +910,35 @@ function ExecutionsPage() {
                 <td className={exec.profit_rel >= 0 ? 'profit-positive' : 'profit-negative'}>
                   {exec.profit_rel.toFixed(2)}%
                 </td>
-                <td>{exec.created_at}</td>
                 <td>
                   <button
                     className="search-button"
+                    onClick={async () => {
+                      setGeneralReportLoading(true)
+                      try {
+                        const params = new URLSearchParams()
+                        params.set('execution_id', exec.id)
+                        const res = await fetch(`${config.apiBaseUrl}/api/v1/reports/general?${params}`)
+                        const data = await res.json()
+                        if (data.reports && data.reports.length > 0) {
+                          setSelectedGeneralReport(data.reports[0])
+                        } else {
+                          alert('Общий отчёт не найден')
+                        }
+                      } catch (err) {
+                        console.error('Failed to fetch general report:', err)
+                        alert('Ошибка загрузки отчёта')
+                      } finally {
+                        setGeneralReportLoading(false)
+                      }
+                    }}
+                    disabled={generalReportLoading}
+                  >
+                    {generalReportLoading ? '...' : 'Общий отчёт'}
+                  </button>
+                  <button
+                    className="search-button"
+                    style={{ marginLeft: '4px' }}
                     onClick={() => setSelectedDealsExecution(exec.id)}
                   >
                     Сделки
@@ -932,6 +959,101 @@ function ExecutionsPage() {
           executionId={selectedDealsExecution}
           onClose={() => setSelectedDealsExecution(null)}
         />
+      )}
+
+      {selectedGeneralReport && (
+        <div className="modal-overlay" onClick={() => setSelectedGeneralReport(null)}>
+          <div className="modal-content" onClick={e => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>Общий отчёт: {selectedGeneralReport.ts_name}</h3>
+              <button className="modal-close" onClick={() => setSelectedGeneralReport(null)}>×</button>
+            </div>
+            <div className="modal-body">
+              <div className="report-grid">
+                <div className="report-section">
+                  <h4>Базовые метрики</h4>
+                  <table className="report-table">
+                    <tbody>
+                      <tr><td>Прибыль</td><td>{selectedGeneralReport.total_profit.toLocaleString('ru-RU', { maximumFractionDigits: 2 })}</td></tr>
+                      <tr><td>Прибыль %</td><td>{(selectedGeneralReport.profit_percent).toFixed(2)}%</td></tr>
+                      <tr><td>Комиссия</td><td>{selectedGeneralReport.total_commission.toLocaleString('ru-RU', { maximumFractionDigits: 2 })}</td></tr>
+                      <tr><td>Комиссия %</td><td>{(selectedGeneralReport.total_commission_percent).toFixed(2)}%</td></tr>
+                      <tr><td>Проскальзывание</td><td>{selectedGeneralReport.total_slippage.toLocaleString('ru-RU', { maximumFractionDigits: 2 })}</td></tr>
+                      <tr><td>Проскальзывание %</td><td>{(selectedGeneralReport.total_slippage_percent).toFixed(2)}%</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="report-section">
+                  <h4>Доходность</h4>
+                  <table className="report-table">
+                    <tbody>
+                      <tr><td>Годовая доходность</td><td>{(selectedGeneralReport.annual_return).toFixed(2)}%</td></tr>
+                      <tr><td>Месячная доходность</td><td>{(selectedGeneralReport.monthly_return).toFixed(2)}%</td></tr>
+                      <tr><td>MFE</td><td>{selectedGeneralReport.total_mfe.toLocaleString('ru-RU', { maximumFractionDigits: 2 })}</td></tr>
+                      <tr><td>MFE %</td><td>{(selectedGeneralReport.total_mfe_percent).toFixed(2)}%</td></tr>
+                      <tr><td>MAE</td><td>{selectedGeneralReport.total_mae.toLocaleString('ru-RU', { maximumFractionDigits: 2 })}</td></tr>
+                      <tr><td>MAE %</td><td>{(selectedGeneralReport.total_mae_percent).toFixed(2)}%</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="report-section">
+                  <h4>Выигрышные сделки</h4>
+                  <table className="report-table">
+                    <tbody>
+                      <tr><td>Количество</td><td>{selectedGeneralReport.win_count} ({(selectedGeneralReport.win_percent).toFixed(2)}%)</td></tr>
+                      <tr><td>Общая прибыль</td><td>{selectedGeneralReport.total_win_profit.toLocaleString('ru-RU', { maximumFractionDigits: 2 })}</td></tr>
+                      <tr><td>Средняя прибыль</td><td>{selectedGeneralReport.avg_win_profit.toLocaleString('ru-RU', { maximumFractionDigits: 2 })}</td></tr>
+                      <tr><td>Средняя прибыль %</td><td>{(selectedGeneralReport.avg_win_percent).toFixed(2)}%</td></tr>
+                      <tr><td>Max побед подряд</td><td>{selectedGeneralReport.max_consecutive_wins}</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="report-section">
+                  <h4>Убыточные сделки</h4>
+                  <table className="report-table">
+                    <tbody>
+                      <tr><td>Количество</td><td>{selectedGeneralReport.lose_count} ({(selectedGeneralReport.lose_percent).toFixed(2)}%)</td></tr>
+                      <tr><td>Общий убыток</td><td>{selectedGeneralReport.total_loss.toLocaleString('ru-RU', { maximumFractionDigits: 2 })}</td></tr>
+                      <tr><td>Средний убыток</td><td>{selectedGeneralReport.avg_loss.toLocaleString('ru-RU', { maximumFractionDigits: 2 })}</td></tr>
+                      <tr><td>Средний убыток %</td><td>{(selectedGeneralReport.avg_loss_percent).toFixed(2)}%</td></tr>
+                      <tr><td>Max поражений подряд</td><td>{selectedGeneralReport.max_consecutive_losses}</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="report-section">
+                  <h4>Сделки</h4>
+                  <table className="report-table">
+                    <tbody>
+                      <tr><td>Количество сделок</td><td>{selectedGeneralReport.deal_count}</td></tr>
+                      <tr><td>Средняя прибыль</td><td>{selectedGeneralReport.avg_profit.toLocaleString('ru-RU', { maximumFractionDigits: 2 })}</td></tr>
+                      <tr><td>Средняя прибыль %</td><td>{(selectedGeneralReport.avg_profit_percent).toFixed(2)}%</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="report-section">
+                  <h4>Риск-метрики</h4>
+                  <table className="report-table">
+                    <tbody>
+                      <tr><td>Max просадка</td><td>{selectedGeneralReport.max_drawdown.toLocaleString('ru-RU', { maximumFractionDigits: 2 })}</td></tr>
+                      <tr><td>Max просадка %</td><td>{(selectedGeneralReport.max_drawdown_percent).toFixed(2)}%</td></tr>
+                      <tr><td>Фикс. макс. просадка</td><td>{selectedGeneralReport.fixed_max_drawdown.toLocaleString('ru-RU', { maximumFractionDigits: 2 })}</td></tr>
+                      <tr><td>Фикс. макс. просадка %</td><td>{(selectedGeneralReport.fixed_max_drawdown_percent).toFixed(2)}%</td></tr>
+                      <tr><td>Profit Factor</td><td>{selectedGeneralReport.profit_factor.toFixed(2)}</td></tr>
+                      <tr><td>Recovery Factor</td><td>{selectedGeneralReport.recovery_factor.toFixed(2)}</td></tr>
+                      <tr><td>Sharpe Ratio</td><td>{selectedGeneralReport.sharpe_ratio.toFixed(2)}</td></tr>
+                      <tr><td>Sortino Ratio</td><td>{selectedGeneralReport.sortino_ratio.toFixed(2)}</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   )
@@ -1136,7 +1258,7 @@ function CubePage() {
   const [heatmapCalculating, setHeatmapCalculating] = useState(false)
 
   // Сохраняем отчеты для пересчета куба без повторного запроса
-  const [cachedReports, setCachedReports] = useState<Report[]>([])
+  const [cachedReports, setCachedReports] = useState<GeneralReportItem[]>([])
   const [lastFetchParams, setLastFetchParams] = useState<string>('')
 
   // Сбор уникальных значений X и Y из cubeData
@@ -1337,11 +1459,13 @@ function CubePage() {
   }
 
   // Функция построения куба из отчетов
-  const buildCubeFromReports = useCallback((reports: Report[], metric: string, onCellMap?: (key: string, id: string) => void) => {
+  const buildCubeFromReports = useCallback((reports: GeneralReportItem[], metric: string, onCellMap?: (key: string, id: string) => void) => {
     const [label1, label2, label3] = cubeLabels
     if (!label1 || !label2 || !label3) return {}
 
     const cube: Record<string, Record<string, Record<string, number>>> = {}
+
+    console.log('buildCubeFromReports: reports count:', reports.length, 'metric:', metric, 'labels:', label1, label2, label3)
 
     for (const report of reports) {
       const parsedKey = parseIdempotencyKey(report.idempotency_key)
@@ -1349,16 +1473,13 @@ function CubePage() {
       const value2 = parsedKey[label2]
       const value3 = parsedKey[label3]
 
+      console.log('report:', report.id, 'key:', report.idempotency_key, 'parsed:', parsedKey, 'values:', value1, value2, value3)
+
       if (!value1 || !value2 || !value3) continue
 
-      // Извлекаем метрику из data
-      let metricValue: number | null = null
-      try {
-        const parsedData = typeof report.data === 'string' ? JSON.parse(report.data) : report.data as GeneralReportData
-        metricValue = (parsedData as any)[metric] ?? null
-      } catch {
-        continue
-      }
+      // Извлекаем метрику напрямую из report (GeneralReportItem имеет плоскую структуру)
+      const metricValue = (report as any)[metric] ?? null
+      console.log('metricValue:', metricValue)
 
       if (metricValue === null) continue
 
@@ -1419,14 +1540,14 @@ function CubePage() {
       if (labelFilter.executionID) {
         params.set('execution_id', labelFilter.executionID)
       }
-      params.set('report_type', 'general')
-
       const paramString = params.toString()
-      const res = await fetch(`${config.apiBaseUrl}/api/v1/reports?${paramString}`, {
+      const res = await fetch(`${config.apiBaseUrl}/api/v1/reports/general?${paramString}`, {
         signal: abortControllerRef.current?.signal,
       })
       const data = await res.json()
-      const reports: Report[] = data.reports || []
+      console.log('buildCube: API response:', data)
+      const reports: GeneralReportItem[] = data.reports || []
+      console.log('buildCube: reports:', reports.length)
 
       // Сохраняем отчеты в кэш
       setCachedReports(reports)
@@ -1699,9 +1820,9 @@ function CubePage() {
                 }
               }}
             >
-              <option value="all">Выбрать {cubeLabels[0]} (Z)</option>
-              <option value="selectX">Выбрать {cubeLabels[1]} (X)</option>
-              <option value="selectY">Выбрать {cubeLabels[2]} (Y)</option>
+              <option value="all">Все слои Z</option>
+              <option value="selectX">Выбрать X</option>
+              <option value="selectY">Выбрать Y</option>
             </select>
           </div>
 
