@@ -3,7 +3,8 @@ package store
 import (
 	"context"
 	"database/sql"
-	"strings"
+	"encoding/json"
+	"fmt"
 
 	"github.com/Masterminds/squirrel"
 	"github.com/lib/pq"
@@ -49,10 +50,17 @@ func (s *ExecutionStore) CreateExecution(ctx context.Context, exec *TradingSyste
 	db := s.getDB(ctx)
 
 	query := `
-		INSERT INTO trading_system_executions (ts_name, idempotency_key, from_date, to_date, total_deals, profit_rel)
-		VALUES ($1, $2, $3, $4, $5, $6)
+		INSERT INTO trading_system_executions (ts_name, idempotency_key, from_date, to_date, total_deals, profit_rel, parameters)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		RETURNING id, created_at
 	`
+
+	var parameters []byte
+	if exec.Parameters != nil {
+		parameters, _ = json.Marshal(exec.Parameters)
+	} else {
+		parameters = []byte("{}")
+	}
 
 	err := db.QueryRowContext(ctx, query,
 		exec.TSName,
@@ -61,6 +69,7 @@ func (s *ExecutionStore) CreateExecution(ctx context.Context, exec *TradingSyste
 		exec.ToDate,
 		exec.TotalDeals,
 		exec.ProfitRel,
+		parameters,
 	).Scan(&exec.ID, &exec.CreatedAt)
 
 	if err != nil {
@@ -117,11 +126,15 @@ func (s *ExecutionStore) bindLabelsToExecution(ctx context.Context, exec *Tradin
 	}
 
 	// 5. Пакетно получаем/создаем значения меток
-	labelValueObjects, err := s.labelStore.GetOrCreateLabelValuesBatch(ctx, inputs)
+	_, err = s.labelStore.GetOrCreateLabelValuesBatch(ctx, inputs)
 	if err != nil {
 		return errors.Wrap(err, "failed to get or create label values batch")
 	}
 
+	/**
+	 * Целенаправленно отключено сохранение связей прогонов и значений меток, т.к. метки храняться в trading_system_executions.parameters (JSONB)
+	 * А метки и значения нужны как справочники
+	 *
 	// 6. Собираем список labelValueIDs
 	labelValueIDs := make([]string, len(labelValueObjects))
 	for i, lv := range labelValueObjects {
@@ -132,6 +145,7 @@ func (s *ExecutionStore) bindLabelsToExecution(ctx context.Context, exec *Tradin
 	if err := s.labelStore.BindLabelValuesBatch(ctx, exec.ID, labelValueIDs); err != nil {
 		return errors.Wrap(err, "failed to bind label values batch")
 	}
+	*/
 
 	return nil
 }
@@ -141,12 +155,13 @@ func (s *ExecutionStore) GetExecutionByIdempotencyKey(ctx context.Context, key s
 	db := s.getDB(ctx)
 
 	query := `
-		SELECT id, ts_name, idempotency_key, from_date, to_date, total_deals, profit_rel, created_at
+		SELECT id, ts_name, idempotency_key, from_date, to_date, total_deals, profit_rel, created_at, parameters
 		FROM trading_system_executions
 		WHERE idempotency_key = $1
 	`
 
 	exec := &TradingSystemExecution{}
+	var parameters []byte
 	err := db.QueryRowContext(ctx, query, key).Scan(
 		&exec.ID,
 		&exec.TSName,
@@ -156,6 +171,7 @@ func (s *ExecutionStore) GetExecutionByIdempotencyKey(ctx context.Context, key s
 		&exec.TotalDeals,
 		&exec.ProfitRel,
 		&exec.CreatedAt,
+		&parameters,
 	)
 
 	if err == sql.ErrNoRows {
@@ -163,6 +179,10 @@ func (s *ExecutionStore) GetExecutionByIdempotencyKey(ctx context.Context, key s
 	}
 	if err != nil {
 		return nil, errors.Wrapf(err, "failed to get execution by idempotency key %s", key)
+	}
+
+	if parameters != nil {
+		_ = json.Unmarshal(parameters, &exec.Parameters)
 	}
 
 	return exec, nil
@@ -173,12 +193,13 @@ func (s *ExecutionStore) GetExecutionByID(ctx context.Context, id string) (*Trad
 	db := s.getDB(ctx)
 
 	query := `
-		SELECT id, ts_name, idempotency_key, from_date, to_date, total_deals, profit_rel, created_at
+		SELECT id, ts_name, idempotency_key, from_date, to_date, total_deals, profit_rel, created_at, parameters
 		FROM trading_system_executions
 		WHERE id = $1
 	`
 
 	exec := &TradingSystemExecution{}
+	var parameters []byte
 	err := db.QueryRowContext(ctx, query, id).Scan(
 		&exec.ID,
 		&exec.TSName,
@@ -188,6 +209,7 @@ func (s *ExecutionStore) GetExecutionByID(ctx context.Context, id string) (*Trad
 		&exec.TotalDeals,
 		&exec.ProfitRel,
 		&exec.CreatedAt,
+		&parameters,
 	)
 
 	if err == sql.ErrNoRows {
@@ -195,6 +217,10 @@ func (s *ExecutionStore) GetExecutionByID(ctx context.Context, id string) (*Trad
 	}
 	if err != nil {
 		return nil, errors.Wrapf(err, "failed to get execution by id %s", id)
+	}
+
+	if parameters != nil {
+		_ = json.Unmarshal(parameters, &exec.Parameters)
 	}
 
 	return exec, nil
@@ -206,13 +232,21 @@ func (s *ExecutionStore) UpdateExecution(ctx context.Context, exec *TradingSyste
 
 	query := `
 		UPDATE trading_system_executions
-		SET total_deals = $1, profit_rel = $2
-		WHERE id = $3
+		SET total_deals = $1, profit_rel = $2, parameters = $3
+		WHERE id = $4
 	`
+
+	var parameters []byte
+	if exec.Parameters != nil {
+		parameters, _ = json.Marshal(exec.Parameters)
+	} else {
+		parameters = []byte("{}")
+	}
 
 	_, err := db.ExecContext(ctx, query,
 		exec.TotalDeals,
 		exec.ProfitRel,
+		parameters,
 		exec.ID,
 	)
 	if err != nil {
@@ -264,56 +298,21 @@ func (s *ExecutionStore) DeleteBatch(ctx context.Context, ids []string) (int, er
 	return int(affected), nil
 }
 
-// FindBy returns executions filtered by execution_id, labels, and label_values
+// FindBy returns executions filtered by execution_id, parameters, and ts_name
 func (s *ExecutionStore) FindBy(ctx context.Context, filters ExecutionFilters) ([]*TradingSystemExecution, error) {
 	db := s.getDB(ctx)
 
-	// Базовый запрос
-	// Используем DISTINCT когда есть фильтры по меткам, чтобы избежать дубликатов
-	selectCols := "e.id, e.ts_name, e.idempotency_key, e.from_date, e.to_date, e.total_deals, e.profit_rel, e.created_at"
-	if len(filters.LabelNames) > 0 || len(filters.LabelValues) > 0 {
-		selectCols = "DISTINCT e.id, e.ts_name, e.idempotency_key, e.from_date, e.to_date, e.total_deals, e.profit_rel, e.created_at"
-	}
+	// Базовый запрос с JOIN к reports_general для получения метрик
+	selectCols := "e.id, e.ts_name, e.idempotency_key, e.from_date, e.to_date, e.total_deals, e.profit_rel, e.created_at, e.parameters, " +
+		"COALESCE(r.annual_return, 0), COALESCE(r.avg_profit_percent, 0), COALESCE(r.profit_factor, 0), COALESCE(r.max_drawdown_percent, 0), COALESCE(r.deal_count, 0)"
 
 	builder := squirrel.Select(
 		selectCols,
-	).From("trading_system_executions e")
+	).From("trading_system_executions e").LeftJoin("reports_general r ON e.id = r.execution_id")
 
-	if len(filters.LabelNames) > 0 || len(filters.LabelValues) > 0 {
-		builder = builder.Join("execution_label_bindings b ON e.id = b.execution_id").
-			Join("execution_label_values v ON b.label_value_id = v.id").
-			Join("execution_labels l ON v.label_id = l.id")
-	}
-
-	var eqLabels squirrel.Eq
-	var orLabelVals squirrel.Or
-
-	// Фильтр по именам меток
-	if len(filters.LabelNames) > 0 {
-		eqLabels = squirrel.Eq{"l.name": filters.LabelNames}
-	}
-
-	// Фильтр по значениям меток
-	if len(filters.LabelValues) > 0 {
-		for _, lv := range filters.LabelValues {
-			parts := strings.SplitN(lv, ":", 2)
-			if len(parts) == 2 {
-				orLabelVals = append(orLabelVals, squirrel.And{squirrel.Eq{"l.name": parts[0]}, squirrel.Eq{"v.value": parts[1]}})
-			}
-		}
-	}
-
-	if eqLabels != nil && len(orLabelVals) > 0 {
-		builder = builder.Where(squirrel.Or{eqLabels, orLabelVals})
-	} else if eqLabels != nil {
-		builder = builder.Where(eqLabels)
-	} else if len(orLabelVals) > 0 {
-		builder = builder.Where(orLabelVals)
-	}
-
-	// Фильтр по ExecutionID
-	if filters.ExecutionID != "" {
-		builder = builder.Where(squirrel.Eq{"e.id": filters.ExecutionID})
+	// Фильтр по ExecutionIDs
+	if len(filters.ExecutionIDs) > 0 {
+		builder = builder.Where("e.id = ANY(?)", pq.Array(filters.ExecutionIDs))
 	}
 
 	// Фильтр по TSName
@@ -321,9 +320,38 @@ func (s *ExecutionStore) FindBy(ctx context.Context, filters ExecutionFilters) (
 		builder = builder.Where(squirrel.Eq{"e.ts_name": filters.TSName})
 	}
 
-	// GROUP BY нужен когда есть метки
-	if len(filters.LabelNames) > 0 || len(filters.LabelValues) > 0 {
-		builder = builder.GroupBy("e.id, e.ts_name, e.idempotency_key, e.from_date, e.to_date, e.total_deals, e.profit_rel, e.created_at")
+	// Фильтр по IdempotencyKey
+	if filters.IdempotencyKey != "" {
+		builder = builder.Where(squirrel.Eq{"e.idempotency_key": filters.IdempotencyKey})
+	}
+
+	// Фильтр по JSONB parameters - аналогично FindGeneralByV2
+	if len(filters.Parameters) > 0 {
+		for key, values := range filters.Parameters {
+			l := len(values)
+			if l > 1 {
+				builder = builder.Where(squirrel.Eq{
+					fmt.Sprintf("e.parameters ->> '%s'", key): values,
+				})
+			} else if l == 1 {
+				var v interface{}
+				// Type assertion
+				str, ok := values[0].(string)
+				if ok && str != "null" {
+					v = fmt.Sprintf("\"%s\"", str)
+				} else {
+					v = values[0]
+				}
+				// Проверяем и строку, и массив
+				builder = builder.Where(squirrel.Expr(
+					fmt.Sprintf("e.parameters @> '{\"%s\": %v}'", key, v),
+				))
+			} else {
+				builder = builder.Where(squirrel.Expr(
+					"e.parameters ?? ?", key,
+				))
+			}
+		}
 	}
 
 	// Order и Limit
@@ -347,9 +375,17 @@ func (s *ExecutionStore) FindBy(ctx context.Context, filters ExecutionFilters) (
 	var executions []*TradingSystemExecution
 	for rows.Next() {
 		exec := &TradingSystemExecution{}
-		err := rows.Scan(&exec.ID, &exec.TSName, &exec.IdempotencyKey, &exec.FromDate, &exec.ToDate, &exec.TotalDeals, &exec.ProfitRel, &exec.CreatedAt)
+		var parameters []byte
+		err := rows.Scan(
+			&exec.ID, &exec.TSName, &exec.IdempotencyKey, &exec.FromDate, &exec.ToDate,
+			&exec.TotalDeals, &exec.ProfitRel, &exec.CreatedAt, &parameters,
+			&exec.AnnualReturn, &exec.AvgProfitPercent, &exec.ProfitFactor, &exec.MaxDrawdown, &exec.DealCount,
+		)
 		if err != nil {
 			return nil, errors.Wrap(err, "failed to scan execution")
+		}
+		if parameters != nil {
+			_ = json.Unmarshal(parameters, &exec.Parameters)
 		}
 		executions = append(executions, exec)
 	}

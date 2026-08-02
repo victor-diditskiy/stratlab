@@ -113,6 +113,25 @@ func TestExecutionLabelStore_GetOrCreateLabelsBatch(t *testing.T) {
 	empty, err := store.GetOrCreateLabelsBatch(ctx, []string{})
 	require.NoError(t, err)
 	assert.Empty(t, empty)
+
+	// Тест с дубликатами во входных данных
+	// Порядок должен сохраняться, дубликаты должны получить тот же ID
+	duplicates := []string{"keep_period", "commission_rate", "keep_period", "commission_rate", "start_window_time.hour", "keep_period"}
+	labelsDup, err := store.GetOrCreateLabelsBatch(ctx, duplicates)
+	require.NoError(t, err)
+	assert.Len(t, labelsDup, 6)
+	// Все "keep_period" должны указывать на одну метку
+	assert.Equal(t, labelsDup[0].ID, labelsDup[2].ID)
+	assert.Equal(t, labelsDup[0].ID, labelsDup[5].ID)
+	// Все "commission_rate" должны указывать на одну метку
+	assert.Equal(t, labelsDup[1].ID, labelsDup[3].ID)
+	// start_window_time.hour - отдельная метка (не дубликат)
+	assert.NotEqual(t, labelsDup[0].ID, labelsDup[4].ID)
+	// Порядок должен соответствовать порядку входных данных
+	assert.Equal(t, "keep_period", labelsDup[0].Name)
+	assert.Equal(t, "commission_rate", labelsDup[1].Name)
+	assert.Equal(t, "keep_period", labelsDup[2].Name)
+	assert.Equal(t, "start_window_time.hour", labelsDup[4].Name)
 }
 
 // Тесты работы со значениями меток
@@ -191,6 +210,29 @@ func TestExecutionLabelStore_GetOrCreateLabelValuesBatch(t *testing.T) {
 	empty, err := store.GetOrCreateLabelValuesBatch(ctx, []LabelValueInput{})
 	require.NoError(t, err)
 	assert.Empty(t, empty)
+
+	// Тест с дубликатами во входных данных
+	// Порядок должен сохраняться, дубликаты должны получить тот же ID
+	inputsDup := []LabelValueInput{
+		{LabelID: labels[0].ID, Value: "3"},
+		{LabelID: labels[1].ID, Value: "0.00049"},
+		{LabelID: labels[0].ID, Value: "3"},
+		{LabelID: labels[1].ID, Value: "0.00049"},
+		{LabelID: labels[0].ID, Value: "5"},
+		{LabelID: labels[0].ID, Value: "3"},
+	}
+	valuesDup, err := store.GetOrCreateLabelValuesBatch(ctx, inputsDup)
+	require.NoError(t, err)
+	assert.Len(t, valuesDup, 6)
+	// Все "3" для keep_period должны указывать на одно значение
+	assert.Equal(t, valuesDup[0].ID, valuesDup[2].ID)
+	assert.Equal(t, valuesDup[0].ID, valuesDup[5].ID)
+	// Все "0.00049" для commission_rate должны указывать на одно значение
+	assert.Equal(t, valuesDup[1].ID, valuesDup[3].ID)
+	// Порядок должен соответствовать порядку входных данных
+	assert.Equal(t, "3", valuesDup[0].Value)
+	assert.Equal(t, "0.00049", valuesDup[1].Value)
+	assert.Equal(t, "3", valuesDup[2].Value)
 }
 
 // Тесты связывания меток с прогонами

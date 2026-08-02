@@ -53,6 +53,7 @@ type SecurityType string
 const (
 	SharesSecurityType  SecurityType = "Акции"
 	FuturesSecurityType SecurityType = "Фьючерсы"
+	IndexSecurityType   SecurityType = "Индексы"
 )
 
 func NewSecurities(db *sql.DB) *SecuritiesStore {

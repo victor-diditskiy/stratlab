@@ -81,6 +81,7 @@ type DealFilter struct {
 	ExecutionID string
 	Ticker      string
 	DealType    string
+	Limit       int
 }
 
 func placeholders(n, offset int) string {

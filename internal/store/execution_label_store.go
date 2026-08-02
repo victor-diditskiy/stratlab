@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
+	"github.com/lib/pq"
 	"github.com/pkg/errors"
 )
 
@@ -29,6 +31,7 @@ func (s *ExecutionLabelStore) getDB(ctx context.Context) dbQuerier {
 }
 
 // GetOrCreateLabel возвращает существующую метку или создает новую
+// Внимание: этот метод не потокобезопасен сам по себе - используйте GetOrCreateLabelsBatch для пакетных операций
 func (s *ExecutionLabelStore) GetOrCreateLabel(ctx context.Context, name string) (*ExecutionLabel, error) {
 	db := s.getDB(ctx)
 
@@ -65,23 +68,112 @@ func (s *ExecutionLabelStore) GetLabelByName(ctx context.Context, name string) (
 
 // GetOrCreateLabelsBatch пакетно возвращает существующие метки или создает новые
 // Возвращает слайс в том же порядке, что и входной массив имен
+// Использует SELECT FOR UPDATE для предотвращения дедлоков при параллельных транзакциях
 func (s *ExecutionLabelStore) GetOrCreateLabelsBatch(ctx context.Context, names []string) ([]*ExecutionLabel, error) {
 	if len(names) == 0 {
 		return []*ExecutionLabel{}, nil
 	}
 
+	// Убираем дубликаты, сохраняя порядок первого вхождения
+	seen := make(map[string]bool)
+	uniqueNames := make([]string, 0, len(names))
+	for _, name := range names {
+		if !seen[name] {
+			seen[name] = true
+			uniqueNames = append(uniqueNames, name)
+		}
+	}
+
+	if len(uniqueNames) == 0 {
+		return []*ExecutionLabel{}, nil
+	}
+
+	db := s.getDB(ctx)
+
+	// Сортируем имена для детерминированного порядка блокировки (предотвращение дедлоков)
+	sort.Strings(uniqueNames)
+
+	// Шаг 1: SELECT FOR UPDATE для захвата блокировок в детерминированном порядке
+	// ORDER BY name гарантирует одинаковый порядок захвата блокировок во всех транзакциях
+	selectQuery := `
+		SELECT id, name, created_at FROM execution_labels
+		WHERE name = ANY($1)
+		ORDER BY name
+		FOR UPDATE`
+
+	rows, err := db.QueryContext(ctx, selectQuery, pq.Array(uniqueNames))
+	if err != nil {
+		return nil, errors.Wrapf(err, "failed to select labels for update")
+	}
+	defer rows.Close()
+
+	// Считываем существующие метки
+	labelMap := make(map[string]*ExecutionLabel, len(uniqueNames))
+	for rows.Next() {
+		var label ExecutionLabel
+		if err := rows.Scan(&label.ID, &label.Name, &label.CreatedAt); err != nil {
+			return nil, errors.Wrap(err, "failed to scan label")
+		}
+		labelMap[label.Name] = &label
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, errors.Wrap(err, "error iterating labels")
+	}
+
+	// Шаг 2: Определяем какие метки нужно создать
+	var newNames []string
+	for _, name := range uniqueNames {
+		if _, ok := labelMap[name]; !ok {
+			newNames = append(newNames, name)
+		}
+	}
+
+	// Шаг 3: Вставляем новые метки (если есть)
+	if len(newNames) > 0 {
+		// Используем VALUES для пакетной вставки
+		valueStrings := make([]string, 0, len(newNames))
+		valueArgs := make([]interface{}, 0, len(newNames))
+		for i, name := range newNames {
+			valueStrings = append(valueStrings, fmt.Sprintf("($%d)", i+1))
+			valueArgs = append(valueArgs, name)
+		}
+
+		insertQuery := fmt.Sprintf(`
+			INSERT INTO execution_labels (name)
+			VALUES %s
+			RETURNING id, name, created_at`, strings.Join(valueStrings, ", "))
+
+		rows, err := db.QueryContext(ctx, insertQuery, valueArgs...)
+		if err != nil {
+			return nil, errors.Wrapf(err, "failed to insert new labels")
+		}
+		defer rows.Close()
+
+		for rows.Next() {
+			var label ExecutionLabel
+			if err := rows.Scan(&label.ID, &label.Name, &label.CreatedAt); err != nil {
+				return nil, errors.Wrap(err, "failed to scan new label")
+			}
+			labelMap[label.Name] = &label
+		}
+
+		if err := rows.Err(); err != nil {
+			return nil, errors.Wrap(err, "error iterating new labels")
+		}
+	}
+
+	// Формируем результат в том же порядке, что и входной массив
 	result := make([]*ExecutionLabel, len(names))
 	for i, name := range names {
-		label, err := s.GetOrCreateLabel(ctx, name)
-		if err != nil {
-			return nil, err
-		}
-		result[i] = label
+		result[i] = labelMap[name]
 	}
+
 	return result, nil
 }
 
 // GetOrCreateLabelValue возвращает существующее значение метки или создает новое
+// Внимание: этот метод не потокобезопасен сам по себе - используйте GetOrCreateLabelValuesBatch для пакетных операций
 func (s *ExecutionLabelStore) GetOrCreateLabelValue(ctx context.Context, labelID string, value string) (*ExecutionLabelValue, error) {
 	db := s.getDB(ctx)
 
@@ -130,19 +222,126 @@ type LabelValueInput struct {
 
 // GetOrCreateLabelValuesBatch пакетно возвращает существующие значения меток или создает новые
 // Возвращает слайс в том же порядке, что и входной слайс
+// Использует SELECT FOR UPDATE для предотвращения дедлоков при параллельных транзакциях
 func (s *ExecutionLabelStore) GetOrCreateLabelValuesBatch(ctx context.Context, inputs []LabelValueInput) ([]*ExecutionLabelValue, error) {
 	if len(inputs) == 0 {
 		return []*ExecutionLabelValue{}, nil
 	}
 
+	// Убираем дубликаты, сохраняя порядок первого вхождения
+	seen := make(map[string]bool)
+	uniqueInputs := make([]LabelValueInput, 0, len(inputs))
+	for _, input := range inputs {
+		key := input.LabelID + "::" + input.Value
+		if !seen[key] {
+			seen[key] = true
+			uniqueInputs = append(uniqueInputs, input)
+		}
+	}
+
+	if len(uniqueInputs) == 0 {
+		return []*ExecutionLabelValue{}, nil
+	}
+
+	db := s.getDB(ctx)
+
+	// Сортируем для детерминированного порядка блокировки (предотвращение дедлоков)
+	// Сортируем по label_id затем по value
+	sort.Slice(uniqueInputs, func(i, j int) bool {
+		if uniqueInputs[i].LabelID != uniqueInputs[j].LabelID {
+			return uniqueInputs[i].LabelID < uniqueInputs[j].LabelID
+		}
+		return uniqueInputs[i].Value < uniqueInputs[j].Value
+	})
+
+	// Шаг 1: SELECT FOR UPDATE для захвата блокировок в детерминированном порядке
+	// ORDER BY label_id, value гарантирует одинаковый порядок захвата блокировок
+	// Используем CTE с UNNEST для формирования списка пар, затем JOIN
+	selectQuery := `
+		WITH pairs AS (
+			SELECT unnest($1::uuid[]) AS label_id, unnest($2::text[]) AS value
+		)
+		SELECT e.id, e.label_id, e.value, e.created_at
+		FROM execution_label_values e
+		JOIN pairs ON e.label_id = pairs.label_id AND e.value = pairs.value
+		ORDER BY e.label_id, e.value
+		FOR UPDATE`
+
+	labelIDs := make([]string, len(uniqueInputs))
+	values := make([]string, len(uniqueInputs))
+	for i, input := range uniqueInputs {
+		labelIDs[i] = input.LabelID
+		values[i] = input.Value
+	}
+
+	rows, err := db.QueryContext(ctx, selectQuery, pq.Array(labelIDs), pq.Array(values))
+	if err != nil {
+		return nil, errors.Wrapf(err, "failed to select label values for update")
+	}
+	defer rows.Close()
+
+	// Считываем существующие значения
+	valueMap := make(map[string]*ExecutionLabelValue, len(uniqueInputs))
+	for rows.Next() {
+		var lv ExecutionLabelValue
+		if err := rows.Scan(&lv.ID, &lv.LabelID, &lv.Value, &lv.CreatedAt); err != nil {
+			return nil, errors.Wrap(err, "failed to scan label value")
+		}
+		valueMap[lv.LabelID+"::"+lv.Value] = &lv
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, errors.Wrap(err, "error iterating label values")
+	}
+
+	// Шаг 2: Определяем какие значения нужно создать
+	var newInputs []LabelValueInput
+	for _, input := range uniqueInputs {
+		key := input.LabelID + "::" + input.Value
+		if _, ok := valueMap[key]; !ok {
+			newInputs = append(newInputs, input)
+		}
+	}
+
+	// Шаг 3: Вставляем новые значения (если есть)
+	if len(newInputs) > 0 {
+		valueStrings := make([]string, 0, len(newInputs))
+		valueArgs := make([]interface{}, 0, len(newInputs)*2)
+		for i, input := range newInputs {
+			valueStrings = append(valueStrings, fmt.Sprintf("($%d, $%d)", i*2+1, i*2+2))
+			valueArgs = append(valueArgs, input.LabelID, input.Value)
+		}
+
+		insertQuery := fmt.Sprintf(`
+			INSERT INTO execution_label_values (label_id, value)
+			VALUES %s
+			RETURNING id, label_id, value, created_at`, strings.Join(valueStrings, ", "))
+
+		rows, err := db.QueryContext(ctx, insertQuery, valueArgs...)
+		if err != nil {
+			return nil, errors.Wrapf(err, "failed to insert new label values")
+		}
+		defer rows.Close()
+
+		for rows.Next() {
+			var lv ExecutionLabelValue
+			if err := rows.Scan(&lv.ID, &lv.LabelID, &lv.Value, &lv.CreatedAt); err != nil {
+				return nil, errors.Wrap(err, "failed to scan new label value")
+			}
+			valueMap[lv.LabelID+"::"+lv.Value] = &lv
+		}
+
+		if err := rows.Err(); err != nil {
+			return nil, errors.Wrap(err, "error iterating new label values")
+		}
+	}
+
+	// Формируем результат в том же порядке, что и входной массив
 	result := make([]*ExecutionLabelValue, len(inputs))
 	for i, input := range inputs {
-		labelValue, err := s.GetOrCreateLabelValue(ctx, input.LabelID, input.Value)
-		if err != nil {
-			return nil, err
-		}
-		result[i] = labelValue
+		result[i] = valueMap[input.LabelID+"::"+input.Value]
 	}
+
 	return result, nil
 }
 

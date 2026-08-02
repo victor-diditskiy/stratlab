@@ -36,7 +36,7 @@ func (s *DealStore) SaveDeals(ctx context.Context, dealList []*Deal) error {
 
 	query := `
 		INSERT INTO deals (
-			execution_id, ticker, deal_type, in_date, out_date,
+			execution_id, ticker, deal_type, in_date, in_price, out_date, out_price,
 			size, commission, profit_single, profit, profit_rel,
 			mfe, mfe_single, mfe_rel, mfe_date,
 			mae, mae_single, mae_rel, mae_date,
@@ -48,14 +48,16 @@ func (s *DealStore) SaveDeals(ctx context.Context, dealList []*Deal) error {
 	var rows []string
 	var args []any
 	for i, d := range dealList {
-		rows = append(rows, "("+placeholders(26, i*26)+")")
+		rows = append(rows, "("+placeholders(28, i*28)+")")
 
 		args = append(args,
 			d.ExecutionID,
 			d.Ticker,
-			d.DealType.String(),
+			d.Type.String(),
 			d.InDate,
+			d.InPrice,
 			d.OutDate,
+			d.OutPrice,
 			d.Size,
 			d.Commission,
 			d.ProfitSingle,
@@ -95,7 +97,7 @@ func (s *DealStore) FindBy(ctx context.Context, filter DealFilter) ([]*Deal, err
 	db := s.getDB(ctx)
 
 	query := `
-		SELECT id, execution_id, ticker, deal_type, in_date, out_date,
+		SELECT id, execution_id, ticker, deal_type, in_date, in_price, out_date, out_price,
 			size, commission, profit_single, profit, profit_rel,
 			mfe, mfe_single, mfe_rel, mfe_date,
 			mae, mae_single, mae_rel, mae_date,
@@ -126,6 +128,10 @@ func (s *DealStore) FindBy(ctx context.Context, filter DealFilter) ([]*Deal, err
 
 	query += " ORDER BY in_date ASC"
 
+	if filter.Limit > 0 {
+		query += fmt.Sprintf(" LIMIT %d", filter.Limit)
+	}
+
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to find deals")
@@ -140,9 +146,11 @@ func (s *DealStore) FindBy(ctx context.Context, filter DealFilter) ([]*Deal, err
 			&d.ID,
 			&d.ExecutionID,
 			&d.Ticker,
-			&d.DealType,
+			&d.Type,
 			&d.InDate,
+			&d.InPrice,
 			&d.OutDate,
+			&d.OutPrice,
 			&d.Size,
 			&d.Commission,
 			&d.ProfitSingle,
