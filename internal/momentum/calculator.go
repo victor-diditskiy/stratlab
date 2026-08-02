@@ -20,17 +20,17 @@ type MomentumCalculatorInterface interface {
 
 // MomentumCalculator рассчитывает momentum-коэффициенты на основе SMA
 type MomentumCalculator struct {
-	smaStore       *store.SMAStore
+	smaStore        *store.SMAStore
 	securitiesStore store.SecuritiesStoreInterface
-	momentumStore  store.MomentumStoreInterface
+	momentumStore   store.MomentumStoreInterface
 }
 
 // NewMomentumCalculator создаёт новый калькулятор momentum
 func NewMomentumCalculator(smaStore *store.SMAStore, securitiesStore store.SecuritiesStoreInterface, momentumStore store.MomentumStoreInterface) *MomentumCalculator {
 	return &MomentumCalculator{
-		smaStore:       smaStore,
+		smaStore:        smaStore,
 		securitiesStore: securitiesStore,
-		momentumStore:  momentumStore,
+		momentumStore:   momentumStore,
 	}
 }
 
@@ -58,10 +58,10 @@ func (c *MomentumCalculator) CalculateMomentum(ctx context.Context) (MomentumSta
 	}
 
 	var (
-		wg         sync.WaitGroup
-		mu         sync.Mutex
+		wg            sync.WaitGroup
+		mu            sync.Mutex
 		momentumCount int
-		tickerErrs []TickerError
+		tickerErrs    []TickerError
 	)
 
 	tickerChan := make(chan string, len(tickers))
@@ -70,7 +70,7 @@ func (c *MomentumCalculator) CalculateMomentum(ctx context.Context) (MomentumSta
 	}
 	close(tickerChan)
 
-	workerCount := 20
+	workerCount := 2
 	if len(tickers) < workerCount {
 		workerCount = len(tickers)
 	}
@@ -95,6 +95,8 @@ func (c *MomentumCalculator) CalculateMomentum(ctx context.Context) (MomentumSta
 	}
 
 	wg.Wait()
+
+	println(fmt.Sprintf("momentums calculated"))
 
 	return MomentumStatistic{
 		TickersCount:  len(tickers) - len(tickerErrs),
@@ -184,12 +186,12 @@ func calculateMomentumForDates(ticker string, smaByDate map[string]map[int]float
 				return nil, errors.Wrapf(parseErr, "failed to parse date: %s", date)
 			}
 			// Нормализуем к 00:00:00 UTC
-			dt = time.Date(dt.Year(), dt.Month(), dt.Day(), 0, 0, 0, 0, time.UTC)
+			dateStr := dt.Format(time.DateOnly)
 
 			momentums = append(momentums, store.Momentum{
 				Ticker:   ticker,
 				Datetime: dt,
-				Date:     date,
+				Date:     dateStr,
 				Ratio:    store.MomentumRatio(fmt.Sprintf("%d/%d", shortPeriod, longPeriod)),
 				Value:    momentumValue,
 			})
@@ -209,6 +211,6 @@ type TickerError struct {
 type MomentumStatistic struct {
 	TickersCount  int
 	MomentumCount int
-	Duration     time.Duration
-	Errors       []TickerError
+	Duration      time.Duration
+	Errors        []TickerError
 }

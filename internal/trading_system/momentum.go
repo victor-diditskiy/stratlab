@@ -68,6 +68,10 @@ func NewMomentumTS(
 	return mts, nil
 }
 
+func (mts *MomentumTS) Clone() TradingSystem {
+	return nil
+}
+
 // LoadConfig загружает MomentumConfig из файла
 func (mts *MomentumTS) LoadConfig(path string) (interface{}, error) {
 	return loadMomentumConfig(path)
@@ -96,6 +100,14 @@ func (mts *MomentumTS) GetConfig() interface{} {
 // ShouldSaveDeals возвращает значение из конфига
 func (mts *MomentumTS) ShouldSaveDeals() bool {
 	return getEnableSavingDeals(mts.config)
+}
+
+// ShouldSaveExecution возвращает значение из конфига
+func (mts *MomentumTS) ShouldSaveExecution() bool {
+	if mts.config == nil {
+		return false
+	}
+	return mts.config.EnableSavingExecution
 }
 
 // Name возвращает название торговой системы
@@ -217,10 +229,10 @@ func (mts *MomentumTS) Execute(ctx context.Context) ([]*store.Deal, error) {
 
 			// Создаём сделку (MFE и MAE будут рассчитаны в MakeDeal с использованием истории цен)
 			deal, err := mts.dealFactory.
-				WithInPrice(deals.ConvertSlice(inCandles)).
-				WithOutPrice(deals.ConvertSlice(outCandles)).
+				WithInPrice(inCandles).
+				WithOutPrice(outCandles).
 				WithSize(size).
-				WithPositionPrices(deals.ConvertSlice(priceHistory)).
+				WithPositionPrices(priceHistory).
 				WithSlippage().
 				MakeDeal(ticker, dealType)
 
