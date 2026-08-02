@@ -30,7 +30,7 @@ plan:
         - id: task-1.2
           name: "Добавить поля from и to в YAML сценария"
           description: "Добавить обязательные поля from и to в конфиг сценария"
-          artifact: "config/scenario/div_farming_allocation_to_keep_period.yaml"
+          artifact: "config/scenario/div_farming_01.25_06.26.yaml"
           depends_on: []
           skills_to_load:
             - "core/code-style"
@@ -185,7 +185,7 @@ plan:
 
         - id: task-3.3
           name: "Интеграционный тест для cmd/app/scenario/main.go"
-          description: "Написать интеграционный тест, который запускает ТС div_farming с конфигом из config/scenario/div_farming_allocation_to_keep_period.yaml"
+          description: "Написать интеграционный тест, который запускает ТС div_farming с конфигом из config/scenario/div_farming_01.25_06.26.yaml"
           artifact: "cmd/app/scenario/main_test.go"
           depends_on: ["task-3.2"]
           skills_to_load:

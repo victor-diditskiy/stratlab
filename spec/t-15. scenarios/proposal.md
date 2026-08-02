@@ -116,7 +116,7 @@ import (
 )
 
 var (
-    configPath = flag.String("config", "config/scenario/div_farming_allocation_to_keep_period.yaml", "путь к конфигу сценария")
+    configPath = flag.String("config", "config/scenario/div_farming_01.25_06.26.yaml", "путь к конфигу сценария")
     outputPath = flag.String("output", "reports/scenario/", "путь для сохранения отчетов")
 )
 
@@ -405,7 +405,7 @@ batchReport, err := generator.GenerateBatchReport(batchItems)
 
 ```bash
 go run cmd/app/scenario/main.go \
-    --config config/scenario/div_farming_allocation_to_keep_period.yaml \
+    --config config/scenario/div_farming_01.25_06.26.yaml \
     --output reports/scenario_20260101/
 ```
 
