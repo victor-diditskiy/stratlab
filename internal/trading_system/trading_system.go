@@ -2,18 +2,22 @@ package trading_system
 
 import (
 	"context"
+
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 )
 
 // Доступные названия торговых систем
 const (
-	SimpleTradingSystemName    TradingSystemName = "simple"
-	FuturesSimpleSystemName    TradingSystemName = "FuturesSimple"
-	MomentumSystem             TradingSystemName = "Momentum"
-	MomentumV2System           TradingSystemName = "MomentumV2"
-	DivFarmingSystemName       TradingSystemName = "DivFarming"
-	DivFarmingLongSystemName   TradingSystemName = "DivFarmingLong"
+	SimpleTradingSystemName      TradingSystemName = "simple"
+	FuturesSimpleSystemName      TradingSystemName = "FuturesSimple"
+	FuturesRTCSystemName         TradingSystemName = "FuturesRTC"
+	MomentumSystem               TradingSystemName = "Momentum"
+	MomentumV2System             TradingSystemName = "MomentumV2"
+	DivFarmingSystemName         TradingSystemName = "DivFarming"
+	DivFarmingLongSystemName     TradingSystemName = "DivFarmingLong"
 	DivFarmingMomentumSystemName TradingSystemName = "DivFarmingMomentum"
+	FundIndexSystemName         TradingSystemName = "FundIndex"
+	TrendCheckSystemName        TradingSystemName = "TrendCheck"
 )
 
 // TradingSystemName - тип для идентификаторов торговых систем
@@ -30,6 +34,19 @@ const (
 	Ratio20_200 MomentumRatioType = "20/200"
 )
 
+// PriceCacheProvider определяет тикеры для прогрева кэша цен
+type PriceCacheProvider interface {
+	// GetTickersForCache возвращает тикеры необходимые ТС для работы
+	// Период from/to каждая ТС берёт из своего конфига (config.DateFrom, config.DateTo)
+	GetTickersForCache(ctx context.Context) ([]string, error)
+}
+
+// GluedPriceCacheProvider определяет тип инструмента для прогрева кэша склеенных цен
+type GluedPriceCacheProvider interface {
+	// GetInstrumentType возвращает тип инструмента для кэша склеенных цен
+	GetInstrumentType() string
+}
+
 // TradingSystem определяет интерфейс для торговых стратегий
 type TradingSystem interface {
 	// Execute выполняет торговую систему и возвращает сделки
@@ -45,4 +62,8 @@ type TradingSystem interface {
 	LoadConfig(path string) (interface{}, error)
 	// ShouldSaveDeals возвращает true, если нужно сохранять сделки в БД
 	ShouldSaveDeals() bool
+	// ShouldSaveExecution возвращает true, если нужно сохранять execution в БД
+	ShouldSaveExecution() bool
+	// Clone Клонируй ТС для конкурентного выполнения
+	Clone() TradingSystem
 }

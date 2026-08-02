@@ -4,6 +4,7 @@ package trading_system
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"reflect"
 	"strings"
@@ -71,30 +72,25 @@ func (e *TradingSystemExecutor) Execute(ctx context.Context, tradingSystem Tradi
 	config := tradingSystem.GetConfig()
 
 	// Извлекаем idempotencyKey из конфига
-	idempotencyKey, err := getIdempotencyKey(config)
+	idempotencyKey, params, err := getIdempotencyKey(config)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to get idempotency key from config")
 	}
 
+	// Определяем режим сохранения
+	shouldSaveExecution := tradingSystem.ShouldSaveExecution()
+	shouldSaveDeals := tradingSystem.ShouldSaveDeals()
+
 	// Если есть idempotencyKey - проверяем прогон
-	if idempotencyKey != "" {
+	if shouldSaveExecution && idempotencyKey != "" {
 		exec, err := e.execStore.GetExecutionByIdempotencyKey(ctx, idempotencyKey)
 		if err != nil {
 			return nil, errors.Wrap(err, "failed to check existing execution")
 		}
 		if exec != nil {
-			// Прогон уже существует - загружаем сделки
-			var dealList []*deals.Deal
-			if e.dealStore != nil {
-				dealList, err = e.dealStore.FindBy(ctx, store.DealFilter{ExecutionID: exec.ID})
-				if err != nil {
-					return nil, errors.Wrap(err, "failed to load deals for skipped execution")
-				}
-			}
 			// Возвращаем существующий результат без повторного выполнения
 			return &ExecutionResult{
 				Execution: exec,
-				Deals:     dealList,
 				IsSkipped: true,
 			}, nil
 		}
@@ -110,10 +106,7 @@ func (e *TradingSystemExecutor) Execute(ctx context.Context, tradingSystem Tradi
 		return nil, errors.Wrap(err, "failed to execute trading system")
 	}
 
-	// Определяем режим сохранения
-	shouldSaveDeals := tradingSystem.ShouldSaveDeals()
-
-	if !shouldSaveDeals || idempotencyKey == "" {
+	if !shouldSaveExecution || idempotencyKey == "" {
 		if idempotencyKey == "" {
 			log.Printf("empty idempotency key")
 		}
@@ -139,17 +132,29 @@ func (e *TradingSystemExecutor) Execute(ctx context.Context, tradingSystem Tradi
 	totalDeals := len(dealList)
 	profitRel := calculateProfitRel(dealList, startCapital)
 
-	// Создаём прогон в БД со статистикой
-	exec, err := e.createExecution(txCtx, tradingSystem.Name(), idempotencyKey, from, to, totalDeals, profitRel)
+	realIdempotencyKey, _, err := getIdempotencyKey(tradingSystem.GetConfig())
 	if err != nil {
 		if rbErr := tx.Rollback(); rbErr != nil {
 			log.Printf("failed to rollback: %v", rbErr)
 		}
-		return nil, errors.Wrap(err, "failed to create execution")
+		return nil, errors.Wrapf(err, "failed to get new key for %s", tradingSystem.Name())
+	}
+
+	if realIdempotencyKey != idempotencyKey {
+		return nil, fmt.Errorf("base key %s not equal to real key %s", idempotencyKey, realIdempotencyKey)
+	}
+
+	// Создаём прогон в БД со статистикой
+	exec, err := e.createExecution(txCtx, tradingSystem.Name(), idempotencyKey, params, from, to, totalDeals, profitRel)
+	if err != nil {
+		if rbErr := tx.Rollback(); rbErr != nil {
+			log.Printf("failed to rollback: %v", rbErr)
+		}
+		return nil, errors.Wrapf(err, "failed to create execution with idempotencyKey %s", idempotencyKey)
 	}
 
 	// Сохраняем сделки
-	if len(dealList) > 0 {
+	if shouldSaveDeals && len(dealList) > 0 {
 		err = e.saveDeals(txCtx, exec.ID, dealList)
 		if err != nil {
 			if rbErr := tx.Rollback(); rbErr != nil {
@@ -180,7 +185,7 @@ func (e *TradingSystemExecutor) Execute(ctx context.Context, tradingSystem Tradi
 }
 
 // createExecution создаёт прогон в БД
-func (e *TradingSystemExecutor) createExecution(ctx context.Context, tsName TradingSystemName, idempotencyKey string, from, to time.Time, totalDeals int, profitRel float64) (*store.TradingSystemExecution, error) {
+func (e *TradingSystemExecutor) createExecution(ctx context.Context, tsName TradingSystemName, idempotencyKey string, params map[string]interface{}, from, to time.Time, totalDeals int, profitRel float64) (*store.TradingSystemExecution, error) {
 	exec := &store.TradingSystemExecution{
 		TSName:         string(tsName),
 		IdempotencyKey: idempotencyKey,
@@ -188,6 +193,7 @@ func (e *TradingSystemExecutor) createExecution(ctx context.Context, tsName Trad
 		ToDate:         to,
 		TotalDeals:     totalDeals,
 		ProfitRel:      profitRel,
+		Parameters:     params,
 	}
 	return e.execStore.CreateExecution(ctx, exec)
 }
@@ -213,7 +219,7 @@ func (e *TradingSystemExecutor) generateAndSaveReport(ctx context.Context, tsNam
 		StartCapital:         startCapital,
 		From:                 from,
 		To:                   to,
-		RiskFreeRate:         15, // TODO: брать из конфига
+		RiskFreeRate:         0.15, // TODO: брать из конфига
 		GeneralReportConfig:  &report.GeneralReportConfig{DealList: dealList},
 		CapitalReportConfig:  &report.CapitalReportConfig{DealList: dealList},
 		DealListReportConfig: &report.DealListReportConfig{DealList: dealList},
@@ -225,22 +231,22 @@ func (e *TradingSystemExecutor) generateAndSaveReport(ctx context.Context, tsNam
 
 // getIdempotencyKey извлекает idempotencyKey из конфига
 // Проверяет наличие метода GenerateKey() и вызывает его
-func getIdempotencyKey(config interface{}) (string, error) {
+func getIdempotencyKey(config interface{}) (string, map[string]interface{}, error) {
 	if config == nil {
-		return "", nil
+		return "", nil, nil
 	}
 
 	idempotencyKeyRetriever, ok := config.(IdempotencyKeyRetriever)
 	if !ok {
-		return "", nil
+		return "", nil, nil
 	}
 
-	key, err := idempotencyKeyRetriever.GenerateKey()
+	key, params, err := idempotencyKeyRetriever.GenerateKey()
 	if err != nil {
-		return "", errors.Wrap(err, "failed to generate key")
+		return "", nil, errors.Wrap(err, "failed to generate key")
 	}
 
-	return key, nil
+	return key, params, nil
 }
 
 // FindIdempotencyKeyField ищет поле с тегом yaml:"idempotency_key" через reflection

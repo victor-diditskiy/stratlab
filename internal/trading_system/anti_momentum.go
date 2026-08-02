@@ -52,3 +52,8 @@ func (mts *AntiMomentum) LoadConfig(path string) (interface{}, error) {
 func (mts *AntiMomentum) ShouldSaveDeals() bool {
 	return false
 }
+
+// ShouldSaveExecution возвращает false
+func (mts *AntiMomentum) ShouldSaveExecution() bool {
+	return false
+}

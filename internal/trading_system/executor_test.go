@@ -67,7 +67,7 @@ func TestExecutionResult_Structure(t *testing.T) {
 
 // TestReportGeneratorExists проверяет что reportGenerator можно создать
 func TestReportGeneratorExists(t *testing.T) {
-	gen := report.NewReportGenerator()
+	gen := report.NewReportGenerator(nil)
 	assert.NotNil(t, gen)
 }
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/victor-diditskiy/finam-downloader/internal/price/cache"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/report"
@@ -17,6 +18,7 @@ import (
 type SimpleTS struct {
 	name            TradingSystemName
 	priceStore      store.PriceCandleStoreInterface
+	priceCache      *cache.PriceCachePool
 	dealFactory     deals.DealFactory
 	config          *SimpleConfig
 	executions      *store.ExecutionStore
@@ -73,6 +75,14 @@ func (sts *SimpleTS) GetConfig() interface{} {
 // ShouldSaveDeals возвращает значение из конфига
 func (sts *SimpleTS) ShouldSaveDeals() bool {
 	return getEnableSavingDeals(sts.config)
+}
+
+// ShouldSaveExecution возвращает значение из конфига
+func (sts *SimpleTS) ShouldSaveExecution() bool {
+	if sts.config == nil {
+		return false
+	}
+	return sts.config.EnableSavingExecution
 }
 
 // LoadConfig загружает конфиг из файла
@@ -272,10 +282,10 @@ func (sts *SimpleTS) createDealForTicker(ctx context.Context, ticker string, fro
 
 	// Create deal
 	deal, err := sts.dealFactory.
-		WithInPrice(deals.ConvertSlice(inCandles)).
-		WithOutPrice(deals.ConvertSlice(outCandles)).
+		WithInPrice(inCandles).
+		WithOutPrice(outCandles).
 		WithSize(config.Size).
-		WithPositionPrices(deals.ConvertSlice(priceHistory)).
+		WithPositionPrices(priceHistory).
 		MakeDeal(ticker, dealType)
 
 	if err != nil {
@@ -356,6 +366,14 @@ func (sts *SimpleTS) getPriceHistory(ctx context.Context, ticker string, entryDa
 
 // getCandlesAfterDate возвращает свечи начиная с заданной даты с дополнительным буфером
 func (sts *SimpleTS) getCandlesAfterDate(ctx context.Context, ticker string, date time.Time, extraCount int) ([]*store.PriceCandle, error) {
+	// Используем кэш если доступен
+	if sts.priceCache != nil {
+		cached := sts.priceCache.FindAfter(ticker, date, 1+extraCount)
+		if len(cached) > 0 {
+			return cached, nil
+		}
+	}
+
 	tickerFilter := ticker
 	filter := store.PriceCandleFilter{
 		Ticker:       &tickerFilter,
@@ -381,4 +399,25 @@ func (sts *SimpleTS) getCandlesAfterDate(ctx context.Context, ticker string, dat
 	}
 
 	return result, nil
+}
+
+// SetPriceCache устанавливает price cache для оптимизации запросов
+func (sts *SimpleTS) SetPriceCache(priceCache *cache.PriceCachePool) {
+	sts.priceCache = priceCache
+}
+
+// GetTickersForCache возвращает тикеры для прогрева кэша цен
+// Использует тикеры из конфига
+func (sts *SimpleTS) GetTickersForCache(ctx context.Context) ([]string, error) {
+	_ = ctx // not needed - tickers are in config
+	config := sts.config
+	if config == nil {
+		return nil, fmt.Errorf("config is not set")
+	}
+
+	if len(config.Tickers) == 0 {
+		return nil, fmt.Errorf("no tickers in config")
+	}
+
+	return config.Tickers, nil
 }
