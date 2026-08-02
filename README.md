@@ -97,6 +97,6 @@ internal/
 
 Приложение построено на BubbleTea. Подробнее см. [CONSOLE.md](CONSOLE.md).
 
-## Лицензия
+## Frontend — Matador
 
-MIT
+Веб-приложение для анализа результатов торговых стратегий. Подробнее см. [frontend/docs/README.md](frontend/docs/README.md).

@@ -28,16 +28,17 @@
 ```
 
 ## Skills
-| Когда | Файл |
-|-------|------|
-| Всегда | .claude/skills/core/code-style.md |
-| Всегда | .claude/skills/core/skeleton.md |
-| Тесты | .claude/skills/core/testing.md |
-| CI/деплой | .claude/skills/core/build-infra.md |
-| Хранение данных | .claude/skills/domain/store.md |
-| Finam API | .claude/skills/domain/finam.md |
-| MOEX API | .claude/skills/domain/moex.md |
-| Momentum стратегия | .claude/skills/domain/momentum.md |
+| Когда                     | Файл |
+|---------------------------|-----|
+| Всегда                    | .claude/skills/core/code-style.md |
+| Всегда                    | .claude/skills/core/skeleton.md |
+| Тесты                     | .claude/skills/core/testing.md |
+| CI/деплой                 | .claude/skills/core/build-infra.md |
+| Анализ и исполнение задач | .claude/skills/core/task-analysis.md |
+| Хранение данных           | .claude/skills/domain/store.md |
+| Finam API                 | .claude/skills/domain/finam.md |
+| MOEX API                  | .claude/skills/domain/moex.md |
+| Momentum стратегия        | .claude/skills/domain/momentum.md |
 
 ## Контекст: экономия
 Читай только skills нужные для текущей задачи.
