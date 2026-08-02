@@ -139,3 +139,33 @@ func LoadFuturesRTCConfig(path string) (*trading_system.FuturesRTCConfig, error)
 
 	return &config, nil
 }
+
+// LoadTrendCheckConfig loads TrendCheckConfig from file
+func LoadTrendCheckConfig(path string) (*trading_system.TrendCheckConfig, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read trend check config: %w", err)
+	}
+
+	var config trading_system.TrendCheckConfig
+	if err := yaml.Unmarshal(data, &config); err != nil {
+		return nil, fmt.Errorf("failed to parse trend check config: %w", err)
+	}
+
+	return &config, nil
+}
+
+// LoadFundIndexConfig loads FundIndexConfig from file
+func LoadFundIndexConfig(path string) (*trading_system.FundIndexConfig, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read fund index config: %w", err)
+	}
+
+	var config trading_system.FundIndexConfig
+	if err := yaml.Unmarshal(data, &config); err != nil {
+		return nil, fmt.Errorf("failed to parse fund index config: %w", err)
+	}
+
+	return &config, nil
+}

@@ -3,12 +3,13 @@ package trading_system
 import (
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 	"time"
 )
 
 type IdempotencyKeyRetriever interface {
-	GenerateKey() (string, error)
+	GenerateKey() (string, map[string]interface{}, error)
 }
 
 // SimpleConfig хранит настройки для SimpleTS
@@ -18,12 +19,13 @@ type SimpleConfig struct {
 	DateTo   *time.Time `yaml:"date_to" scenario:"name=date_to,type=time.Time"`     // Дата окончания прогона
 
 	// Общие настройки
-	CommissionRate     *float64 `yaml:"commission_rate" scenario:"name=commission_rate,type=float64"`         // относительная комиссия в % (1.0 = 100%)
-	AbsoluteCommission *float64 `yaml:"absolute_commission" scenario:"name=absolute_commission,type=float64"` // абсолютная комиссия за акцию
-	Size               int64    `yaml:"size" scenario:"name=size,type=int64"`                                 // размер позиции в акциях
-	DealType           string   `yaml:"deal_type"`                                                            // "long" или "short"
-	RebalanceDays      int      `yaml:"rebalance_days" scenario:"name=rebalance_days,type=int"`               // интервал перебалансировки в днях
-	EnableSavingDeals  bool     `yaml:"enable_saving_deals"`                                                  // Сохранять сделки в БД
+	CommissionRate        *float64 `yaml:"commission_rate" scenario:"name=commission_rate,type=float64"`         // относительная комиссия в % (1.0 = 100%)
+	AbsoluteCommission    *float64 `yaml:"absolute_commission" scenario:"name=absolute_commission,type=float64"` // абсолютная комиссия за акцию
+	Size                  int64    `yaml:"size" scenario:"name=size,type=int64"`                                 // размер позиции в акциях
+	DealType              string   `yaml:"deal_type"`                                                            // "long" или "short"
+	RebalanceDays         int      `yaml:"rebalance_days" scenario:"name=rebalance_days,type=int"`               // интервал перебалансировки в днях
+	EnableSavingDeals     bool     `yaml:"enable_saving_deals"`                                                  // Сохранять сделки в БД
+	EnableSavingExecution bool     `yaml:"enable_saving_execution"`                                              // Сохранять executions в БД
 
 	// Настройки SimpleTS
 	Tickers []string `yaml:"tickers"` // Список тикеров для торговли
@@ -61,15 +63,16 @@ type MomentumConfig struct {
 	DateTo   *time.Time `yaml:"date_to" scenario:"name=date_to,type=time.Time"`     // Дата окончания прогона
 
 	// Общие настройки
-	StartCapital       *float64 `yaml:"start_capital" scenario:"name=start_capital,type=float64"`             // начальный капитал в рублях
-	CommissionRate     *float64 `yaml:"commission_rate" scenario:"name=commission_rate,type=float64"`         // относительная комиссия в % (1.0 = 100%)
-	AbsoluteCommission *float64 `yaml:"absolute_commission" scenario:"name=absolute_commission,type=float64"` // абсолютная комиссия за акцию
-	EnableSlippage     bool     `yaml:"enable_slippage"`                                                      // Включить расчёт проскальзывания
-	EnableSavingDeals  bool     `yaml:"enable_saving_deals"`                                                  // Сохранять сделки в БД
-	Size               int64    `yaml:"size" scenario:"name=size,type=int64"`                                 // размер позиции в акциях
-	DealType           string   `yaml:"deal_type"`                                                            // "long" или "short"
-	RebalanceDays      int      `yaml:"rebalance_days" scenario:"name=rebalance_days,type=int"`               // интервал перебалансировки в днях
-	RiskFreeRate       *float64 `yaml:"risk_free_rate" scenario:"name=risk_free_rate,type=float64"`           // Безрисковая ставка (например, 0.10 = 10%)
+	StartCapital          *float64 `yaml:"start_capital" scenario:"name=start_capital,type=float64"`             // начальный капитал в рублях
+	CommissionRate        *float64 `yaml:"commission_rate" scenario:"name=commission_rate,type=float64"`         // относительная комиссия в % (1.0 = 100%)
+	AbsoluteCommission    *float64 `yaml:"absolute_commission" scenario:"name=absolute_commission,type=float64"` // абсолютная комиссия за акцию
+	EnableSlippage        bool     `yaml:"enable_slippage"`                                                      // Включить расчёт проскальзывания
+	EnableSavingDeals     bool     `yaml:"enable_saving_deals"`                                                  // Сохранять сделки в БД
+	EnableSavingExecution bool     `yaml:"enable_saving_execution"`                                              // Сохранять executions в БД
+	Size                  int64    `yaml:"size" scenario:"name=size,type=int64"`                                 // размер позиции в акциях
+	DealType              string   `yaml:"deal_type"`                                                            // "long" или "short"
+	RebalanceDays         int      `yaml:"rebalance_days" scenario:"name=rebalance_days,type=int"`               // интервал перебалансировки в днях
+	RiskFreeRate          *float64 `yaml:"risk_free_rate" scenario:"name=risk_free_rate,type=float64"`           // Безрисковая ставка (например, 0.10 = 10%)
 
 	// Настройки Momentum
 	MomentumRatio       string   `yaml:"momentum_ratio"`                                                     // "5/50", "10/100", "20/200"
@@ -126,29 +129,38 @@ type DivFarmingConfig struct {
 	DateTo   time.Time `yaml:"date_to" scenario:"name=date_to,type=time.Time"`     // Дата окончания прогона
 
 	// Общие настройки
-	StartCapital          *float64 `yaml:"start_capital" scenario:"name=start_capital,type=float64"`                     // начальный капитал в рублях
-	CommissionRate        *float64 `yaml:"commission_rate" scenario:"name=commission_rate,type=float64"`                 // относительная комиссия в % (1.0 = 100%)
-	AbsoluteCommission    *float64 `yaml:"absolute_commission" scenario:"name=absolute_commission,type=float64"`         // абсолютная комиссия за акцию
-	MarginCommissionRate  *float64 `yaml:"margin_commission_rate" scenario:"name=margin_commission_rate,type=float64"`   // годовая маржинальная комиссия в % (1.0 = 100%)
-	AllocationPerPosition *float64 `yaml:"allocation_per_position" scenario:"name=allocation_per_position,type=float64"` // аллокация на позицию (0.50 = 50%)
-	FilterByBroker        string   `yaml:"filter_by_broker"`                                                             // фильтр по брокеру: "alfa" или "finam"
-	OpenAfterCutOffDays   int64    `yaml:"open_after_cut_off_days" scenario:"name=open_after_cut_off_days,type=int64"`   // Открытие позиции через n дней после отсечки
-	KeepPeriod            int64    `yaml:"keep_period" scenario:"name=keep_period,type=int64"`                           // Период удержания позиции в днях
-	EntryCandle           int      `yaml:"entry_candle" scenario:"name=entry_candle,type=int"`                           // Номер свечи входа
-	ExitCandle            int      `yaml:"exit_candle" scenario:"name=exit_candle,type=int"`                             // Номер свечи выхода
-	EnableSlippage        bool     `yaml:"enable_slippage"`                                                              // Включить расчёт проскальзывания
-	EnableSavingDeals     bool     `yaml:"enable_saving_deals"`                                                          // Сохранять сделки в БД
+	StartCapital               *float64 `yaml:"start_capital" scenario:"name=start_capital,type=float64"`                              // начальный капитал в рублях
+	CommissionRate             *float64 `yaml:"commission_rate" scenario:"name=commission_rate,type=float64"`                          // относительная комиссия в % (1.0 = 100%)
+	AbsoluteCommission         *float64 `yaml:"absolute_commission" scenario:"name=absolute_commission,type=float64"`                  // абсолютная комиссия за акцию
+	MarginCommissionRate       *float64 `yaml:"margin_commission_rate" scenario:"name=margin_commission_rate,type=float64"`            // годовая маржинальная комиссия в % (1.0 = 100%)
+	MarginCommissionAlfaBroker bool     `yaml:"margin_commission_alfa_broker" scenario:"name=margin_commission_alfa_broker,type=bool"` // использовать тарифы Alfa для маржинальной комиссии
+	AllocationPerPosition      *float64 `yaml:"allocation_per_position" scenario:"name=allocation_per_position,type=float64"`          // аллокация на позицию (0.50 = 50%)
+	FilterByBroker             string   `yaml:"filter_by_broker"`                                                                      // фильтр по брокеру: "alfa" или "finam"
+	OpenAfterCutOffDays        int64    `yaml:"open_after_cut_off_days" scenario:"name=open_after_cut_off_days,type=int64"`            // Открытие позиции через n дней после отсечки
+	KeepPeriod                 int64    `yaml:"keep_period" scenario:"name=keep_period,type=int64"`                                    // Период удержания позиции в днях
+	EntryCandle                int      `yaml:"entry_candle" scenario:"name=entry_candle,type=int"`                                    // Номер свечи входа
+	ExitCandle                 int      `yaml:"exit_candle" scenario:"name=exit_candle,type=int"`                                      // Номер свечи выхода
+	EnableSlippage             bool     `yaml:"enable_slippage" scenario:"name=enable_slippage,type=bool"`                             // Включить расчёт проскальзывания
+	EnableSavingDeals          bool     `yaml:"enable_saving_deals" scenario:"name=enable_saving_deals,type=bool"`                     // Сохранять сделки в БД
+	EnableSavingExecution      bool     `yaml:"enable_saving_execution" scenario:"name=enable_saving_execution,type=bool"`             // Сохранять executions в БД
 
 	// Держать позицию, если 0 день убыточен. Требуется, чтобы keep_period > 0
-	KeepPositionIf0DayIsNegative bool `yaml:"keep_position_if_0_day_is_negative"`
+	KeepPositionIf0DayIsNegative bool `yaml:"keep_position_if_0_day_is_negative" scenario:"name=keep_position_if_0_day_is_negative,type=bool"`
 	// Пропускаем утреннюю сессию для открытия позиции
-	SkipMorningSession bool `yaml:"skip_morning_session"`
+	SkipMorningSession bool `yaml:"skip_morning_session" scenario:"name=skip_morning_session,type=bool"`
 	// Входим только в утреннюю сессию
-	OnlyMorningSession bool `yaml:"only_morning_session"`
+	OnlyMorningSession bool `yaml:"only_morning_session" scenario:"name=only_morning_session,type=bool"`
 
-	OpenPositionAfterWeekend   bool `yaml:"open_position_after_weekend"`   // Открыть позицию после выходных
-	ClosePositionAfterWeekend  bool `yaml:"close_position_after_weekend"`  // Закрыть позицию после выходных
-	ClosePositionBeforeWeekend bool `yaml:"close_position_before_weekend"` // Закрыть позицию до выходных
+	OpenPositionAfterWeekend   bool `yaml:"open_position_after_weekend" scenario:"name=open_position_after_weekend,type=bool"`     // Открыть позицию после выходных
+	ClosePositionAfterWeekend  bool `yaml:"close_position_after_weekend" scenario:"name=close_position_after_weekend,type=bool"`   // Закрыть позицию после выходных
+	ClosePositionBeforeWeekend bool `yaml:"close_position_before_weekend" scenario:"name=close_position_before_weekend,type=bool"` // Закрыть позицию до выходных
+
+	AlignPositionByAlfaTariff               bool    `yaml:"align_position_by_alfa_tariff" scenario:"name=align_position_by_alfa_tariff,type=bool"`                                    // Закрыть позицию до выходных
+	ChangePositionSizeByAlfaTariffThreshold float64 `yaml:"change_position_size_by_alfa_tariff_threshold" scenario:"name=change_position_size_by_alfa_tariff_threshold,type=float64"` // Порог изменения позиции относительно тарифов альфы
+
+	DivSizeFrom    *float64 `yaml:"div_size_from" scenario:"name=div_size_from,type=float64"`
+	DivSizeTo      *float64 `yaml:"div_size_to" scenario:"name=div_size_to,type=float64"`
+	CutOffByProfit *float64 `yaml:"cut_off_by_profit" scenario:"name=cut_off_by_profit,type=float64"`
 
 	// Чёрный список
 	Blacklist []string `yaml:"blacklist"` // Список тикеров для исключения из анализа
@@ -195,7 +207,7 @@ func (c *DivFarmingLongConfig) Validate() error {
 }
 
 // GenerateKey генерирует ключ идемпотентности
-func (c *DivFarmingLongConfig) GenerateKey() (string, error) {
+func (c *DivFarmingLongConfig) GenerateKey() (string, map[string]interface{}, error) {
 	return ((*DivFarmingConfig)(c)).GenerateKey()
 }
 
@@ -220,18 +232,18 @@ func (c *DivFarmingMomentumConfig) Validate() error {
 }
 
 // GenerateKey генерирует ключ идемпотентности
-func (c *DivFarmingMomentumConfig) GenerateKey() (string, error) {
+func (c *DivFarmingMomentumConfig) GenerateKey() (string, map[string]interface{}, error) {
 	return ((*DivFarmingConfig)(c)).GenerateKey()
 }
 
 // GenerateKey генерирует ключ идемпотентности на основе списка полей из IdempotencyKey
-func (c *DivFarmingConfig) GenerateKey() (string, error) {
+func (c *DivFarmingConfig) GenerateKey() (string, map[string]interface{}, error) {
 	if c == nil {
-		return "", fmt.Errorf("config is nil")
+		return "", nil, fmt.Errorf("config is nil")
 	}
 
 	if len(c.IdempotencyKey) == 0 {
-		return "", nil
+		return "", nil, nil
 	}
 
 	var parts []string
@@ -239,15 +251,12 @@ func (c *DivFarmingConfig) GenerateKey() (string, error) {
 	for _, key := range c.IdempotencyKey {
 		value, err := getFieldValue(c, key)
 		if err != nil {
-			return "", err
-		}
-		if value == "" || value == "0" || value == "false" {
-			continue
+			return "", nil, err
 		}
 		parts = append(parts, key+"="+value)
 	}
 
-	return strings.Join(parts, ";"), nil
+	return strings.Join(parts, ";"), nil, nil
 }
 
 // getFieldValue получает значение поля структуры по имени (с учётом вложенных структур через точку)
@@ -276,6 +285,32 @@ func getFieldValue(obj interface{}, fieldPath string) (string, error) {
 	return formatValue(val), nil
 }
 
+// getFieldValue получает значение поля структуры по имени (с учётом вложенных структур через точку)
+// Использует yaml-теги для поиска полей (date_from -> DateFrom)
+func getFieldValueV2(obj interface{}, fieldPath string) (interface{}, error) {
+	val := reflect.ValueOf(obj)
+	if val.Kind() == reflect.Ptr {
+		val = val.Elem()
+	}
+
+	fields := strings.Split(fieldPath, ".")
+	for _, field := range fields {
+		if val.Kind() != reflect.Struct {
+			return "", fmt.Errorf("field %s is not a struct", fieldPath)
+		}
+
+		// Ищем поле по yaml-тегу
+		fieldVal := findFieldByYamlTag(val, field)
+		if !fieldVal.IsValid() {
+			return "", fmt.Errorf("field %s not found", field)
+		}
+
+		val = fieldVal
+	}
+
+	return formatValueV2(val), nil
+}
+
 // findFieldByYamlTag ищет поле структуры по yaml-тегу
 func findFieldByYamlTag(v reflect.Value, tag string) reflect.Value {
 	t := v.Type()
@@ -302,7 +337,7 @@ func formatValue(v reflect.Value) string {
 		return fmt.Sprintf("%t", v.Bool())
 	case reflect.Ptr:
 		if v.IsNil() {
-			return ""
+			return "null"
 		}
 		return formatValue(v.Elem())
 	default:
@@ -310,35 +345,89 @@ func formatValue(v reflect.Value) string {
 	}
 }
 
-// TimeConfig хранит настройки времени для входа/выхода
-type TimeConfig struct {
-	Hour   int `yaml:"hour"`
-	Minute int `yaml:"minute"`
+// formatValueV2 преобразует reflect.Value в строку
+func formatValueV2(v reflect.Value) interface{} {
+	switch v.Kind() {
+	case reflect.String:
+		intV, err := strconv.ParseInt(v.String(), 10, 64)
+		if err != nil {
+			return v.String()
+		}
+		return intV
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return v.Int()
+	case reflect.Float32, reflect.Float64:
+		return v.Float()
+	case reflect.Bool:
+		return v.Bool()
+	case reflect.Ptr:
+		if v.IsNil() {
+			return nil
+		}
+		return formatValueV2(v.Elem())
+	default:
+		return fmt.Sprintf("%v", v)
+	}
 }
 
 // FuturesSimpleConfig хранит настройки для FuturesSimpleTS
 type FuturesSimpleConfig struct {
+	Version string `yaml:"version"`
+	// Список полей для генерации ключа идемпотентности
+	IdempotencyKey        []string `yaml:"idempotencyKey"`
+	EnableSavingDeals     bool     `yaml:"enable_saving_deals"`     // Сохранять сделки в БД
+	EnableSavingExecution bool     `yaml:"enable_saving_execution"` // Сохранять executions в БД
+
 	// Общие настройки
 	InstrumentType        string   `yaml:"instrument_type"`                                                              // Тип инструмента
 	FutureName            *string  `yaml:"future_name"`                                                                  // Название фьючерса
 	StartCapital          *float64 `yaml:"start_capital" scenario:"name=start_capital,type=float64"`                     // начальный капитал
 	AbsoluteCommission    *float64 `yaml:"absolute_commission" scenario:"name=absolute_commission,type=float64"`         // абсолютная комиссия за контракт
 	AllocationPerPosition *float64 `yaml:"allocation_per_position" scenario:"name=allocation_per_position,type=float64"` // аллокация на позицию
-	EnableSavingDeals     bool     `yaml:"enable_saving_deals"`                                                          // Сохранять сделки в БД
 
 	// Период
 	DateFrom *time.Time `yaml:"date_from" scenario:"name=date_from,type=time.Time"` // начальная дата
 	DateTo   *time.Time `yaml:"date_to" scenario:"name=date_to,type=time.Time"`     // конечная дата
 
-	// Временные окна
-	StartWindowTime *TimeConfig `yaml:"start_window_time"` // начало окна входа
-	EndWindowTime   *TimeConfig `yaml:"end_window_time"`   // конец окна входа
-	OpenDealTime    *TimeConfig `yaml:"open_deal_time"`    // время входа в сделку
-	CloseDealTime   *TimeConfig `yaml:"close_deal_time"`   // время выхода из сделки
+	// Временные окна (минуты от начала дня)
+	StartWindowTime *int `yaml:"start_window_time" scenario:"name=start_window_time,type=int"` // начало окна входа (минуты от 00:00)
+	EndWindowTime   *int `yaml:"end_window_time" scenario:"name=end_window_time,type=int"`     // конец окна входа (минуты от 00:00)
+	OpenDealTime    *int `yaml:"open_deal_time" scenario:"name=open_deal_time,type=int"`       // время входа в сделку (минуты от 00:00)
+	CloseDealTime   *int `yaml:"close_deal_time" scenario:"name=close_deal_time,type=int"`     // время выхода из сделки (минуты от 00:00)
 
 	// Пороги
-	LongThreshold  float64 `yaml:"long_threshold" scenario:"name=long_threshold,type=float64"`   // порог для входа в long
-	ShortThreshold float64 `yaml:"short_threshold" scenario:"name=short_threshold,type=float64"` // порог для входа в short
+	LongThreshold        float64 `yaml:"long_threshold" scenario:"name=long_threshold,type=float64"`                 // порог для входа в long
+	ShortThreshold       float64 `yaml:"short_threshold" scenario:"name=short_threshold,type=float64"`               // порог для входа в short
+	ThresholdAlivePeriod int     `yaml:"threshold_alive_period" scenario:"name=threshold_alive_period,type=float64"` // порог для входа в short
+
+	CloseBeforeWeekend bool     `yaml:"close_before_weekend" scenario:"name=close_before_weekend,type=bool"`
+	TakeProfit         *float64 `yaml:"take_profit" scenario:"name=take_profit,type=float64"` //
+	StopLoss           *float64 `yaml:"stop_loss" scenario:"name=stop_loss,type=float64"`     //
+}
+
+func (c *FuturesSimpleConfig) Clone() *FuturesSimpleConfig {
+	return &FuturesSimpleConfig{
+		Version:               c.Version,
+		IdempotencyKey:        c.IdempotencyKey,
+		EnableSavingDeals:     c.EnableSavingDeals,
+		EnableSavingExecution: c.EnableSavingExecution,
+		InstrumentType:        c.InstrumentType,
+		FutureName:            c.FutureName,
+		StartCapital:          c.StartCapital,
+		AbsoluteCommission:    c.AbsoluteCommission,
+		AllocationPerPosition: c.AllocationPerPosition,
+		DateFrom:              c.DateFrom,
+		DateTo:                c.DateTo,
+		StartWindowTime:       c.StartWindowTime,
+		EndWindowTime:         c.EndWindowTime,
+		OpenDealTime:          c.OpenDealTime,
+		CloseDealTime:         c.CloseDealTime,
+		LongThreshold:         c.LongThreshold,
+		ShortThreshold:        c.ShortThreshold,
+		CloseBeforeWeekend:    c.CloseBeforeWeekend,
+		TakeProfit:            c.TakeProfit,
+		StopLoss:              c.StopLoss,
+	}
 }
 
 // Validate проверяет корректность FuturesSimpleConfig
@@ -356,4 +445,206 @@ func (c *FuturesSimpleConfig) Validate() error {
 	}
 
 	return nil
+}
+
+// GenerateKey генерирует ключ идемпотентности на основе списка полей из IdempotencyKey
+func (c *FuturesSimpleConfig) GenerateKey() (string, map[string]interface{}, error) {
+	if c == nil {
+		return "", nil, fmt.Errorf("config is nil")
+	}
+
+	if len(c.IdempotencyKey) == 0 {
+		return "", nil, nil
+	}
+
+	var parts []string
+
+	params := make(map[string]interface{}, len(c.IdempotencyKey))
+	for _, key := range c.IdempotencyKey {
+		value, err := getFieldValue(c, key)
+		if err != nil {
+			return "", nil, err
+		}
+		parts = append(parts, key+"="+value)
+
+		untypedValue, err := getFieldValueV2(c, key)
+		if err != nil {
+			return "", nil, err
+		}
+
+		params[key] = untypedValue
+	}
+
+	return strings.Join(parts, ";"), params, nil
+}
+
+// FuturesRTCConfig хранит настройки для FuturesRTC TS (копия FuturesSimpleConfig)
+type FuturesRTCConfig FuturesSimpleConfig
+
+// Validate проверяет корректность FuturesRTCConfig
+func (c *FuturesRTCConfig) Validate() error {
+	if c == nil {
+		return fmt.Errorf("futures rtc config is nil")
+	}
+
+	if c.InstrumentType == "" {
+		return fmt.Errorf("instrument type should be set")
+	}
+
+	if c.StartCapital == nil || *c.StartCapital <= 0 {
+		return fmt.Errorf("start_capital must be greater than 0")
+	}
+
+	return nil
+}
+
+// GenerateKey генерирует ключ идемпотентности на основе списка полей из IdempotencyKey
+func (c *FuturesRTCConfig) GenerateKey() (string, map[string]interface{}, error) {
+	if c == nil {
+		return "", nil, fmt.Errorf("config is nil")
+	}
+
+	if len(c.IdempotencyKey) == 0 {
+		return "", nil, nil
+	}
+
+	var parts []string
+
+	for _, key := range c.IdempotencyKey {
+		value, err := getFieldValue(c, key)
+		if err != nil {
+			return "", nil, err
+		}
+		parts = append(parts, key+"="+value)
+	}
+
+	return strings.Join(parts, ";"), nil, nil
+}
+
+// FundIndexConfig хранит настройки для FundIndexOutsidersTS
+type FundIndexConfig struct {
+	Version string `yaml:"version"`
+	// Список полей для генерации ключа идемпотентности
+	IdempotencyKey        []string `yaml:"idempotencyKey"`
+	EnableSavingDeals     bool     `yaml:"enable_saving_deals"`     // Сохранять сделки в БД
+	EnableSavingExecution bool     `yaml:"enable_saving_execution"` // Сохранять executions в БД
+
+	// Общие настройки
+	InstrumentType        string   `yaml:"instrument_type"`                                                              // Тип инструмента
+	StartCapital          *float64 `yaml:"start_capital" scenario:"name=start_capital,type=float64"`                     // начальный капитал
+	AbsoluteCommission    *float64 `yaml:"absolute_commission" scenario:"name=absolute_commission,type=float64"`         // абсолютная комиссия за контракт
+	AllocationPerPosition *float64 `yaml:"allocation_per_position" scenario:"name=allocation_per_position,type=float64"` // аллокация на позицию
+
+	// Период
+	DateFrom *time.Time `yaml:"date_from" scenario:"name=date_from,type=time.Time"` // начальная дата
+	DateTo   *time.Time `yaml:"date_to" scenario:"name=date_to,type=time.Time"`     // конечная дата
+}
+
+func (c *FundIndexConfig) Clone() *FundIndexConfig {
+	return &FundIndexConfig{
+		Version:               c.Version,
+		IdempotencyKey:        c.IdempotencyKey,
+		EnableSavingDeals:     c.EnableSavingDeals,
+		EnableSavingExecution: c.EnableSavingExecution,
+		InstrumentType:        c.InstrumentType,
+		StartCapital:          c.StartCapital,
+		AbsoluteCommission:    c.AbsoluteCommission,
+		AllocationPerPosition: c.AllocationPerPosition,
+		DateFrom:              c.DateFrom,
+		DateTo:                c.DateTo,
+	}
+}
+
+// Validate проверяет корректность FundIndexConfig
+func (c *FundIndexConfig) Validate() error {
+	if c == nil {
+		return fmt.Errorf("fund index config is nil")
+	}
+	return nil
+}
+
+// GenerateKey генерирует ключ идемпотентности на основе списка полей из IdempotencyKey
+func (c *FundIndexConfig) GenerateKey() (string, map[string]interface{}, error) {
+	if c == nil {
+		return "", nil, fmt.Errorf("config is nil")
+	}
+
+	if len(c.IdempotencyKey) == 0 {
+		return "", nil, nil
+	}
+
+	var parts []string
+	for _, key := range c.IdempotencyKey {
+		value, err := getFieldValue(c, key)
+		if err != nil {
+			return "", nil, err
+		}
+		parts = append(parts, key+"="+value)
+	}
+
+	return strings.Join(parts, ";"), nil, nil
+}
+
+// TrendCheckConfig хранит настройки для TrendCheckTS
+type TrendCheckConfig struct {
+	Version string `yaml:"version"`
+	// Список полей для генерации ключа идемпотентности
+	IdempotencyKey        []string `yaml:"idempotencyKey"`
+	EnableSavingDeals     bool     `yaml:"enable_saving_deals"`     // Сохранять сделки в БД
+	EnableSavingExecution bool     `yaml:"enable_saving_execution"` // Сохранять executions в БД
+
+	// Общие настройки
+	InstrumentType        string   `yaml:"instrument_type"`                                                              // Тип инструмента
+	StartCapital          *float64 `yaml:"start_capital" scenario:"name=start_capital,type=float64"`                     // начальный капитал
+	AbsoluteCommission    *float64 `yaml:"absolute_commission" scenario:"name=absolute_commission,type=float64"`         // абсолютная комиссия за контракт
+	AllocationPerPosition *float64 `yaml:"allocation_per_position" scenario:"name=allocation_per_position,type=float64"` // аллокация на позицию
+
+	// Период
+	DateFrom *time.Time `yaml:"date_from" scenario:"name=date_from,type=time.Time"` // начальная дата
+	DateTo   *time.Time `yaml:"date_to" scenario:"name=date_to,type=time.Time"`     // конечная дата
+}
+
+func (c *TrendCheckConfig) Clone() *TrendCheckConfig {
+	return &TrendCheckConfig{
+		Version:               c.Version,
+		IdempotencyKey:        c.IdempotencyKey,
+		EnableSavingDeals:     c.EnableSavingDeals,
+		EnableSavingExecution: c.EnableSavingExecution,
+		InstrumentType:        c.InstrumentType,
+		StartCapital:          c.StartCapital,
+		AbsoluteCommission:    c.AbsoluteCommission,
+		AllocationPerPosition: c.AllocationPerPosition,
+		DateFrom:              c.DateFrom,
+		DateTo:                c.DateTo,
+	}
+}
+
+// Validate проверяет корректность TrendCheckConfig
+func (c *TrendCheckConfig) Validate() error {
+	if c == nil {
+		return fmt.Errorf("trend check config is nil")
+	}
+	return nil
+}
+
+// GenerateKey генерирует ключ идемпотентности на основе списка полей из IdempotencyKey
+func (c *TrendCheckConfig) GenerateKey() (string, map[string]interface{}, error) {
+	if c == nil {
+		return "", nil, fmt.Errorf("config is nil")
+	}
+
+	if len(c.IdempotencyKey) == 0 {
+		return "", nil, nil
+	}
+
+	var parts []string
+	for _, key := range c.IdempotencyKey {
+		value, err := getFieldValue(c, key)
+		if err != nil {
+			return "", nil, err
+		}
+		parts = append(parts, key+"="+value)
+	}
+
+	return strings.Join(parts, ";"), nil, nil
 }

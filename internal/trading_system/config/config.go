@@ -5,5 +5,8 @@ const (
 	DivFarmingLongConfigPath     = "config/trading_systems/div_farming_long.yaml"
 	DivFarmingMomentumConfigPath = "config/trading_systems/div_farming_momentum.yaml"
 	FutureSimpleConfigPath       = "config/trading_systems/futures_simple.yaml"
+	FuturesRTCConfigPath         = "config/trading_systems/futures_rtc.yaml"
 	MomentumConfigPath           = "config/trading_systems/momentum.yaml"
+	FundIndexConfigPath          = "config/trading_systems/fund_index.yaml"
+	TrendCheckConfigPath         = "config/trading_systems/trend_check.yaml"
 )

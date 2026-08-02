@@ -1,9 +1,10 @@
 # FuturesRTC Trading System Configuration
 # FuturesRTC is a simple trading system for futures with hold days
 name: "FuturesRTC"
-description: "Simple futures trading system"
+description: "ТС расчитавает точку входа в реальном времени"
 
 # Common settings
+enable_saving_execution: false
 enable_saving_deals: false
 
 idempotencyKey:
@@ -15,8 +16,6 @@ idempotencyKey:
   - absolute_commission
   - allocation_per_position
   - start_window_time
-  - end_window_time
-  - open_deal_time
   - close_deal_time
   - long_threshold
   - short_threshold
@@ -28,20 +27,19 @@ version: 1
 instrument_type: "CNY"
 start_capital: 100000
 absolute_commission: 0.45 # 0.45 RUB per contract
-allocation_per_position: 2  # 0.5 = 50%, 2 = 200% allocation per position
+allocation_per_position: 1  # 0.5 = 50%, 2 = 200% allocation per position
 
 # Period
-date_from: "2025-01-01T00:00:00Z"
-date_to: "2026-05-18T23:59:59Z"
+date_from: "2022-01-01T00:00:00Z"
+date_to: "2026-07-01T23:59:59Z"
 
 
 start_window_time: 630
-end_window_time: 870
-open_deal_time: 871
 close_deal_time: 605
+threshold_alive_period: 30
 
-long_threshold: 0.006 # 0.4 %
-short_threshold: 0 # 0.2 %
+long_threshold: 0.001 # 0.4 %
+short_threshold: -0.001 # 0.2 %
 
 close_before_weekend: true
 take_profit: null

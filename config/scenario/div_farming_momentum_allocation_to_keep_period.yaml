@@ -1,5 +1,5 @@
 description: Сценарии для div_farming
-enable_price_cache: true
+price_cache: "default"
 price_cache_workers: 5
 date_from: "2024-01-01"
 date_to: "2026-04-30"

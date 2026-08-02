@@ -2,7 +2,8 @@
 name: "div_farming"
 description: "Dividend farming strategy - trade based on dividend events"
 
-enable_saving_deals: true
+enable_saving_execution: false
+enable_saving_deals: false
 
 idempotencyKey:
   - date_from
@@ -31,8 +32,8 @@ idempotencyKey:
   - cut_off_by_profit
 
   # Даты прогона
-date_from: "2025-01-03T00:00:00Z"
-date_to: "2026-06-01T00:00:00Z"
+date_from: "2026-05-01T00:00:00Z"
+date_to: "2026-07-20T00:00:00Z"
 
 # Common settings
 start_capital: 650_000
@@ -57,6 +58,6 @@ align_position_by_alfa_tariff: false # Для альфы держим сайз �
 change_position_size_by_alfa_tariff_threshold: 0.5 # Порог изменения позиции относительно тарифов альфы
 div_size_from: null
 div_size_to: null
-cut_off_by_profit: 0.01 # в %, 0.01 = 1%
+cut_off_by_profit:  # в %, 0.01 = 1%
 
 blacklist: [] # List of tickers to exclude from analysis
