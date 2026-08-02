@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -30,10 +31,26 @@ func setupReportTestDB(t *testing.T) (*sql.DB, func()) {
 	require.NoError(t, err, "Failed to ping test database")
 
 	cleanup := func() {
-		_, _ = db.Exec("DELETE FROM execution_label_bindings")
-		_, _ = db.Exec("DELETE FROM execution_label_values")
-		_, _ = db.Exec("DELETE FROM execution_labels")
-		_, err := db.Exec("DELETE FROM reports")
+		_, err = db.Exec("DELETE FROM execution_label_bindings")
+		if err != nil {
+			t.Logf("Warning: Failed to delete execution_label_bindings: %v", err)
+		}
+		_, err = db.Exec("DELETE FROM execution_label_values")
+		if err != nil {
+			t.Logf("Warning: Failed to delete execution_label_values: %v", err)
+		}
+		_, err = db.Exec("DELETE FROM execution_labels")
+		if err != nil {
+			t.Logf("Warning: Failed to delete execution_labels: %v", err)
+		}
+		_, err = db.Exec("DELETE FROM reports")
+		if err != nil {
+			t.Logf("Warning: Failed to delete reports: %v", err)
+		}
+		_, err = db.Exec("DELETE FROM reports_general")
+		if err != nil {
+			t.Logf("Warning: Failed to delete reports_general: %v", err)
+		}
 		if err != nil {
 			t.Logf("Warning: Failed to delete reports: %v", err)
 		}
@@ -203,50 +220,50 @@ func TestStore_SaveDealListReport(t *testing.T) {
 	reportData := &DealListReportData{
 		Deals: []DealReportItem{
 			{
-				Num:          1,
-				Ticker:       "SBER",
-				Type:         "Long",
-				InDate:       time.Date(2024, 1, 10, 0, 0, 0, 0, time.UTC),
-				OutDate:      time.Date(2024, 1, 20, 0, 0, 0, 0, time.UTC),
-				InPrice:      250.50,
-				OutPrice:     255.00,
-				Size:         100,
-				Commission:   10.00,
-				Profit:       440.00,
-				ProfitRel:    1.75,
-				Slippage:     5.00,
-				SlippageRel:  0.02,
-				MFE:          600.00,
-				MFERel:       2.39,
-				MFEDate:      time.Date(2024, 1, 18, 0, 0, 0, 0, time.UTC),
-				MAE:          -100.00,
-				MAERel:       -0.4,
-				MAEDate:      time.Date(2024, 1, 12, 0, 0, 0, 0, time.UTC),
-				DailyMFE:     []float64{0.5, 1.0, 1.5, 2.0, 2.39},
-				DailyMAE:     []float64{-0.1, -0.2, -0.3, -0.4, -0.3},
+				Num:         1,
+				Ticker:      "SBER",
+				Type:        "Long",
+				InDate:      time.Date(2024, 1, 10, 0, 0, 0, 0, time.UTC),
+				OutDate:     time.Date(2024, 1, 20, 0, 0, 0, 0, time.UTC),
+				InPrice:     250.50,
+				OutPrice:    255.00,
+				Size:        100,
+				Commission:  10.00,
+				Profit:      440.00,
+				ProfitRel:   1.75,
+				Slippage:    5.00,
+				SlippageRel: 0.02,
+				MFE:         600.00,
+				MFERel:      2.39,
+				MFEDate:     time.Date(2024, 1, 18, 0, 0, 0, 0, time.UTC),
+				MAE:         -100.00,
+				MAERel:      -0.4,
+				MAEDate:     time.Date(2024, 1, 12, 0, 0, 0, 0, time.UTC),
+				DailyMFE:    []float64{0.5, 1.0, 1.5, 2.0, 2.39},
+				DailyMAE:    []float64{-0.1, -0.2, -0.3, -0.4, -0.3},
 			},
 			{
-				Num:          2,
-				Ticker:       "GAZP",
-				Type:         "Short",
-				InDate:       time.Date(2024, 2, 1, 0, 0, 0, 0, time.UTC),
-				OutDate:      time.Date(2024, 2, 15, 0, 0, 0, 0, time.UTC),
-				InPrice:      150.00,
-				OutPrice:     145.00,
-				Size:         200,
-				Commission:   15.00,
-				Profit:       985.00,
-				ProfitRel:    3.28,
-				Slippage:     10.00,
-				SlippageRel:  0.03,
-				MFE:          1200.00,
-				MFERel:       4.0,
-				MFEDate:      time.Date(2024, 2, 10, 0, 0, 0, 0, time.UTC),
-				MAE:          -50.00,
-				MAERel:       -0.17,
-				MAEDate:      time.Date(2024, 2, 3, 0, 0, 0, 0, time.UTC),
-				DailyMFE:     []float64{1.0, 2.0, 3.0, 4.0},
-				DailyMAE:     []float64{-0.1, -0.17, -0.15, -0.1},
+				Num:         2,
+				Ticker:      "GAZP",
+				Type:        "Short",
+				InDate:      time.Date(2024, 2, 1, 0, 0, 0, 0, time.UTC),
+				OutDate:     time.Date(2024, 2, 15, 0, 0, 0, 0, time.UTC),
+				InPrice:     150.00,
+				OutPrice:    145.00,
+				Size:        200,
+				Commission:  15.00,
+				Profit:      985.00,
+				ProfitRel:   3.28,
+				Slippage:    10.00,
+				SlippageRel: 0.03,
+				MFE:         1200.00,
+				MFERel:      4.0,
+				MFEDate:     time.Date(2024, 2, 10, 0, 0, 0, 0, time.UTC),
+				MAE:         -50.00,
+				MAERel:      -0.17,
+				MAEDate:     time.Date(2024, 2, 3, 0, 0, 0, 0, time.UTC),
+				DailyMFE:    []float64{1.0, 2.0, 3.0, 4.0},
+				DailyMAE:    []float64{-0.1, -0.17, -0.15, -0.1},
 			},
 		},
 	}
@@ -488,4 +505,505 @@ func TestStore_ReportFindBy(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Len(t, reports, 1)
+}
+
+func TestStore_FindGeneralByKeyset(t *testing.T) {
+	db, cleanup := setupReportTestDB(t)
+	defer cleanup()
+
+	store := NewStore(db)
+	ctx := context.Background()
+
+	// Use unique TS name to avoid conflicts with existing data
+	uniqueSuffix := time.Now().UnixNano()
+	tsName := fmt.Sprintf("FuturesSimple_%d", uniqueSuffix)
+
+	// Create multiple executions with reports for pagination testing
+	const numExecutions = 5
+
+	for i := 0; i < numExecutions; i++ {
+		exec := &TradingSystemExecution{
+			TSName:         tsName,
+			IdempotencyKey: fmt.Sprintf("test_keyset_%d_%03d", uniqueSuffix, i),
+			FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
+			ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
+		}
+		createdExec, err := store.Executions.CreateExecution(ctx, exec)
+		require.NoError(t, err)
+
+		// Small delay to ensure different created_at timestamps
+		time.Sleep(time.Millisecond)
+
+		reportData := &GeneralReportData{
+			TotalProfit:        float64(i * 1000),
+			DealCount:          i + 1,
+			WinCount:           i,
+			ProfitFactor:       float64(i+1) * 1.5,
+			MaxDrawdownPercent: float64(i) * 2.0,
+		}
+		err = store.Reports.SaveGeneralReport(ctx, createdExec.ID, reportData)
+		require.NoError(t, err)
+	}
+
+	// Test 1: First page with empty cursor
+	filters := GeneralReportFiltersV2{
+		TSName:    tsName,
+		BatchSize: 3,
+		Cursor:    "",
+	}
+	reports, nextCursor, err := store.Reports.FindGeneralByV2(ctx, filters)
+	require.NoError(t, err)
+	assert.Len(t, reports, 3)
+	assert.NotEmpty(t, nextCursor)
+
+	// Verify first page has correct structure
+	for _, r := range reports {
+		assert.NotEmpty(t, r.ExecutionID)
+		assert.NotEmpty(t, r.IdempotencyKey)
+		assert.Equal(t, tsName, r.TSName)
+	}
+
+	// Test 2: Second page with cursor
+	filters.Cursor = nextCursor
+	reports, nextCursor2, err := store.Reports.FindGeneralByV2(ctx, filters)
+	require.NoError(t, err)
+	// Should have remaining records
+	assert.True(t, len(reports) > 0)
+	assert.True(t, len(reports) <= 2)
+	// Next cursor should be empty when all data consumed
+	assert.Empty(t, nextCursor2)
+
+	// Test 3: Filter by non-existent TSName returns empty
+	filters = GeneralReportFiltersV2{
+		TSName:    "NonExistentTS",
+		BatchSize: 10,
+		Cursor:    "",
+	}
+	reports, _, err = store.Reports.FindGeneralByV2(ctx, filters)
+	require.NoError(t, err)
+	assert.Len(t, reports, 0)
+
+	// Test 4: Batch size larger than data - returns all records with empty next cursor
+	filters = GeneralReportFiltersV2{
+		TSName:    tsName,
+		BatchSize: 100,
+		Cursor:    "",
+	}
+	reports, nextCursor, err = store.Reports.FindGeneralByV2(ctx, filters)
+	require.NoError(t, err)
+	assert.Len(t, reports, 5)
+	assert.Empty(t, nextCursor)
+
+	// Test 5: Verify data fields are populated
+	filters = GeneralReportFiltersV2{
+		TSName:    tsName,
+		BatchSize: 10,
+		Cursor:    "",
+	}
+	reports, _, err = store.Reports.FindGeneralByV2(ctx, filters)
+	require.NoError(t, err)
+	assert.Len(t, reports, 5)
+
+	// Check all reports have correct data
+	for _, r := range reports {
+		assert.NotEmpty(t, r.IdempotencyKey)
+		assert.Equal(t, tsName, r.TSName)
+		assert.Greater(t, r.Data.DealCount, 0)
+	}
+}
+
+func TestStore_FindGeneralByCursor(t *testing.T) {
+	db, cleanup := setupReportTestDB(t)
+	defer cleanup()
+
+	store := NewStore(db)
+	ctx := context.Background()
+
+	// Use unique TS name to avoid conflicts with existing data
+	uniqueSuffix := time.Now().UnixNano()
+	tsName := fmt.Sprintf("CursorTest_%d", uniqueSuffix)
+
+	// Create 5 executions with reports
+	const numExecutions = 5
+
+	for i := 0; i < numExecutions; i++ {
+		exec := &TradingSystemExecution{
+			TSName:         tsName,
+			IdempotencyKey: fmt.Sprintf("cursor_test_%d_%03d", uniqueSuffix, i),
+			FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
+			ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
+		}
+		createdExec, err := store.Executions.CreateExecution(ctx, exec)
+		require.NoError(t, err)
+
+		// Small delay to ensure different created_at timestamps
+		time.Sleep(time.Millisecond)
+
+		reportData := &GeneralReportData{
+			TotalProfit:        float64(i * 1000),
+			DealCount:          i + 1,
+			WinCount:           i,
+			ProfitFactor:       float64(i+1) * 1.5,
+			MaxDrawdownPercent: float64(i) * 2.0,
+		}
+		err = store.Reports.SaveGeneralReport(ctx, createdExec.ID, reportData)
+		require.NoError(t, err)
+	}
+
+	// Test 1: First page without cursor
+	reports, _, err := store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
+		TSName:    tsName,
+		Limit:    3,
+		Cursor:   "",
+	})
+	require.NoError(t, err)
+	assert.Len(t, reports, 3)
+
+	// Get cursor from last record
+	cursor := reports[len(reports)-1].CreatedAt.Format(time.RFC3339Nano)
+
+	// Test 2: Second page with cursor
+	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
+		TSName:  tsName,
+		Limit:   3,
+		Cursor:  cursor,
+	})
+	require.NoError(t, err)
+	// Should have remaining records (max 2)
+	assert.True(t, len(reports) <= 2)
+
+	// Test 3: Filter by non-existent TSName returns empty
+	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
+		TSName:  "NonExistentTS",
+		Cursor:  "",
+	})
+	require.NoError(t, err)
+	assert.Len(t, reports, 0)
+
+	// Test 4: Cursor with non-existent data returns empty
+	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
+		TSName: tsName,
+		Cursor: "2020-01-01T00:00:00Z",
+	})
+	require.NoError(t, err)
+	assert.Len(t, reports, 0)
+}
+
+func TestStore_FindGeneralByV2(t *testing.T) {
+	db, cleanup := setupReportTestDB(t)
+	defer cleanup()
+
+	store := NewStore(db)
+	ctx := context.Background()
+
+	// Используем уникальный TS name
+	uniqueSuffix := time.Now().UnixNano()
+	tsName := fmt.Sprintf("FindGeneralByV2_%d", uniqueSuffix)
+
+	// Создаём 3 execution с разными parameters
+	execParams := []map[string]interface{}{
+		{"ticker": "SBER", "window": "20"},
+		{"ticker": "GAZP", "window": "20"},
+		{"ticker": "SBER", "window": "50"},
+	}
+
+	var createdExecIDs []string
+	for i, params := range execParams {
+		exec := &TradingSystemExecution{
+			TSName:         tsName,
+			IdempotencyKey: fmt.Sprintf("test_v2_%d_%d", uniqueSuffix, i),
+			FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
+			ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
+			Parameters:     params,
+		}
+		createdExec, err := store.Executions.CreateExecution(ctx, exec)
+		require.NoError(t, err)
+		createdExecIDs = append(createdExecIDs, createdExec.ID)
+
+		// Сохраняем general report
+		reportData := &GeneralReportData{
+			TotalProfit:  float64(i * 1000),
+			DealCount:   i + 1,
+			WinCount:     i,
+			ProfitFactor: float64(i+1) * 1.5,
+		}
+		err = store.Reports.SaveGeneralReport(ctx, createdExec.ID, reportData)
+		require.NoError(t, err)
+	}
+
+	// Тест 1: Поиск по одному параметру (ticker=SBER)
+	// Должен найти 2 записи (SBER с window 20 и 50)
+	reports, _, err := store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
+		TSName: tsName,
+		Parameters: map[string][]interface{}{
+			"ticker": {"SBER"},
+		},
+	})
+	require.NoError(t, err)
+	assert.Len(t, reports, 2)
+
+	// Тест 2: Поиск по двум значениям одного параметра (ticker IN [SBER, GAZP])
+	// Должен найти все 3 записи
+	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
+		TSName: tsName,
+		Parameters: map[string][]interface{}{
+			"ticker": {"SBER", "GAZP"},
+		},
+	})
+	require.NoError(t, err)
+	assert.Len(t, reports, 3)
+
+	// Тест 3: Поиск по двум параметрам (ticker=SBER AND window=20)
+	// Должен найти 1 запись
+	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
+		TSName: tsName,
+		Parameters: map[string][]interface{}{
+			"ticker": {"SBER"},
+			"window": {"20"},
+		},
+	})
+	require.NoError(t, err)
+	assert.Len(t, reports, 1)
+	assert.Equal(t, createdExecIDs[0], reports[0].ExecutionID)
+
+	// Тест 4: Поиск по несуществующему параметру - должен вернуть пустой результат
+	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
+		TSName: tsName,
+		Parameters: map[string][]interface{}{
+			"ticker": {"NONEXISTENT"},
+		},
+	})
+	require.NoError(t, err)
+	assert.Len(t, reports, 0)
+
+	// Тест 5: Проверяем что Parameters возвращаются в результате
+	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
+		TSName: tsName,
+		Parameters: map[string][]interface{}{
+			"ticker": {"SBER"},
+		},
+		Limit: 1,
+	})
+	require.NoError(t, err)
+	require.Len(t, reports, 1)
+	assert.NotNil(t, reports[0].Parameters)
+	assert.Equal(t, "SBER", reports[0].Parameters["ticker"])
+}
+
+// TestStore_FindGeneralByMetrics_V2 tests filtering by metrics in FindGeneralByV2
+func TestStore_FindGeneralByMetrics_V2(t *testing.T) {
+	db, cleanup := setupReportTestDB(t)
+	defer cleanup()
+
+	store := NewStore(db)
+	ctx := context.Background()
+
+	uniqueSuffix := time.Now().UnixNano()
+	tsName := fmt.Sprintf("MetricsFilter_%d", uniqueSuffix)
+
+	// Создаём 5 отчётов с разными метриками
+	testReports := []struct {
+		profitPercent        float64
+		annualReturn         float64
+		avgProfitPercent     float64
+		dealCount            int
+		profitFactor         float64
+		recoveryFactor       float64
+		maxDrawdownPercent   float64
+		fixedMaxDrawdown     float64
+		maxDrawdownPeriodDays int
+	}{
+		// Report 1: высокая прибыль
+		{15.0, 18.5, 0.8, 96, 1.03, 0.15, 5.25, 1.83, 111},
+		// Report 2: средняя прибыль
+		{8.0, 10.0, 0.4, 50, 1.5, 1.2, 3.5, 1.0, 50},
+		// Report 3: низкая прибыль
+		{2.0, 2.5, 0.1, 30, 0.8, 0.5, 8.0, 2.5, 200},
+		// Report 4: убыток
+		{-5.0, -6.0, -0.2, 20, 0.6, -0.8, 12.0, 4.0, 300},
+		// Report 5: высокая доходность
+		{25.0, 30.0, 1.5, 150, 2.5, 3.0, 4.0, 0.8, 40},
+	}
+
+	var createdExecIDs []string
+	for i, tr := range testReports {
+		exec := &TradingSystemExecution{
+			TSName:         tsName,
+			IdempotencyKey: fmt.Sprintf("test_metrics_%d_%d", uniqueSuffix, i),
+			FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
+			ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
+		}
+		createdExec, err := store.Executions.CreateExecution(ctx, exec)
+		require.NoError(t, err)
+		createdExecIDs = append(createdExecIDs, createdExec.ID)
+
+		reportData := &GeneralReportData{
+			ProfitPercent:           tr.profitPercent,
+			AnnualReturn:            tr.annualReturn,
+			AvgProfitPercent:        tr.avgProfitPercent,
+			DealCount:               tr.dealCount,
+			ProfitFactor:            tr.profitFactor,
+			RecoveryFactor:          tr.recoveryFactor,
+			MaxDrawdownPercent:      tr.maxDrawdownPercent,
+			FixedMaxDrawdownPercent: tr.fixedMaxDrawdown,
+			MaxDrawdownPeriodDays:   tr.maxDrawdownPeriodDays,
+		}
+		err = store.Reports.SaveGeneralReport(ctx, createdExec.ID, reportData)
+		require.NoError(t, err)
+	}
+
+	// Тест 1: Фильтр по ProfitPercent >= 10
+	// Должен вернуть 3 записи (15.0, 8.0, 25.0)
+	reports, _, err := store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
+		TSName: tsName,
+		ByMetrics: &FilterByMetrics{
+			ProfitPercent: &ValueFilter{GTE: ptrFloat64(10.0)},
+		},
+	})
+	require.NoError(t, err)
+	assert.Len(t, reports, 3, "Должно быть 3 отчёта с ProfitPercent >= 10")
+	for _, r := range reports {
+		assert.GreaterOrEqual(t, r.Data.ProfitPercent, 10.0, "ProfitPercent должен быть >= 10")
+	}
+
+	// Тест 2: Фильтр по ProfitPercent <= 5
+	// Должен вернуть 3 записи (2.0, -5.0, 8.0 т.к. <= 5)
+	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
+		TSName: tsName,
+		ByMetrics: &FilterByMetrics{
+			ProfitPercent: &ValueFilter{LTE: ptrFloat64(5.0)},
+		},
+	})
+	require.NoError(t, err)
+	assert.Len(t, reports, 3, "Должно быть 3 отчёта с ProfitPercent <= 5")
+	for _, r := range reports {
+		assert.LessOrEqual(t, r.Data.ProfitPercent, 5.0, "ProfitPercent должен быть <= 5")
+	}
+
+	// Тест 3: Фильтр по AnnualReturn >= 15
+	// Должен вернуть 2 записи (18.5, 30.0)
+	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
+		TSName: tsName,
+		ByMetrics: &FilterByMetrics{
+			AnnualReturn: &ValueFilter{GTE: ptrFloat64(15.0)},
+		},
+	})
+	require.NoError(t, err)
+	assert.Len(t, reports, 2, "Должно быть 2 отчёта с AnnualReturn >= 15")
+
+	// Тест 4: Фильтр по DealCount >= 50
+	// Должен вернуть 3 записи (96, 50, 150)
+	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
+		TSName: tsName,
+		ByMetrics: &FilterByMetrics{
+			DealCount: &ValueFilter{GTE: ptrFloat64(50.0)},
+		},
+	})
+	require.NoError(t, err)
+	assert.Len(t, reports, 3, "Должно быть 3 отчёта с DealCount >= 50")
+
+	// Тест 5: Фильтр по DealCount <= 30
+	// Должен вернуть 2 записи (20, 30)
+	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
+		TSName: tsName,
+		ByMetrics: &FilterByMetrics{
+			DealCount: &ValueFilter{LTE: ptrFloat64(30.0)},
+		},
+	})
+	require.NoError(t, err)
+	assert.Len(t, reports, 2, "Должно быть 2 отчёта с DealCount <= 30")
+
+	// Тест 6: Фильтр по ProfitFactor >= 1.0
+	// Должен вернуть 3 записи (1.03, 1.5, 2.5)
+	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
+		TSName: tsName,
+		ByMetrics: &FilterByMetrics{
+			ProfitFactor: &ValueFilter{GTE: ptrFloat64(1.0)},
+		},
+	})
+	require.NoError(t, err)
+	assert.Len(t, reports, 3, "Должно быть 3 отчёта с ProfitFactor >= 1.0")
+
+	// Тест 7: Фильтр по RecoveryFactor >= 1.0
+	// Должен вернуть 2 записи (1.2, 3.0)
+	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
+		TSName: tsName,
+		ByMetrics: &FilterByMetrics{
+			RecoveryFactor: &ValueFilter{GTE: ptrFloat64(1.0)},
+		},
+	})
+	require.NoError(t, err)
+	assert.Len(t, reports, 2, "Должно быть 2 отчёта с RecoveryFactor >= 1.0")
+
+	// Тест 8: Фильтр по MaxDrawdownPercent <= 5.0
+	// Должен вернуть 3 записи (5.25 НЕ включён, 3.5, 4.0, 5.25 > 5.0 так что нет)
+	// Wait: 5.25 > 5.0, значит только 3.5 и 4.0
+	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
+		TSName: tsName,
+		ByMetrics: &FilterByMetrics{
+			MaxDrawdownPercent: &ValueFilter{LTE: ptrFloat64(5.0)},
+		},
+	})
+	require.NoError(t, err)
+	assert.Len(t, reports, 2, "Должно быть 2 отчёта с MaxDrawdownPercent <= 5.0")
+
+	// Тест 9: Фильтр по FixedMaxDrawdownPercent <= 1.5
+	// Должен вернуть 3 записи (1.83 НЕТ, 1.0, 0.8)
+	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
+		TSName: tsName,
+		ByMetrics: &FilterByMetrics{
+			FixedMaxDrawdownPercent: &ValueFilter{LTE: ptrFloat64(1.5)},
+		},
+	})
+	require.NoError(t, err)
+	assert.Len(t, reports, 2, "Должно быть 2 отчёта с FixedMaxDrawdownPercent <= 1.5")
+
+	// Тест 10: Фильтр по MaxDrawdownPeriodDays <= 100
+	// Должен вернуть 2 записи (50, 40)
+	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
+		TSName: tsName,
+		ByMetrics: &FilterByMetrics{
+			MaxDrawdownPeriodDays: &ValueFilter{LTE: ptrFloat64(100.0)},
+		},
+	})
+	require.NoError(t, err)
+	assert.Len(t, reports, 2, "Должно быть 2 отчёта с MaxDrawdownPeriodDays <= 100")
+
+	// Тест 11: Комбинированный фильтр - ProfitFactor >= 1.0 AND RecoveryFactor >= 1.0
+	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
+		TSName: tsName,
+		ByMetrics: &FilterByMetrics{
+			ProfitFactor:   &ValueFilter{GTE: ptrFloat64(1.0)},
+			RecoveryFactor: &ValueFilter{GTE: ptrFloat64(1.0)},
+		},
+	})
+	require.NoError(t, err)
+	assert.Len(t, reports, 2, "Должно быть 2 отчёта с ProfitFactor >= 1.0 AND RecoveryFactor >= 1.0")
+
+	// Тест 12: Комбинированный фильтр - AnnualReturn >= 10 AND MaxDrawdownPercent <= 6
+	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
+		TSName: tsName,
+		ByMetrics: &FilterByMetrics{
+			AnnualReturn:        &ValueFilter{GTE: ptrFloat64(10.0)},
+			MaxDrawdownPercent:  &ValueFilter{LTE: ptrFloat64(6.0)},
+		},
+	})
+	require.NoError(t, err)
+	assert.Len(t, reports, 1, "Должен быть 1 отчёт с AnnualReturn >= 10 AND MaxDrawdownPercent <= 6")
+	assert.Equal(t, 18.5, reports[0].Data.AnnualReturn)
+
+	// Тест 13: Фильтр по AvgProfitPercent >= 0.5
+	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
+		TSName: tsName,
+		ByMetrics: &FilterByMetrics{
+			AvgProfitPercent: &ValueFilter{GTE: ptrFloat64(0.5)},
+		},
+	})
+	require.NoError(t, err)
+	assert.Len(t, reports, 3, "Должно быть 3 отчёта с AvgProfitPercent >= 0.5")
+}
+
+// Helper function to create float64 pointers
+func ptrFloat64(f float64) *float64 {
+	return &f
 }
