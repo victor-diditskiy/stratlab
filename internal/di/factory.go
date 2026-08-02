@@ -38,6 +38,7 @@ func BuildContainer() (*Container, error) {
 	tradingDatesStore := store.NewTradingDateStore(db)
 	reportStore := store.NewReportStore(db)
 	labelStore := store.NewExecutionLabelStore(db)
+	featureImportanceStore := store.NewFeatureImportanceStore(db)
 
 	c.Register("dividendStore", dividendStore)
 	c.Register("priceCandleStore", priceCandleStore)
@@ -48,6 +49,7 @@ func BuildContainer() (*Container, error) {
 	c.Register("tradingDatesStore", tradingDatesStore)
 	c.Register("reportStore", reportStore)
 	c.Register("labelStore", labelStore)
+	c.Register("featureImportanceStore", featureImportanceStore)
 
 	reportGen := report.NewReportGenerator(reportStore)
 	c.Register("reportGenerator", reportGen)
@@ -102,7 +104,6 @@ func BuildContainer() (*Container, error) {
 		gluerInstance,
 		reportGen,
 		c.MustResolve("executionStore").(*store.ExecutionStore),
-		c.MustResolve("dealStore").(*store.DealStore),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create FuturesSimpleTS: %w", err)
@@ -116,7 +117,6 @@ func BuildContainer() (*Container, error) {
 		gluerInstance,
 		reportGen,
 		c.MustResolve("executionStore").(*store.ExecutionStore),
-		c.MustResolve("dealStore").(*store.DealStore),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create FuturesRTC: %w", err)

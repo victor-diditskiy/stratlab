@@ -112,6 +112,11 @@ func (c *Container) TSExecutor() *trading_system.TradingSystemExecutor {
 	return c.MustResolve("tsExecutor").(*trading_system.TradingSystemExecutor)
 }
 
+// FeatureImportanceStore возвращает FeatureImportanceStore
+func (c *Container) FeatureImportanceStore() *store.FeatureImportanceStore {
+	return c.MustResolve("featureImportanceStore").(*store.FeatureImportanceStore)
+}
+
 // DivFarmingTS возвращает DivFarmingTS
 func (c *Container) DivFarmingTS() trading_system.TradingSystem {
 	return c.MustResolve("divFarmingTS").(trading_system.TradingSystem)
