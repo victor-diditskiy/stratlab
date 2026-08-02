@@ -50,7 +50,7 @@ func NewPlanner(
 func (p *Planner) Run(ctx context.Context) (int, error) {
 	dividends := make([]*ParsedDividend, 0)
 	curYear := time.Now().Year()
-	for year := curYear; year > curYear-7; year-- {
+	for year := curYear; year > curYear-2; year-- {
 		// Load HTML
 		body, err := p.loader.Load(ctx, year)
 		if err != nil {

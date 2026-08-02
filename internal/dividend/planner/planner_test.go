@@ -67,10 +67,10 @@ func TestPlanner_Run_HappyPath(t *testing.T) {
 	// Create planner
 	planner := planner.NewPlanner(mockLoader, mockParser, mockDividends, mockSecurities, mockPriceCandle)
 
-	// Run (7 years * 2 dividends = 14)
+	// Run (2 years * 2 dividends = 4)
 	count, err := planner.Run(ctx)
 	require.NoError(t, err)
-	assert.Equal(t, 14, count)
+	assert.Equal(t, 4, count)
 }
 
 func TestPlanner_Run_LoadError(t *testing.T) {

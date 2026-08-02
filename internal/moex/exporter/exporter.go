@@ -22,7 +22,11 @@ type MoexCandlesResponse struct {
 var (
 	Shares  SecurityType = 1
 	Futures SecurityType = 2
+	Index   SecurityType = 3
 )
+
+// moexCandlesURL — URL шаблон для MOEX API. Вынесен в переменную для тестирования.
+var moexCandlesURL = consts.MoexCandlesURL
 
 // MoexClient интерфейс для получения данных с MOEX
 type MoexClient interface {
@@ -45,9 +49,11 @@ func ExportData(securityType SecurityType, ticker string, date string, offset in
 	var tickerCandlesURL string
 	switch securityType {
 	case Futures:
-		tickerCandlesURL = fmt.Sprintf(consts.MoexCandlesURL, "futures", "forts", ticker)
+		tickerCandlesURL = fmt.Sprintf(moexCandlesURL, "futures", "forts", ticker)
+	case Index:
+		tickerCandlesURL = fmt.Sprintf(moexCandlesURL, "stock", "index", ticker)
 	default:
-		tickerCandlesURL = fmt.Sprintf(consts.MoexCandlesURL, "stock", "shares", ticker)
+		tickerCandlesURL = fmt.Sprintf(moexCandlesURL, "stock", "shares", ticker)
 	}
 
 	params := fmt.Sprintf("from=%s&till=%s&interval=1&start=%d", date, date, offset)
