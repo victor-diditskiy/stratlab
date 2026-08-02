@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
+	gomock "github.com/golang/mock/gomock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	mock_store "github.com/victor-diditskiy/finam-downloader/internal/store/mocks"
-	gomock "github.com/golang/mock/gomock"
 )
 
 // createDivFarmingTestConfigFile creates a temporary config file for testing
@@ -44,13 +44,13 @@ func generateTestPrices(ticker string, startDate time.Time, count int) []store.P
 		price := basePrice + float64(i%100)*0.5
 
 		prices[i] = store.PriceCandle{
-			Ticker:  ticker,
+			Ticker:   ticker,
 			Datetime: dt,
-			Open:    price,
-			High:    price + 5,
-			Low:     price - 5,
-			Close:   price + 2,
-			Vol:     int64(1000 + i%500),
+			Open:     price,
+			High:     price + 5,
+			Low:      price - 5,
+			Close:    price + 2,
+			Vol:      int64(1000 + i%500),
 		}
 	}
 
@@ -432,13 +432,13 @@ func generateTestPricesMultiDay(ticker string, dates []time.Time, candlesPerDay 
 			low := price - 5 - float64(i%10)*0.1
 
 			prices = append(prices, store.PriceCandle{
-				Ticker:  ticker,
+				Ticker:   ticker,
 				Datetime: dt,
-				Open:    price,
-				High:    high,
-				Low:     low,
-				Close:   price + 2,
-				Vol:     int64(1000 + i%500),
+				Open:     price,
+				High:     high,
+				Low:      low,
+				Close:    price + 2,
+				Vol:      int64(1000 + i%500),
 			})
 		}
 	}
@@ -463,20 +463,20 @@ func TestDivFarmingConfig_GenerateKey(t *testing.T) {
 		{
 			name: "full config with all fields",
 			config: &DivFarmingConfig{
-				DateFrom:                    dateFrom,
-				DateTo:                      dateTo,
-				CommissionRate:              &commissionRate,
-				MarginCommissionRate:        &marginRate,
-				AllocationPerPosition:       &allocation,
-				FilterByBroker:              "alfa",
-				OpenAfterCutOffDays:         5,
-				KeepPeriod:                  10,
-				EntryCandle:                 30,
-				ExitCandle:                  45,
-				EnableSlippage:              true,
+				DateFrom:                     dateFrom,
+				DateTo:                       dateTo,
+				CommissionRate:               &commissionRate,
+				MarginCommissionRate:         &marginRate,
+				AllocationPerPosition:        &allocation,
+				FilterByBroker:               "alfa",
+				OpenAfterCutOffDays:          5,
+				KeepPeriod:                   10,
+				EntryCandle:                  30,
+				ExitCandle:                   45,
+				EnableSlippage:               true,
 				KeepPositionIf0DayIsNegative: true,
-				SkipMorningSession:          false,
-				OnlyMorningSession:          false,
+				SkipMorningSession:           false,
+				OnlyMorningSession:           false,
 				IdempotencyKey: []string{
 					"date_from", "date_to", "commission_rate", "margin_commission_rate",
 					"allocation_per_position", "filter_by_broker", "open_after_cut_off_days",
@@ -488,8 +488,8 @@ func TestDivFarmingConfig_GenerateKey(t *testing.T) {
 			expectError: false,
 		},
 		{
-			name: "nil config returns error",
-			config: nil,
+			name:        "nil config returns error",
+			config:      nil,
 			expectedKey: "",
 			expectError: true,
 		},
@@ -507,12 +507,12 @@ func TestDivFarmingConfig_GenerateKey(t *testing.T) {
 		{
 			name: "skips zero and false values",
 			config: &DivFarmingConfig{
-				CommissionRate:     &commissionRate,
+				CommissionRate:      &commissionRate,
 				OpenAfterCutOffDays: 0,
-				KeepPeriod:         0,
-				EnableSlippage:     false,
-				SkipMorningSession: false,
-				OnlyMorningSession: false,
+				KeepPeriod:          0,
+				EnableSlippage:      false,
+				SkipMorningSession:  false,
+				OnlyMorningSession:  false,
 				IdempotencyKey: []string{
 					"commission_rate", "open_after_cut_off_days", "keep_period",
 					"enable_slippage", "skip_morning_session", "only_morning_session",
@@ -533,7 +533,7 @@ func TestDivFarmingConfig_GenerateKey(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			key, err := tt.config.GenerateKey()
+			key, _, err := tt.config.GenerateKey()
 
 			if tt.expectError {
 				assert.Error(t, err)
@@ -593,7 +593,7 @@ idempotencyKey:
 	assert.Len(t, divConfig.IdempotencyKey, 14)
 
 	// Generate key
-	key, err := divConfig.GenerateKey()
+	key, _, err := divConfig.GenerateKey()
 	require.NoError(t, err)
 	assert.Contains(t, key, "date_from=")
 	assert.Contains(t, key, "filter_by_broker=alfa")

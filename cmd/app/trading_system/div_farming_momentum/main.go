@@ -101,7 +101,7 @@ func main() {
 				inc,
 				deal.InDate.Format("2006-01-02"),
 				deal.Ticker,
-				deal.DealType,
+				deal.Type,
 				deal.Size,
 				deal.InPrice,
 				deal.ProfitRel,

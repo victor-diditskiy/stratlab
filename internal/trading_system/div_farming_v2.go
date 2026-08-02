@@ -77,6 +77,11 @@ func (mts *DivFarmingV2TS) ShouldSaveDeals() bool {
 	return false
 }
 
+// ShouldSaveExecution возвращает false - V2 не сохраняет executions напрямую
+func (mts *DivFarmingV2TS) ShouldSaveExecution() bool {
+	return false
+}
+
 
 // Execute реализует интерфейс TradingSystem
 // Логика:

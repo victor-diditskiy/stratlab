@@ -76,7 +76,7 @@ func (mts *DivFarmingMomentumTS) Execute(ctx context.Context) ([]*deals.Deal, er
 
 	// Проверяем ключ идемпотентности до начала расчётов
 	if config.EnableSavingDeals {
-		key, err := config.GenerateKey()
+		key, _, err := config.GenerateKey()
 		if err != nil {
 			return nil, fmt.Errorf("failed to generate idempotency key: %w", err)
 		}
@@ -311,7 +311,7 @@ func (mts *DivFarmingMomentumTS) Execute(ctx context.Context) ([]*deals.Deal, er
 	// Сохраняем execution и сделки в БД
 	var executionID string
 	if mts.config.EnableSavingDeals && len(dealsList) > 0 {
-		key, err := config.GenerateKey()
+		key, _, err := config.GenerateKey()
 		if err != nil {
 			return nil, fmt.Errorf("failed to generate key: %w", err)
 		}
@@ -332,6 +332,10 @@ func (mts *DivFarmingMomentumTS) Execute(ctx context.Context) ([]*deals.Deal, er
 	}
 
 	return dealsList, nil
+}
+
+func (mts *DivFarmingMomentumTS) Clone() TradingSystem {
+	return nil
 }
 
 // configureDealFactory настраивает deal factory с настройками комиссии
@@ -466,6 +470,14 @@ func (mts *DivFarmingMomentumTS) GetConfig() any {
 // ShouldSaveDeals возвращает значение из конфига
 func (mts *DivFarmingMomentumTS) ShouldSaveDeals() bool {
 	return getEnableSavingDeals(mts.config)
+}
+
+// ShouldSaveExecution возвращает значение из конфига
+func (mts *DivFarmingMomentumTS) ShouldSaveExecution() bool {
+	if mts.config == nil {
+		return false
+	}
+	return mts.config.EnableSavingExecution
 }
 
 // LoadConfig загружает конфиг из файла

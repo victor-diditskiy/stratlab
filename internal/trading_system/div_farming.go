@@ -332,6 +332,10 @@ func (mts *DivFarmingTS) Execute(ctx context.Context) ([]*deals.Deal, error) {
 	return dealsList, nil
 }
 
+func (mts *DivFarmingTS) Clone() TradingSystem {
+	return nil
+}
+
 // configureDealFactory настраивает deal factory с настройками комиссии
 func (mts *DivFarmingTS) configureDealFactory(config *DivFarmingConfig) {
 	// Маржинальная комиссия: взаимоисключающие настройки
@@ -445,6 +449,14 @@ func (mts *DivFarmingTS) GetConfig() interface{} {
 // ShouldSaveDeals возвращает значение из конфига
 func (mts *DivFarmingTS) ShouldSaveDeals() bool {
 	return getEnableSavingDeals(mts.config)
+}
+
+// ShouldSaveExecution возвращает значение из конфига
+func (mts *DivFarmingTS) ShouldSaveExecution() bool {
+	if mts.config == nil {
+		return false
+	}
+	return mts.config.EnableSavingExecution
 }
 
 // LoadConfig загружает конфиг из файла
