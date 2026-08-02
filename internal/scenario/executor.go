@@ -107,24 +107,32 @@ func (e *Executor) Execute(ctx context.Context, config *ScenarioConfig) error {
 	var err error
 
 	if config.DateFrom != "" {
-		from, err = time.Parse("2006-01-02", config.DateFrom)
+		from, err = e.parseDate(config.DateFrom)
 		if err != nil {
-			return fmt.Errorf("invalid from_date: %w", err)
+			return errors.Wrap(err, "failed to parse date_from")
 		}
 	} else {
 		from = time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 	}
 
 	if config.DateTo != "" {
-		to, err = time.Parse("2006-01-02", config.DateTo)
+		to, err = e.parseDate(config.DateTo)
 		if err != nil {
-			return fmt.Errorf("invalid to_date: %w", err)
+			return fmt.Errorf("failed to parse date_to: %w", err)
 		}
 	} else {
 		to = time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC)
 	}
 
 	return e.execute(ctx, config, from, to)
+}
+
+func (e *Executor) parseDate(strDate string) (time.Time, error) {
+	date, err := time.Parse("2006-01-02", strDate)
+	if err != nil {
+		return time.Time{}, errors.Wrap(err, "invalid date: ")
+	}
+	return date, nil
 }
 
 func (e *Executor) execute(ctx context.Context, config *ScenarioConfig, from, to time.Time) error {
@@ -170,7 +178,7 @@ func (e *Executor) execute(ctx context.Context, config *ScenarioConfig, from, to
 
 	// Прогреваем кэш склеенных цен для фьючерсов
 	if config.PriceCache != nil && *config.PriceCache == "futures" {
-		if err := e.prewarmGluedPriceCache(ctx, config); err != nil {
+		if err := e.prewarmGluedPriceCache(ctx, config, from, to); err != nil {
 			log.Printf("WARNING: failed to prewarm glued price cache: %v", err)
 		}
 	}
@@ -179,18 +187,8 @@ func (e *Executor) execute(ctx context.Context, config *ScenarioConfig, from, to
 	e.config = config
 	e.combinationWorkers = combinationWorkers
 
-	// Собираем все результаты для batch отчёта
-	allResults := make([]ResultItem, 0)
-
 	combinationsCounter := 0
-	m := make(map[string][]Combination)
-
 	// Мьютекс для защиты мапы idempotency keys
-	var mtx sync.Mutex
-	// Мьютекс для защиты stdout
-	var logMtx sync.Mutex
-	// Мьютекс для защиты результатов
-	var resultsMtx sync.Mutex
 
 	for i, scenario := range enabledScenarios {
 		log.Printf("Executing scenario: %s", scenario.Name)
@@ -214,9 +212,8 @@ func (e *Executor) execute(ctx context.Context, config *ScenarioConfig, from, to
 
 		if combinationWorkers <= 1 {
 			// Последовательное выполнение (обратная совместимость)
-			skippedCount := 0
 			for j, combo := range combinations {
-				err := e.executeCombination(ctx, ts, tsConfig, combo, from, to, &allResults, &m, &mtx, &logMtx, &resultsMtx, int64(j+1), int64(skippedCount), int64(len(combinations)))
+				err := e.executeCombination(ctx, ts, tsConfig, combo, from, to, int64(j+1), int64(len(combinations)), &skipped)
 				if err != nil {
 					return err
 				}
@@ -232,17 +229,16 @@ func (e *Executor) execute(ctx context.Context, config *ScenarioConfig, from, to
 			// Запускаем воркеры
 			for w := 0; w < combinationWorkers; w++ {
 				wg.Add(1)
+
+				ts := ts.Clone()
 				go func(workerID int) {
 					defer wg.Done()
 					for combo := range comboChan {
 						sem <- struct{}{} // захватываем слот
 						idx := atomic.AddInt64(&combinationIndex, 1)
-						skippedCount := atomic.LoadInt64(&skipped)
-						err := e.executeCombination(ctx, ts, tsConfig, combo, from, to, &allResults, &m, &mtx, &logMtx, &resultsMtx, idx, skippedCount, int64(len(combinations)))
+						err := e.executeCombination(ctx, ts, tsConfig, combo, from, to, idx, int64(len(combinations)), &skipped)
 						if err != nil {
-							logMtx.Lock()
-							log.Printf("ERROR: %v", err)
-							logMtx.Unlock()
+							log.Printf("ERROR: worker id %d: %v", workerID, err)
 						}
 						<-sem // освобождаем слот
 					}
@@ -259,19 +255,6 @@ func (e *Executor) execute(ctx context.Context, config *ScenarioConfig, from, to
 		}
 	}
 
-	duplicates := 0
-	for k, list := range m {
-		if len(list) <= 1 {
-			delete(m, k)
-		} else {
-			duplicates += len(list)
-		}
-	}
-
-	if len(m) != 0 {
-		return fmt.Errorf("generated %d/%d duplucated executions. Probably TS config dont support scenario tags", duplicates, combinationsCounter)
-	}
-
 	println(fmt.Sprintf("Generate %d scenarios with %d combinations took %f seconds", len(enabledScenarios), combinationsCounter, time.Now().Sub(t1).Seconds()))
 
 	return nil
@@ -284,36 +267,57 @@ func (e *Executor) executeCombination(
 	tsConfig any,
 	combo Combination,
 	from, to time.Time,
-	allResults *[]ResultItem,
-	m *map[string][]Combination,
-	mtx *sync.Mutex,
-	logMtx *sync.Mutex,
-	resultsMtx *sync.Mutex,
-	idx, skipped, total int64,
+	idx int64,
+	total int64,
+	skipped *int64,
 ) error {
+	defer func() {
+		if r := recover(); r != nil {
+			println("panic recovered: %v", r)
+		}
+	}()
+
+	//println(fmt.Sprintf("Combination %s", strings.Replace(combo.Code, "\n", "; ", -1)))
+
 	// Пропускаем если нет TS
 	if ts == nil || tsConfig == nil {
-		logMtx.Lock()
 		log.Printf("    WARNING: no trading system, skipping")
-		logMtx.Unlock()
 		return nil
 	}
 
 	// Клонируем конфиг и применяем параметры
 	clonedConfig, err := CloneConfig(tsConfig)
 	if err != nil {
-		logMtx.Lock()
 		log.Printf("    ERROR: failed to clone config: %v", err)
-		logMtx.Unlock()
 		return nil
 	}
 
 	err = ApplyParams(clonedConfig, combo.Params)
 	if err != nil {
-		logMtx.Lock()
 		log.Printf("    ERROR: failed to apply params: %v", err)
-		logMtx.Unlock()
 		return nil
+	}
+
+	err = ts.ApplyConfig(clonedConfig)
+	if err != nil {
+		log.Printf("failed to apply config to TS %s: %v", ts.Name(), err)
+		return nil
+	}
+
+	dateFromStr, ok := combo.Params["date_from"]
+	if ok {
+		from, err = e.parseDate(dateFromStr.(string))
+		if err != nil {
+			return errors.Wrapf(err, "failed to parse date_from from combination %s", combo.Code)
+		}
+	}
+
+	dateToStr, ok := combo.Params["date_to"]
+	if ok {
+		to, err = e.parseDate(dateToStr.(string))
+		if err != nil {
+			return errors.Wrapf(err, "failed to parse date_to from combination %s", combo.Code)
+		}
 	}
 
 	// Конвертируем даты в float64 для ApplyParams
@@ -321,25 +325,17 @@ func (e *Executor) executeCombination(
 		"date_from": float64(from.Unix()),
 		"date_to":   float64(to.Unix()),
 	}
-	if err := ApplyParams(clonedConfig, dateParams); err != nil {
-		logMtx.Lock()
-		log.Printf("    ERROR: failed to apply date params: %v", err)
-		logMtx.Unlock()
-		return nil
-	}
 
-	err = ts.ApplyConfig(clonedConfig)
-	if err != nil {
-		logMtx.Lock()
-		log.Printf("failed to apply config to TS %s: %v", ts.Name(), err)
-		logMtx.Unlock()
+	// TODO: здесь парсин дат из конфига сценария и прокинуть в конфиг ТС
+	if err := ApplyParams(clonedConfig, dateParams); err != nil {
+		log.Printf("    ERROR: failed to apply date params: %v", err)
 		return nil
 	}
 
 	// Выполняем ТС через executor
 	result, err := e.tsExecutor.Execute(ctx, ts)
 	if err != nil {
-		return errors.Wrapf(err, "failed to execute ts %s", ts.Name())
+		return errors.Wrapf(err, "failed to execute ts %s for combination %s", ts.Name(), strings.Replace(combo.Code, "\n", "; ", -1))
 	}
 
 	if result.Execution == nil {
@@ -348,27 +344,11 @@ func (e *Executor) executeCombination(
 
 	isSkipped := result.IsSkipped
 	if isSkipped {
-		atomic.AddInt64(&skipped, 1)
+		atomic.AddInt64(skipped, 1)
 	}
 
-	// Защита мапы idempotency keys
-	mtx.Lock()
-	keyCombinations, _ := (*m)[result.Execution.IdempotencyKey]
-	(*m)[result.Execution.IdempotencyKey] = append(keyCombinations, combo)
-	mtx.Unlock()
-
 	// Логируем результат
-	logMtx.Lock()
-	log.Printf("  Combination %d/%d/%d: %s", idx, skipped, total, strings.Replace(combo.Code, "\n", "; ", -1))
-	logMtx.Unlock()
-
-	// Защита результатов
-	resultsMtx.Lock()
-	*allResults = append(*allResults, ResultItem{
-		Code:     combo.Code,
-		DealList: result.Deals,
-	})
-	resultsMtx.Unlock()
+	log.Printf("  Combination %d/%d/%d: %s", idx, *skipped, total, strings.Replace(combo.Code, "\n", "; ", -1))
 
 	return nil
 }
@@ -463,7 +443,11 @@ func (e *Executor) prewarmPriceCache(ctx context.Context, ts trading_system.Trad
 }
 
 // prewarmGluedPriceCache прогревает кэш склеенных цен для фьючерсов
-func (e *Executor) prewarmGluedPriceCache(ctx context.Context, config *ScenarioConfig) error {
+func (e *Executor) prewarmGluedPriceCache(ctx context.Context, config *ScenarioConfig, from, to time.Time) error {
+	if from.IsZero() || to.IsZero() {
+		return fmt.Errorf("dates not found in config for glued price cache")
+	}
+
 	// Собираем уникальные instrument_types из всех FuturesSimpleTS сценариев
 	instrumentTypes := make(map[string]struct{})
 
@@ -493,28 +477,6 @@ func (e *Executor) prewarmGluedPriceCache(ctx context.Context, config *ScenarioC
 	// Создаём GluedPriceCachePool если ещё не создан
 	if e.gluedPriceCache == nil {
 		// Получаем даты из первого сценария с FuturesSimpleTS
-		var from, to time.Time
-		for _, scenario := range config.GetEnabledScenarios() {
-			ts, err := e.getTSByName(scenario.TradingSystem)
-			if err != nil {
-				continue
-			}
-			tsConfig := ts.GetConfig()
-			if cfg, ok := tsConfig.(*tsconfig.FuturesSimpleConfig); ok {
-				if cfg.DateFrom != nil {
-					from = *cfg.DateFrom
-				}
-				if cfg.DateTo != nil {
-					to = *cfg.DateTo
-				}
-				break
-			}
-		}
-
-		if from.IsZero() || to.IsZero() {
-			return fmt.Errorf("dates not found in config for glued price cache")
-		}
-
 		e.gluedPriceCache = cache.NewGluedPriceCachePool(
 			ctx,
 			e.priceCandleStore,
