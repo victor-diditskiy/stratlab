@@ -25,9 +25,10 @@ func main() {
 	execStore := c.MustResolve("executionStore").(store.ExecutionStoreInterface)
 	labelStore := c.MustResolve("labelStore").(*store.ExecutionLabelStore)
 	reportStore := c.MustResolve("reportStore").(*store.ReportStore)
+	dealStore := c.MustResolve("dealStore").(*store.DealStore)
 	factory := c.MustResolve("tsFactory").(*tsFactory.Factory)
 
-	server := api.NewServer(execStore, labelStore, reportStore, factory)
+	server := api.NewServer(execStore, labelStore, reportStore, dealStore, factory)
 
 	fmt.Printf("Starting API server on %s\n", addr)
 	fmt.Printf("Health endpoint: http://%s/api/v1/health\n", addr)

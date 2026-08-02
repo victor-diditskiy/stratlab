@@ -4,6 +4,8 @@ import (
 	"context"
 	"flag"
 	"log"
+	"net/http"
+	_ "net/http/pprof"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -37,8 +39,20 @@ func projectRoot() string {
 }
 
 func main() {
-	scenarioConfig := flag.String("config", "config/scenario/div_farming_allocation_to_keep_period.yaml", "Путь к конфигу сценария")
+	//scenarioConfig := flag.String("config", "config/scenario/div_farming_01.23_06.26.yaml", "Путь к конфигу сценария")
+	//scenarioConfig := flag.String("config", "config/scenario/div_farming_div_size.yaml", "Путь к конфигу сценария")
+	//scenarioConfig := flag.String("config", "config/scenario/future_simple_cny.yaml", "Путь к конфигу сценария")
+	scenarioConfig := flag.String("config", "config/scenario/future_simple_cny_2022_2026.yaml", "Путь к конфигу сценария")
+	pprofPort := flag.String("pprof", "localhost:6060", "PPROF HTTP server address")
 	flag.Parse()
+
+	// Запуск pprof сервера
+	go func() {
+		log.Printf("PPROF server starting at http://%s/debug/pprof/", *pprofPort)
+		if err := http.ListenAndServe(*pprofPort, nil); err != nil && err != http.ErrServerClosed {
+			log.Printf("PPROF server error: %v", err)
+		}
+	}()
 
 	ctx := context.Background()
 
@@ -71,7 +85,6 @@ func main() {
 		container.TSExecutor(),
 		container.TSFactory(),
 	)
-	executor.SetEnablePriceCache(config.EnablePriceCache)
 	executor.SetPriceCacheWorkers(config.PriceCacheWorkers)
 
 	if err := executor.Execute(ctx, config); err != nil {
