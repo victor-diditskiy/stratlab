@@ -3,6 +3,7 @@ package cache
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -15,7 +16,7 @@ type GluedPriceCachePool struct {
 	ctx              context.Context
 	priceCandleStore store.PriceCandleStoreInterface
 	securityStore    store.SecuritiesStoreInterface
-	gluer             gluer.Gluer
+	gluer            gluer.Gluer
 	from, to         time.Time
 	mu               sync.RWMutex
 	caches           map[string]*GluedCache
@@ -58,6 +59,11 @@ func (g *GluedPriceCachePool) Get(ctx context.Context, instrumentType string, fr
 		c.mu.RLock()
 		if c.loaded {
 			defer c.mu.RUnlock()
+			partPrices := g.readPartPrices(c, from, to)
+			if partPrices != nil {
+				return partPrices, nil
+			}
+
 			return c.prices, nil
 		}
 		c.mu.RUnlock()
@@ -86,6 +92,11 @@ func (g *GluedPriceCachePool) Get(ctx context.Context, instrumentType string, fr
 	defer c.mu.Unlock()
 
 	if c.loaded {
+		partPrices := g.readPartPrices(c, from, to)
+		if partPrices != nil {
+			return partPrices, nil
+		}
+
 		return c.prices, nil
 	}
 
@@ -137,6 +148,35 @@ func (g *GluedPriceCachePool) Get(ctx context.Context, instrumentType string, fr
 	c.loaded = true
 
 	return c.prices, nil
+}
+
+func (g *GluedPriceCachePool) readPartPrices(c *GluedCache, from, to time.Time) []*store.PriceCandle {
+	callback := func(t time.Time) func(candle *store.PriceCandle, s *store.PriceCandle) int {
+		return func(candle *store.PriceCandle, s *store.PriceCandle) int {
+			if candle.Datetime.After(t) {
+				return 1
+			}
+
+			if candle.Datetime.Before(t) {
+				return -1
+			}
+
+			return 0
+		}
+	}
+
+	// Флаги(2 исходящие параметры) игнорирует, т.к. они определяют точное совпадение
+	startIdx, _ := slices.BinarySearchFunc(c.prices, nil, callback(from))
+	// BinarySearchFunc находит первую цену после даты to, поэтому от endIdx нужно отнят 1, чтобы выполнялось price.Datime < to
+	endIdx, _ := slices.BinarySearchFunc(c.prices, nil, callback(to))
+
+	if startIdx != 0 && endIdx != 0 {
+		prices := c.prices[startIdx:endIdx]
+
+		return prices
+	}
+
+	return nil
 }
 
 // Prewarm прогревает кэш для указанных instrument_types
