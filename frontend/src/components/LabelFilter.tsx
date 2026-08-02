@@ -9,6 +9,9 @@ export function LabelFilter({ availableLabels, availableTradingSystems, value, o
   const [tsSearch, setTsSearch] = useState(value.tsName || '')
   const [labelSearch, setLabelSearch] = useState('')
 
+  // Защита от undefined
+  const parameters = value.parameters || {}
+
   const filteredLabels = availableLabels.filter(label =>
     label.toLowerCase().includes(labelSearch.toLowerCase())
   )
@@ -38,16 +41,22 @@ export function LabelFilter({ availableLabels, availableTradingSystems, value, o
   const handleAddFilter = () => {
     if (!selectedLabel) return
 
-    const newState = { ...value }
+    const currentValues = parameters[selectedLabel] || []
+    const newValue = labelValue.trim()
 
-    if (labelValue.trim()) {
-      const labelValueStr = `${selectedLabel}:${labelValue.trim()}`
-      if (!newState.labelValues.includes(labelValueStr)) {
-        newState.labelValues = [...newState.labelValues, labelValueStr]
-      }
-    } else {
-      if (!newState.labels.includes(selectedLabel)) {
-        newState.labels = [...newState.labels, selectedLabel]
+    // Если значение уже есть - не добавляем
+    if (newValue && currentValues.includes(newValue)) {
+      setSelectedLabel('')
+      setLabelValue('')
+      setLabelSearch('')
+      return
+    }
+
+    const newState = {
+      ...value,
+      parameters: {
+        ...parameters,
+        [selectedLabel]: newValue ? [...currentValues, newValue] : []
       }
     }
 
@@ -57,26 +66,13 @@ export function LabelFilter({ availableLabels, availableTradingSystems, value, o
     setLabelSearch('')
   }
 
-  const handleRemoveLabel = (label: string) => {
+  const handleRemoveParameter = (paramName: string) => {
+    const newParams = { ...parameters }
+    delete newParams[paramName]
     onChange({
       ...value,
-      labels: value.labels.filter(l => l !== label),
+      parameters: newParams,
     })
-  }
-
-  const handleRemoveLabelValue = (labelValueStr: string) => {
-    onChange({
-      ...value,
-      labelValues: value.labelValues.filter(lv => lv !== labelValueStr),
-    })
-  }
-
-  const getLabelFromValue = (labelValueStr: string): string => {
-    return labelValueStr.split('=')[0]
-  }
-
-  const getValueFromValue = (labelValueStr: string): string => {
-    return labelValueStr.split('=').slice(1).join('=')
   }
 
   return (
@@ -121,7 +117,7 @@ export function LabelFilter({ availableLabels, availableTradingSystems, value, o
         <div className="label-filter-autocomplete">
           <input
             type="text"
-            placeholder="Выберите метку..."
+            placeholder="Выберите параметр..."
             value={labelSearch}
             onChange={(e) => {
               setLabelSearch(e.target.value)
@@ -159,33 +155,15 @@ export function LabelFilter({ availableLabels, availableTradingSystems, value, o
         </button>
       </div>
 
-      {value.labels.length > 0 && (
+      {Object.keys(parameters).length > 0 && (
         <div className="label-filter-list">
-          <span className="label-filter-label">Метки:</span>
-          {value.labels.map(label => (
-            <span key={label} className="label-filter-chip">
-              {label}
+          <span className="label-filter-label">Параметры:</span>
+          {Object.entries(parameters).map(([name, values]) => (
+            <span key={name} className="label-filter-chip">
+              {name}{values.length > 0 ? `:${(values as (string | number | boolean)[]).join(',')}` : ''}
               <button
                 type="button"
-                onClick={() => handleRemoveLabel(label)}
-                aria-label="Удалить"
-              >
-                ×
-              </button>
-            </span>
-          ))}
-        </div>
-      )}
-
-      {value.labelValues.length > 0 && (
-        <div className="label-filter-list">
-          <span className="label-filter-label">С параметрами:</span>
-          {value.labelValues.map(lv => (
-            <span key={lv} className="label-filter-chip">
-              {getLabelFromValue(lv)}:{getValueFromValue(lv)}
-              <button
-                type="button"
-                onClick={() => handleRemoveLabelValue(lv)}
+                onClick={() => handleRemoveParameter(name)}
                 aria-label="Удалить"
               >
                 ×

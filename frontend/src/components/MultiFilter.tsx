@@ -1,8 +1,7 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useCallback } from 'react'
 import type { LabelFilterState, MultiFilterProps, SavedFilter } from '../types'
 import {
   getSavedFilters,
-  getSavedFiltersForKey,
   saveFilter as saveFilterToStorage,
   updateFilterName,
   deleteFilter as deleteFilterFromStorage,
@@ -11,6 +10,11 @@ import {config} from "../config.ts";
 
 interface LabelValuesMap {
   [label: string]: string[]
+}
+
+// Утилитные функции
+const formatDate = (dateStr: string): string => {
+  return dateStr.replace(/T.*$/, '').replace(/ \+0000 UTC$/, '').replace(/ \d{2}:\d{2}:\d{2}.*$/, '').trim()
 }
 
 export function MultiFilter({
@@ -30,6 +34,13 @@ export function MultiFilter({
   disableLabelsOnly,
   hideButtons,
 }: MultiFilterProps) {
+  // Защита от undefined полей в value
+  const filterValue = useMemo(() => ({
+    parameters: value.parameters || {},
+    tsName: value.tsName,
+    executionIDs: value.executionIDs || [],
+  }), [value])
+
   const [savedFilters, setSavedFilters] = useState<SavedFilter[]>([])
   const [saveName, setSaveName] = useState('')
   const [editingFilterId, setEditingFilterId] = useState<string | null>(null)
@@ -72,35 +83,36 @@ export function MultiFilter({
       .finally(() => setStandardFiltersLoading(false))
   }, [showStandardFilters])
 
-  // Показываем все фильтры (cube и reports) для cube и reports страниц
-  // Порядок: для cube - cube->reports, для reports - reports->cube
+  // Показываем все фильтры, фильтры текущей страницы — первыми
   const allSavedFilters = useMemo(() => {
     const all = getSavedFilters()
-    const reports = all.filter(f => f.id.startsWith('reports:'))
-    const cubes = all.filter(f => f.id.startsWith('cube:'))
-
-    if (filterKey === 'cube') {
-      return [...cubes, ...reports]
-    }
-    if (filterKey === 'reports') {
-      return [...reports, ...cubes]
-    }
-    return getSavedFiltersForKey(filterKey)
+    const currentKey = filterKey
+    return [...all].sort((a, b) => {
+      const aIsCurrent = a.id.startsWith(currentKey + ':')
+      const bIsCurrent = b.id.startsWith(currentKey + ':')
+      if (aIsCurrent && !bIsCurrent) return -1
+      if (!aIsCurrent && bIsCurrent) return 1
+      return 0
+    })
   }, [filterKey, filtersTrigger])
 
-  // Проверяем применимость фильтра: только для куба нужно labels <= 3
-  const isFilterApplicable = (filter: SavedFilter): boolean => {
-    return filter.labels.length <= 3
+  // Фильтры применимы всегда — убираем блок на применение с других страниц
+  const isFilterApplicable = (_filter: SavedFilter): boolean => {
+    return true
   }
+
+  // Группируем parameters по имени параметра
+  const groupedParameters = useMemo(() => {
+    return Object.entries(filterValue.parameters).map(([label, values]) => ({
+      label,
+      values: (values as (string | number | boolean)[]).join(','),
+      original: values as string[],
+    }))
+  }, [filterValue.parameters])
 
   useEffect(() => {
     setSavedFilters(allSavedFilters)
   }, [filterKey, allSavedFilters, filtersTrigger])
-
-  // Обновляем при изменении filterKey или при монтировании
-  useEffect(() => {
-    setSavedFilters(allSavedFilters)
-  }, [])
 
   // Закрытие окна загрузки при клике вне
   useEffect(() => {
@@ -123,11 +135,39 @@ export function MultiFilter({
   const [showLabelValueDropdown, setShowLabelValueDropdown] = useState(false)
   const [showExecutionIDDropdown, setShowExecutionIDDropdown] = useState(false)
   const [executionIDSearch, setExecutionIDSearch] = useState('')
-  const [tsSearch, setTsSearch] = useState(value.tsName || '')
+  const [tsSearch, setTsSearch] = useState(filterValue.tsName || '')
 
   const [labelSearch, setLabelSearch] = useState('')
   const [dateFromSearch, setDateFromSearch] = useState('')
   const [dateToSearch, setDateToSearch] = useState('')
+  const [selectedValues, setSelectedValues] = useState<Set<string>>(new Set())
+  const [selectedDateFrom, setSelectedDateFrom] = useState<Set<string>>(new Set())
+  const [selectedDateTo, setSelectedDateTo] = useState<Set<string>>(new Set())
+
+  // Синхронизация selectedValues с filterValue.parameters при изменении
+  useEffect(() => {
+    if (selectedLabel && filterValue.parameters[selectedLabel]) {
+      // Преобразуем все значения в строки для корректного сравнения с labelValuesMap
+      const currentValues = filterValue.parameters[selectedLabel].map(v => String(v))
+      setSelectedValues(new Set(currentValues))
+    }
+  }, [filterValue.parameters, selectedLabel])
+
+  // Синхронизация date_from с filterValue.parameters
+  useEffect(() => {
+    const dateFromValues = filterValue.parameters['date_from']
+    if (dateFromValues) {
+      setSelectedDateFrom(new Set(dateFromValues.map(v => String(v).split('T')[0].split(' ')[0])))
+    }
+  }, [filterValue.parameters])
+
+  // Синхронизация date_to с filterValue.parameters
+  useEffect(() => {
+    const dateToValues = filterValue.parameters['date_to']
+    if (dateToValues) {
+      setSelectedDateTo(new Set(dateToValues.map(v => String(v).split('T')[0].split(' ')[0])))
+    }
+  }, [filterValue.parameters])
 
   const labelValues = selectedLabel ? (labelValuesMap[selectedLabel] || []) : []
   const filteredLabelValues = labelValues
@@ -148,10 +188,6 @@ export function MultiFilter({
   const filteredTS = (availableTradingSystems || []).filter(ts =>
     ts.toLowerCase().includes(tsSearch.toLowerCase())
   )
-
-  const formatDate = (dateStr: string): string => {
-    return dateStr.replace(/T.*$/, '').replace(/ \+0000 UTC$/, '').replace(/ \d{2}:\d{2}:\d{2}.*$/, '').trim()
-  }
 
   const dateFromMap: Record<string, string> = {}
   const dateToMap: Record<string, string> = {}
@@ -183,7 +219,33 @@ export function MultiFilter({
     setLabelSearch(label)
     setShowLabelDropdown(false)
     setLabelValue('')
+    // Если параметр уже добавлен в фильтр — инициализировать selectedValues его значениями
+    // Иначе — начинаем с пустого набора (新 метка требует выбора значения)
+    const existingValues = filterValue.parameters[label]
+    if (existingValues && existingValues.length > 0) {
+      setSelectedValues(new Set(existingValues))
+    } else {
+      setSelectedValues(new Set())
+    }
     setShowLabelValueDropdown(true)
+  }
+
+  const handleToggleLabelValue = (val: string) => {
+    // Для существующего параметра — только добавляем, не убираем
+    const existingValues = filterValue.parameters[selectedLabel] || []
+    if (existingValues.includes(val)) {
+      return  // не даём убрать уже выбранное значение
+    }
+
+    setSelectedValues(prev => {
+      const next = new Set(prev)
+      if (next.has(val)) {
+        next.delete(val)
+      } else {
+        next.add(val)
+      }
+      return next
+    })
   }
 
   const handleSelectLabelValue = (val: string) => {
@@ -192,123 +254,208 @@ export function MultiFilter({
   }
 
   const handleSelectTS = (tsName: string) => {
-    onChange({ ...value, tsName })
+    onChange({ ...filterValue, tsName })
     setTsSearch(tsName)
     setShowTsDropdown(false)
   }
 
   const handleRemoveTS = () => {
-    onChange({ ...value, tsName: undefined })
+    onChange({ ...filterValue, tsName: undefined })
     setTsSearch('')
   }
 
   const handleSelectExecutionID = (execID: string) => {
-    onChange({ ...value, executionID: execID })
-    setExecutionIDSearch(execID)
+    if (!filterValue.executionIDs.includes(execID)) {
+      onChange({ ...filterValue, executionIDs: [...filterValue.executionIDs, execID] })
+    }
+    setExecutionIDSearch('')
     setShowExecutionIDDropdown(false)
   }
 
-  const handleRemoveExecutionID = () => {
-    onChange({ ...value, executionID: undefined })
-    setExecutionIDSearch('')
+  const handleRemoveExecutionID = (execID: string) => {
+    onChange({ ...filterValue, executionIDs: filterValue.executionIDs.filter(id => id !== execID) })
   }
 
   const handleSelectDateFrom = (val: string) => {
-    const originalDate = dateFromMap[val] || val
-    const labelValueStr = `date_from:${originalDate}`
-    if (!value.labelValues.includes(labelValueStr)) {
-      onChange({ ...value, labelValues: [...value.labelValues, labelValueStr] })
-    }
+    // Переключаем дату в selectedDateFrom
+    const normalizedDate = val.split('T')[0].split(' ')[0]
+    setSelectedDateFrom(prev => {
+      const next = new Set(prev)
+      if (next.has(normalizedDate)) {
+        next.delete(normalizedDate)
+      } else {
+        next.add(normalizedDate)
+      }
+      return next
+    })
+  }
+
+  const handleApplyDateFrom = () => {
+    onChange({
+      ...filterValue,
+      parameters: {
+        ...filterValue.parameters,
+        'date_from': [...selectedDateFrom]
+      }
+    })
     setDateFromSearch('')
     setShowDateFromDropdown(false)
   }
 
   const handleSelectDateTo = (val: string) => {
-    const originalDate = dateToMap[val] || val
-    const labelValueStr = `date_to:${originalDate}`
-    if (!value.labelValues.includes(labelValueStr)) {
-      onChange({ ...value, labelValues: [...value.labelValues, labelValueStr] })
-    }
+    // Переключаем дату в selectedDateTo
+    const normalizedDate = val.split('T')[0].split(' ')[0]
+    setSelectedDateTo(prev => {
+      const next = new Set(prev)
+      if (next.has(normalizedDate)) {
+        next.delete(normalizedDate)
+      } else {
+        next.add(normalizedDate)
+      }
+      return next
+    })
+  }
+
+  const handleApplyDateTo = () => {
+    onChange({
+      ...filterValue,
+      parameters: {
+        ...filterValue.parameters,
+        'date_to': [...selectedDateTo]
+      }
+    })
     setDateToSearch('')
     setShowDateToDropdown(false)
   }
 
-  const handleAddFilter = () => {
+  const handleAddFilter = useCallback(() => {
+    console.log('handleAddFilter called:', { selectedLabel, labelValue, tsSearch, executionIDSearch, disableLabelsOnly, maxLabels, valueParams: Object.keys(filterValue.parameters), selectedValues: [...selectedValues] })
+    // Определяем значения для добавления:
+    // - если введено значение вручную (labelValue) — используем его
+    // - если есть выбранные из списка (selectedValues) — используем их
+    const manualValue = labelValue.trim()
+    const newValues = manualValue ? [manualValue] : [...selectedValues]
+
     // Обработка названия ТС
     if (tsSearch.trim() && onApplyFilter) {
-      onApplyFilter({ ...value, tsName: tsSearch.trim() })
+      onApplyFilter({ ...filterValue, tsName: tsSearch.trim() })
       setTsSearch('')
       return
     }
 
     // Обработка executionID
     if (executionIDSearch.trim() && onApplyFilter) {
-      onApplyFilter({ ...value, executionID: executionIDSearch.trim() })
+      if (!filterValue.executionIDs.includes(executionIDSearch.trim())) {
+        onApplyFilter({ ...filterValue, executionIDs: [...filterValue.executionIDs, executionIDSearch.trim()] })
+      }
       setExecutionIDSearch('')
       return
     }
 
     if (!selectedLabel) return
-    const newState = { ...value }
-    if (labelValue.trim()) {
-      const labelValueStr = `${selectedLabel}:${labelValue.trim()}`
-      if (!newState.labelValues.includes(labelValueStr)) {
-        newState.labelValues = [...newState.labelValues, labelValueStr]
-      }
-    } else {
-      // Если отключены метки без значений - не добавляем
-      if (disableLabelsOnly) {
-        return
-      }
-      if (!newState.labels.includes(selectedLabel)) {
-        // Проверяем ограничение на количество меток
-        if (maxLabels !== undefined && newState.labels.length >= maxLabels) {
-          onMaxLabelsError?.(`Максимальное количество меток: ${maxLabels}`)
-          return
+
+    // Проверяем ограничение на количество параметров (только для новых параметров)
+    //const isNewParam = !filterValue.parameters[selectedLabel]
+    //if (maxLabels !== undefined && isNewParam && Object.keys(filterValue.parameters).length >= maxLabels) {
+    //  onMaxLabelsError?.(`Максимальное количество параметров: ${maxLabels}`)
+    //  return
+    //}
+
+    // Если отключены метки без значений - не добавляем (кроме date_from и date_to)
+    const allowsEmpty = selectedLabel === 'date_from' || selectedLabel === 'date_to'
+    if (disableLabelsOnly && newValues.length === 0 && !allowsEmpty) {
+      return
+    }
+
+    // Если разрешены пустые значения и нет выбранных - создаём пустой массив
+    let finalValues = (newValues.length === 0 && allowsEmpty) ? [] : newValues
+
+    
+    // Фильтруем: убираем пустые значения и преобразуем в правильные типы
+    const validNewValues = finalValues
+      .filter(v => v !== null && v !== undefined && String(v).trim() !== '')
+      .map(v => {
+        // null / undefined
+        if (v === null || v === undefined) return v
+        // Boolean
+        if (v === 'true') return true
+        if (v === 'false') return false
+        // Number (int или float)
+        const num = parseFloat(v)
+        if (!isNaN(num) && String(num) === v) {
+          return num
         }
-        newState.labels = [...newState.labels, selectedLabel]
+        // String (по умолчанию)
+        return v
+      })
+
+    if (validNewValues.length === 0 && finalValues.length === 0) {
+      if (!allowsEmpty) {
+        // Добавляем параметр без значений
+        finalValues = []
+      }
+    }
+
+    // ПЕРЕЗАПИСЫВАЕМ значения (не добавляем к существующим!) используя validNewValues с корректными типами
+    const newValuesForLabel = validNewValues.length > 0 ? validNewValues : finalValues
+    const existingValues = filterValue.parameters[selectedLabel]
+
+    // Если значения не изменились — не вызываем onChange (защита от дубликатов)
+    if (existingValues !== undefined && newValuesForLabel.length === existingValues.length &&
+        newValuesForLabel.every((v, i) => v === existingValues[i])) {
+      setSelectedLabel('')
+      setLabelValue('')
+      setLabelSearch('')
+      setSelectedValues(new Set())
+      return
+    }
+
+    const newState = {
+      ...filterValue,
+      parameters: {
+        ...filterValue.parameters,
+        [selectedLabel]: newValuesForLabel
       }
     }
     onChange(newState)
     setSelectedLabel('')
     setLabelValue('')
     setLabelSearch('')
-  }
+    setSelectedValues(new Set())
+  }, [selectedLabel, labelValue, selectedValues, tsSearch, executionIDSearch, filterValue.parameters, disableLabelsOnly, maxLabels, onApplyFilter, onChange, onMaxLabelsError])
 
-  const handleRemoveLabel = (label: string) => {
-    onChange({
-      ...value,
-      labels: value.labels.filter(l => l !== label),
-    })
-  }
-
-  const handleRemoveLabelValue = (labelValueStr: string) => {
-    onChange({
-      ...value,
-      labelValues: value.labelValues.filter(lv => lv !== labelValueStr),
-    })
-  }
-
-  const getLabelFromValue = (labelValueStr: string): string => {
-    return labelValueStr.split(':')[0]
-  }
-
-  const getValueFromValue = (labelValueStr: string): string => {
-    const parts = labelValueStr.split(':')
-    if (parts.length < 2) return ''
-    const rawValue = parts.slice(1).join(':')
-    if (getLabelFromValue(labelValueStr) === 'date_from' || getLabelFromValue(labelValueStr) === 'date_to') {
-      return formatDate(rawValue)
+  // Глобальный обработчик Enter для добавления параметра
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // Игнорируем Enter если фокус в input внутри dropdown или модального окна
+      const target = e.target as HTMLElement
+      if (target.closest('.modal-overlay') || target.closest('.saved-filter-dropdown-container')) {
+        return
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault()
+        handleAddFilter()
+      }
     }
-    return rawValue
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [handleAddFilter])
+
+  const handleRemoveParameter = (paramName: string) => {
+    const newParams = { ...filterValue.parameters }
+    delete newParams[paramName]
+    onChange({
+      ...filterValue,
+      parameters: newParams,
+    })
   }
 
+  
   const handleApplySavedFilter = (filter: SavedFilter) => {
     const filterState: LabelFilterState = {
-      labels: filter.labels,
-      labelValues: filter.labelValues,
+      parameters: filter.parameters,
       tsName: filter.tsName,
-      executionID: filter.executionID,
+      executionIDs: filter.executionIDs,
     }
     // Используем onApplySavedFilter если есть (для куба), иначе обычный onApplyFilter
     if (onApplySavedFilter) {
@@ -346,7 +493,7 @@ export function MultiFilter({
 
   const handleSaveNewFilter = () => {
     if (saveName.trim()) {
-      saveFilterToStorage(filterKey, saveName.trim(), value, cubeLabels)
+      saveFilterToStorage(filterKey, saveName.trim(), filterValue, cubeLabels)
       onSaveFilter?.(saveName.trim())
       setShowSaveModal(false)
       setSaveName('')
@@ -386,7 +533,18 @@ export function MultiFilter({
                         <ul className="saved-filter-list">
                           {savedFilters.map(filter => {
                             const applicable = isFilterApplicable(filter)
-                            const filterType = filter.id.startsWith('cube:') ? 'Куб' : 'Отчеты'
+                            const filterType = (() => {
+                              const key = filter.id.split(':')[0]
+                              switch (key) {
+                                case 'cube': return 'Куб'
+                                case 'executions': return 'Прогоны'
+                                case 'reports':
+                                case 'default':
+                                  return 'Отчеты'
+                                default:
+                                  return key
+                              }
+                            })()
                             return (
                               <li key={filter.id} className={`saved-filter-item ${!applicable ? 'saved-filter-disabled' : ''}`}>
                                 <button
@@ -459,13 +617,14 @@ export function MultiFilter({
                                 {expandedFilters.has(filter.id) && (
                                   <div className="saved-filter-params">
                                     {filter.tsName && <div>ТС: {filter.tsName}</div>}
-                                    {filter.executionID && <div>Execution ID: {filter.executionID.slice(0, 8)}...</div>}
-                                    {filter.labels.length > 0 && <div>Метки: {filter.labels.join(', ')}</div>}
-                                    {filter.labelValues.length > 0 && (
+                                    {filter.executionIDs.length > 0 && <div>Execution IDs: {filter.executionIDs.map(id => id.slice(0, 8) + '...').join(', ')}</div>}
+                                    {Object.keys(filter.parameters).length > 0 && (
                                       <div>
-                                        Значения:
-                                        {filter.labelValues.map((lv, i) => (
-                                          <div key={i} style={{ marginLeft: '12px' }}>{lv}</div>
+                                        Параметры:
+                                        {Object.entries(filter.parameters).map(([name, values], i) => (
+                                          <div key={i} style={{ marginLeft: '12px' }}>
+                                            {name}{values.length > 0 ? `:${values.join(',')}` : ''}
+                                          </div>
                                         ))}
                                       </div>
                                     )}
@@ -518,26 +677,21 @@ export function MultiFilter({
                         type="button"
                         className="saved-filter-apply"
                         onClick={() => {
-                          // Собираем метки и значения из параметров
-                          const labels: string[] = []
-                          const labelValues: string[] = []
+                          // Собираем параметры в единый формат
+                          const parameters: Record<string, (string | number | boolean)[]> = {}
                           sf.parameters.forEach(p => {
                             if (p.type === 'label') {
-                              labels.push(p.name)
+                              // Метка без значения -> пустой массив
+                              parameters[p.name] = []
                             } else if (p.type === 'label_value' && p.values) {
-                              if (p.values.length === 1) {
-                                // Одно значение - добавляем метку и значение в формате label:value
-                                labelValues.push(`${p.name}:${p.values[0]}`)
-                              } else {
-                                // Более 1 значения - добавляем только метку
-                                labels.push(p.name)
-                              }
+                              // Все значения
+                              parameters[p.name] = p.values
                             }
                           })
                           onChange({
-                            labels,
-                            labelValues,
+                            parameters,
                             tsName: sf.trading_system,
+                            executionIDs: [],
                           })
                           setShowStandardFilters(false)
                         }}
@@ -597,9 +751,9 @@ export function MultiFilter({
                 </ul>
               )}
             </div>
-            {value.tsName && (
+            {filterValue.tsName && (
               <span className="label-filter-chip">
-                {value.tsName}
+                {filterValue.tsName}
                 <button type="button" onClick={handleRemoveTS} aria-label="Удалить">×</button>
               </span>
             )}
@@ -629,13 +783,32 @@ export function MultiFilter({
               setShowDateFromDropdown(true)
             }}
             onFocus={() => setShowDateFromDropdown(true)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                handleApplyDateFrom()
+              }
+            }}
             onBlur={() => setTimeout(() => setShowDateFromDropdown(false), 150)}
           />
           {showDateFromDropdown && filteredDateFrom.length > 0 && (
-            <ul className="label-filter-dropdown">
-              {filteredDateFrom.map(val => (
-                <li key={val} onClick={() => handleSelectDateFrom(val)}>{val}</li>
-              ))}
+            <ul className="label-filter-dropdown label-filter-checkbox-dropdown">
+              {filteredDateFrom.map(val => {
+                const normalized = val.split('T')[0].split(' ')[0]
+                return (
+                  <li key={val} onClick={() => handleSelectDateFrom(val)}>
+                    <input
+                      type="checkbox"
+                      checked={selectedDateFrom.has(normalized)}
+                      onChange={() => {}}
+                    />
+                    {val}
+                  </li>
+                )
+              })}
+              <li className="label-filter-apply-row">
+                <button type="button" onClick={handleApplyDateFrom}>Применить</button>
+              </li>
             </ul>
           )}
         </div>
@@ -650,13 +823,32 @@ export function MultiFilter({
               setShowDateToDropdown(true)
             }}
             onFocus={() => setShowDateToDropdown(true)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                handleApplyDateTo()
+              }
+            }}
             onBlur={() => setTimeout(() => setShowDateToDropdown(false), 150)}
           />
           {showDateToDropdown && filteredDateTo.length > 0 && (
-            <ul className="label-filter-dropdown">
-              {filteredDateTo.map(val => (
-                <li key={val} onClick={() => handleSelectDateTo(val)}>{val}</li>
-              ))}
+            <ul className="label-filter-dropdown label-filter-checkbox-dropdown">
+              {filteredDateTo.map(val => {
+                const normalized = val.split('T')[0].split(' ')[0]
+                return (
+                  <li key={val} onClick={() => handleSelectDateTo(val)}>
+                    <input
+                      type="checkbox"
+                      checked={selectedDateTo.has(normalized)}
+                      onChange={() => {}}
+                    />
+                    {val}
+                  </li>
+                )
+              })}
+              <li className="label-filter-apply-row">
+                <button type="button" onClick={handleApplyDateTo}>Применить</button>
+              </li>
             </ul>
           )}
         </div>
@@ -664,14 +856,36 @@ export function MultiFilter({
         <div className="label-filter-autocomplete">
           <input
             type="text"
-            placeholder="Выберите метку..."
+            placeholder="Выберите параметр..."
             value={labelSearch}
             onChange={(e) => {
               setLabelSearch(e.target.value)
-              setSelectedLabel(e.target.value)
+              // Ищем точное совпадение с доступными labels
+              const matchedLabel = availableLabels.find(l => l.toLowerCase() === e.target.value.toLowerCase())
+              const labelToUse = matchedLabel || e.target.value
+              setSelectedLabel(labelToUse)
+              // Инициализировать selectedValues если параметр уже добавлен в filterValue
+              const existingValues = filterValue.parameters[labelToUse]
+              if (existingValues && existingValues.length > 0) {
+                setSelectedValues(new Set(existingValues))
+              } else {
+                setSelectedValues(new Set())
+              }
               setShowLabelDropdown(true)
+              setShowLabelValueDropdown(true)  // открыть dropdown значений
             }}
-            onFocus={() => setShowLabelDropdown(true)}
+            onFocus={() => {
+              setShowLabelDropdown(true)
+              // Не подставляем выбранный параметр - только показываем dropdown
+            }}
+            onKeyDown={(e) => {
+              console.log('keydown:', e.key)
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                e.stopPropagation()
+                handleAddFilter()
+              }
+            }}
             onBlur={() => setTimeout(() => setShowLabelDropdown(false), 150)}
           />
           {showLabelDropdown && filteredLabels.length > 0 && (
@@ -693,13 +907,28 @@ export function MultiFilter({
               setShowLabelValueDropdown(true)
             }}
             onFocus={() => setShowLabelValueDropdown(true)}
+            onKeyDown={(e) => {
+              console.log('keydown:', e.key)
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                e.stopPropagation()
+                handleAddFilter()
+              }
+            }}
             onBlur={() => setTimeout(() => setShowLabelValueDropdown(false), 150)}
             disabled={!selectedLabel}
           />
           {showLabelValueDropdown && filteredLabelValues.length > 0 && (
-            <ul className="label-filter-dropdown">
+            <ul className="label-filter-dropdown label-filter-checkbox-dropdown">
               {filteredLabelValues.map(val => (
-                <li key={val} onClick={() => handleSelectLabelValue(val)}>{val}</li>
+                <li key={val} onClick={() => handleToggleLabelValue(val)}>
+                  <input
+                    type="checkbox"
+                    checked={selectedValues.has(val)}
+                    onChange={() => {}}
+                  />
+                  {val}
+                </li>
               ))}
             </ul>
           )}
@@ -708,7 +937,13 @@ export function MultiFilter({
         <button
           type="button"
           onClick={handleAddFilter}
-          disabled={(!selectedLabel && !executionIDSearch.trim() && !tsSearch.trim()) || (selectedLabel && labelValue.trim() === '' && !executionIDSearch.trim() && !tsSearch.trim() && maxLabels !== undefined && value.labels.length >= maxLabels)}
+          disabled={
+            (!selectedLabel && !executionIDSearch.trim() && !tsSearch.trim()) ||
+            (selectedLabel && labelValue.trim() === '' && selectedValues.size === 0 && !filterValue.parameters[selectedLabel] && (
+              disableLabelsOnly ||
+              (maxLabels !== undefined && Object.keys(filterValue.parameters).length >= maxLabels)
+            ))
+          }
         >
           Добавить
         </button>
@@ -751,37 +986,27 @@ export function MultiFilter({
         </div>
       )}
 
-      {value.labels.length > 0 && (
+      {Object.keys(filterValue.parameters).length > 0 && (
         <div className="label-filter-list">
-          <span className="label-filter-label">Метки:</span>
-          {value.labels.map(label => (
-            <span key={label} className="label-filter-chip">
-              {label}
-              <button type="button" onClick={() => handleRemoveLabel(label)} aria-label="Удалить">×</button>
+          <span className="label-filter-label">Параметры:</span>
+          {groupedParameters.map(group => (
+            <span key={group.label} className="label-filter-chip">
+              {group.label}{group.values ? `:${group.values}` : ''}
+              <button type="button" onClick={() => handleRemoveParameter(group.label)} aria-label="Удалить">×</button>
             </span>
           ))}
         </div>
       )}
 
-      {value.labelValues.length > 0 && (
+      {filterValue.executionIDs.length > 0 && (
         <div className="label-filter-list">
-          <span className="label-filter-label">С параметрами:</span>
-          {value.labelValues.map(lv => (
-            <span key={lv} className="label-filter-chip">
-              {getLabelFromValue(lv)}:{getValueFromValue(lv)}
-              <button type="button" onClick={() => handleRemoveLabelValue(lv)} aria-label="Удалить">×</button>
+          <span className="label-filter-label">Execution IDs:</span>
+          {filterValue.executionIDs.map(execID => (
+            <span key={execID} className="label-filter-chip">
+              {execID.slice(0, 8)}...
+              <button type="button" onClick={() => handleRemoveExecutionID(execID)} aria-label="Удалить">×</button>
             </span>
           ))}
-        </div>
-      )}
-
-      {value.executionID && (
-        <div className="label-filter-list">
-          <span className="label-filter-label">Execution ID:</span>
-          <span className="label-filter-chip">
-            {value.executionID.slice(0, 8)}...
-            <button type="button" onClick={handleRemoveExecutionID} aria-label="Удалить">×</button>
-          </span>
         </div>
       )}
     </div>

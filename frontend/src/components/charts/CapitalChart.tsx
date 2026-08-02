@@ -41,8 +41,8 @@ export function CapitalChart({ data }: CapitalChartProps) {
         vertLines: { color: '#2b2b43' },
         horzLines: { color: '#2b2b43' },
       },
-      width: 800,
-      height: 400,
+      width: chartContainerRef.current.clientWidth,
+      height: 800,
       leftPriceScale: {
         visible: true,
         borderColor: '#2b2b43',
@@ -87,6 +87,7 @@ export function CapitalChart({ data }: CapitalChartProps) {
       if (chartContainerRef.current && chartRef.current) {
         chartRef.current.applyOptions({
           width: chartContainerRef.current.clientWidth,
+          height: chartContainerRef.current.clientHeight,
         });
       }
     };

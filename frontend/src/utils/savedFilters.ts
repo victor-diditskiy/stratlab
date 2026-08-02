@@ -22,10 +22,9 @@ export function saveFilter(key: string, name: string, filter: LabelFilterState, 
   const newFilter: SavedFilter = {
     id,
     name,
-    labels: filter.labels,
-    labelValues: filter.labelValues,
+    parameters: filter.parameters,
     tsName: filter.tsName,
-    executionID: filter.executionID,
+    executionIDs: filter.executionIDs,
     cubeLabels,
     createdAt: new Date().toISOString(),
   }

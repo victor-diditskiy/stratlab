@@ -109,7 +109,9 @@ function DealsTable({ deals }: { deals: DealItem[] }) {
             <th onClick={() => handleSort('in_date')} style={{ cursor: 'pointer' }}>
               Вход{getSortIcon('in_date')}
             </th>
+            <th>Цена входа</th>
             <th>Выход</th>
+            <th>Цена выхода</th>
             <th>Размер</th>
             <th>Ком.</th>
             <th>Прибыль</th>
@@ -117,7 +119,9 @@ function DealsTable({ deals }: { deals: DealItem[] }) {
               Прибыль %{getSortIcon('profit_rel')}
             </th>
             <th>MFE</th>
+            <th>MFE %</th>
             <th>MAE</th>
+            <th>MAE %</th>
             <th>Проскальз.</th>
           </tr>
         </thead>
@@ -128,14 +132,18 @@ function DealsTable({ deals }: { deals: DealItem[] }) {
               <td>{deal.ticker}</td>
               <td>{deal.deal_type === 'long' ? 'L' : 'S'}</td>
               <td>{new Date(deal.in_date).toLocaleDateString('ru-RU')}</td>
+              <td>{deal.in_price?.toFixed(2) ?? '-'}</td>
               <td>{deal.out_date ? new Date(deal.out_date).toLocaleDateString('ru-RU') : '-'}</td>
+              <td>{deal.out_price > 0 ? deal.out_price.toFixed(2) : '-'}</td>
               <td>{deal.size}</td>
-              <td>{deal.commission.toFixed(2)}</td>
-              <td className={deal.profit >= 0 ? 'profit' : 'loss'}>{deal.profit.toFixed(2)}</td>
-              <td className={deal.profit_rel >= 0 ? 'profit' : 'loss'}>{(deal.profit_rel * 100).toFixed(2)}%</td>
-              <td>{deal.mfe.toFixed(2)}</td>
-              <td className={deal.mae < 0 ? 'loss' : ''}>{deal.mae.toFixed(2)}</td>
-              <td>{deal.slippage.toFixed(2)}</td>
+              <td>{deal.commission?.toFixed(2) ?? '-'}</td>
+              <td className={deal.profit >= 0 ? 'profit' : 'loss'}>{deal.profit?.toFixed(2) ?? '-'}</td>
+              <td className={deal.profit_rel >= 0 ? 'profit' : 'loss'}>{deal.profit_rel?.toFixed(2) ?? '-'}%</td>
+              <td>{deal.mfe?.toFixed(2) ?? '-'}</td>
+              <td className={deal.mfe_rel >= 0 ? 'profit' : 'loss'}>{deal.mfe_rel?.toFixed(2) ?? '-'}%</td>
+              <td className={deal.mae < 0 ? 'loss' : ''}>{deal.mae?.toFixed(2) ?? '-'}</td>
+              <td className={deal.mae_rel < 0 ? 'loss' : ''}>{deal.mae_rel?.toFixed(2) ?? '-'}%</td>
+              <td>{deal.slippage?.toFixed(2) ?? '-'}</td>
             </tr>
           ))}
         </tbody>

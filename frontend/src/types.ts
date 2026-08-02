@@ -1,8 +1,7 @@
 export interface LabelFilterState {
-  labels: string[]
-  labelValues: string[]
+  parameters: Record<string, (string | number | boolean)[]>
   tsName?: string
-  executionID?: string
+  executionIDs: string[]
 }
 
 export interface ExecutionLabel {
@@ -21,10 +20,9 @@ export interface LabelFilterProps {
 export interface SavedFilter {
   id: string
   name: string
-  labels: string[]
-  labelValues: string[]
+  parameters: Record<string, (string | number | boolean)[]>
   tsName?: string
-  executionID?: string
+  executionIDs: string[]
   cubeLabels?: [string, string, string]
   createdAt: string
 }
@@ -70,6 +68,11 @@ export interface Execution {
   total_deals: number
   profit_rel: number
   created_at: string
+  annual_return?: number
+  avg_profit_percent?: number
+  profit_factor?: number
+  max_drawdown?: number
+  deal_count?: number
 }
 
 // GeneralReportItem - response from /api/v1/reports/general
@@ -108,6 +111,9 @@ export interface GeneralReportItem {
   max_consecutive_losses: number
   max_drawdown: number
   max_drawdown_percent: number
+  max_drawdown_period_days: number
+  max_drawdown_period_start: string
+  max_drawdown_period_end: string
   fixed_max_drawdown: number
   fixed_max_drawdown_percent: number
   profit_factor: number
@@ -153,6 +159,9 @@ export interface GeneralReportData {
   fixed_max_drawdown: number
   fixed_max_drawdown_percent: number
   fixed_max_drawdown_date: string
+  max_drawdown_period_days: number
+  max_drawdown_period_start: string
+  max_drawdown_period_end: string
   profit_factor: number
   recovery_factor: number
   fixed_recovery_factor: number
@@ -204,13 +213,17 @@ export interface DealItem {
   ticker: string
   deal_type: string
   in_date: string
+  in_price: number
   out_date: string
+  out_price: number
   size: number
   commission: number
   profit: number
   profit_rel: number
   mfe: number
+  mfe_rel: number
   mae: number
+  mae_rel: number
   slippage: number
 }
 
