@@ -58,18 +58,22 @@ func TestGetReports_Functional(t *testing.T) {
 	require.NoError(t, err)
 
 	// Сохраняем отчет
-	reportData := &store.GeneralReportData{
+	reportData, _ := json.Marshal(store.GeneralReportData{
 		TotalProfit: 10000,
 		DealCount:   10,
-	}
-	err = st.Reports.SaveGeneralReport(ctx, createdExec.ID, reportData)
+	})
+	err = st.Reports.SaveReport(ctx, &store.Report{
+			ExecutionID: createdExec.ID,
+			ReportType:  store.ReportTypeGeneral,
+			Data:        reportData,
+		})
 	require.NoError(t, err)
 
 	// Запускаем сервер
 	ln := findFreePort(t)
 	reportStore := st.Reports
 	labelStore := store.NewExecutionLabelStore(db)
-	server := NewServer(nil, labelStore, reportStore, nil)
+	server := NewServer(nil, labelStore, reportStore, nil, nil)
 
 	httpServer := &http.Server{
 		Addr:    ln,
@@ -208,6 +212,125 @@ func TestGetReports_Functional(t *testing.T) {
 	_, _ = db.Exec("DELETE FROM trading_system_executions WHERE id = $1", createdExec.ID)
 }
 
+// TestGetReports_ByTSName тестирует фильтрацию отчетов по названию торговой системы
+func TestGetReports_ByTSName(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping integration test in short mode")
+	}
+
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL environment variable is not set")
+	}
+
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Skip("Failed to connect to database: ", err)
+	}
+	defer db.Close()
+
+	if err := db.Ping(); err != nil {
+		t.Skip("Failed to ping database: ", err)
+	}
+
+	st := store.NewStore(db)
+	ctx := context.Background()
+
+	// Создаем executions с разными TSName
+	exec1 := &store.TradingSystemExecution{
+		TSName:         "FutureSimple",
+		IdempotencyKey: "test_tsname_" + time.Now().Format("20060102150405"),
+		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
+		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
+	}
+	createdExec1, err := st.Executions.CreateExecution(ctx, exec1)
+	require.NoError(t, err)
+
+	reportData, _ := json.Marshal(store.GeneralReportData{
+		TotalProfit: 10000,
+		DealCount:   10,
+	})
+	err = st.Reports.SaveReport(ctx, &store.Report{
+			ExecutionID: createdExec1.ID,
+			ReportType:  store.ReportTypeGeneral,
+			Data:        reportData,
+		})
+	require.NoError(t, err)
+
+	// Создаем второй execution с другим TSName
+	exec2 := &store.TradingSystemExecution{
+		TSName:         "Momentum",
+		IdempotencyKey: "test_tsname_momentum_" + time.Now().Format("20060102150405"),
+		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
+		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
+	}
+	createdExec2, err := st.Executions.CreateExecution(ctx, exec2)
+	require.NoError(t, err)
+
+	reportData2, _ := json.Marshal(store.GeneralReportData{TotalProfit: 10000, DealCount: 10})
+		err = st.Reports.SaveReport(ctx, &store.Report{
+			ExecutionID: createdExec2.ID,
+			ReportType:  store.ReportTypeGeneral,
+			Data:        reportData2,
+		})
+	require.NoError(t, err)
+
+	// Запускаем сервер
+	ln := findFreePort(t)
+	reportStore := st.Reports
+	labelStore := store.NewExecutionLabelStore(db)
+	server := NewServer(nil, labelStore, reportStore, nil, nil)
+
+	httpServer := &http.Server{
+		Addr:    ln,
+		Handler: server,
+	}
+
+	go func() {
+		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			t.Logf("server error: %v", err)
+		}
+	}()
+	defer httpServer.Close()
+
+	time.Sleep(50 * time.Millisecond)
+
+	t.Run("filters by ts_name", func(t *testing.T) {
+		resp, err := http.Get("http://" + ln + "/api/v1/reports?ts_name=FutureSimple")
+		require.NoError(t, err)
+		defer resp.Body.Close()
+
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+
+		var result GetReportsResponse
+		err = json.NewDecoder(resp.Body).Decode(&result)
+		require.NoError(t, err)
+
+		assert.GreaterOrEqual(t, len(result.Reports), 1)
+		for _, r := range result.Reports {
+			assert.Equal(t, "FutureSimple", r.TSName)
+		}
+	})
+
+	t.Run("filters by ts_name returns empty when not matching", func(t *testing.T) {
+		resp, err := http.Get("http://" + ln + "/api/v1/reports?ts_name=NonExistentTS")
+		require.NoError(t, err)
+		defer resp.Body.Close()
+
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+
+		var result GetReportsResponse
+		err = json.NewDecoder(resp.Body).Decode(&result)
+		require.NoError(t, err)
+
+		assert.Len(t, result.Reports, 0)
+	})
+
+	// Очистка
+	_, _ = db.Exec("DELETE FROM reports WHERE execution_id IN ($1, $2)", createdExec1.ID, createdExec2.ID)
+	_, _ = db.Exec("DELETE FROM trading_system_executions WHERE id IN ($1, $2)", createdExec1.ID, createdExec2.ID)
+}
+
 // TestGetReports_LabelsANDLogic тестирует логику AND для фильтрации по меткам
 func TestGetReports_LabelsANDLogic(t *testing.T) {
 	if testing.Short() {
@@ -276,14 +399,24 @@ func TestGetReports_LabelsANDLogic(t *testing.T) {
 	require.NoError(t, err)
 
 	// Сохраняем отчеты
-	err = st.Reports.SaveGeneralReport(ctx, exec1.ID, &store.GeneralReportData{TotalProfit: 1000})
+	rd1, _ := json.Marshal(store.GeneralReportData{TotalProfit: 1000})
+		err = st.Reports.SaveReport(ctx, &store.Report{
+			ExecutionID: exec1.ID,
+			ReportType:  store.ReportTypeGeneral,
+			Data:        rd1,
+		})
 	require.NoError(t, err)
-	err = st.Reports.SaveGeneralReport(ctx, exec2.ID, &store.GeneralReportData{TotalProfit: 2000})
+	rd2, _ := json.Marshal(store.GeneralReportData{TotalProfit: 2000})
+		err = st.Reports.SaveReport(ctx, &store.Report{
+			ExecutionID: exec2.ID,
+			ReportType:  store.ReportTypeGeneral,
+			Data:        rd2,
+		})
 	require.NoError(t, err)
 
 	// Запускаем сервер
 	ln := findFreePort(t)
-	server := NewServer(nil, labelStore, st.Reports, nil)
+	server := NewServer(nil, labelStore, st.Reports, nil, nil)
 	httpServer := &http.Server{Addr: ln, Handler: server}
 	go func() {
 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
@@ -388,14 +521,24 @@ func TestGetReports_LabelValuesORLogic(t *testing.T) {
 	require.NoError(t, err)
 
 	// Сохраняем отчеты
-	err = st.Reports.SaveGeneralReport(ctx, exec1.ID, &store.GeneralReportData{TotalProfit: 1000})
+	rd1, _ := json.Marshal(store.GeneralReportData{TotalProfit: 1000})
+		err = st.Reports.SaveReport(ctx, &store.Report{
+			ExecutionID: exec1.ID,
+			ReportType:  store.ReportTypeGeneral,
+			Data:        rd1,
+		})
 	require.NoError(t, err)
-	err = st.Reports.SaveGeneralReport(ctx, exec2.ID, &store.GeneralReportData{TotalProfit: 2000})
+	rd2, _ := json.Marshal(store.GeneralReportData{TotalProfit: 2000})
+		err = st.Reports.SaveReport(ctx, &store.Report{
+			ExecutionID: exec2.ID,
+			ReportType:  store.ReportTypeGeneral,
+			Data:        rd2,
+		})
 	require.NoError(t, err)
 
 	// Запускаем сервер
 	ln := findFreePort(t)
-	server := NewServer(nil, labelStore, st.Reports, nil)
+	server := NewServer(nil, labelStore, st.Reports, nil, nil)
 	httpServer := &http.Server{Addr: ln, Handler: server}
 	go func() {
 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
@@ -512,14 +655,24 @@ func TestGetReports_CombinedFilters(t *testing.T) {
 	require.NoError(t, err)
 
 	// Сохраняем отчеты
-	err = st.Reports.SaveGeneralReport(ctx, exec1.ID, &store.GeneralReportData{TotalProfit: 1000})
+	rd1, _ := json.Marshal(store.GeneralReportData{TotalProfit: 1000})
+		err = st.Reports.SaveReport(ctx, &store.Report{
+			ExecutionID: exec1.ID,
+			ReportType:  store.ReportTypeGeneral,
+			Data:        rd1,
+		})
 	require.NoError(t, err)
-	err = st.Reports.SaveGeneralReport(ctx, exec2.ID, &store.GeneralReportData{TotalProfit: 2000})
+	rd2, _ := json.Marshal(store.GeneralReportData{TotalProfit: 2000})
+		err = st.Reports.SaveReport(ctx, &store.Report{
+			ExecutionID: exec2.ID,
+			ReportType:  store.ReportTypeGeneral,
+			Data:        rd2,
+		})
 	require.NoError(t, err)
 
 	// Запускаем сервер
 	ln := findFreePort(t)
-	server := NewServer(nil, labelStore, st.Reports, nil)
+	server := NewServer(nil, labelStore, st.Reports, nil, nil)
 	httpServer := &http.Server{Addr: ln, Handler: server}
 	go func() {
 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
@@ -617,12 +770,17 @@ func TestGetReports_MultipleLabelValuesDifferentLabels(t *testing.T) {
 	require.NoError(t, err)
 
 	// Сохраняем отчет
-	err = st.Reports.SaveGeneralReport(ctx, exec.ID, &store.GeneralReportData{TotalProfit: 1000})
+	rd7, _ := json.Marshal(store.GeneralReportData{TotalProfit: 1000})
+		err = st.Reports.SaveReport(ctx, &store.Report{
+			ExecutionID: exec.ID,
+			ReportType:  store.ReportTypeGeneral,
+			Data:        rd7,
+		})
 	require.NoError(t, err)
 
 	// Запускаем сервер
 	ln := findFreePort(t)
-	server := NewServer(nil, labelStore, st.Reports, nil)
+	server := NewServer(nil, labelStore, st.Reports, nil, nil)
 	httpServer := &http.Server{Addr: ln, Handler: server}
 	go func() {
 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
@@ -685,13 +843,18 @@ func TestGetReports_NoLabelsAtAll(t *testing.T) {
 	require.NoError(t, err)
 
 	// Сохраняем отчет
-	err = st.Reports.SaveGeneralReport(ctx, exec.ID, &store.GeneralReportData{TotalProfit: 1000})
+	rd7, _ := json.Marshal(store.GeneralReportData{TotalProfit: 1000})
+		err = st.Reports.SaveReport(ctx, &store.Report{
+			ExecutionID: exec.ID,
+			ReportType:  store.ReportTypeGeneral,
+			Data:        rd7,
+		})
 	require.NoError(t, err)
 
 	// Запускаем сервер
 	labelStore := store.NewExecutionLabelStore(db)
 	ln := findFreePort(t)
-	server := NewServer(nil, labelStore, st.Reports, nil)
+	server := NewServer(nil, labelStore, st.Reports, nil, nil)
 	httpServer := &http.Server{Addr: ln, Handler: server}
 	go func() {
 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {

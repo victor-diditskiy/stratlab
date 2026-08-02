@@ -90,8 +90,8 @@ func (s *Server) handleGetReports(w http.ResponseWriter, r *http.Request) {
 
 	// Apply API-level filtering if needed (labels AND, label_values OR inside/AND between)
 	// Skip filtering if labelStore is not available
-	if len(rawLabels) > 0 || len(rawLabelValues) > 0 {
-		//		reports = filterReportsByLabels(ctx, s.labelStore, reports, rawLabels, rawLabelValues)
+	if (len(rawLabels) > 0 || len(rawLabelValues) > 0) && s.labelStore != nil {
+		reports = filterReportsByLabels(ctx, s.labelStore, reports, rawLabels, rawLabelValues)
 	}
 
 	// Build response

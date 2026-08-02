@@ -5,18 +5,16 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
-	"strings"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 )
 
 // GetExecutionsFilteredRequest defines request parameters for getting filtered executions
 type GetExecutionsFilteredRequest struct {
-	ExecutionID string   `json:"execution_id"`
-	Labels      []string `json:"labels"`
-	LabelValues []string `json:"label_values"`
-	TSName      string   `json:"ts_name"`
-	Limit       int      `json:"limit"`
+	ExecutionIDs []string               `json:"execution_ids"`
+	Parameters   map[string]interface{} `json:"parameters"`
+	TSName       string                 `json:"ts_name"`
+	Limit        int                    `json:"limit"`
 }
 
 // GetExecutionsFilteredResponse defines response for getting filtered executions
@@ -37,6 +35,13 @@ type ExecutionItem struct {
 	TotalDeals     int       `json:"total_deals"`
 	ProfitRel      float64   `json:"profit_rel"`
 	CreatedAt      string    `json:"created_at"`
+
+	// Метрики из general report
+	AnnualReturn      float64 `json:"annual_return"`
+	AvgProfitPercent  float64 `json:"avg_profit_percent"`
+	ProfitFactor      float64 `json:"profit_factor"`
+	MaxDrawdown       float64 `json:"max_drawdown"`
+	DealCount         int     `json:"deal_count"`
 }
 
 // handleGetExecutions returns filtered executions
@@ -48,32 +53,56 @@ func (s *Server) handleGetExecutions(w http.ResponseWriter, r *http.Request) {
 		Limit: 500,
 	}
 
-	// Store raw filter params for API-level filtering
-	var rawLabels []string
-	var rawLabelValues []string
-
-	if executionID := r.URL.Query().Get("execution_id"); executionID != "" {
-		filters.ExecutionID = executionID
+	if executionIDs := r.URL.Query()["execution_id"]; len(executionIDs) > 0 {
+		filters.ExecutionIDs = executionIDs
 	}
 
-	if labels := r.URL.Query()["labels"]; len(labels) > 0 {
-		rawLabels = labels
-		filters.LabelNames = labels
+	// Also accept "id" as an alias for "execution_id"
+	if ids := r.URL.Query()["id"]; len(ids) > 0 {
+		filters.ExecutionIDs = append(filters.ExecutionIDs, ids...)
 	}
 
-	if labelValues := r.URL.Query()["label_values"]; len(labelValues) > 0 {
-		rawLabelValues = labelValues
-		filters.LabelValues = labelValues
+	// Parse parameters as JSON string: parameters={"date_from":["2022-06-01"]}
+	if paramsStr := r.URL.Query().Get("parameters"); paramsStr != "" {
+		var params map[string]interface{}
+		if err := json.Unmarshal([]byte(paramsStr), &params); err == nil {
+			// Convert map[string]interface{} to map[string][]interface{} for store filter
+			normalizedParams := make(map[string][]interface{})
+			for k, v := range params {
+				switch val := v.(type) {
+				case []interface{}:
+					normalizedParams[k] = val
+				case []string:
+					normalizedParams[k] = make([]interface{}, len(val))
+					for i, s := range val {
+						normalizedParams[k][i] = s
+					}
+				default:
+					normalizedParams[k] = []interface{}{val}
+				}
+			}
+			filters.Parameters = normalizedParams
+		}
 	}
 
 	if tsName := r.URL.Query().Get("ts_name"); tsName != "" {
 		filters.TSName = tsName
 	}
 
+	if idempotencyKey := r.URL.Query().Get("idempotencyKey"); idempotencyKey != "" {
+		filters.IdempotencyKey = idempotencyKey
+	}
+
 	if limitStr := r.URL.Query().Get("limit"); limitStr != "" {
 		if limit, err := strconv.Atoi(limitStr); err == nil {
 			filters.Limit = limit
 		}
+	}
+
+	// Return 400 if no filters provided
+	if len(filters.ExecutionIDs) == 0 && filters.IdempotencyKey == "" && filters.TSName == "" && len(filters.Parameters) == 0 {
+		http.Error(w, "no filter parameters provided", http.StatusBadRequest)
+		return
 	}
 
 	// Fetch executions
@@ -83,9 +112,10 @@ func (s *Server) handleGetExecutions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Apply API-level filtering if needed (labels AND, label_values OR inside/AND between)
-	if s.labelStore != nil && (len(rawLabels) > 0 || len(rawLabelValues) > 0) {
-		executions = filterExecutionsByLabels(ctx, s.labelStore, executions, rawLabels, rawLabelValues)
+	// Return 404 if specific IDs were requested but not found
+	if len(filters.ExecutionIDs) > 0 && len(executions) == 0 {
+		http.Error(w, "executions not found", http.StatusNotFound)
+		return
 	}
 
 	// Build response
@@ -95,96 +125,23 @@ func (s *Server) handleGetExecutions(w http.ResponseWriter, r *http.Request) {
 
 	for _, exec := range executions {
 		resp.Executions = append(resp.Executions, ExecutionItem{
-			ID:             exec.ID,
-			TSName:         exec.TSName,
-			IdempotencyKey: exec.IdempotencyKey,
-			FromDate:       exec.FromDate.Format("2006-01-02"),
-			ToDate:         exec.ToDate.Format("2006-01-02"),
-			TotalDeals:     exec.TotalDeals,
-			ProfitRel:      exec.ProfitRel,
-			CreatedAt:      exec.CreatedAt.Format("2006-01-02T15:04:05Z"),
+			ID:              exec.ID,
+			TSName:          exec.TSName,
+			IdempotencyKey:  exec.IdempotencyKey,
+			FromDate:        exec.FromDate.Format("2006-01-02"),
+			ToDate:          exec.ToDate.Format("2006-01-02"),
+			TotalDeals:      exec.TotalDeals,
+			ProfitRel:       exec.ProfitRel,
+			CreatedAt:       exec.CreatedAt.Format("2006-01-02T15:04:05Z"),
+			AnnualReturn:    exec.AnnualReturn,
+			AvgProfitPercent: exec.AvgProfitPercent,
+			ProfitFactor:    exec.ProfitFactor,
+			MaxDrawdown:     exec.MaxDrawdown,
+			DealCount:       exec.DealCount,
 		})
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(resp)
-}
-
-// filterExecutionsByLabels applies AND filtering for labels and OR inside/AND between for label_values
-func filterExecutionsByLabels(ctx context.Context, labelStore *store.ExecutionLabelStore, executions []*store.TradingSystemExecution, rawLabels []string, rawLabelValues []string) []*store.TradingSystemExecution {
-	if len(executions) == 0 {
-		return executions
-	}
-
-	// Parse label_values: group by label name
-	labelValuesMap := make(map[string][]string)
-	for _, lv := range rawLabelValues {
-		parts := strings.SplitN(lv, ":", 2)
-		if len(parts) == 2 {
-			labelValuesMap[parts[0]] = append(labelValuesMap[parts[0]], parts[1])
-		}
-	}
-
-	var filtered []*store.TradingSystemExecution
-
-	for _, exec := range executions {
-		// Get labels for this execution
-		labels, err := labelStore.GetLabelsByExecutionID(ctx, exec.ID)
-		if err != nil {
-			continue
-		}
-
-		// Build set of label names and label->value pairs
-		labelNamesSet := make(map[string]bool)
-		labelValuesSet := make(map[string]map[string]bool)
-
-		for _, l := range labels {
-			labelNamesSet[l.LabelName] = true
-			if labelValuesSet[l.LabelName] == nil {
-				labelValuesSet[l.LabelName] = make(map[string]bool)
-			}
-			labelValuesSet[l.LabelName][l.Value] = true
-		}
-
-		// Filter by labels (AND): must have ALL requested labels
-		keepExecution := true
-		if len(rawLabels) > 0 {
-			for _, requiredLabel := range rawLabels {
-				if !labelNamesSet[requiredLabel] {
-					keepExecution = false
-					break
-				}
-			}
-		}
-
-		// Filter by label_values (OR inside, AND between)
-		if keepExecution && len(labelValuesMap) > 0 {
-			for labelName, requiredValues := range labelValuesMap {
-				reportValues, exists := labelValuesSet[labelName]
-				if !exists {
-					keepExecution = false
-					break
-				}
-
-				hasValue := false
-				for _, reqValue := range requiredValues {
-					if reportValues[reqValue] {
-						hasValue = true
-						break
-					}
-				}
-				if !hasValue {
-					keepExecution = false
-					break
-				}
-			}
-		}
-
-		if keepExecution {
-			filtered = append(filtered, exec)
-		}
-	}
-
-	return filtered
 }

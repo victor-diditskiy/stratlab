@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"testing"
@@ -32,10 +33,8 @@ func setupTestDB(t *testing.T) (*sql.DB, func()) {
 	require.NoError(t, err, "Failed to ping test database")
 
 	cleanup := func() {
-		_, err := db.Exec("DELETE FROM trading_system_executions")
-		if err != nil {
-			t.Logf("Warning: Failed to delete executions: %v", err)
-		}
+		_, _ = db.Exec("DELETE FROM reports_general")
+		_, _ = db.Exec("DELETE FROM trading_system_executions")
 		db.Close()
 	}
 
@@ -53,7 +52,7 @@ func TestGetExecutions_Functional(t *testing.T) {
 	ctx := context.Background()
 	testExec := &store.TradingSystemExecution{
 		TSName:         "Momentum",
-		IdempotencyKey: "test_api_key_001",
+		IdempotencyKey: fmt.Sprintf("test_api_key_%d", time.Now().UnixNano()),
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 		TotalDeals:     10,
@@ -66,7 +65,7 @@ func TestGetExecutions_Functional(t *testing.T) {
 
 	// Запускаем HTTP сервер
 	ln := findFreePort(t)
-	server := NewServer(execStore, nil, nil, nil)
+	server := NewServer(execStore, nil, nil, nil, nil)
 
 	httpServer := &http.Server{
 		Addr:    ln,
@@ -101,7 +100,7 @@ func TestGetExecutions_Functional(t *testing.T) {
 	})
 
 	t.Run("returns execution by idempotencyKey", func(t *testing.T) {
-		resp, err := http.Get(baseURL + "?idempotencyKey=test_api_key_001")
+		resp, err := http.Get(baseURL + "?idempotencyKey=" + created.IdempotencyKey)
 		require.NoError(t, err)
 		defer resp.Body.Close()
 
