@@ -22,7 +22,7 @@ func findFreePort(t *testing.T) string {
 func TestHealth_Functional(t *testing.T) {
 	// Запускаем сервер на случайном порту
 	ln := findFreePort(t)
-	server := NewServer(nil, nil, nil, nil)
+	server := NewServer(nil, nil, nil, nil, nil)
 
 	httpServer := &http.Server{
 		Addr:    ln,

@@ -26,6 +26,11 @@ func (s *Server) handleGetAvailableTradingSystems(w http.ResponseWriter, r *http
 		return
 	}
 
+	if s.factory == nil {
+		http.Error(w, "factory not initialized", http.StatusServiceUnavailable)
+		return
+	}
+
 	availableSystems := s.factory.GetAvailableSystems()
 	systems := make([]string, 0, len(availableSystems))
 	for _, name := range availableSystems {
