@@ -68,6 +68,16 @@ func (s *MomentumScreen) SetScreens(screen common.Screen, cmd common.Command) {
 	s.model.Command = cmd
 }
 
+// GetScreen возвращает текущий экран навигации
+func (s *MomentumScreen) GetScreen() common.Screen {
+	return s.model.Screen
+}
+
+// GetCommand возвращает текущую команду
+func (s *MomentumScreen) GetCommand() common.Command {
+	return s.model.Command
+}
+
 // Init инициализация
 func (s *MomentumScreen) Init() tea.Cmd {
 	return nil

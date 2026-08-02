@@ -119,12 +119,12 @@ func main() {
 	if err != nil {
 		log.Printf("Warning: could not create MomentumTS: %v", err)
 	}
-	simpleTS, err := trading_system.NewSimpleTS("config/trading_systems/simple.yaml", priceCandleStore, executionStore, dealStore)
+	_, err = trading_system.NewSimpleTS("config/trading_systems/simple.yaml", priceCandleStore, executionStore, dealStore)
 	if err != nil {
 		log.Printf("Warning: could not create SimpleTS: %v", err)
 	}
 
-	tsFactory := tsfactory.NewFactory(momentumTS, simpleTS)
+	tsFactory := tsfactory.NewFactory(momentumTS)
 
 	// Создание модели
 	model := matador.NewModel(priceLoader, tradingDateCalc, securitiesStore, smaCalculator, momentumCalculator, dividendStore, tsFactory, priceCandleStore, priceProvider)

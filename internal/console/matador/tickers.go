@@ -84,6 +84,8 @@ func (s *TickerScreen) View() string {
 	securityTypeText := "Акции"
 	if s.model.SelectedSecurityType == exporter.Futures {
 		securityTypeText = "Фьючерсы"
+	} else if s.model.SelectedSecurityType == exporter.Index {
+		securityTypeText = "Индексы"
 	}
 	option0 := fmt.Sprintf("Выбрать тип ЦБ (%s)", securityTypeText)
 

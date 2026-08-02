@@ -43,7 +43,7 @@ type Model struct {
 	ManualDatesScreen    *ManualDatesScreen
 	TradingDatesScreen   *TradingDatesScreen
 	SMAScreen            *SMAScreen
-	MomentumScreen       *MomentumScreen
+	MomentumScreen       *momentumconsole.MomentumScreen
 	DividendScreen       *dividendsconsole.Screen
 	DividendResult       *dividendsconsole.Result
 	ConfirmScreen        *ConfirmScreen
@@ -61,7 +61,6 @@ type Model struct {
 	SMACalculator        *smaapp.SMACalculator
 	SMACalcResult        *SMACalcResult
 	MomentumCalculator   momentumapp.MomentumCalculatorInterface
-	MomentumCalcResult   *momentumconsole.MomentumCalcResult
 	SelectedSecurityType exporter.SecurityType // Выбранный тип инструмента
 	PriceProvider        loader.PriceProvider  // Провайдер цен для пересоздания loader
 	PriceCandleStore     store.PriceCandleStoreInterface
@@ -131,7 +130,7 @@ func NewModel(
 	m.ManualDatesScreen = NewManualDatesScreen(m)
 	m.TradingDatesScreen = NewTradingDatesScreen(m)
 	m.SMAScreen = NewSMAScreen(m)
-	m.MomentumScreen = NewMomentumScreen(m)
+	m.MomentumScreen = momentumconsole.NewMomentumScreen(m)
 	m.DividendScreen = dividendsconsole.NewScreen(&dividendsconsole.Model{
 		DividendStore:    dividendStore,
 		Securities:       securitiesStore,
@@ -226,6 +225,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				supertype := "Акции"
 				if m.SelectedSecurityType == exporter.Futures {
 					supertype = "Фьючерсы"
+				} else if m.SelectedSecurityType == exporter.Index {
+					supertype = "Индексы"
 				}
 				tickers, _ = m.LoadAllTickers(supertype)
 			}
@@ -268,6 +269,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				supertype := "Акции"
 				if m.SelectedSecurityType == exporter.Futures {
 					supertype = "Фьючерсы"
+				} else if m.SelectedSecurityType == exporter.Index {
+					supertype = "Индексы"
 				}
 				tickers, _ := m.LoadAllTickers(supertype)
 				m.ManualTickerScreen = NewManualTickerScreen(m, tickers)
@@ -288,8 +291,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case common.ScreenMomentum:
 			updated, cmd := m.MomentumScreen.Update(msg)
 			if updated != nil {
-				m.MomentumScreen = updated.(*MomentumScreen)
+				m.MomentumScreen = updated.(*momentumconsole.MomentumScreen)
 			}
+			m.Screen = m.MomentumScreen.GetScreen()
+			m.Command = m.MomentumScreen.GetCommand()
 			return m, cmd
 		case common.ScreenDividends:
 			updated, cmd := m.DividendScreen.Update(msg)
