@@ -9,14 +9,7 @@ import (
 )
 
 func TestGenerateBatchReport_Values(t *testing.T) {
-	config := ReportConfig{
-		StartCapital: 100000,
-		From:         time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
-		To:           time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC),
-		RiskFreeRate: 0.10,
-	}
-
-	gen := NewReportGenerator(config)
+	gen := NewReportGenerator(nil)
 
 	// Батч 1: SBER (1000 profit) + GAZP (500 profit) = 1500 total
 	dealsBatch1 := []*deals.Deal{
@@ -182,14 +175,7 @@ func TestGenerateBatchReport_Values(t *testing.T) {
 }
 
 func TestGenerateBatchReport_LossDeals(t *testing.T) {
-	config := ReportConfig{
-		StartCapital: 100000,
-		From:         time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
-		To:           time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC),
-		RiskFreeRate: 0.10,
-	}
-
-	gen := NewReportGenerator(config)
+	gen := NewReportGenerator(nil)
 
 	// Батч с убыточными сделками
 	dealsBatch := []*deals.Deal{
@@ -261,14 +247,7 @@ func TestGenerateBatchReport_LossDeals(t *testing.T) {
 }
 
 func TestGenerateBatchReport_AllMetricsPresent(t *testing.T) {
-	config := ReportConfig{
-		StartCapital: 100000,
-		From:         time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
-		To:           time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC),
-		RiskFreeRate: 0.10,
-	}
-
-	gen := NewReportGenerator(config)
+	gen := NewReportGenerator(nil)
 
 	dealsBatch := []*deals.Deal{
 		{
@@ -337,8 +316,7 @@ func TestGenerateBatchReport_AllMetricsPresent(t *testing.T) {
 }
 
 func TestGenerateBatchReport_NilConfig(t *testing.T) {
-	config := ReportConfig{StartCapital: 100000}
-	gen := NewReportGenerator(config)
+	gen := NewReportGenerator(nil)
 
 	rawReport, err := gen.GenerateBatchReport(nil)
 	if err != nil {
@@ -351,8 +329,7 @@ func TestGenerateBatchReport_NilConfig(t *testing.T) {
 }
 
 func TestGenerateBatchReport_EmptyBatches(t *testing.T) {
-	config := ReportConfig{StartCapital: 100000}
-	gen := NewReportGenerator(config)
+	gen := NewReportGenerator(nil)
 
 	batchConfig := &GeneralBatchReportConfig{
 		Batches: []GeneralBatchReportItem{},
@@ -369,14 +346,7 @@ func TestGenerateBatchReport_EmptyBatches(t *testing.T) {
 }
 
 func TestGenerateBatchReport_EmptyDealList(t *testing.T) {
-	config := ReportConfig{
-		StartCapital: 100000,
-		From:         time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
-		To:           time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC),
-		RiskFreeRate: 0.10,
-	}
-
-	gen := NewReportGenerator(config)
+	gen := NewReportGenerator(nil)
 
 	batchConfig := &GeneralBatchReportConfig{
 		Batches: []GeneralBatchReportItem{

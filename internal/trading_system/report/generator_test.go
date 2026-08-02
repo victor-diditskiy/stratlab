@@ -85,13 +85,13 @@ func TestGenerateV2_GeneralReportOnly(t *testing.T) {
 		},
 	}
 
-	config := ReportConfig{StartCapital: 100000}
-	gen := NewReportGenerator(config)
+	gen := NewReportGenerator(nil)
 	dt := time.Date(2025, 6, 15, 12, 30, 0, 0, time.UTC)
 
 	genConfig := &GeneratorConfig{
 		GeneralReportConfig: &GeneralReportConfig{DealList: testDeals},
 		Datetime:            dt,
+		StartCapital:        100000,
 	}
 
 	err := gen.GenerateV2(context.Background(), "test_ts", genConfig)
@@ -128,13 +128,13 @@ func TestGenerateV2_CapitalReportOnly(t *testing.T) {
 		},
 	}
 
-	config := ReportConfig{StartCapital: 100000}
-	gen := NewReportGenerator(config)
+	gen := NewReportGenerator(nil)
 	dt := time.Date(2025, 6, 15, 12, 30, 0, 0, time.UTC)
 
 	genConfig := &GeneratorConfig{
 		CapitalReportConfig: &CapitalReportConfig{DealList: testDeals},
 		Datetime:            dt,
+		StartCapital:        100000,
 	}
 
 	err := gen.GenerateV2(context.Background(), "test_ts", genConfig)
@@ -171,8 +171,7 @@ func TestGenerateV2_AllReports(t *testing.T) {
 		},
 	}
 
-	config := ReportConfig{StartCapital: 100000}
-	gen := NewReportGenerator(config)
+	gen := NewReportGenerator(nil)
 	dt := time.Date(2025, 6, 15, 12, 30, 0, 0, time.UTC)
 
 	genConfig := &GeneratorConfig{
@@ -180,6 +179,7 @@ func TestGenerateV2_AllReports(t *testing.T) {
 		CapitalReportConfig:       &CapitalReportConfig{DealList: testDeals},
 		DivDispersionReportConfig: nil, // nil to test it doesn't fail
 		Datetime:                  dt,
+		StartCapital:              100000,
 	}
 
 	err := gen.GenerateV2(context.Background(), "test_ts", genConfig)
@@ -200,8 +200,7 @@ func TestGenerateV2_AllReports(t *testing.T) {
 }
 
 func TestGenerateV2_NilConfigs(t *testing.T) {
-	config := ReportConfig{StartCapital: 100000}
-	gen := NewReportGenerator(config)
+	gen := NewReportGenerator(nil)
 	dt := time.Date(2025, 6, 15, 12, 30, 0, 0, time.UTC)
 
 	// All nil configs - should not fail, just do nothing
@@ -291,8 +290,7 @@ func TestGenerateV2_DivDispersionReport(t *testing.T) {
 		2: {Ticker: "GAZP", Profit: 2000, MFE: 2500},
 	}
 
-	config := ReportConfig{StartCapital: 100000}
-	gen := NewReportGenerator(config)
+	gen := NewReportGenerator(nil)
 	dt := time.Date(2025, 6, 15, 12, 30, 0, 0, time.UTC)
 
 	genConfig := &GeneratorConfig{
@@ -316,8 +314,7 @@ func TestGenerateV2_DivDispersionReport(t *testing.T) {
 }
 
 func TestGenerateV2_DivDispersionReport_NilConfig(t *testing.T) {
-	config := ReportConfig{StartCapital: 100000}
-	gen := NewReportGenerator(config)
+	gen := NewReportGenerator(nil)
 	dt := time.Date(2025, 6, 15, 12, 30, 0, 0, time.UTC)
 
 	// Test with nil config inside DivDispersionReportConfig
@@ -379,13 +376,13 @@ func TestGenerateV2_DealListReport(t *testing.T) {
 		},
 	}
 
-	config := ReportConfig{StartCapital: 100000}
-	gen := NewReportGenerator(config)
+	gen := NewReportGenerator(nil)
 	dt := time.Date(2025, 6, 15, 12, 30, 0, 0, time.UTC)
 
 	genConfig := &GeneratorConfig{
 		DealListReportConfig: &DealListReportConfig{DealList: testDeals},
 		Datetime:             dt,
+		StartCapital:         100000,
 	}
 
 	err := gen.GenerateV2(context.Background(), "test_ts", genConfig)
@@ -415,8 +412,7 @@ func TestGenerateDealListReport_SortedByInDate(t *testing.T) {
 		},
 	}
 
-	config := ReportConfig{StartCapital: 100000}
-	gen := NewReportGenerator(config)
+	gen := NewReportGenerator(nil)
 
 	rawReport, err := gen.generateDealListReport(&DealListReportConfig{DealList: testDeals})
 	if err != nil {
@@ -445,8 +441,7 @@ func TestGenerateDealListReport_SortedByInDate(t *testing.T) {
 }
 
 func TestGenerateDealListReport_Empty(t *testing.T) {
-	config := ReportConfig{StartCapital: 100000}
-	gen := NewReportGenerator(config)
+	gen := NewReportGenerator(nil)
 
 	rawReport, err := gen.generateDealListReport(&DealListReportConfig{DealList: []*deals.Deal{}})
 	if err != nil {
@@ -460,8 +455,7 @@ func TestGenerateDealListReport_Empty(t *testing.T) {
 }
 
 func TestGenerateDealListReport_NilConfig(t *testing.T) {
-	config := ReportConfig{StartCapital: 100000}
-	gen := NewReportGenerator(config)
+	gen := NewReportGenerator(nil)
 
 	_, err := gen.generateDealListReport(nil)
 	if err == nil {

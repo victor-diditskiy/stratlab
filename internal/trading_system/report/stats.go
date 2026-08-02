@@ -156,7 +156,7 @@ func BuildCapitalCurve(deals []DealPointer, startCapital float64, tradingDates [
 
 	// Initialize with start capital at the first date
 	if len(sortedDeals) > 0 {
-		firstDate := sortedDeals[0].OutDate.Truncate(24 * time.Hour)
+		firstDate := sortedDeals[0].InDate.Truncate(24 * time.Hour)
 		capitalByDate[firstDate] = startCapital
 	}
 
@@ -185,68 +185,161 @@ func BuildCapitalCurve(deals []DealPointer, startCapital float64, tradingDates [
 	return capitalPoints
 }
 
-// CalculateDrawdowns рассчитывает максимальную просадку и фиксированную максимальную просадку из кривой капитала
-func CalculateDrawdowns(capitalPoints []CapitalPoint, startCapital float64) (
+// CalculateDrawdowns рассчитывает:
+// - maxDrawdown: классический peak-to-trough по всей кривой капитала (максимум пик - последующий минимум)
+// - maxDrawdownPercent: процент maxDrawdown относительно пика
+// - fixedMaxDrawdown: максимальный убыток по одной сделке (max |Profit| среди убыточных сделок)
+// - fixedMaxDrawdownPercent: процент убытка по одной сделке относительно startCapital
+// - maxDrawdownPeriod: максимальный период просадки (в днях) — от пика до восстановления
+func CalculateDrawdowns(capitalPoints []CapitalPoint, deals []DealPointer, startCapital float64) (
 	maxDrawdown, maxDrawdownPercent float64,
 	maxDrawdownDate time.Time,
-	fixedMaxDrawdown float64,
+	fixedMaxDrawdown, fixedMaxDrawdownPercent float64,
 	fixedMaxDrawdownDate time.Time,
 ) {
-	if len(capitalPoints) == 0 || startCapital <= 0 {
-		return 0, 0, time.Time{}, 0, time.Time{}
+	if startCapital <= 0 {
+		return 0, 0, time.Time{}, 0, 0, time.Time{}
 	}
 
-	// Track max drawdown (minimum capital)
-	minCapital := capitalPoints[0].Capital
-	minCapitalDate := capitalPoints[0].Date // инициализируем первой датой
-	maxDrawdown = startCapital - minCapital // absolute drawdown from start
-
-	// Track fixed max drawdown (peak to trough)
+	// === maxDrawdown: инкрементальный peak-to-trough O(n) ===
 	peak := startCapital
-	fixedMaxDrawdown = 0
-	fixedMaxDrawdownDate = capitalPoints[0].Date
+	maxDrawdown = 0
+	maxDrawdownDate = time.Time{}
 
-	// First pass: find minimum capital and its date
 	for _, cp := range capitalPoints {
-		if cp.Capital < minCapital {
-			minCapital = cp.Capital
-			minCapitalDate = cp.Date
-			maxDrawdown = startCapital - minCapital // absolute drawdown from start
-		}
-	}
-
-	// Second pass: find peak before min and calculate drawdowns
-	peakBeforeMin := startCapital
-	for _, cp := range capitalPoints {
-		// Update peak if current capital is higher
 		if cp.Capital > peak {
+			// Новый пик
 			peak = cp.Capital
-		}
-
-		// Track peak before minimum for max drawdown percent calculation
-		if cp.Date.Before(minCapitalDate) && cp.Capital > peakBeforeMin {
-			peakBeforeMin = cp.Capital
-		}
-
-		// Track fixed max drawdown (current vs start capital, only when below start)
-		// Fixed DD = (startCapital - current) / startCapital * 100
-		if cp.Capital < startCapital {
-			drawdownPercent := float64(startCapital-cp.Capital) / startCapital * 100
-			if drawdownPercent > fixedMaxDrawdown {
-				fixedMaxDrawdown = drawdownPercent
-				fixedMaxDrawdownDate = cp.Date
+		} else {
+			// Просадка от пика
+			drawdown := peak - cp.Capital
+			if drawdown > maxDrawdown {
+				maxDrawdown = drawdown
+				maxDrawdownDate = cp.Date
 			}
 		}
 	}
 
-	// Calculate max drawdown percent (from peak before min to min)
-	if peakBeforeMin > 0 {
-		maxDrawdownPercent = (peakBeforeMin - minCapital) / peakBeforeMin * 100
+	// maxDrawdownPercent: процент относительно пика
+	if peak > 0 {
+		maxDrawdownPercent = (maxDrawdown / peak) * 100
 	}
 
-	maxDrawdownDate = minCapitalDate
+	// === fixedMaxDrawdown: максимальный убыток по одной сделке ===
+	fixedMaxDrawdown = 0
+	fixedMaxDrawdownDate = time.Time{}
 
-	return maxDrawdown, maxDrawdownPercent, maxDrawdownDate, fixedMaxDrawdown, fixedMaxDrawdownDate
+	for _, d := range deals {
+		if d.Profit < 0 && math.Abs(d.Profit) > fixedMaxDrawdown {
+			fixedMaxDrawdown = math.Abs(d.Profit)
+			fixedMaxDrawdownDate = d.OutDate
+		}
+	}
+
+	// fixedMaxDrawdownPercent: процент относительно startCapital
+	if startCapital > 0 {
+		fixedMaxDrawdownPercent = (fixedMaxDrawdown / startCapital) * 100
+	}
+
+	return maxDrawdown, maxDrawdownPercent, maxDrawdownDate, fixedMaxDrawdown, fixedMaxDrawdownPercent, fixedMaxDrawdownDate
+}
+
+// MaxDrawdownPeriodInfo содержит информацию о максимальном периоде просадки
+type MaxDrawdownPeriodInfo struct {
+	StartDate    time.Time // Дата достижения пика
+	EndDate      time.Time // Дата восстановления до пика
+	DurationDays int       // Продолжительность в днях
+	PeakValue    float64   // Значение пика
+	TroughValue  float64   // Минимальное значение в период просадки
+}
+
+// CalculateMaxDrawdownPeriod рассчитывает максимальный период просадки (в днях).
+// Период просадки: от достижения пика (High Watermark) до момента восстановления
+// до значения этого пика.
+// Алгоритм: O(n) - один проход по кривой капитала.
+// Возвращает структуру с информацией о периоде.
+// Период просадки: от даты достижения пика (High Watermark) до даты восстановления
+// до значения этого пика. Если восстановления нет - до последней даты.
+func CalculateMaxDrawdownPeriod(capitalPoints []CapitalPoint) MaxDrawdownPeriodInfo {
+	if len(capitalPoints) == 0 {
+		return MaxDrawdownPeriodInfo{}
+	}
+
+	// maxPeriod: максимальный найденный период просадки
+	var maxPeriod MaxDrawdownPeriodInfo
+
+	// highWatermark: текущий пик (High Watermark)
+	// highWatermarkDate: дата установки текущего пика
+	highWatermark := capitalPoints[0].Capital
+	highWatermarkDate := capitalPoints[0].Date
+
+	// inDrawdown: находимся ли мы в просадке (ниже highWatermark)
+	inDrawdown := false
+	// troughValue: минимальное значение в текущей просадке
+	troughValue := highWatermark
+
+	// recoveryTarget: значение для восстановления (это highWatermark на момент начала просадки)
+	var recoveryTarget float64
+
+	for i := 1; i < len(capitalPoints); i++ {
+		cp := capitalPoints[i]
+
+		if cp.Capital >= highWatermark {
+			// Капитал превысил текущий High Watermark
+
+			// Если мы были в просадке и она завершилась
+			if inDrawdown && cp.Capital >= recoveryTarget {
+				// Период просадки завершён: от highWatermarkDate до cp.Date
+				durationDays := int(cp.Date.Sub(highWatermarkDate).Hours() / 24)
+				if durationDays > maxPeriod.DurationDays {
+					maxPeriod = MaxDrawdownPeriodInfo{
+						StartDate:    highWatermarkDate,
+						EndDate:      cp.Date,
+						DurationDays: durationDays,
+						PeakValue:    highWatermark,
+						TroughValue:  troughValue,
+					}
+				}
+			}
+
+			// Устанавливаем новый пик (High Watermark)
+			highWatermark = cp.Capital
+			highWatermarkDate = cp.Date
+			inDrawdown = false
+			troughValue = highWatermark
+		} else {
+			// Мы в просадке (ниже High Watermark)
+
+			// Если только что начали просадку - запоминаем цель восстановления
+			if !inDrawdown {
+				recoveryTarget = highWatermark
+			}
+
+			inDrawdown = true
+
+			// Обновляем минимум (trough)
+			if cp.Capital < troughValue {
+				troughValue = cp.Capital
+			}
+		}
+	}
+
+	// Если последняя просадка не восстановилась - период от пика до последней даты
+	if inDrawdown && troughValue < highWatermark {
+		lastPoint := capitalPoints[len(capitalPoints)-1]
+		durationDays := int(lastPoint.Date.Sub(highWatermarkDate).Hours() / 24)
+		if durationDays > maxPeriod.DurationDays {
+			maxPeriod = MaxDrawdownPeriodInfo{
+				StartDate:    highWatermarkDate,
+				EndDate:      lastPoint.Date,
+				DurationDays: durationDays,
+				PeakValue:    highWatermark,
+				TroughValue:  troughValue,
+			}
+		}
+	}
+
+	return maxPeriod
 }
 
 // CalculateDailyReturns рассчитывает дневные доходности из кривой капитала с использованием торговых дат

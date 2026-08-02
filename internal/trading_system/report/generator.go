@@ -33,13 +33,14 @@ type GeneratorConfig struct {
 	GeneralReportConfig       *GeneralReportConfig
 	CapitalReportConfig       *CapitalReportConfig
 	DivDispersionReportConfig *DivDispersionReportConfig
-	DealListReportConfig      *DealListReportConfig
-	GeneralBatchReportConfig  *GeneralBatchReportConfig
-	Datetime                  time.Time
-	StartCapital              float64
-	From                      time.Time
-	To                        time.Time
-	RiskFreeRate              float64
+	// DealListReportConfig deprecated. Сделки будут запрашиваться через API. Этот отчет не нужен
+	DealListReportConfig     *DealListReportConfig
+	GeneralBatchReportConfig *GeneralBatchReportConfig
+	Datetime                 time.Time
+	StartCapital             float64
+	From                     time.Time
+	To                       time.Time
+	RiskFreeRate             float64
 }
 
 // GenerateV2 создаёт CSV-отчёты для торговых сделок
@@ -123,11 +124,6 @@ func (g *ReportGenerator) GenerateV2(ctx context.Context, tsName string, config 
 
 // GenerateAndSave генерирует CSV-отчёты и сохраняет их в БД
 func (g *ReportGenerator) GenerateAndSave(ctx context.Context, tsName string, config *GeneratorConfig, executionID string) error {
-	// Генерируем CSV-отчёты
-	if err := g.GenerateV2(ctx, tsName, config); err != nil {
-		return fmt.Errorf("failed to generate CSV reports: %w", err)
-	}
-
 	// Сохраняем отчёты в БД
 	if config.GeneralReportConfig != nil {
 		// Заполняем общие поля из GeneratorConfig
@@ -158,18 +154,6 @@ func (g *ReportGenerator) GenerateAndSave(ctx context.Context, tsName string, co
 
 		if err := g.reportStore.SaveCapitalReport(ctx, executionID, data); err != nil {
 			return fmt.Errorf("failed to save capital report: %w", err)
-		}
-	}
-
-	if config.DealListReportConfig != nil {
-		rawReport, err := g.generateDealListReport(config.DealListReportConfig)
-		if err != nil {
-			return fmt.Errorf("failed to generate deal list report for DB: %w", err)
-		}
-
-		data := convertDealListReportToTyped(rawReport)
-		if err := g.reportStore.SaveDealListReport(ctx, executionID, data); err != nil {
-			return fmt.Errorf("failed to save deal list report: %w", err)
 		}
 	}
 
@@ -314,11 +298,12 @@ func generalReportToRaw(data *store.GeneralReportData) RawReport {
 		{"Средний убыток %", formatPercent(data.AvgLossPercent)},
 		{"Максимум подряд", fmt.Sprintf("%d", data.MaxConsecutiveLosses)},
 		{";"},
-		{"Макс. просадка", formatFloat(data.MaxDrawdown)},
+		{"Макс. просадка (peak-to-trough)", formatFloat(data.MaxDrawdown)},
 		{"День макс. просадки", formatDate(data.MaxDrawdownDate)},
 		{"Макс. просадка %", formatPercent(data.MaxDrawdownPercent)},
-		{"Фикс. макс. просадка", formatFloat(data.FixedMaxDrawdown)},
-		{"День фикс. макс. просадки", formatDate(data.FixedMaxDrawdownDate)},
+		{"Макс. убыток по сделке", formatFloat(data.FixedMaxDrawdown)},
+		{"Макс. убыток по сделке %", formatPercent(data.FixedMaxDrawdownPercent)},
+		{"День макс. убытка", formatDate(data.FixedMaxDrawdownDate)},
 		{";"},
 		{"Профит фактор", formatFloat(data.ProfitFactor)},
 		{"Фактор восстановления", formatFloat(data.RecoveryFactor)},
