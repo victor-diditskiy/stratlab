@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/victor-diditskiy/finam-downloader/internal/di"
 	"log"
 	"time"
 
 	_ "github.com/lib/pq"
+	"github.com/victor-diditskiy/finam-downloader/internal/di"
+	"github.com/victor-diditskiy/finam-downloader/internal/price/cache"
+	"github.com/victor-diditskiy/finam-downloader/internal/price/gluer"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
 )
@@ -26,8 +28,8 @@ func main() {
 	log.Println("Подключение к БД установлено")
 
 	// Получаем конфиг из TS
-	futureSimpleTS := c.MustResolve("futureSimpleTS").(*trading_system.DivFarmingMomentumTS)
-	config := futureSimpleTS.GetConfig().(*trading_system.DivFarmingMomentumConfig)
+	futureSimpleTS := c.FuturesSimpleTS()
+	config := futureSimpleTS.GetConfig().(*trading_system.FuturesSimpleConfig)
 
 	// Вывод конфига в формате JSON
 	jsonConfig, err := json.MarshalIndent(config, "", "  ")
@@ -38,21 +40,45 @@ func main() {
 		fmt.Println(string(jsonConfig))
 	}
 
-	dateFrom := config.DateFrom
-	dateTo := config.DateTo
+	dateFrom := *config.DateFrom
+	dateTo := *config.DateTo
 
 	log.Printf("Период: %s - %s", dateFrom.Format("2006-01-02"), dateTo.Format("2006-01-02"))
+
+	// Создаём GluedPriceCachePool с правильным диапазоном из конфига ТС
+	gluedPriceCache := cache.NewGluedPriceCachePool(
+		ctx,
+		c.PriceCandleStore(),
+		c.SecuritiesStore(),
+		gluer.New(),
+		dateFrom,
+		dateTo,
+	)
+
+	// Downcast к FuturesSimpleTS для вызова SetPriceCache
+	futuresSimpleTSImpl, ok := futureSimpleTS.(*trading_system.FuturesSimpleTS)
+	if !ok {
+		log.Fatal("Не удалось преобразовать TradingSystem в FuturesSimpleTS")
+	}
+
+	// Передаём кэш в FuturesSimpleTS
+	futuresSimpleTSImpl.SetGluedPriceCache(gluedPriceCache)
+
+	log.Println("GluedPriceCachePool создан и передан в FuturesSimpleTS")
 
 	// Получение Executor и запуск
 	executor := c.TSExecutor()
 
 	// Выполнение торговой системы
-	log.Println("Запуск Div Farming Momentum Trading System...")
-	result, err := executor.Execute(ctx, nil)
+	log.Println("Запуск FutureSimple Trading System...")
+	result, err := executor.Execute(ctx, futureSimpleTS)
 	if err != nil {
 		log.Fatalf("Ошибка выполнения ТС: %v", err)
 	}
 
+	if result.Execution != nil {
+		log.Println(fmt.Sprintf("Прогон %s выполнен", result.Execution.ID))
+	}
 	// Проверяем, был ли прогон пропущен
 	if result.IsSkipped {
 		log.Printf("Прогон уже существует, пропущен. Execution ID: %s", result.Execution.ID)
@@ -90,13 +116,15 @@ func main() {
 				println(header)
 			}
 
-			fmt.Printf("%d\t%s\t%.2f\t%.2f\t%.2f\t%.2f\n",
+			fmt.Printf("%d\t%s\t%.2f\t%.2f\t%.2f\t%.2f\t%.2f\t%.2f\n",
 				inc,
 				deal.InDate.Format("2006-01-02"),
 				capital,
 				deal.Profit/capital*100,
 				deal.Commission/capital*100,
 				deal.Slippage/capital*100,
+				deal.MAE,
+				deal.MFE,
 			)
 			/**
 			fmt.Printf("\t\t%d Date: %s. Ticker: %s, Size: %d, InPrice: %.2f; OutPrice: %.2f; P/L: %.2f%%, MFE: %.2f%%, MAE: %.2f%%\n",

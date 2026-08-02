@@ -1,0 +1,27 @@
+description: Сценарии для FutureSimple по годам
+price_cache: "futures"
+price_cache_workers: 5
+combination_workers: 5
+date_from: "2022-06-01"
+date_to: "2026-06-01"
+scenarios:
+  - name: TEST
+    status: enabled # enabled, disabled - для исключения запуска сценария
+    trading_system: FuturesSimple
+    parameters:
+      - name: both
+        type: both
+        params:
+          - name: date_from
+            type: list
+            value: [ '2022-06-15', '2023-06-15',  '2024-06-15', '2025-06-15']
+          - name: date_to
+            type: list
+            value: [ '2023-06-15', '2024-06-15',  '2025-06-15', '2026-06-15']
+
+      - name: start_window_time
+        type: progression # progression, list
+        progression: addition # addition or multiplicative
+        start_value: 600
+        factor: 1
+        iterations: 2

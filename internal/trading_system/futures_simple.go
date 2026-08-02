@@ -79,7 +79,6 @@ type FuturesSimpleTS struct {
 	reportGenerator *report.ReportGenerator
 	config          *FuturesSimpleConfig
 	executions      *store.ExecutionStore
-	dealStore       *store.DealStore
 }
 
 // NewFuturesSimpleTS создаёт новый экземпляр FuturesSimpleTS с конфигом из файла
@@ -90,7 +89,6 @@ func NewFuturesSimpleTS(
 	gluer gluer.Gluer,
 	reportGenerator *report.ReportGenerator,
 	executions *store.ExecutionStore,
-	dealStore *store.DealStore,
 ) (*FuturesSimpleTS, error) {
 	config, err := loadFuturesSimpleConfig(configPath)
 	if err != nil {
@@ -109,7 +107,6 @@ func NewFuturesSimpleTS(
 		reportGenerator: reportGenerator,
 		config:          config,
 		executions:      executions,
-		dealStore:       dealStore,
 	}, nil
 }
 
@@ -135,8 +132,9 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*deals.Deal, error) 
 		return nil, fmt.Errorf("date_to has not been set")
 	}
 
+	localDealFactory := fts.dealFactory.Clone()
 	// Configure deal factory
-	fts.configureDealFactory(config)
+	fts.configureDealFactory(localDealFactory, config)
 
 	securities, err := fts.securityStore.FindBy(ctx, store.SecurityFilter{
 		InstrumentType:      config.InstrumentType,
@@ -175,6 +173,8 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*deals.Deal, error) 
 	capital := *config.StartCapital
 	var position *FutureSimplePosition
 	var koef *float64
+	var maxMFE, maxMAE float64
+	var maxMFEDate, maxMAEDate time.Time
 	for i, price := range gluedPrices {
 		timeInMinutes := fts.getPriceTime(price)
 
@@ -205,6 +205,10 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*deals.Deal, error) 
 			position.EntryPriceIdx = i
 			position.EntryPrices = gluedPrices[i:endIdx]
 
+			// Initialize MFE/MAE tracking
+			maxMFE = 0
+			maxMAE = 0
+
 			koef = nil
 		}
 
@@ -215,6 +219,36 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*deals.Deal, error) 
 
 				position = nil
 				continue
+			}
+
+			// Calculate MFE/MAE while position is open
+			if position.IsOpened() && !position.IsCompleted() {
+				switch position.Type {
+				case deals.LongType:
+					// MFE: max price increase from entry
+					mfe := price.High - position.EntryPrices[0].Close
+					if mfe > maxMFE {
+						maxMFE = mfe
+					}
+					// MAE: max price decrease from entry
+					mae := position.EntryPrices[0].Close - price.Low
+					if mae > maxMAE {
+						maxMAE = mae
+					}
+				case deals.ShortType:
+					// MFE: max price decrease from entry (profit)
+					mfe := position.EntryPrices[0].Close - price.Low
+					if mfe > maxMFE {
+						maxMFE = mfe
+						maxMFEDate = price.Datetime
+					}
+					// MAE: max price increase from entry (loss)
+					mae := position.EntryPrices[0].Close - price.High
+					if mae < maxMAE {
+						maxMAE = mae
+						maxMAEDate = price.Datetime
+					}
+				}
 			}
 
 			{
@@ -308,11 +342,13 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*deals.Deal, error) 
 
 				// make deal
 				// Создаем сделку
-				deal, err := fts.dealFactory.
+				// Convert MFE/MAE to total (for all contracts)
+				deal, err := localDealFactory.
 					WithInPrice(position.EntryPrices).
 					WithOutPrice(position.ExitPrices).
 					WithSize(size).
 					WithPositionPrices(history).
+					WithMAEMFE(maxMFE, maxMFEDate, maxMAE, maxMAEDate).
 					WithSecurity(security).
 					MakeDeal(ticker, position.Type)
 
@@ -330,6 +366,21 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*deals.Deal, error) 
 	return dealsList, nil
 }
 
+func (fts *FuturesSimpleTS) Clone() TradingSystem {
+	dealFactory := fts.dealFactory.Clone().Reset()
+	config := fts.config.Clone()
+	return &FuturesSimpleTS{
+		name:            fts.name,
+		securityStore:   fts.securityStore,
+		gluedPriceCache: fts.gluedPriceCache,
+		dealFactory:     dealFactory,
+		gluer:           fts.gluer,
+		reportGenerator: fts.reportGenerator,
+		config:          config,
+		executions:      fts.executions,
+	}
+}
+
 func (fts *FuturesSimpleTS) getPriceTime(price *store.PriceCandle) int {
 	priceHour := price.Datetime.Hour()
 	priceMin := price.Datetime.Minute()
@@ -345,6 +396,14 @@ func (fts *FuturesSimpleTS) GetConfig() interface{} {
 // ShouldSaveDeals возвращает значение из конфига
 func (fts *FuturesSimpleTS) ShouldSaveDeals() bool {
 	return getEnableSavingDeals(fts.config)
+}
+
+// ShouldSaveExecution возвращает значение из конфига
+func (fts *FuturesSimpleTS) ShouldSaveExecution() bool {
+	if fts.config == nil {
+		return false
+	}
+	return fts.config.EnableSavingExecution
 }
 
 // LoadConfig загружает конфиг из файла
@@ -373,11 +432,11 @@ func (fts *FuturesSimpleTS) ApplyConfig(config interface{}) error {
 }
 
 // configureDealFactory настраивает deal factory с настройками комиссии
-func (fts *FuturesSimpleTS) configureDealFactory(config *FuturesSimpleConfig) {
-	fts.dealFactory.Reset()
+func (fts *FuturesSimpleTS) configureDealFactory(dealFactory deals.DealFactory, config *FuturesSimpleConfig) {
+	dealFactory.Reset()
 
 	if config.AbsoluteCommission != nil {
-		fts.dealFactory.WithAbsoluteCommission(*config.AbsoluteCommission)
+		dealFactory.WithAbsoluteCommission(*config.AbsoluteCommission)
 	}
 }
 

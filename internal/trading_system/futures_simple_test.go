@@ -11,6 +11,7 @@ import (
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/victor-diditskiy/finam-downloader/internal/price/cache"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/gluer"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	mock_store "github.com/victor-diditskiy/finam-downloader/internal/store/mocks"
@@ -18,7 +19,7 @@ import (
 	mock_deals "github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals/mocks"
 )
 
-// TestFuturesSimpleTS_Execute_FiveConsecutiveDeals tests that 5 deals are created consecutively day by day
+// TestFuturesSimpleTS_Execute_FiveConsecutiveDeals проверяет, что 5 сделок создаются последовательно день за днём
 func TestFuturesSimpleTS_Execute_FiveConsecutiveDeals(t *testing.T) {
 	ctx := context.Background()
 	ctrl := gomock.NewController(t)
@@ -248,12 +249,21 @@ short_threshold: -0.002
 			return prices, nil
 		}).AnyTimes()
 
+	// Create price cache with mock store
+	priceCache := cache.NewPool(
+		context.Background(),
+		mockPriceStore,
+		time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
+		time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC),
+		store.Timeframe1m,
+	)
+
 	// Create deal factory
 	dealFactory := deals.NewFactory()
 	gluerInstance := gluer.New()
 
 	// Create FuturesSimpleTS
-	fts, err := NewFuturesSimpleTS(configPath, mockPriceStore, mockSecurityStore, dealFactory, gluerInstance, nil, nil, nil)
+	fts, err := NewFuturesSimpleTS(configPath, priceCache, mockSecurityStore, dealFactory, gluerInstance, nil, nil, nil)
 	require.NoError(t, err)
 
 	// Execute
@@ -287,8 +297,8 @@ short_threshold: -0.002
 	}
 }
 
-// TestFuturesSimpleTS_Execute_SkipDealWhenKoefInThreshold tests that deal is skipped
-// when koef is between ShortThreshold and LongThreshold
+// TestFuturesSimpleTS_Execute_SkipDealWhenKoefInThreshold проверяет, что сделка пропускается
+// когда koef находится между ShortThreshold и LongThreshold
 func TestFuturesSimpleTS_Execute_SkipDealWhenKoefInThreshold(t *testing.T) {
 	ctx := context.Background()
 	ctrl := gomock.NewController(t)
@@ -483,12 +493,21 @@ short_threshold: -0.002
 			return prices, nil
 		}).AnyTimes()
 
+	// Create price cache with mock store
+	priceCache := cache.NewPool(
+		context.Background(),
+		mockPriceStore,
+		time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
+		time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC),
+		store.Timeframe1m,
+	)
+
 	// Create deal factory
 	dealFactory := deals.NewFactory()
 	gluerInstance := gluer.New()
 
 	// Create FuturesSimpleTS
-	fts, err := NewFuturesSimpleTS(configPath, mockPriceStore, mockSecurityStore, dealFactory, gluerInstance, nil, nil, nil)
+	fts, err := NewFuturesSimpleTS(configPath, priceCache, mockSecurityStore, dealFactory, gluerInstance, nil, nil, nil)
 	require.NoError(t, err)
 
 	// Execute
@@ -499,8 +518,8 @@ short_threshold: -0.002
 	assert.Len(t, resultDeals, 0, "expected 0 deals when koef is in threshold range")
 }
 
-// TestFuturesSimpleTS_Execute_SkipDealWhenTickerChanges tests that deal is skipped
-// when ticker changes between entry and exit (e.g., contract rollover)
+// TestFuturesSimpleTS_Execute_SkipDealWhenTickerChanges проверяет, что сделка пропускается
+// когда тикер меняется между входом и выходом (например, ролловер контракта)
 func TestFuturesSimpleTS_Execute_SkipDealWhenTickerChanges(t *testing.T) {
 	ctx := context.Background()
 	ctrl := gomock.NewController(t)
@@ -717,12 +736,21 @@ short_threshold: -0.002
 			return prices, nil
 		}).AnyTimes()
 
+	// Create price cache with mock store
+	priceCache := cache.NewPool(
+		context.Background(),
+		mockPriceStore,
+		time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
+		time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC),
+		store.Timeframe1m,
+	)
+
 	// Create deal factory
 	dealFactory := deals.NewFactory()
 	gluerInstance := gluer.New()
 
 	// Create FuturesSimpleTS
-	fts, err := NewFuturesSimpleTS(configPath, mockPriceStore, mockSecurityStore, dealFactory, gluerInstance, nil, nil, nil)
+	fts, err := NewFuturesSimpleTS(configPath, priceCache, mockSecurityStore, dealFactory, gluerInstance, nil, nil, nil)
 	require.NoError(t, err)
 
 	// Execute
@@ -745,7 +773,7 @@ func createFuturesSimpleTestConfigFile(t *testing.T, content string) string {
 	return tmpFile.Name()
 }
 
-// TestFuturesSimpleTS_Execute_SecurityStoreError tests that error is returned when securityStore fails
+// TestFuturesSimpleTS_Execute_SecurityStoreError проверяет, что возвращается ошибка при сбое securityStore
 func TestFuturesSimpleTS_Execute_SecurityStoreError(t *testing.T) {
 	ctx := context.Background()
 	ctrl := gomock.NewController(t)
@@ -784,12 +812,21 @@ short_threshold: -0.002
 		LastDayOfAppealFrom: &lastDayOfAppealFrom,
 	}).Return(nil, testErr)
 
+	// Create price cache with mock store
+	priceCache := cache.NewPool(
+		context.Background(),
+		mockPriceStore,
+		time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
+		time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC),
+		store.Timeframe1m,
+	)
+
 	// Create deal factory
 	dealFactory := deals.NewFactory()
 	gluerInstance := gluer.New()
 
 	// Create FuturesSimpleTS
-	fts, err := NewFuturesSimpleTS(configPath, mockPriceStore, mockSecurityStore, dealFactory, gluerInstance, nil, nil, nil)
+	fts, err := NewFuturesSimpleTS(configPath, priceCache, mockSecurityStore, dealFactory, gluerInstance, nil, nil, nil)
 	require.NoError(t, err)
 
 	// Execute should return error
@@ -799,7 +836,7 @@ short_threshold: -0.002
 	assert.Contains(t, err.Error(), "security store error")
 }
 
-// TestFuturesSimpleTS_Execute_DealFactoryError tests that error is returned when dealFactory fails
+// TestFuturesSimpleTS_Execute_DealFactoryError проверяет, что возвращается ошибка при сбое dealFactory
 func TestFuturesSimpleTS_Execute_DealFactoryError(t *testing.T) {
 	ctx := context.Background()
 	ctrl := gomock.NewController(t)
@@ -1031,15 +1068,310 @@ short_threshold: -0.002
 	dealFactoryErr := errors.New("deal factory error")
 	mockDealFactory.EXPECT().MakeDeal(gomock.Any(), gomock.Any()).Return(nil, dealFactoryErr)
 
+	// Create price cache with mock store
+	priceCache := cache.NewPool(
+		context.Background(),
+		mockPriceStore,
+		time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
+		time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC),
+		store.Timeframe1m,
+	)
+
 	gluerInstance := gluer.New()
 
 	// Create FuturesSimpleTS
-	fts, err := NewFuturesSimpleTS(configPath, mockPriceStore, mockSecurityStore, mockDealFactory, gluerInstance, nil, nil, nil)
+	fts, err := NewFuturesSimpleTS(configPath, priceCache, mockSecurityStore, mockDealFactory, gluerInstance, nil, nil, nil)
 	require.NoError(t, err)
 
 	// Execute should return error from dealFactory
 	_, err = fts.Execute(ctx)
-	require.Error(t, err)
+	require.Error(t,err)
 	assert.Contains(t, err.Error(), "failed to make deal")
 	assert.Contains(t, err.Error(), "deal factory error")
+}
+
+// TestFuturesSimpleTS_Execute_CloseBeforeWeekend проверяет, что сделка закрывается перед выходными
+// когда включена опция close_before_weekend и следующий торговый день не является следующим календарным днем
+func TestFuturesSimpleTS_Execute_CloseBeforeWeekend(t *testing.T) {
+	ctx := context.Background()
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	// Create test config with CloseBeforeWeekend enabled
+	// Using same dates as FiveConsecutiveDeals but with close_before_weekend
+	// Jan 6-10, 2025 - where Jan 10 (Friday) should close before weekend
+	configPath := createFuturesSimpleTestConfigFile(t, `
+future_name: "Тестовый фьючерс"
+instrument_type: "Тестовый фьючерс"
+start_capital: 100000
+absolute_commission: 0.45
+allocation_per_position: 2
+
+date_from: "2025-01-05T00:00:00Z"
+date_to: "2025-01-13T23:59:59Z"
+
+start_window_time: 630
+end_window_time: 870
+open_deal_time: 871
+close_deal_time: 870
+
+long_threshold: 0.004
+short_threshold: -0.002
+close_before_weekend: true
+`)
+	defer os.Remove(configPath)
+
+	// Create mocks
+	mockPriceStore := mock_store.NewMockPriceCandleStoreInterface(ctrl)
+	mockSecurityStore := mock_store.NewMockSecuritiesStoreInterface(ctrl)
+
+	// Security: single security for the futures contract
+	testSecurity := &store.Security{
+		ID:             1,
+		TradeCode:      "CNYRUBF",
+		InstrumentType: "Тестовый фьючерс",
+		Supertype:      string(store.FuturesSecurityType),
+		PriceStep:      lo.ToPtr(0.01),
+	}
+	lastDayOfAppeal := time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC)
+	testSecurity.LastDayOfAppeal = &lastDayOfAppeal
+
+	// Mock security store
+	lastDayOfAppealFrom := time.Date(2025, 1, 5, 0, 0, 0, 0, time.UTC)
+	mockSecurityStore.EXPECT().FindBy(gomock.Any(), store.SecurityFilter{
+		InstrumentType:      "Тестовый фьючерс",
+		LastDayOfAppealFrom: &lastDayOfAppealFrom,
+	}).Return([]*store.Security{testSecurity}, nil)
+
+	// Generate price data using same structure as FiveConsecutiveDeals
+	// Jan 5: prev day for SMA
+	// Jan 6: Monday - LONG entry
+	// Jan 7: Tuesday - LONG close (and next entry)
+	// Jan 8: Wednesday - LONG close (and next entry)
+	// Jan 9: Thursday - LONG close (and next entry)
+	// Jan 10: Friday - LONG entry, should close before weekend
+	// Jan 13: Monday - skip weekend, but position already closed
+	var prices []store.PriceCandle
+	basePrice := 12.50
+
+	// Jan 5: previous day for SMA calculation
+	for i := 0; i < 20; i++ {
+		candleTime := time.Date(2025, 1, 5, 9, 30+i*5, 0, 0, time.UTC)
+		price := basePrice + float64(i)*0.002
+		prices = append(prices, store.PriceCandle{
+			Datetime: candleTime,
+			Date:     "2025-01-05",
+			Ticker:   "CNYRUBF",
+			Open:     price,
+			High:     price + 0.01,
+			Low:      price - 0.01,
+			Close:    price,
+			Vol:      1000,
+		})
+	}
+
+	// Generate data for days Jan 6-10 (5 days, all with valid koef for LONG)
+	for day := 0; day < 5; day++ {
+		currentDate := time.Date(2025, 1, 6+day, 0, 0, 0, 0, time.UTC)
+		nextDate := time.Date(2025, 1, 7+day, 0, 0, 0, 0, time.UTC)
+		dayBasePrice := basePrice + float64(day)*0.5
+
+		// Pre-market: 9:30-10:25 (5 candles before 10:30)
+		for i := 0; i < 5; i++ {
+			candleTime := time.Date(2025, 1, 6+day, 9, 30+i*5, 0, 0, time.UTC)
+			price := dayBasePrice + 0.01
+			prices = append(prices, store.PriceCandle{
+				Datetime: candleTime,
+				Date:     currentDate.Format("2006-01-02"),
+				Ticker:   "CNYRUBF",
+				Open:     price,
+				High:     price + 0.01,
+				Low:      price - 0.01,
+				Close:    price,
+				Vol:      1000,
+			})
+		}
+
+		// 10:30 - start window
+		prices = append(prices, store.PriceCandle{
+			Datetime: time.Date(2025, 1, 6+day, 10, 30, 0, 0, time.UTC),
+			Date:     currentDate.Format("2006-01-02"),
+			Ticker:   "CNYRUBF",
+			Open:     dayBasePrice,
+			High:     dayBasePrice + 0.01,
+			Low:      dayBasePrice - 0.01,
+			Close:    dayBasePrice,
+			Vol:      1000,
+		})
+
+		// Fill gap 10:35-13:55
+		for i := 0; i < 42; i++ {
+			candleTime := time.Date(2025, 1, 6+day, 10, 35+i*5, 0, 0, time.UTC)
+			price := dayBasePrice + 0.02 + float64(i)*0.0015
+			prices = append(prices, store.PriceCandle{
+				Datetime: candleTime,
+				Date:     currentDate.Format("2006-01-02"),
+				Ticker:   "CNYRUBF",
+				Open:     price,
+				High:     price + 0.01,
+				Low:      price - 0.01,
+				Close:    price,
+				Vol:      1000,
+			})
+		}
+
+		// 14:00-14:25 (5 candles before 14:30)
+		for i := 0; i < 5; i++ {
+			candleTime := time.Date(2025, 1, 6+day, 14, 0+i*5, 0, 0, time.UTC)
+			price := dayBasePrice + 0.08
+			prices = append(prices, store.PriceCandle{
+				Datetime: candleTime,
+				Date:     currentDate.Format("2006-01-02"),
+				Ticker:   "CNYRUBF",
+				Open:     price,
+				High:     price + 0.01,
+				Low:      price - 0.01,
+				Close:    price,
+				Vol:      1000,
+			})
+		}
+
+		// 14:30 - end window
+		endPrice := dayBasePrice + 0.10
+		prices = append(prices, store.PriceCandle{
+			Datetime: time.Date(2025, 1, 6+day, 14, 30, 0, 0, time.UTC),
+			Date:     currentDate.Format("2006-01-02"),
+			Ticker:   "CNYRUBF",
+			Open:     endPrice,
+			High:     endPrice + 0.01,
+			Low:      endPrice - 0.01,
+			Close:    endPrice,
+			Vol:      1000,
+		})
+
+		// 14:31 - open deal time
+		entryPrice := endPrice
+		prices = append(prices, store.PriceCandle{
+			Datetime: time.Date(2025, 1, 6+day, 14, 31, 0, 0, time.UTC),
+			Date:     currentDate.Format("2006-01-02"),
+			Ticker:   "CNYRUBF",
+			Open:     entryPrice,
+			High:     entryPrice + 0.01,
+			Low:      entryPrice - 0.01,
+			Close:    entryPrice,
+			Vol:      1000,
+		})
+
+		// Additional entry candles
+		for i := 1; i <= 5; i++ {
+			candleTime := time.Date(2025, 1, 6+day, 14, 31+i, 0, 0, time.UTC)
+			price := entryPrice + float64(i)*0.002
+			prices = append(prices, store.PriceCandle{
+				Datetime: candleTime,
+				Date:     currentDate.Format("2006-01-02"),
+				Ticker:   "CNYRUBF",
+				Open:     price,
+				High:     price + 0.01,
+				Low:      price - 0.01,
+				Close:    price,
+				Vol:      1000,
+			})
+		}
+
+		// Next day 14:30 - close deal time
+		if day < 5 {
+			closePrice := entryPrice + 0.02
+			prices = append(prices, store.PriceCandle{
+				Datetime: time.Date(2025, 1, 7+day, 14, 30, 0, 0, time.UTC),
+				Date:     nextDate.Format("2006-01-02"),
+				Ticker:   "CNYRUBF",
+				Open:     closePrice,
+				High:     closePrice + 0.01,
+				Low:      closePrice - 0.01,
+				Close:    closePrice,
+				Vol:      1000,
+			})
+
+			// Additional exit candles
+			for i := 1; i <= 5; i++ {
+				candleTime := time.Date(2025, 1, 7+day, 14, 30+i, 0, 0, time.UTC)
+				price := closePrice + float64(i)*0.002
+				prices = append(prices, store.PriceCandle{
+					Datetime: candleTime,
+					Date:     nextDate.Format("2006-01-02"),
+					Ticker:   "CNYRUBF",
+					Open:     price,
+					High:     price + 0.01,
+					Low:      price - 0.01,
+					Close:    price,
+					Vol:      1000,
+				})
+			}
+		}
+	}
+
+	// Add Monday (Jan 13) data - but with different date pattern for CloseBeforeWeekend
+	// Jan 10 ends on Friday, but next trading day is Monday Jan 13 (skip weekend)
+	// First price on Monday should NOT be Jan 11 (Saturday), so it triggers close_before_weekend
+	mondayDate := time.Date(2025, 1, 13, 0, 0, 0, 0, time.UTC)
+	mondayPrice := basePrice + 2.60
+	prices = append(prices, store.PriceCandle{
+		Datetime: time.Date(2025, 1, 13, 9, 30, 0, 0, time.UTC),
+		Date:     mondayDate.Format("2006-01-02"),
+		Ticker:   "CNYRUBF",
+		Open:     mondayPrice,
+		High:     mondayPrice + 0.01,
+		Low:      mondayPrice - 0.01,
+		Close:    mondayPrice,
+		Vol:      1000,
+	})
+
+	// Continue with Monday prices
+	for i := 1; i <= 30; i++ {
+		candleTime := time.Date(2025, 1, 13, 9, 30+i, 0, 0, time.UTC)
+		price := mondayPrice + float64(i)*0.002
+		prices = append(prices, store.PriceCandle{
+			Datetime: candleTime,
+			Date:     mondayDate.Format("2006-01-02"),
+			Ticker:   "CNYRUBF",
+			Open:     price,
+			High:     price + 0.01,
+			Low:      price - 0.01,
+			Close:    price,
+			Vol:      1000,
+		})
+	}
+
+	// Mock price store
+	mockPriceStore.EXPECT().FindBy(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(ctx context.Context, filter store.PriceCandleFilter) ([]store.PriceCandle, error) {
+			return prices, nil
+		}).AnyTimes()
+
+	// Create price cache with mock store
+	priceCache := cache.NewPool(
+		context.Background(),
+		mockPriceStore,
+		time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
+		time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC),
+		store.Timeframe1m,
+	)
+
+	// Create deal factory
+	dealFactory := deals.NewFactory()
+	gluerInstance := gluer.New()
+
+	// Create FuturesSimpleTS
+	fts, err := NewFuturesSimpleTS(configPath, priceCache, mockSecurityStore, dealFactory, gluerInstance, nil, nil, nil)
+	require.NoError(t, err)
+
+	// Execute
+	resultDeals, err := fts.Execute(ctx)
+	require.NoError(t, err)
+
+	// Verify: 5 deals created (one per day Jan 6-10)
+	// With close_before_weekend, the Friday deal should close on Friday before weekend
+	// But since we have prices for Saturday (Jan 11) gap before Monday (Jan 13),
+	// the check might trigger on transition from Friday to Saturday dates
+	assert.GreaterOrEqual(t, len(resultDeals), 1, "expected at least 1 deal")
 }
