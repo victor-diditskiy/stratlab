@@ -9,4 +9,7 @@ const (
 	MomentumConfigPath           = "config/trading_systems/momentum.yaml"
 	FundIndexConfigPath          = "config/trading_systems/fund_index.yaml"
 	TrendCheckConfigPath         = "config/trading_systems/trend_check.yaml"
+	SimpleTrendConfigPath        = "config/trading_systems/simple_trend.yaml"
+	FilteredTrendV1ConfigPath    = "config/trading_systems/filtered_trend_v1.yaml"
+	MultiStrategyConfigPath      = "config/trading_systems/multi_strategy.yaml"
 )

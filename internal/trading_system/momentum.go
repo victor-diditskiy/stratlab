@@ -126,7 +126,7 @@ func (mts *MomentumTS) ApplyConfig(config interface{}) error {
 }
 
 // Execute реализует интерфейс TradingSystem
-func (mts *MomentumTS) Execute(ctx context.Context) ([]*store.Deal, error) {
+func (mts *MomentumTS) Execute(ctx context.Context) ([]*store.Deal, string, error) {
 	config := mts.config
 
 	// Извлекаем даты из конфига
@@ -154,7 +154,7 @@ func (mts *MomentumTS) Execute(ctx context.Context) ([]*store.Deal, error) {
 
 	tradingDates, err := mts.tradingDatesStore.GetTradingDates(ctx)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to get trading dates")
+		return nil, "", errors.Wrap(err, "failed to get trading dates")
 	}
 
 	capital := *config.StartCapital
@@ -163,7 +163,7 @@ func (mts *MomentumTS) Execute(ctx context.Context) ([]*store.Deal, error) {
 		// Получаем топовые акции по моментуму на начало интервала
 		topTickers, err := mts.GetTopMomentumStocks(ctx, rebalanceDate)
 		if err != nil {
-			return nil, fmt.Errorf("Warning: Could not get top momentum stocks for %s: %v\n", rebalanceDate.Format("2006-01-02"), err)
+			return nil, "", fmt.Errorf("Warning: Could not get top momentum stocks for %s: %v\n", rebalanceDate.Format("2006-01-02"), err)
 		}
 
 		if len(topTickers) == 0 {
@@ -191,19 +191,19 @@ func (mts *MomentumTS) Execute(ctx context.Context) ([]*store.Deal, error) {
 			// Получаем цену входа
 			entryPrice, err := mts.getEntryPrice(priceCache, ticker, rebalanceDate)
 			if err != nil {
-				return nil, fmt.Errorf("Warning: Could not get entry price for %s: %v\n", ticker, err)
+				return nil, "", fmt.Errorf("Warning: Could not get entry price for %s: %v\n", ticker, err)
 			}
 
 			// Получаем цену выхода (с запасом на предыдущие дни, если не найдена)
 			exitPrice, err := mts.getExitPrice(priceCache, ticker, *exitDate, entryPrice.Datetime)
 			if err != nil {
-				return nil, fmt.Errorf("Warning: Could not get exit price for %s: %v\n", ticker, err)
+				return nil, "", fmt.Errorf("Warning: Could not get exit price for %s: %v\n", ticker, err)
 			}
 
 			// Получаем историю цен для расчёта MFE/MAE
 			priceHistory, err := mts.getPriceHistoryForPeriod(priceCache, ticker, entryPrice.Datetime, exitPrice.Datetime)
 			if err != nil {
-				return nil, fmt.Errorf("Warning: Could not get price history for %s: %v\n", ticker, err)
+				return nil, "", fmt.Errorf("Warning: Could not get price history for %s: %v\n", ticker, err)
 			}
 
 			// Вычисляем размер
@@ -218,13 +218,13 @@ func (mts *MomentumTS) Execute(ctx context.Context) ([]*store.Deal, error) {
 			// Получаем свечи для входа (с запасом 30 свечей для расчёта проскальзывания)
 			inCandles := priceCache.FindAfter(ticker, entryPrice.Datetime, 31)
 			if len(inCandles) == 0 {
-				return nil, fmt.Errorf("Warning: Could not get in candles for %s: %v\n", ticker, err)
+				return nil, "", fmt.Errorf("Warning: Could not get in candles for %s: %v\n", ticker, err)
 			}
 
 			// Получаем свечи для выхода (с запасом 30 свечей для расчёта проскальзывания)
 			outCandles := priceCache.FindAfter(ticker, exitPrice.Datetime, 31)
 			if len(outCandles) == 0 {
-				return nil, fmt.Errorf("Warning: Could not get out candles for %s: %v\n", ticker, err)
+				return nil, "", fmt.Errorf("Warning: Could not get out candles for %s: %v\n", ticker, err)
 			}
 
 			// Создаём сделку (MFE и MAE будут рассчитаны в MakeDeal с использованием истории цен)
@@ -237,7 +237,7 @@ func (mts *MomentumTS) Execute(ctx context.Context) ([]*store.Deal, error) {
 				MakeDeal(ticker, dealType)
 
 			if err != nil {
-				return nil, fmt.Errorf("Warning: Failed to create deal for %s: %v\n", ticker, err)
+				return nil, "", fmt.Errorf("Warning: Failed to create deal for %s: %v\n", ticker, err)
 			}
 
 			profit += deal.Profit
@@ -263,7 +263,7 @@ func (mts *MomentumTS) Execute(ctx context.Context) ([]*store.Deal, error) {
 	if config.EnableSavingDeals && len(allDeals) > 0 {
 		execID, err := mts.saveDealsToStore(ctx, allDeals, from, to)
 		if err != nil {
-			return nil, fmt.Errorf("failed to save deals: %w", err)
+			return nil, "", fmt.Errorf("failed to save deals: %w", err)
 		}
 		executionID = execID
 	}
@@ -280,7 +280,7 @@ func (mts *MomentumTS) Execute(ctx context.Context) ([]*store.Deal, error) {
 		}
 	}
 
-	return allDeals, nil
+	return allDeals, "", nil
 }
 
 func (mts *MomentumTS) getNextRebalanceDate(tradingDates *store.TradingDates, rebalanceInterval int, curDate, to time.Time) time.Time {

@@ -3,6 +3,9 @@ package di
 import (
 	"database/sql"
 	"fmt"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/futures/trend_check"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/futures/trends"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/multi_strategy"
 	"os"
 
 	_ "github.com/lib/pq"
@@ -137,6 +140,48 @@ func BuildContainer() (*Container, error) {
 	}
 	c.Register("momentumTS", momentumTS)
 
+	multiStrategyTS, err := multi_strategy.NewMultiStrategyTS(
+		config.MultiStrategyConfigPath,
+		c.MustResolve("executionStore").(*store.ExecutionStore),
+		dealFactory,
+		c.MustResolve("dealStore").(*store.DealStore),
+		futuresSimpleTS,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create MultiStrategyTS: %w", err)
+	}
+	c.Register("multiStrategyTS", multiStrategyTS)
+
+	trendCheckTS, err := trend_check.NewTrendCheckTS(
+		config.TrendCheckConfigPath,
+		securitiesStore,
+		dealFactory,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create TrendCheckTS: %w", err)
+	}
+	c.Register("trendCheckTS", trendCheckTS)
+
+	simpleTrendTS, err := trends.NewSimpleTrendTS(
+		config.SimpleTrendConfigPath,
+		securitiesStore,
+		dealFactory,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create SimpleTrendTS: %w", err)
+	}
+	c.Register("simpleTrendTS", simpleTrendTS)
+
+	filteredTrendV1TS, err := trends.NewFilteredTrendV1TS(
+		config.FilteredTrendV1ConfigPath,
+		securitiesStore,
+		dealFactory,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create FilteredTrendV1TS: %w", err)
+	}
+	c.Register("filteredTrendV1TS", filteredTrendV1TS)
+
 	tsFactory := tsfactory.NewFactory(
 		divFarmingTS,
 		divFarmingLongTS,
@@ -144,6 +189,10 @@ func BuildContainer() (*Container, error) {
 		futuresSimpleTS,
 		futuresRTC,
 		momentumTS,
+		multiStrategyTS,
+		trendCheckTS,
+		simpleTrendTS,
+		filteredTrendV1TS,
 	)
 	c.Register("tsFactory", tsFactory)
 
@@ -152,6 +201,7 @@ func BuildContainer() (*Container, error) {
 		c.MustResolve("dealStore").(*store.DealStore),
 		c.MustResolve("reportStore").(*store.ReportStore),
 		reportGen,
+		tradingDatesStore,
 	)
 	c.Register("tsExecutor", executor)
 

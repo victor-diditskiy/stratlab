@@ -59,7 +59,7 @@ func NewDivFarmingTS(
 //     b. В ценах найти 5-ю цену начала дня (цена входа)
 //     c. В ценах найти 5-ю цену конца дня (цена выхода)
 //     d. Создать сделку на основе этих цен
-func (mts *DivFarmingTS) Execute(ctx context.Context) ([]*deals.Deal, error) {
+func (mts *DivFarmingTS) Execute(ctx context.Context) ([]*store.Deal, string, error) {
 	//	start := time.Now()
 	config := mts.config
 
@@ -73,7 +73,7 @@ func (mts *DivFarmingTS) Execute(ctx context.Context) ([]*deals.Deal, error) {
 	}
 
 	if config.KeepPositionIf0DayIsNegative && config.KeepPeriod == 0 {
-		return nil, fmt.Errorf("KeepPeriod should be > 0 if KeepPositionIf0DayIsNegative is true")
+		return nil, "", fmt.Errorf("KeepPeriod should be > 0 if KeepPositionIf0DayIsNegative is true")
 	}
 
 	// Price cache используется если установлен явно (через SetPriceCache)
@@ -96,7 +96,7 @@ func (mts *DivFarmingTS) Execute(ctx context.Context) ([]*deals.Deal, error) {
 
 	dividends, err := mts.dividendStore.GetBy(ctx, filter)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get dividends: %w", err)
+		return nil, "", fmt.Errorf("failed to get dividends: %w", err)
 	}
 
 	// Фильтруем blacklisted тикеры (исключаем их из списка)
@@ -175,7 +175,7 @@ func (mts *DivFarmingTS) Execute(ctx context.Context) ([]*deals.Deal, error) {
 			}
 			rawPrices, err := mts.priceStore.FindBy(ctx, priceFilter)
 			if err != nil {
-				return nil, fmt.Errorf("failed to get prices for %s: %w", div.Ticker, err)
+				return nil, "", fmt.Errorf("failed to get prices for %s: %w", div.Ticker, err)
 			}
 			// Конвертируем в указатели
 			prices = make([]*store.PriceCandle, len(rawPrices))
@@ -262,13 +262,13 @@ func (mts *DivFarmingTS) Execute(ctx context.Context) ([]*deals.Deal, error) {
 		// Get candles for entry (with 30 extra candles for slippage calculation)
 		inCandles, err := mts.getCandlesAfterDate(ctx, div.Ticker, entryPrice.Datetime, config.EntryCandle)
 		if err != nil {
-			return nil, fmt.Errorf("failed to get in candles for %s: %w", div.Ticker, err)
+			return nil, "", fmt.Errorf("failed to get in candles for %s: %w", div.Ticker, err)
 		}
 
 		// Get candles for exit (with 30 extra candles for slippage calculation)
 		outCandles, err := mts.getCandlesAfterDate(ctx, div.Ticker, exitPrice.Datetime, config.ExitCandle)
 		if err != nil {
-			return nil, fmt.Errorf("failed to get out candles for %s: %w", div.Ticker, err)
+			return nil, "", fmt.Errorf("failed to get out candles for %s: %w", div.Ticker, err)
 		}
 
 		alignedCapital := capitalPerPosition
@@ -298,7 +298,7 @@ func (mts *DivFarmingTS) Execute(ctx context.Context) ([]*deals.Deal, error) {
 			MakeDeal(div.Ticker, deals.ShortType)
 
 		if err != nil {
-			return nil, fmt.Errorf("failed to create deal for %s: %w", div.Ticker, err)
+			return nil, "", fmt.Errorf("failed to create deal for %s: %w", div.Ticker, err)
 		}
 
 		capital += deal.Profit
@@ -329,7 +329,7 @@ func (mts *DivFarmingTS) Execute(ctx context.Context) ([]*deals.Deal, error) {
 		*/
 	}
 
-	return dealsList, nil
+	return dealsList, "", nil
 }
 
 func (mts *DivFarmingTS) Clone() TradingSystem {

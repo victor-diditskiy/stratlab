@@ -45,11 +45,12 @@ type TSExecutorInterface interface {
 
 // TradingSystemExecutor выполняет TS с управлением прогонами
 type TradingSystemExecutor struct {
-	execStore   *store.ExecutionStore
-	dealStore   store.DealStoreInterface
-	reportStore store.ReportStoreInterface
-	reportGen   *report.ReportGenerator
-	priceCache  *cache.PriceCachePool
+	execStore    *store.ExecutionStore
+	dealStore    store.DealStoreInterface
+	reportStore  store.ReportStoreInterface
+	reportGen    *report.ReportGenerator
+	priceCache   *cache.PriceCachePool
+	tradingDates store.TradingDateStoreInterface
 }
 
 // NewTradingSystemExecutor создаёт executor без TS (TS нужно установить через WithTradingSystem)
@@ -58,12 +59,14 @@ func NewTradingSystemExecutor(
 	dealStore store.DealStoreInterface,
 	reportStore store.ReportStoreInterface,
 	reportGen *report.ReportGenerator,
+	tradingDates store.TradingDateStoreInterface,
 ) *TradingSystemExecutor {
 	return &TradingSystemExecutor{
-		execStore:   execStore,
-		dealStore:   dealStore,
-		reportStore: reportStore,
-		reportGen:   reportGen,
+		execStore:    execStore,
+		dealStore:    dealStore,
+		reportStore:  reportStore,
+		reportGen:    reportGen,
+		tradingDates: tradingDates,
 	}
 }
 
@@ -83,7 +86,7 @@ func (e *TradingSystemExecutor) Execute(ctx context.Context, tradingSystem Tradi
 
 	// Если есть idempotencyKey - проверяем прогон
 	if shouldSaveExecution && idempotencyKey != "" {
-		exec, err := e.execStore.GetExecutionByIdempotencyKey(ctx, idempotencyKey)
+		exec, err := e.execStore.GetExecutionByIdempotencyKey(ctx, string(tradingSystem.Name()), idempotencyKey)
 		if err != nil {
 			return nil, errors.Wrap(err, "failed to check existing execution")
 		}
@@ -101,7 +104,7 @@ func (e *TradingSystemExecutor) Execute(ctx context.Context, tradingSystem Tradi
 	startCapital := getStartCapital(config)
 
 	// Выполняем TS (tickers берутся из конфига)
-	dealList, err := tradingSystem.Execute(ctx)
+	dealList, realIdempotencyKey, err := tradingSystem.Execute(ctx)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to execute trading system")
 	}
@@ -132,15 +135,10 @@ func (e *TradingSystemExecutor) Execute(ctx context.Context, tradingSystem Tradi
 	totalDeals := len(dealList)
 	profitRel := calculateProfitRel(dealList, startCapital)
 
-	realIdempotencyKey, _, err := getIdempotencyKey(tradingSystem.GetConfig())
-	if err != nil {
+	if realIdempotencyKey != idempotencyKey {
 		if rbErr := tx.Rollback(); rbErr != nil {
 			log.Printf("failed to rollback: %v", rbErr)
 		}
-		return nil, errors.Wrapf(err, "failed to get new key for %s", tradingSystem.Name())
-	}
-
-	if realIdempotencyKey != idempotencyKey {
 		return nil, fmt.Errorf("base key %s not equal to real key %s", idempotencyKey, realIdempotencyKey)
 	}
 
@@ -213,6 +211,14 @@ func (e *TradingSystemExecutor) generateAndSaveReport(ctx context.Context, tsNam
 		return nil
 	}
 
+	tradingDates, err := e.tradingDates.GetTradingDatesFiltered(ctx, store.TradingDatesFilter{
+		From: &from,
+		To:   &to,
+	})
+	if err != nil {
+		return errors.Wrap(err, "failed to get trading dates")
+	}
+
 	// Генерируем и сохраняем отчёт
 	genConfig := &report.GeneratorConfig{
 		Datetime:             time.Now(),
@@ -223,6 +229,7 @@ func (e *TradingSystemExecutor) generateAndSaveReport(ctx context.Context, tsNam
 		GeneralReportConfig:  &report.GeneralReportConfig{DealList: dealList},
 		CapitalReportConfig:  &report.CapitalReportConfig{DealList: dealList},
 		DealListReportConfig: &report.DealListReportConfig{DealList: dealList},
+		TradingDates:         tradingDates.DatesList,
 	}
 
 	// Используем GenerateAndSave для генерации и сохранения

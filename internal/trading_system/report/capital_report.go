@@ -2,14 +2,17 @@ package report
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/statistic"
 )
 
 type CapitalReportConfig struct {
 	DealList     []*deals.Deal
 	StartCapital float64
+	TradingDates []time.Time // Торговые даты периода
 }
 
 // generateCapitalReport создаёт отчёт об изменении капитала
@@ -27,12 +30,7 @@ func (g *ReportGenerator) generateCapitalReport(config *CapitalReportConfig) (*s
 	}
 
 	// Построение кривой капитала
-	dealPointers := make([]DealPointer, len(config.DealList))
-	for i, d := range config.DealList {
-		dealPointers[i] = d
-	}
-
-	capitalPoints := BuildCapitalCurve(dealPointers, config.StartCapital, nil)
+	capitalPoints := statistic.BuildCapitalCurve(config.DealList, config.StartCapital, config.TradingDates)
 
 	var prevCapital float64
 	firstCapital := config.StartCapital

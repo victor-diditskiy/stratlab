@@ -41,6 +41,7 @@ type GeneratorConfig struct {
 	From                     time.Time
 	To                       time.Time
 	RiskFreeRate             float64
+	TradingDates             []time.Time // Торговые даты периода
 }
 
 // GenerateV2 создаёт CSV-отчёты для торговых сделок
@@ -58,6 +59,7 @@ func (g *ReportGenerator) GenerateV2(ctx context.Context, tsName string, config 
 		config.GeneralReportConfig.From = config.From
 		config.GeneralReportConfig.To = config.To
 		config.GeneralReportConfig.RiskFreeRate = config.RiskFreeRate
+		config.GeneralReportConfig.TradingDates = config.TradingDates
 
 		generalFile := filepath.Join(reportsDir, fmt.Sprintf("%s_general.csv", config.Datetime.Format(filenameDateFormat)))
 		generalReport, err := g.generateGeneralReport(config.GeneralReportConfig)
@@ -72,6 +74,7 @@ func (g *ReportGenerator) GenerateV2(ctx context.Context, tsName string, config 
 	if config.CapitalReportConfig != nil {
 		// Заполняем общие поля из GeneratorConfig
 		config.CapitalReportConfig.StartCapital = config.StartCapital
+		config.CapitalReportConfig.TradingDates = config.TradingDates
 
 		// Генерация отчёта о капитале
 		capitalFile := filepath.Join(reportsDir, fmt.Sprintf("%s_capital.csv", config.Datetime.Format(filenameDateFormat)))
@@ -131,6 +134,7 @@ func (g *ReportGenerator) GenerateAndSave(ctx context.Context, tsName string, co
 		config.GeneralReportConfig.From = config.From
 		config.GeneralReportConfig.To = config.To
 		config.GeneralReportConfig.RiskFreeRate = config.RiskFreeRate
+		config.GeneralReportConfig.TradingDates = config.TradingDates
 
 		data, err := g.generateGeneralReport(config.GeneralReportConfig)
 		if err != nil {
@@ -146,6 +150,7 @@ func (g *ReportGenerator) GenerateAndSave(ctx context.Context, tsName string, co
 	if config.CapitalReportConfig != nil {
 		// Заполняем общие поля из GeneratorConfig
 		config.CapitalReportConfig.StartCapital = config.StartCapital
+		config.CapitalReportConfig.TradingDates = config.TradingDates
 
 		data, err := g.generateCapitalReport(config.CapitalReportConfig)
 		if err != nil {

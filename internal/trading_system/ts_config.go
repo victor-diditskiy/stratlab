@@ -379,21 +379,20 @@ type FuturesSimpleConfig struct {
 	EnableSavingExecution bool     `yaml:"enable_saving_execution"` // Сохранять executions в БД
 
 	// Общие настройки
-	InstrumentType        string   `yaml:"instrument_type"`                                                              // Тип инструмента
-	FutureName            *string  `yaml:"future_name"`                                                                  // Название фьючерса
-	StartCapital          *float64 `yaml:"start_capital" scenario:"name=start_capital,type=float64"`                     // начальный капитал
-	AbsoluteCommission    *float64 `yaml:"absolute_commission" scenario:"name=absolute_commission,type=float64"`         // абсолютная комиссия за контракт
-	AllocationPerPosition *float64 `yaml:"allocation_per_position" scenario:"name=allocation_per_position,type=float64"` // аллокация на позицию
+	InstrumentType        string  `yaml:"instrument_type"`                                                              // Тип инструмента
+	StartCapital          float64 `yaml:"start_capital" scenario:"name=start_capital,type=float64"`                     // начальный капитал
+	AbsoluteCommission    float64 `yaml:"absolute_commission" scenario:"name=absolute_commission,type=float64"`         // абсолютная комиссия за контракт
+	AllocationPerPosition float64 `yaml:"allocation_per_position" scenario:"name=allocation_per_position,type=float64"` // аллокация на позицию
 
 	// Период
 	DateFrom *time.Time `yaml:"date_from" scenario:"name=date_from,type=time.Time"` // начальная дата
 	DateTo   *time.Time `yaml:"date_to" scenario:"name=date_to,type=time.Time"`     // конечная дата
 
 	// Временные окна (минуты от начала дня)
-	StartWindowTime *int `yaml:"start_window_time" scenario:"name=start_window_time,type=int"` // начало окна входа (минуты от 00:00)
-	EndWindowTime   *int `yaml:"end_window_time" scenario:"name=end_window_time,type=int"`     // конец окна входа (минуты от 00:00)
-	OpenDealTime    *int `yaml:"open_deal_time" scenario:"name=open_deal_time,type=int"`       // время входа в сделку (минуты от 00:00)
-	CloseDealTime   *int `yaml:"close_deal_time" scenario:"name=close_deal_time,type=int"`     // время выхода из сделки (минуты от 00:00)
+	StartWindowTime int `yaml:"start_window_time" scenario:"name=start_window_time,type=int"` // начало окна входа (минуты от 00:00)
+	EndWindowTime   int `yaml:"end_window_time" scenario:"name=end_window_time,type=int"`     // конец окна входа (минуты от 00:00)
+	OpenDealTime    int `yaml:"open_deal_time" scenario:"name=open_deal_time,type=int"`       // время входа в сделку (минуты от 00:00)
+	CloseDealTime   int `yaml:"close_deal_time" scenario:"name=close_deal_time,type=int"`     // время выхода из сделки (минуты от 00:00)
 
 	// Пороги
 	LongThreshold        float64 `yaml:"long_threshold" scenario:"name=long_threshold,type=float64"`                 // порог для входа в long
@@ -412,7 +411,6 @@ func (c *FuturesSimpleConfig) Clone() *FuturesSimpleConfig {
 		EnableSavingDeals:     c.EnableSavingDeals,
 		EnableSavingExecution: c.EnableSavingExecution,
 		InstrumentType:        c.InstrumentType,
-		FutureName:            c.FutureName,
 		StartCapital:          c.StartCapital,
 		AbsoluteCommission:    c.AbsoluteCommission,
 		AllocationPerPosition: c.AllocationPerPosition,
@@ -440,7 +438,7 @@ func (c *FuturesSimpleConfig) Validate() error {
 		return fmt.Errorf("instrument type should be set")
 	}
 
-	if c.StartCapital == nil || *c.StartCapital <= 0 {
+	if c.StartCapital <= 0 {
 		return fmt.Errorf("start_capital must be greater than 0")
 	}
 
@@ -491,7 +489,7 @@ func (c *FuturesRTCConfig) Validate() error {
 		return fmt.Errorf("instrument type should be set")
 	}
 
-	if c.StartCapital == nil || *c.StartCapital <= 0 {
+	if c.StartCapital <= 0 {
 		return fmt.Errorf("start_capital must be greater than 0")
 	}
 
@@ -587,7 +585,8 @@ func (c *FundIndexConfig) GenerateKey() (string, map[string]interface{}, error) 
 
 // TrendCheckConfig хранит настройки для TrendCheckTS
 type TrendCheckConfig struct {
-	Version string `yaml:"version"`
+	Version string  `yaml:"version"`
+	Label   *string `yaml:"label" scenario:"name=label,type=string"`
 	// Список полей для генерации ключа идемпотентности
 	IdempotencyKey        []string `yaml:"idempotencyKey"`
 	EnableSavingDeals     bool     `yaml:"enable_saving_deals"`     // Сохранять сделки в БД
@@ -602,6 +601,15 @@ type TrendCheckConfig struct {
 	// Период
 	DateFrom *time.Time `yaml:"date_from" scenario:"name=date_from,type=time.Time"` // начальная дата
 	DateTo   *time.Time `yaml:"date_to" scenario:"name=date_to,type=time.Time"`     // конечная дата
+
+	// Периоды скользящих средних для MA Crossover стратегии
+	ShortMAPeriod *int `yaml:"short_ma_period" scenario:"name=short_ma_period,type=int"` // период короткой скользящей средней
+	LongMAPeriod  *int `yaml:"long_ma_period" scenario:"name=long_ma_period,type=int"`   // период длинной скользящей средней
+
+	SkipOpeningOnMorningSession bool `yaml:"skip_opening_on_morning_session"  scenario:"name=skip_opening_on_morning_session,type=bool"` // Пропустить открытие на утренней сессию
+	SkipClosingOnMorningSession bool `yaml:"skip_closing_on_morning_session"  scenario:"name=skip_closing_on_morning_session,type=bool"` // Пропустить закрытие на утренней сессию
+	SkipOpeningOnEveningSession bool `yaml:"skip_opening_on_evening_session"  scenario:"name=skip_opening_on_evening_session,type=bool"` // Пропустить открытие на вечерней сессию
+	SkipClosingOnEveningSession bool `yaml:"skip_closing_on_evening_session"  scenario:"name=skip_closing_on_evening_session,type=bool"` // Пропустить закрытие на вечерней сессию
 }
 
 func (c *TrendCheckConfig) Clone() *TrendCheckConfig {
@@ -616,6 +624,8 @@ func (c *TrendCheckConfig) Clone() *TrendCheckConfig {
 		AllocationPerPosition: c.AllocationPerPosition,
 		DateFrom:              c.DateFrom,
 		DateTo:                c.DateTo,
+		ShortMAPeriod:         c.ShortMAPeriod,
+		LongMAPeriod:          c.LongMAPeriod,
 	}
 }
 
@@ -624,11 +634,80 @@ func (c *TrendCheckConfig) Validate() error {
 	if c == nil {
 		return fmt.Errorf("trend check config is nil")
 	}
+
+	if c.ShortMAPeriod == nil || *c.ShortMAPeriod <= 0 {
+		return fmt.Errorf("short_ma_period must be set and greater than 0")
+	}
+
+	if c.LongMAPeriod == nil || *c.LongMAPeriod <= 0 {
+		return fmt.Errorf("long_ma_period must be set and greater than 0")
+	}
+
+	if *c.ShortMAPeriod >= *c.LongMAPeriod {
+		return fmt.Errorf("short_ma_period (%d) must be less than long_ma_period (%d)",
+			*c.ShortMAPeriod, *c.LongMAPeriod)
+	}
+
 	return nil
 }
 
 // GenerateKey генерирует ключ идемпотентности на основе списка полей из IdempotencyKey
 func (c *TrendCheckConfig) GenerateKey() (string, map[string]interface{}, error) {
+	if c == nil {
+		return "", nil, fmt.Errorf("config is nil")
+	}
+
+	if len(c.IdempotencyKey) == 0 {
+		return "", nil, nil
+	}
+
+	params := make(map[string]interface{}, len(c.IdempotencyKey))
+	var parts []string
+	for _, key := range c.IdempotencyKey {
+		value, err := getFieldValue(c, key)
+		if err != nil {
+			return "", nil, err
+		}
+		parts = append(parts, key+"="+value)
+
+		untypedValue, err := getFieldValueV2(c, key)
+		if err != nil {
+			return "", nil, err
+		}
+
+		params[key] = untypedValue
+	}
+
+	return strings.Join(parts, ";"), params, nil
+}
+
+// SimpleTrendConfig хранит настройки для SimpleTrendTS (копия TrendCheckConfig)
+type SimpleTrendConfig TrendCheckConfig
+
+// Validate проверяет корректность SimpleTrendConfig
+func (c *SimpleTrendConfig) Validate() error {
+	if c == nil {
+		return fmt.Errorf("simple trend config is nil")
+	}
+
+	if c.ShortMAPeriod == nil || *c.ShortMAPeriod <= 0 {
+		return fmt.Errorf("short_ma_period must be set and greater than 0")
+	}
+
+	if c.LongMAPeriod == nil || *c.LongMAPeriod <= 0 {
+		return fmt.Errorf("long_ma_period must be set and greater than 0")
+	}
+
+	if *c.ShortMAPeriod >= *c.LongMAPeriod {
+		return fmt.Errorf("short_ma_period (%d) must be less than long_ma_period (%d)",
+			*c.ShortMAPeriod, *c.LongMAPeriod)
+	}
+
+	return nil
+}
+
+// GenerateKey генерирует ключ идемпотентности на основе списка полей из IdempotencyKey
+func (c *SimpleTrendConfig) GenerateKey() (string, map[string]interface{}, error) {
 	if c == nil {
 		return "", nil, fmt.Errorf("config is nil")
 	}
@@ -647,4 +726,59 @@ func (c *TrendCheckConfig) GenerateKey() (string, map[string]interface{}, error)
 	}
 
 	return strings.Join(parts, ";"), nil, nil
+}
+
+// FilteredTrendV1Config хранит настройки для FilteredTrendV1TS (копия TrendCheckConfig)
+type FilteredTrendV1Config TrendCheckConfig
+
+// Validate проверяет корректность FilteredTrendV1Config
+func (c *FilteredTrendV1Config) Validate() error {
+	if c == nil {
+		return fmt.Errorf("filtered trend v1 config is nil")
+	}
+
+	if c.ShortMAPeriod == nil || *c.ShortMAPeriod <= 0 {
+		return fmt.Errorf("short_ma_period must be set and greater than 0")
+	}
+
+	if c.LongMAPeriod == nil || *c.LongMAPeriod <= 0 {
+		return fmt.Errorf("long_ma_period must be set and greater than 0")
+	}
+
+	if *c.ShortMAPeriod >= *c.LongMAPeriod {
+		return fmt.Errorf("short_ma_period (%d) must be less than long_ma_period (%d)",
+			*c.ShortMAPeriod, *c.LongMAPeriod)
+	}
+
+	return nil
+}
+
+// GenerateKey генерирует ключ идемпотентности на основе списка полей из IdempotencyKey
+func (c *FilteredTrendV1Config) GenerateKey() (string, map[string]interface{}, error) {
+	if c == nil {
+		return "", nil, fmt.Errorf("config is nil")
+	}
+
+	if len(c.IdempotencyKey) == 0 {
+		return "", nil, nil
+	}
+
+	params := make(map[string]interface{}, len(c.IdempotencyKey))
+	var parts []string
+	for _, key := range c.IdempotencyKey {
+		value, err := getFieldValue(c, key)
+		if err != nil {
+			return "", nil, err
+		}
+		parts = append(parts, key+"="+value)
+
+		untypedValue, err := getFieldValueV2(c, key)
+		if err != nil {
+			return "", nil, err
+		}
+
+		params[key] = untypedValue
+	}
+
+	return strings.Join(parts, ";"), params, nil
 }

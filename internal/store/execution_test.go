@@ -79,13 +79,13 @@ func TestStore_GetExecutionByIdempotencyKey(t *testing.T) {
 	require.NoError(t, err)
 
 	// Get by key
-	found, err := store.Executions.GetExecutionByIdempotencyKey(ctx, "test_key_002")
+	found, err := store.Executions.GetExecutionByIdempotencyKey(ctx, exec.TSName, "test_key_002")
 	require.NoError(t, err)
 	assert.NotNil(t, found)
 	assert.Equal(t, "Momentum", found.TSName)
 
 	// Get non-existent
-	notFound, err := store.Executions.GetExecutionByIdempotencyKey(ctx, "non_existent_key")
+	notFound, err := store.Executions.GetExecutionByIdempotencyKey(ctx, found.TSName, "non_existent_key")
 	require.NoError(t, err)
 	assert.Nil(t, notFound)
 }

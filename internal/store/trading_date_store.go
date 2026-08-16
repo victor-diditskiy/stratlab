@@ -61,9 +61,68 @@ func (s *TradingDateStore) AddTradingDates(ctx context.Context, dates []time.Tim
 	return nil
 }
 
+// TradingDatesFilter определяет фильтр для получения торговых дат
+type TradingDatesFilter struct {
+	From *time.Time // Опционально: только даты >= From
+	To   *time.Time // Опционально: только даты <= To
+}
+
+func (s *TradingDateStore) GetTradingDatesFiltered(ctx context.Context, filter TradingDatesFilter) (*TradingDates, error) {
+	query := "SELECT date, string_date FROM trading_dates WHERE 1=1"
+	var args []interface{}
+	argNum := 1
+
+	if filter.From != nil {
+		query += fmt.Sprintf(" AND date >= $%d", argNum)
+		args = append(args, *filter.From)
+		argNum++
+	}
+	if filter.To != nil {
+		query += fmt.Sprintf(" AND date <= $%d", argNum)
+		args = append(args, *filter.To)
+		argNum++
+	}
+
+	query += " ORDER BY date ASC"
+
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to get filtered trading dates")
+	}
+	defer rows.Close()
+
+	result := &TradingDates{
+		DatesMap: make(map[string]struct{}),
+	}
+
+	for rows.Next() {
+		var date time.Time
+		var stringDate string
+
+		err = rows.Scan(&date, &stringDate)
+		if err != nil {
+			return nil, errors.Wrap(err, "failed to scan trading date")
+		}
+
+		result.DatesList = append(result.DatesList, date)
+		result.DatesMap[date.Format("2006-01-02")] = struct{}{}
+	}
+
+	if err = rows.Err(); err != nil {
+		return nil, errors.Wrap(err, "failed to iterate filtered trading dates")
+	}
+
+	sort.Slice(result.DatesList, func(i, j int) bool {
+		return result.DatesList[i].Before(result.DatesList[j])
+	})
+
+	return result, nil
+}
+
 //go:generate mockgen -destination=mocks/trading_date_store_mock.go -package=mocks -source=$GOFILE
 type TradingDateStoreInterface interface {
 	GetTradingDates(ctx context.Context) (*TradingDates, error)
+	GetTradingDatesFiltered(ctx context.Context, filter TradingDatesFilter) (*TradingDates, error)
 	AddTradingDates(ctx context.Context, dates []time.Time) error
 }
 

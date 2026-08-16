@@ -155,6 +155,36 @@ func LoadTrendCheckConfig(path string) (*trading_system.TrendCheckConfig, error)
 	return &config, nil
 }
 
+// LoadSimpleTrendConfig loads SimpleTrendConfig from file
+func LoadSimpleTrendConfig(path string) (*trading_system.SimpleTrendConfig, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read simple trend config: %w", err)
+	}
+
+	var config trading_system.SimpleTrendConfig
+	if err := yaml.Unmarshal(data, &config); err != nil {
+		return nil, fmt.Errorf("failed to parse simple trend config: %w", err)
+	}
+
+	return &config, nil
+}
+
+// LoadFilteredTrendV1Config loads FilteredTrendV1Config from file
+func LoadFilteredTrendV1Config(path string) (*trading_system.FilteredTrendV1Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read filtered trend v1 config: %w", err)
+	}
+
+	var config trading_system.FilteredTrendV1Config
+	if err := yaml.Unmarshal(data, &config); err != nil {
+		return nil, fmt.Errorf("failed to parse filtered trend v1 config: %w", err)
+	}
+
+	return &config, nil
+}
+
 // LoadFundIndexConfig loads FundIndexConfig from file
 func LoadFundIndexConfig(path string) (*trading_system.FundIndexConfig, error) {
 	data, err := os.ReadFile(path)

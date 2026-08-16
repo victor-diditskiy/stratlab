@@ -64,3 +64,18 @@ func (mr *MockTradingDateStoreInterfaceMockRecorder) GetTradingDates(ctx interfa
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetTradingDates", reflect.TypeOf((*MockTradingDateStoreInterface)(nil).GetTradingDates), ctx)
 }
+
+// GetTradingDatesFiltered mocks base method.
+func (m *MockTradingDateStoreInterface) GetTradingDatesFiltered(ctx context.Context, filter store.TradingDatesFilter) (*store.TradingDates, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetTradingDatesFiltered", ctx, filter)
+	ret0, _ := ret[0].(*store.TradingDates)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetTradingDatesFiltered indicates an expected call of GetTradingDatesFiltered.
+func (mr *MockTradingDateStoreInterfaceMockRecorder) GetTradingDatesFiltered(ctx, filter interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetTradingDatesFiltered", reflect.TypeOf((*MockTradingDateStoreInterface)(nil).GetTradingDatesFiltered), ctx, filter)
+}

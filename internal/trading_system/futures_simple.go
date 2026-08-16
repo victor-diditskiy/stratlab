@@ -111,8 +111,12 @@ func NewFuturesSimpleTS(
 }
 
 // Execute выполняет простую торговую систему для фьючерсов
-func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*deals.Deal, error) {
-	config := fts.config
+func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*store.Deal, string, error) {
+	config := *fts.config
+	key, _, err := config.GenerateKey()
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to generate key: %w", err)
+	}
 
 	// Извлекаем даты из конфига
 	var from, to time.Time
@@ -121,7 +125,7 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*deals.Deal, error) 
 	}
 
 	if from.IsZero() {
-		return nil, fmt.Errorf("date_from has not been set")
+		return nil, "", fmt.Errorf("date_from has not been set")
 	}
 
 	if config.DateTo != nil {
@@ -129,19 +133,19 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*deals.Deal, error) 
 	}
 
 	if to.IsZero() {
-		return nil, fmt.Errorf("date_to has not been set")
+		return nil, "", fmt.Errorf("date_to has not been set")
 	}
 
 	localDealFactory := fts.dealFactory.Clone()
 	// Configure deal factory
-	fts.configureDealFactory(localDealFactory, config)
+	fts.configureDealFactory(localDealFactory, &config)
 
 	securities, err := fts.securityStore.FindBy(ctx, store.SecurityFilter{
 		InstrumentType:      config.InstrumentType,
 		LastDayOfAppealFrom: &from,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to find securities: %w", err)
+		return nil, "", fmt.Errorf("failed to find securities: %w", err)
 	}
 
 	securityMap := make(map[string]*store.Security)
@@ -155,10 +159,10 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*deals.Deal, error) 
 		var err error
 		gluedPrices, err = fts.gluedPriceCache.Get(ctx, config.InstrumentType, from, to)
 		if err != nil {
-			return nil, fmt.Errorf("failed to get glued prices from cache: %w", err)
+			return nil, "", fmt.Errorf("failed to get glued prices from cache: %w", err)
 		}
 	} else {
-		return nil, fmt.Errorf("gluedPriceCache is not set - fallback removed")
+		return nil, "", fmt.Errorf("gluedPriceCache is not set - fallback removed")
 	}
 
 	dealsList := make([]*deals.Deal, 0)
@@ -170,20 +174,21 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*deals.Deal, error) 
 	var startWindowPriceIdx, closeWindowPriceIdx int
 	// shouldOpenDeal := false
 
-	capital := *config.StartCapital
+	capital := config.StartCapital
 	var position *FutureSimplePosition
 	var koef *float64
 	var maxMFE, maxMAE float64
 	var maxMFEDate, maxMAEDate time.Time
 	for i, price := range gluedPrices {
-		timeInMinutes := fts.getPriceTime(price)
+		// Время истории смещено на 1 мениту в будущее, поэтому время счеви в реале 13:31 это 13:32 в истории
+		timeInMinutes := fts.getPriceTime(price) - 1
 
-		if timeInMinutes == *config.StartWindowTime {
+		if timeInMinutes == config.StartWindowTime {
 			startWindowSMA = calculateSMA(gluedPrices, i, 5)
 			startWindowPriceIdx = i
 		}
 
-		if timeInMinutes == *config.EndWindowTime {
+		if timeInMinutes == config.EndWindowTime {
 			endWindowSMA = calculateSMA(gluedPrices, i, 5)
 			closeWindowPriceIdx = i
 
@@ -193,7 +198,7 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*deals.Deal, error) 
 			}
 		}
 
-		if koef != nil && timeInMinutes == *config.OpenDealTime {
+		if koef != nil && timeInMinutes == config.OpenDealTime {
 			// Берём 30 свечей вперёд от текущей позиции
 			endIdx := i + PriceSliceLen
 			if endIdx > len(gluedPrices) {
@@ -299,7 +304,7 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*deals.Deal, error) 
 				}
 			}
 
-			if !position.IsCompleted() && timeInMinutes == *config.CloseDealTime {
+			if !position.IsCompleted() && timeInMinutes == config.CloseDealTime {
 				// Берём 30 свечей вперёд от текущей позиции
 				endIdx := i + PriceSliceLen
 				if endIdx > len(gluedPrices) {
@@ -319,12 +324,12 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*deals.Deal, error) 
 
 				ticker := position.EntryPrices[0].Ticker
 
-				capitalPerPosition := capital * *config.AllocationPerPosition
+				capitalPerPosition := capital * config.AllocationPerPosition
 
 				security := securityMap[price.Ticker]
 
 				if security.PriceStep == nil {
-					return nil, errors.Wrap(err, "price step should be set")
+					return nil, "", errors.Wrap(err, "price step should be set")
 				}
 				priceStep := *security.PriceStep
 
@@ -353,8 +358,10 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*deals.Deal, error) 
 					MakeDeal(ticker, position.Type)
 
 				if err != nil {
-					return nil, fmt.Errorf("failed to make deal: %w", err)
+					return nil, "", fmt.Errorf("failed to make deal: %w", err)
 				}
+
+				capital += deal.Profit
 
 				dealsList = append(dealsList, deal)
 
@@ -363,7 +370,7 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*deals.Deal, error) 
 		}
 	}
 
-	return dealsList, nil
+	return dealsList, key, nil
 }
 
 func (fts *FuturesSimpleTS) Clone() TradingSystem {
@@ -435,8 +442,8 @@ func (fts *FuturesSimpleTS) ApplyConfig(config interface{}) error {
 func (fts *FuturesSimpleTS) configureDealFactory(dealFactory deals.DealFactory, config *FuturesSimpleConfig) {
 	dealFactory.Reset()
 
-	if config.AbsoluteCommission != nil {
-		dealFactory.WithAbsoluteCommission(*config.AbsoluteCommission)
+	if config.AbsoluteCommission != 0 {
+		dealFactory.WithAbsoluteCommission(config.AbsoluteCommission)
 	}
 }
 

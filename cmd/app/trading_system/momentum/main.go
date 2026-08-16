@@ -108,7 +108,7 @@ func main() {
 
 	// Выполнение торговой системы
 	log.Println("Запуск Momentum Trading System...")
-	deals, err := factory.Execute(ctx)
+	deals, _, err := factory.Execute(ctx)
 	if err != nil {
 		log.Fatalf("Ошибка выполнения ТС: %v", err)
 	}

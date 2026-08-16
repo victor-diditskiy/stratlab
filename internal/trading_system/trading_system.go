@@ -16,8 +16,11 @@ const (
 	DivFarmingSystemName         TradingSystemName = "DivFarming"
 	DivFarmingLongSystemName     TradingSystemName = "DivFarmingLong"
 	DivFarmingMomentumSystemName TradingSystemName = "DivFarmingMomentum"
-	FundIndexSystemName         TradingSystemName = "FundIndex"
-	TrendCheckSystemName        TradingSystemName = "TrendCheck"
+	FundIndexSystemName          TradingSystemName = "FundIndex"
+	TrendCheckSystemName         TradingSystemName = "TrendCheck"
+	SimpleTrendSystemName        TradingSystemName = "SimpleTrend"
+	FilteredTrendV1SystemName    TradingSystemName = "FilteredTrendV1"
+	MultiStrategySystemName      TradingSystemName = "MultiStrategy"
 )
 
 // TradingSystemName - тип для идентификаторов торговых систем
@@ -51,7 +54,7 @@ type GluedPriceCacheProvider interface {
 type TradingSystem interface {
 	// Execute выполняет торговую систему и возвращает сделки
 	// Даты from/to берутся из конфига ТС
-	Execute(ctx context.Context) ([]*store.Deal, error)
+	Execute(ctx context.Context) ([]*store.Deal, string, error)
 	// Name возвращает название торговой системы
 	Name() TradingSystemName
 	// ApplyConfig применяет конфиг к существующей ТС

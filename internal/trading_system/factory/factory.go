@@ -39,19 +39,19 @@ func (f *Factory) WithTradingSystem(name trading_system.TradingSystemName) (*Fac
 
 // Execute runs the trading factory with the configured trading system
 // Deprecated
-func (f *Factory) Execute(ctx context.Context) ([]*deals.Deal, error) {
+func (f *Factory) Execute(ctx context.Context) ([]*deals.Deal, string, error) {
 	// Validate trading system
 	if len(f.tradingSystems) == 0 {
-		return nil, errors.New("no trading systems registered: must provide at least one trading system when creating Factory")
+		return nil, "", errors.New("no trading systems registered: must provide at least one trading system when creating Factory")
 	}
 
 	if f.activeSystem == "" {
-		return nil, errors.New("no trading system selected: call WithTradingSystem() first")
+		return nil, "", errors.New("no trading system selected: call WithTradingSystem() first")
 	}
 
 	tradingSystem, exists := f.tradingSystems[f.activeSystem]
 	if !exists {
-		return nil, errors.Errorf("trading system '%s' not found. Available systems: %v", f.activeSystem, f.GetAvailableSystems())
+		return nil, "", errors.Errorf("trading system '%s' not found. Available systems: %v", f.activeSystem, f.GetAvailableSystems())
 	}
 
 	// Execute trading system (it uses its own config loaded in constructor)

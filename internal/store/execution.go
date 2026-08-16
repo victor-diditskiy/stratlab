@@ -8,7 +8,7 @@ import (
 // ExecutionStoreInterface defines the interface for execution store operations
 type ExecutionStoreInterface interface {
 	CreateExecution(ctx context.Context, exec *TradingSystemExecution) (*TradingSystemExecution, error)
-	GetExecutionByIdempotencyKey(ctx context.Context, key string) (*TradingSystemExecution, error)
+	GetExecutionByIdempotencyKey(ctx context.Context, tsName string, key string) (*TradingSystemExecution, error)
 	GetExecutionByID(ctx context.Context, id string) (*TradingSystemExecution, error)
 	UpdateExecution(ctx context.Context, exec *TradingSystemExecution) error
 	DeleteBatch(ctx context.Context, ids []string) (int, error)
@@ -42,4 +42,3 @@ type TradingSystemExecution struct {
 	MaxDrawdown      float64 `json:"max_drawdown"`
 	DealCount        int     `json:"deal_count"`
 }
-

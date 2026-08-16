@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
+	gomock "github.com/golang/mock/gomock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	mock_store "github.com/victor-diditskiy/finam-downloader/internal/store/mocks"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
-	gomock "github.com/golang/mock/gomock"
 )
 
 // createMomentumTestConfigFile creates a temporary config file for testing
@@ -219,7 +219,7 @@ start_capital: 100000
 		}).AnyTimes()
 
 	// Execute - using new API without config parameter
-	resultDeals, err := mts.Execute(ctx)
+	resultDeals, _, err := mts.Execute(ctx)
 
 	require.NoError(t, err)
 	require.Len(t, resultDeals, 2) // First rebalance period only (second exits after to date)
@@ -278,7 +278,7 @@ start_capital: 100000
 	mts, err := NewMomentumTS(configPath, mockMomentumStore, mockPriceStore, mockTradingDatesStore, nil, nil, nil)
 	require.NoError(t, err)
 
-	resultDeals, err := mts.Execute(ctx)
+	resultDeals, _, err := mts.Execute(ctx)
 
 	require.NoError(t, err)
 	assert.Len(t, resultDeals, 0)

@@ -216,7 +216,7 @@ date_to: "2026-12-31T23:59:59Z"
 		}).AnyTimes()
 
 	// Execute
-	result, err := ts.Execute(context.Background())
+	result, _, err := ts.Execute(context.Background())
 	require.NoError(t, err)
 
 	// Verify - both LKOH and SBER have enough prices
@@ -284,7 +284,7 @@ date_to: "2026-12-31T23:59:59Z"
 	mockPriceStore.EXPECT().FindBy(gomock.Any(), gomock.Any()).Return(lkohPrices, nil).AnyTimes()
 
 	// Execute
-	result, err := ts.Execute(context.Background())
+	result, _, err := ts.Execute(context.Background())
 	require.NoError(t, err)
 
 	// Verify - only LKOH should be processed (blacklisted tickers excluded)
@@ -393,7 +393,7 @@ date_to: "2026-12-31T23:59:59Z"
 	mockPriceStore.EXPECT().FindBy(gomock.Any(), gomock.Any()).Return(lkohPrices, nil).AnyTimes()
 
 	// Execute
-	result, err := ts.Execute(context.Background())
+	result, _, err := ts.Execute(context.Background())
 	require.NoError(t, err)
 
 	// Verify

@@ -141,3 +141,8 @@ func (c *Container) FuturesSimpleTS() trading_system.TradingSystem {
 func (c *Container) FuturesRTC() trading_system.TradingSystem {
 	return c.MustResolve("futuresRTC").(trading_system.TradingSystem)
 }
+
+// MultiStrategyTS возвращает MultiStrategyTS
+func (c *Container) MultiStrategyTS() trading_system.TradingSystem {
+	return c.MustResolve("multiStrategyTS").(trading_system.TradingSystem)
+}

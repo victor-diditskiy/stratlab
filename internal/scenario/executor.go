@@ -339,7 +339,7 @@ func (e *Executor) executeCombination(
 	}
 
 	if result.Execution == nil {
-		return errors.New("no execution, probably saving deals disabled")
+		return errors.New("no execution, probably saving execution disabled")
 	}
 
 	isSkipped := result.IsSkipped

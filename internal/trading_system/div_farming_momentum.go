@@ -66,22 +66,22 @@ func NewDivFarmingMomentumTS(
 //     b. В ценах найти 5-ю цену начала дня (цена входа)
 //     c. В ценах найти 5-ю цену конца дня (цена выхода)
 //     d. Создать сделку на основе этих цен
-func (mts *DivFarmingMomentumTS) Execute(ctx context.Context) ([]*deals.Deal, error) {
+func (mts *DivFarmingMomentumTS) Execute(ctx context.Context) ([]*store.Deal, string, error) {
 	start := time.Now()
 	config := mts.config
 
 	if config.KeepPositionIf0DayIsNegative && config.KeepPeriod == 0 {
-		return nil, fmt.Errorf("KeepPeriod should be > 0 if KeepPositionIf0DayIsNegative is true")
+		return nil, "", fmt.Errorf("KeepPeriod should be > 0 if KeepPositionIf0DayIsNegative is true")
 	}
 
 	// Проверяем ключ идемпотентности до начала расчётов
 	if config.EnableSavingDeals {
 		key, _, err := config.GenerateKey()
 		if err != nil {
-			return nil, fmt.Errorf("failed to generate idempotency key: %w", err)
+			return nil, "", fmt.Errorf("failed to generate idempotency key: %w", err)
 		}
 		if key == "" {
-			return nil, fmt.Errorf("idempotency key is empty: please configure idempotencyKey in config")
+			return nil, "", fmt.Errorf("idempotency key is empty: please configure idempotencyKey in config")
 		}
 	}
 
@@ -114,7 +114,7 @@ func (mts *DivFarmingMomentumTS) Execute(ctx context.Context) ([]*deals.Deal, er
 
 	dividends, err := mts.dividendStore.GetBy(ctx, filter)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get dividends: %w", err)
+		return nil, "", fmt.Errorf("failed to get dividends: %w", err)
 	}
 
 	// Фильтруем blacklisted тикеры (исключаем их из списка)
@@ -158,7 +158,7 @@ func (mts *DivFarmingMomentumTS) Execute(ctx context.Context) ([]*deals.Deal, er
 			}
 			rawPrices, err := mts.priceStore.FindBy(ctx, priceFilter)
 			if err != nil {
-				return nil, fmt.Errorf("failed to get prices for %s: %w", div.Ticker, err)
+				return nil, "", fmt.Errorf("failed to get prices for %s: %w", div.Ticker, err)
 			}
 			// Конвертируем в указатели
 			prices = make([]*store.PriceCandle, len(rawPrices))
@@ -235,13 +235,13 @@ func (mts *DivFarmingMomentumTS) Execute(ctx context.Context) ([]*deals.Deal, er
 		// Get candles for entry (with 30 extra candles for slippage calculation)
 		inCandles, err := mts.getCandlesAfterDate(ctx, div.Ticker, entryPrice.Datetime, config.EntryCandle)
 		if err != nil {
-			return nil, fmt.Errorf("failed to get in candles for %s: %w", div.Ticker, err)
+			return nil, "", fmt.Errorf("failed to get in candles for %s: %w", div.Ticker, err)
 		}
 
 		// Get candles for exit (with 30 extra candles for slippage calculation)
 		outCandles, err := mts.getCandlesAfterDate(ctx, div.Ticker, exitPrice.Datetime, config.ExitCandle)
 		if err != nil {
-			return nil, fmt.Errorf("failed to get out candles for %s: %w", div.Ticker, err)
+			return nil, "", fmt.Errorf("failed to get out candles for %s: %w", div.Ticker, err)
 		}
 
 		size := int64(capitalPerPosition / entryPrice.Close)
@@ -264,7 +264,7 @@ func (mts *DivFarmingMomentumTS) Execute(ctx context.Context) ([]*deals.Deal, er
 			MakeDeal(div.Ticker, dealType)
 
 		if err != nil {
-			return nil, fmt.Errorf("failed to create deal for %s: %w", div.Ticker, err)
+			return nil, "", fmt.Errorf("failed to create deal for %s: %w", div.Ticker, err)
 		}
 
 		capital += deal.Profit
@@ -313,7 +313,7 @@ func (mts *DivFarmingMomentumTS) Execute(ctx context.Context) ([]*deals.Deal, er
 	if mts.config.EnableSavingDeals && len(dealsList) > 0 {
 		key, _, err := config.GenerateKey()
 		if err != nil {
-			return nil, fmt.Errorf("failed to generate key: %w", err)
+			return nil, "", fmt.Errorf("failed to generate key: %w", err)
 		}
 
 		execID, err := mts.saveDealsToStore(ctx, key, dealsList, from, to)
@@ -331,7 +331,7 @@ func (mts *DivFarmingMomentumTS) Execute(ctx context.Context) ([]*deals.Deal, er
 		}
 	}
 
-	return dealsList, nil
+	return dealsList, "", nil
 }
 
 func (mts *DivFarmingMomentumTS) Clone() TradingSystem {

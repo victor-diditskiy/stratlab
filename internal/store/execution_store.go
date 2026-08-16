@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-
 	"github.com/Masterminds/squirrel"
 	"github.com/lib/pq"
 	"github.com/pkg/errors"
@@ -151,18 +150,18 @@ func (s *ExecutionStore) bindLabelsToExecution(ctx context.Context, exec *Tradin
 }
 
 // GetExecutionByIdempotencyKey returns an execution by its idempotency key
-func (s *ExecutionStore) GetExecutionByIdempotencyKey(ctx context.Context, key string) (*TradingSystemExecution, error) {
+func (s *ExecutionStore) GetExecutionByIdempotencyKey(ctx context.Context, tsName string, key string) (*TradingSystemExecution, error) {
 	db := s.getDB(ctx)
 
 	query := `
 		SELECT id, ts_name, idempotency_key, from_date, to_date, total_deals, profit_rel, created_at, parameters
 		FROM trading_system_executions
-		WHERE idempotency_key = $1
+		WHERE ts_name = $1 and idempotency_key = $2
 	`
 
 	exec := &TradingSystemExecution{}
 	var parameters []byte
-	err := db.QueryRowContext(ctx, query, key).Scan(
+	err := db.QueryRowContext(ctx, query, tsName, key).Scan(
 		&exec.ID,
 		&exec.TSName,
 		&exec.IdempotencyKey,
@@ -275,6 +274,12 @@ func (s *ExecutionStore) DeleteBatch(ctx context.Context, ids []string) (int, er
 	_, err = db.ExecContext(ctx, `DELETE FROM execution_label_bindings WHERE execution_id = ANY($1)`, pq.Array(ids))
 	if err != nil {
 		return 0, errors.Wrap(err, "failed to delete execution label bindings")
+	}
+
+	// Удаляем отчеты
+	_, err = db.ExecContext(ctx, `DELETE FROM reports_general WHERE execution_id = ANY($1)`, pq.Array(ids))
+	if err != nil {
+		return 0, errors.Wrap(err, "failed to delete reports_general")
 	}
 
 	// Удаляем отчеты
