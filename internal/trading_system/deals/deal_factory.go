@@ -39,6 +39,8 @@ type DealFactory interface {
 	WithDailyMFEMAE() DealFactory
 	// WithMAEMFE sets pre-calculated MFE and MAE values (used for optimization)
 	WithMAEMFE(mfe float64, mfeDate time.Time, mae float64, maeDate time.Time) DealFactory
+	// WithBars sets quantity bars on deal
+	WithBars(bars int) DealFactory
 	// MakeDeal creates a new Deal with all configured parameters
 	MakeDeal(ticker string, dealType DealType) (*Deal, error)
 	// Reset resets all configured parameters to create a new deal
@@ -66,6 +68,7 @@ type dealFactory struct {
 	providedMFEDate             time.Time
 	providedMAE                 *float64 // Pre-calculated MAE (total, for all contracts)
 	providedMAEDate             time.Time
+	bars                        int // Bars on deal
 	m                           sync.Mutex
 }
 
@@ -130,8 +133,8 @@ func (f *dealFactory) MakeDeal(ticker string, dealType DealType) (*Deal, error) 
 		mfe = mfeSingle * float64(size)
 		mae = maeSingle * float64(size)
 		if inPrice > 0 {
-			mfeRel = mfeSingle / inPrice * 100
-			maeRel = maeSingle / inPrice * 100
+			mfeRel = mfeSingle / inPrice
+			maeRel = maeSingle / inPrice
 		}
 		// Apply price type conversion
 		mfe = f.calculatePriceBySecurityType(mfe)
@@ -181,6 +184,11 @@ func (f *dealFactory) MakeDeal(ticker string, dealType DealType) (*Deal, error) 
 		SlippageInRel:  slippageInRel,
 		SlippageOut:    slippageOut,
 		SlippageOutRel: slippageOutRel,
+
+		InPrices:  f.inCandles,
+		OutPrices: f.outCandles,
+		History:   f.prices,
+		Bars:      f.bars,
 	}
 
 	return deal, nil
@@ -267,6 +275,11 @@ func (f *dealFactory) WithMAEMFE(mfe float64, mfeDate time.Time, mae float64, ma
 	f.providedMFEDate = mfeDate
 	f.providedMAE = &mae
 	f.providedMAEDate = maeDate
+	return f
+}
+
+func (f *dealFactory) WithBars(bars int) DealFactory {
+	f.bars = bars
 	return f
 }
 
@@ -595,8 +608,8 @@ func (f *dealFactory) calculateMFEMAE(dealType DealType, inPrice float64) (mfe, 
 		}
 	}
 
-	mfeRel = mfeSingle / inPrice * 100
-	maeRel = maeSingle / inPrice * 100
+	mfeRel = mfeSingle / inPrice
+	maeRel = maeSingle / inPrice
 
 	mfe = f.calculatePriceBySecurityType(mfe)
 	mfeSingle = f.calculatePriceBySecurityType(mfeSingle)
@@ -655,7 +668,7 @@ func (f *dealFactory) calculateProfit(dealType DealType, inPrice, outPrice float
 	initialInvestment := inPrice * float64(size)
 
 	if initialInvestment > 0 {
-		profitRel = (profit / initialInvestment) * 100
+		profitRel = profit / initialInvestment
 	}
 
 	return profitSingle, profit, profitRel
@@ -718,13 +731,13 @@ func (f *dealFactory) calculateSlippage(dealType DealType) (slippageIn, slippage
 	// Calculate entry slippage using inCandles (candles after entry)
 	slippageIn = f.calculateSideSlippage(f.inCandles, inPrice, size, dealType)
 	if inPrice > 0 && size > 0 {
-		slippageInRel = (slippageIn / (inPrice * float64(size))) * 100
+		slippageInRel = (slippageIn / (inPrice * float64(size)))
 	}
 
 	// Calculate exit slippage using outCandles (candles after exit)
 	slippageOut = f.calculateSideSlippage(f.outCandles, outPrice, size, dealType)
 	if outPrice > 0 && size > 0 {
-		slippageOutRel = (slippageOut / (outPrice * float64(size))) * 100
+		slippageOutRel = (slippageOut / (outPrice * float64(size)))
 	}
 
 	// Total slippage
@@ -733,7 +746,7 @@ func (f *dealFactory) calculateSlippage(dealType DealType) (slippageIn, slippage
 	// Relative slippage as percentage of initial investment
 	initialInvestment := inPrice * float64(size)
 	if initialInvestment > 0 {
-		totalSlippageRel = (totalSlippage / initialInvestment) * 100
+		totalSlippageRel = (totalSlippage / initialInvestment)
 	}
 
 	return

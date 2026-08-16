@@ -36,6 +36,7 @@ type Deal struct {
 	OutPrice    float64
 	Size        int64
 	Commission  float64
+	Bars        int
 
 	// P/L per unit (includes commission)
 	ProfitSingle float64
@@ -69,12 +70,16 @@ type Deal struct {
 	Slippage    float64
 	SlippageRel float64
 	// Separate slippage for entry and exit
-	SlippageIn       float64
-	SlippageInRel    float64
-	SlippageOut      float64
-	SlippageOutRel   float64
+	SlippageIn     float64
+	SlippageInRel  float64
+	SlippageOut    float64
+	SlippageOutRel float64
 
 	CreatedAt time.Time
+
+	InPrices  []*PriceCandle
+	OutPrices []*PriceCandle
+	History   []*PriceCandle
 }
 
 type DealFilter struct {
