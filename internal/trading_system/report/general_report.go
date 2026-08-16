@@ -7,29 +7,19 @@ import (
 
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/statistic"
 )
 
 type GeneralReportConfig struct {
 	DealList     []*deals.Deal
-	StartCapital float64   // Начальный капитал
-	From         time.Time // Начало периода
-	To           time.Time // Конец периода
-	RiskFreeRate float64   // Годовая безрисковая ставка
+	StartCapital float64     // Начальный капитал
+	From         time.Time   // Начало периода
+	To           time.Time   // Конец периода
+	RiskFreeRate float64     // Годовая безрисковая ставка
+	TradingDates []time.Time // Торговые даты периода
 }
 
 // generateGeneralReport создаёт общий статистический отчёт и возвращает структуру для БД
-// TODO: 100% -> 1, 50% -> 0.5
-//
-//		total_percent
-//		annual_return
-//		monthly_return
-//	 	total_slippage_percent
-// 		total_mfe_percent
-//		total_mae_percent
-//		win_percent
-//		loss_percent
-//
-
 func (g *ReportGenerator) generateGeneralReport(config *GeneralReportConfig) (*store.GeneralReportData, error) {
 	if config == nil {
 		return nil, fmt.Errorf("config is nil")
@@ -39,57 +29,56 @@ func (g *ReportGenerator) generateGeneralReport(config *GeneralReportConfig) (*s
 	dealCount := len(dealList)
 	startCapital := config.StartCapital
 
-	// Если нет сделок - возвращаем пустую структуру
 	if dealCount == 0 {
 		return &store.GeneralReportData{}, nil
 	}
 
 	// === Базовые метрики ===
-	totalProfit := SumProfit(dealList)
-	totalCommission := SumCommission(dealList)
+	totalProfit := statistic.SumProfit(dealList)
+	totalCommission := statistic.SumCommission(dealList)
 	totalCommissionPercent := 0.0
 	if startCapital > 0 {
-		totalCommissionPercent = (totalCommission / startCapital) * 100
+		totalCommissionPercent = totalCommission / startCapital
 	}
-	totalSlippage := SumSlippage(dealList)
+	totalSlippage := statistic.SumSlippage(dealList)
 	totalSlippagePercent := 0.0
 	if startCapital > 0 {
-		totalSlippagePercent = (totalSlippage / startCapital) * 100
+		totalSlippagePercent = totalSlippage / startCapital
 	}
 	profitPercent := 0.0
 	if startCapital > 0 {
-		profitPercent = (totalProfit / startCapital) * 100
+		profitPercent = totalProfit / startCapital
 	}
-	totalMFE := SumMFE(dealList)
-	totalMAE := SumMAE(dealList)
+	totalMFE := statistic.SumMFE(dealList)
+	totalMAE := statistic.SumMAE(dealList)
 	totalMFEPercent := 0.0
 	if startCapital > 0 {
-		totalMFEPercent = (totalMFE / startCapital) * 100
+		totalMFEPercent = totalMFE / startCapital
 	}
 	totalMAEPercent := 0.0
 	if startCapital > 0 {
-		totalMAEPercent = (totalMAE / startCapital) * 100
+		totalMAEPercent = totalMAE / startCapital
 	}
 
 	// === Выигрышные сделки ===
-	wins := FilterWins(dealList)
+	wins := statistic.FilterWins(dealList)
 	winCount := len(wins)
-	winPercent := float64(winCount) / float64(dealCount) * 100
-	totalWinProfit := SumProfit(wins)
-	avgWinProfit := AvgProfit(wins)
-	avgWinPercent := AvgProfitPercent(wins)
+	winPercent := float64(winCount) / float64(dealCount)
+	totalWinProfit := statistic.SumProfit(wins)
+	avgWinProfit := statistic.AvgProfit(wins)
+	avgWinPercent := statistic.AvgProfitPercent(wins)
 
 	// === Убыточные сделки ===
-	losses := FilterLosses(dealList)
+	losses := statistic.FilterLosses(dealList)
 	loseCount := len(losses)
-	losePercent := float64(loseCount) / float64(dealCount) * 100
-	totalLoss := SumProfit(losses)
-	avgLoss := AvgProfit(losses)
-	avgLossPercent := AvgProfitPercent(losses)
+	losePercent := float64(loseCount) / float64(dealCount)
+	totalLoss := statistic.SumProfit(losses)
+	avgLoss := statistic.AvgProfit(losses)
+	avgLossPercent := statistic.AvgProfitPercent(losses)
 
 	// === Max consecutive ===
-	maxConsecutiveWins := MaxConsecutive(dealList, true)
-	maxConsecutiveLosses := MaxConsecutive(dealList, false)
+	maxConsecutiveWins := statistic.MaxConsecutive(dealList, true)
+	maxConsecutiveLosses := statistic.MaxConsecutive(dealList, false)
 
 	// === Profit factor ===
 	var profitFactor float64
@@ -106,48 +95,59 @@ func (g *ReportGenerator) generateGeneralReport(config *GeneralReportConfig) (*s
 	// === Годовая/месячная доходность ===
 	var annualReturn, monthlyReturn float64
 	if config.To.After(config.From) {
-		annualReturn = CalculateAnnualReturn(profitPercent, config.From, config.To)
-		monthlyReturn = CalculateMonthlyReturn(profitPercent, config.From, config.To)
+		annualReturn = statistic.AnnualReturn(profitPercent, config.From, config.To)
+		monthlyReturn = statistic.MonthlyReturn(profitPercent, config.From, config.To)
 	}
 
 	// === Просадки ===
-	capitalPoints := BuildCapitalCurve(dealList, startCapital, nil)
-	maxDrawdown, maxDrawdownPercent, maxDrawdownDate, fixedMaxDrawdown, fixedMaxDrawdownPercent, fixedMaxDrawdownDate := CalculateDrawdowns(capitalPoints, dealList, startCapital)
-	maxDrawdownPeriod := CalculateMaxDrawdownPeriod(capitalPoints)
+	capitalPoints := statistic.BuildCapitalCurve(dealList, startCapital, config.TradingDates)
+	maxDrawdown, maxDrawdownPercent, maxDrawdownDate, fixedMaxDrawdown, fixedMaxDrawdownPercent, fixedMaxDrawdownDate := statistic.Drawdowns(capitalPoints, dealList, startCapital)
+	maxDrawdownPeriod := statistic.MaxDrawdownPeriod(capitalPoints)
 
 	// === Факторы восстановления ===
-	recoveryFactor := CalculateRecoveryFactor(totalProfit, maxDrawdown)
+	recoveryFactor := statistic.RecoveryFactor(totalProfit, maxDrawdown)
 	var fixedRecoveryFactor float64
 	if fixedMaxDrawdown > 0 {
 		fixedRecoveryFactor = totalProfit / fixedMaxDrawdown
 	}
 
-	// === Sharpe и Sortino ===
-	// Используем даты из кривой капитала для расчёта дневных доходностей
-	var tradingDates []time.Time
-	for _, cp := range capitalPoints {
-		tradingDates = append(tradingDates, cp.Date)
-	}
-	dailyReturns := CalculateDailyReturns(capitalPoints, tradingDates)
-	var sharpeRatio, sortinoRatio float64
-	if len(dailyReturns) >= 2 {
-		sharpeRatio = CalculateSharpeRatio(dailyReturns, config.RiskFreeRate)
-		sortinoRatio = CalculateSortinoRatio(dailyReturns, config.RiskFreeRate)
+	// === ConsecutiveLossDrag ===
+	var consecutiveLossDrag float64
+	if profitPercent != 0 {
+		consecutiveLossDrag = (float64(maxConsecutiveLosses) * avgLossPercent) / profitPercent
+	} else {
+		consecutiveLossDrag = -0.00001
 	}
 
-	// === Новые метрики ===
-	// Win/Loss Ratio: winCount / loseCount
+	// === Sharpe, Sortino, StdDev, StdNegativeDev ===
+	dailyReturns := statistic.DailyReturns(capitalPoints)
+
+	var sharpeRatio, sortinoRatio, stdDev, stdNegativeDev float64
+	var semideviation, upsideSemideviation, downsideSemideviation, deviationStability float64
+	if len(dailyReturns) >= 2 {
+		stdDev = statistic.StdDev(dailyReturns)
+		stdNegativeDev = statistic.StdNegativeDev(dailyReturns)
+		avgDailyReturn := statistic.Mean(dailyReturns)
+
+		sharpeRatio = statistic.SharpeRatio(avgDailyReturn, stdDev, config.RiskFreeRate)
+		sortinoRatio = statistic.SortinoRatio(avgDailyReturn, stdNegativeDev, config.RiskFreeRate)
+
+		// === Полуотклонения (Semideviation) ===
+		semideviation = statistic.SemideviationWorseThanAvg(dailyReturns, avgDailyReturn)
+		upsideSemideviation = statistic.UpsideSemideviation(dailyReturns)
+		downsideSemideviation = statistic.DownsideSemideviation(dailyReturns)
+		deviationStability = statistic.DeviationStability(upsideSemideviation, downsideSemideviation)
+	}
+
+	// === Win/Loss Ratio ===
 	var winLossRatio float64
 	if loseCount > 0 {
 		winLossRatio = float64(winCount) / float64(loseCount)
 	} else if winCount > 0 {
-		winLossRatio = float64(winCount) // Если нет убыточных, используем winCount как ratio
+		winLossRatio = float64(winCount)
 	}
 
-	// MathExpectation: то же что AvgProfit
-	mathExpectation := AvgProfit(dealList)
-
-	// MaxWinToAvgWin: MaxWin / AvgWinProfit
+	// === MaxWinToAvgWin ===
 	var maxWinToAvgWin float64
 	maxWin := 0.0
 	for _, w := range wins {
@@ -159,24 +159,24 @@ func (g *ReportGenerator) generateGeneralReport(config *GeneralReportConfig) (*s
 		maxWinToAvgWin = maxWin / avgWinProfit
 	}
 
-	// Calmar Ratio: AnnualReturn / MaxDrawdown3Y
-	// Если период < 3 лет, Calmar = 0
+	// === Calmar Ratio ===
 	var calmarRatio float64
-	calmarRatio = annualReturn / maxDrawdown
+	if maxDrawdown != 0 {
+		calmarRatio = annualReturn / maxDrawdown
+	}
 
-	// AvgMFE: totalMFE / dealCount
+	// === AvgMFE ===
 	avgMFE := 0.0
 	if dealCount > 0 {
 		avgMFE = totalMFE / float64(dealCount)
 	}
 
-	// AvgMAE: totalMAE / dealCount
+	// === AvgMAE ===
 	avgMAE := 0.0
 	if dealCount > 0 {
 		avgMAE = totalMAE / float64(dealCount)
 	}
 
-	// Заполнение структуры для БД
 	data := &store.GeneralReportData{
 		TotalProfit:             totalProfit,
 		TotalCommission:         totalCommission,
@@ -191,8 +191,8 @@ func (g *ReportGenerator) generateGeneralReport(config *GeneralReportConfig) (*s
 		AnnualReturn:            annualReturn,
 		MonthlyReturn:           monthlyReturn,
 		DealCount:               dealCount,
-		AvgProfit:               AvgProfit(dealList),
-		AvgProfitPercent:        AvgProfitPercent(dealList),
+		AvgProfit:               statistic.AvgProfit(dealList),
+		AvgProfitPercent:        statistic.AvgProfitPercent(dealList),
 		WinCount:                winCount,
 		WinPercent:              winPercent,
 		TotalWinProfit:          totalWinProfit,
@@ -211,6 +211,7 @@ func (g *ReportGenerator) generateGeneralReport(config *GeneralReportConfig) (*s
 		FixedMaxDrawdown:        fixedMaxDrawdown,
 		FixedMaxDrawdownPercent: fixedMaxDrawdownPercent,
 		FixedMaxDrawdownDate:    fixedMaxDrawdownDate,
+		ConsecutiveLossDrag:     consecutiveLossDrag,
 		MaxDrawdownPeriodDays:   maxDrawdownPeriod.DurationDays,
 		MaxDrawdownPeriodStart:  maxDrawdownPeriod.StartDate,
 		MaxDrawdownPeriodEnd:    maxDrawdownPeriod.EndDate,
@@ -220,12 +221,17 @@ func (g *ReportGenerator) generateGeneralReport(config *GeneralReportConfig) (*s
 		WinRate:                 winRate,
 		SharpeRatio:             sharpeRatio,
 		SortinoRatio:            sortinoRatio,
+		StdDev:                  stdDev,
+		StdNegativeDev:          stdNegativeDev,
 		CalmarRatio:             calmarRatio,
 		WinLossRatio:            winLossRatio,
-		MathExpectation:         mathExpectation,
 		MaxWinToAvgWin:          maxWinToAvgWin,
 		AvgMFE:                  avgMFE,
 		AvgMAE:                  avgMAE,
+		Semideviation:           semideviation,
+		UpsideSemideviation:     upsideSemideviation,
+		DownsideSemideviation:   downsideSemideviation,
+		DeviationStability:      deviationStability,
 	}
 
 	return data, nil

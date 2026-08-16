@@ -10,7 +10,6 @@ import (
 type ReportStoreInterface interface {
 	SaveReport(ctx context.Context, report *Report) error
 	GetReportsByExecutionID(ctx context.Context, executionID string) ([]*Report, error)
-	GetReportByExecutionIDAndType(ctx context.Context, executionID string, reportType ReportType) (*Report, error)
 	SaveGeneralReport(ctx context.Context, executionID string, data *GeneralReportData) error
 	GetGeneralReport(ctx context.Context, executionID string) (*GeneralReportData, error)
 	FindGeneralByV2(ctx context.Context, filters GeneralReportFiltersV2) ([]*GeneralReport, string, error)
@@ -150,6 +149,10 @@ type GeneralReportData struct {
 	DealCount              int     `json:"deal_count"`         // COUNT(Deals)
 	AvgProfit              float64 `json:"avg_profit"`         // AVG(Deal.Profit)
 	AvgProfitPercent       float64 `json:"avg_profit_percent"` // AVG(Deal.ProfitRel)
+	AvgBars                int     `json:"avg_loss_bars"`      //
+	MedianBars             int     `json:"median_bars"`        //
+	MinBars                int     `json:"min_bars"`           //
+	MaxBars                int     `json:"max_bars"`           //
 
 	// Выигрышные сделки
 	WinCount           int     `json:"win_count"`            // COUNT(Deals WHERE Profit > 0)
@@ -158,6 +161,7 @@ type GeneralReportData struct {
 	AvgWinProfit       float64 `json:"avg_win_profit"`       // AVG(Deals WHERE Profit > 0)
 	AvgWinPercent      float64 `json:"avg_win_percent"`      // AVG(Deals WHERE Profit > 0).ProfitRel
 	MaxConsecutiveWins int     `json:"max_consecutive_wins"` // Max consecutive Profit > 0
+	AvgWinBars         int     `json:"avg_win_bars"`         //
 
 	// Убыточные сделки
 	LoseCount            int     `json:"lose_count"`             // COUNT(Deals WHERE Profit < 0)
@@ -166,6 +170,7 @@ type GeneralReportData struct {
 	AvgLoss              float64 `json:"avg_loss"`               // AVG(Deals WHERE Profit < 0)
 	AvgLossPercent       float64 `json:"avg_loss_percent"`       // AVG(Deals WHERE Profit < 0).ProfitRel
 	MaxConsecutiveLosses int     `json:"max_consecutive_losses"` // Max consecutive Profit < 0
+	AvgLossBars          int     `json:"avg_loss_bars"`          //
 
 	// Продвинутые метрики
 	MaxDrawdown             float64   `json:"max_drawdown"`               // MAX(peak - trough) по кривой капитала
@@ -174,6 +179,7 @@ type GeneralReportData struct {
 	FixedMaxDrawdown        float64   `json:"fixed_max_drawdown"`         // MAX(|Profit|) среди убыточных сделок
 	FixedMaxDrawdownPercent float64   `json:"fixed_max_drawdown_percent"` // (fixedMaxDrawdown / startCapital) * 100%
 	FixedMaxDrawdownDate    time.Time `json:"fixed_max_drawdown_date"`    // Date of deal with max loss
+	ConsecutiveLossDrag     float64   `json:"consecutive_loss_drag"`      // Доля прибыли, съедаемая худшей серией убытков max_consecutive_losses * avg_loss_percent * (-1)/profit_percent
 
 	// Максимальный период просадки
 	MaxDrawdownPeriodDays  int       `json:"max_drawdown_period_days"`  // Период просадки в днях (от пика до восстановления)
@@ -190,11 +196,17 @@ type GeneralReportData struct {
 	CalmarRatio  float64 `json:"calmar_ratio"`  // AnnualReturn / MaxDrawdown3Y
 
 	// Новые метрики
-	WinLossRatio    float64 `json:"win_loss_ratio"`     // winCount / loseCount
-	MathExpectation float64 `json:"math_expectation"`   // AvgProfit (то же что и avg_profit, для совместимости)
-	MaxWinToAvgWin  float64 `json:"max_win_to_avg_win"` // MaxWin / AvgWinProfit
-	AvgMFE          float64 `json:"avg_mfe"`            // totalMFE / dealCount
-	AvgMAE          float64 `json:"avg_mae"`            // totalMAE / dealCount
+	WinLossRatio          float64 `json:"win_loss_ratio"`         // winCount / loseCount
+	MathExpectation       float64 `json:"math_expectation"`       // AvgProfit (то же что и avg_profit, для совместимости)
+	MaxWinToAvgWin        float64 `json:"max_win_to_avg_win"`     // MaxWin / AvgWinProfit
+	AvgMFE                float64 `json:"avg_mfe"`                // totalMFE / dealCount
+	AvgMAE                float64 `json:"avg_mae"`                // totalMAE / dealCount
+	StdDev                float64 `json:"std_dev"`                // Стандартное отклонение дневных доходностей
+	StdNegativeDev        float64 `json:"std_negative_dev"`       // Стандартное отклонение только отрицательных дневных доходностей
+	Semideviation         float64 `json:"semideviation"`          // Полуотклонение
+	UpsideSemideviation   float64 `json:"upside_semideviation"`   // Верхняя Полуотклонение
+	DownsideSemideviation float64 `json:"downside_semideviation"` // Нижняя Полуотклонение
+	DeviationStability    float64 `json:"deviation_stability"`    // Коэффициент стабильности (upside/downside)
 }
 
 // CapitalPoint represents a point on the capital curve
