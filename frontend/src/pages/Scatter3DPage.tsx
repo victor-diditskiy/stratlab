@@ -1,109 +1,46 @@
 import { useState, useEffect } from 'react'
-import { useSearchParams } from 'react-router-dom'
-import { config } from '../config'
+import { useQueryClient } from '@tanstack/react-query'
 import { MultiFilter } from '../components'
-
-// Форматирует даты в полный формат для отправки на бэк
-const formatDatesForBackend = (params: Record<string, (string | number | boolean)[]>): Record<string, (string | number | boolean)[]> => {
-  const formatted: Record<string, (string | number | boolean)[]> = {}
-  for (const [key, values] of Object.entries(params)) {
-    if (key === 'date_from' || key === 'date_to') {
-      formatted[key] = (values as string[]).map(d => `${d} 00:00:00 +0000 UTC`)
-    } else {
-      formatted[key] = values
-    }
-  }
-  return formatted
-}
-import { useLabels, useAbortController } from '../hooks'
-import type { LabelFilterState, GeneralReportItem } from '../types'
+import { useLabels, useFilterState } from '../hooks'
+import { useGeneralReports } from '../api/hooks'
+import { buildSearchParams } from '../utils/api'
+import type { GeneralReportItem } from '../types'
 import { parseIdempotencyKey } from '../utils'
 import ScatterChart3D from '../components/charts/ScatterChart3D'
 
 export function Scatter3DPage() {
-  const [searchParams, setSearchParams] = useSearchParams()
+  const queryClient = useQueryClient()
 
-  const [labelFilter, setLabelFilter] = useState<LabelFilterState>(() => {
-    const paramsJson = searchParams.get('parameters')
-    let parameters: Record<string, (string | number | boolean)[]> = {}
-    if (paramsJson) {
-      try { parameters = JSON.parse(paramsJson) } catch {}
-    }
-    const tsName = searchParams.get('ts_name') || undefined
-    return { parameters, tsName, executionIDs: [] }
-  })
+  const [labelFilter, setLabelFilter] = useFilterState('scatter')
 
   const { availableLabels, availableTradingSystems, labelValuesMap, loading: labelsLoading } = useLabels()
 
-  const [loading, setLoading] = useState(false)
-  const [abortControllerRef, , abortRequest] = useAbortController()
-  const [cachedReports, setCachedReports] = useState<GeneralReportItem[]>([])
+  const [activeParamsString, setActiveParamsString] = useState('')
+  const { data: reports = [], isFetching } = useGeneralReports(activeParamsString)
+
   const [selectedReport, setSelectedReport] = useState<GeneralReportItem | null>(null)
 
   useEffect(() => {
     document.title = '3D Scatter Plot'
   }, [])
 
-  const handleFilterChange = (newFilter: LabelFilterState) => {
-    setLabelFilter(newFilter)
-    const params = new URLSearchParams()
-    // Используем единый JSON формат parameters с типами
-    if (Object.keys(newFilter.parameters).length > 0) {
-      params.set('parameters', JSON.stringify(formatDatesForBackend(newFilter.parameters)))
-    }
-    if (newFilter.tsName) {
-      params.set('ts_name', newFilter.tsName)
-    }
-    setSearchParams(params, { replace: true })
+  const buildScatterPlot = () => {
+    setActiveParamsString(buildSearchParams(labelFilter, { limit: 10000 }).toString())
   }
 
-  const buildScatterPlot = async () => {
-    if (loading) return
-
-    setLoading(true)
-    abortRequest()
-    abortControllerRef.current = new AbortController()
-
-    try {
-      const params = new URLSearchParams()
-
-      if (labelFilter.tsName) {
-        params.set('ts_name', labelFilter.tsName)
-      }
-
-      // Используем parameters напрямую
-      if (Object.keys(labelFilter.parameters).length > 0) {
-        params.set('parameters', JSON.stringify(formatDatesForBackend(labelFilter.parameters)))
-      }
-
-      const res = await fetch(`${config.apiBaseUrl}/api/v2/reports/general?limit=10000&${params.toString()}`, {
-        signal: abortControllerRef.current?.signal,
-      })
-      const data = await res.json()
-      const reports: GeneralReportItem[] = data.reports || []
-
-      console.log(data.reports)
-      setCachedReports(reports)
-    } catch (err) {
-      if ((err as Error).name === 'AbortError') {
-        return
-      }
-      console.error('Failed to load reports:', err)
-      setCachedReports([])
-    } finally {
-      setLoading(false)
-    }
+  const cancelSearch = () => {
+    queryClient.cancelQueries({ queryKey: ['reports'] })
   }
 
   return (
     <div className="page">
-      {loading && (
+      {isFetching && (
         <div className="global-loader-overlay">
           <div className="global-loader">
             <div className="global-loader-spinner"></div>
             <div className="global-loader-text">Загрузка отчетов...</div>
-            {loading && (
-              <button onClick={abortRequest} className="search-button" style={{ padding: '4px 8px', marginLeft: '10px' }} title="Отменить запрос">✕</button>
+            {isFetching && (
+              <button onClick={cancelSearch} className="search-button" style={{ padding: '4px 8px', marginLeft: '10px' }} title="Отменить запрос">✕</button>
             )}
           </div>
         </div>
@@ -116,29 +53,28 @@ export function Scatter3DPage() {
         availableTradingSystems={availableTradingSystems}
         labelValuesMap={labelValuesMap}
         value={labelFilter}
-        onChange={handleFilterChange}
-        onSaveFilter={(name) => console.log('Saved filter:', name)}
-        onApplyFilter={handleFilterChange}
-        filterKey="reports"
-        onMaxLabelsError={(msg) => alert(msg)}
+        onChange={setLabelFilter}
+        onSaveFilter={() => {}}
+        onApplyFilter={setLabelFilter}
+        storageKey="scatter"
       />
 
       <button
         className="search-button"
         onClick={buildScatterPlot}
-        disabled={loading}
+        disabled={isFetching}
       >
-        {loading ? 'Загрузка...' : 'Построить куб'}
+        {isFetching ? 'Загрузка...' : 'Построить куб'}
       </button>
 
-      {cachedReports.length > 0 && (
+      {reports.length > 0 && (
           <div style={{ marginTop: '10px', color: '#888' }}>
-            Загружено точек: {cachedReports.length}
+            Загружено точек: {reports.length}
           </div>
       )}
 
       <ScatterChart3D
-        reports={cachedReports}
+        reports={reports}
         onPointSelect={(report) => setSelectedReport(report || null)}
         xLabel="Profit Factor"
         yLabel="Recovery Factor"

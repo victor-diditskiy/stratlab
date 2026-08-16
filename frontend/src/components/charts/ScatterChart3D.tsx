@@ -73,7 +73,6 @@ const ScatterChart3D = ({ reports = [], onPointSelect, xLabel = 'X', yLabel = 'Y
 
     // Sort years
     const sortedYears = Object.keys(groups).map(Number).sort()
-    const minYear = sortedYears[0] || 2024
 
     // Create year groups with colors
     return sortedYears.map(year => ({
@@ -157,11 +156,12 @@ const ScatterChart3D = ({ reports = [], onPointSelect, xLabel = 'X', yLabel = 'Y
     yearGroups.forEach(group => {
       const color = getColorForYear(group.year, minYear)
       const series = chart.addPointSeries()
-        .setPointStyle({
-          size: 10,
-          shape: 'sphere',
-          fillStyle: new SolidFill({ color: ColorHEX(color) })
-        })
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      ;(series as any).setPointStyle({
+        size: 10,
+        shape: 'sphere',
+        fillStyle: new SolidFill({ color: ColorHEX(color) })
+      })
 
       if (group.points.length > 0) {
         const simplePoints = group.points.map(p => ({ x: p.x, y: p.y, z: p.z }))
@@ -177,7 +177,7 @@ const ScatterChart3D = ({ reports = [], onPointSelect, xLabel = 'X', yLabel = 'Y
   return (
     <div
       ref={chartContainerRef}
-      style={{ width: '100%', 'min-height': '600px', 'height': '80%', background: '#1a1a1a' }}
+      style={{ width: '100%', minHeight: '600px', height: '80%', background: '#1a1a1a' }}
     />
   )
 }

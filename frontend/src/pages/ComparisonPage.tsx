@@ -1,47 +1,26 @@
-import React, { useState, useEffect, useMemo } from 'react'
+import React, { useState, useEffect, useMemo, useCallback } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { config } from '../config'
+import { useQueryClient } from '@tanstack/react-query'
 import { MultiFilter, ConfigModal } from '../components'
-
-// Форматирует даты в полный формат для отправки на бэк
-const formatDatesForBackend = (params: Record<string, (string | number | boolean)[]>): Record<string, (string | number | boolean)[]> => {
-  const formatted: Record<string, (string | number | boolean)[]> = {}
-  for (const [key, values] of Object.entries(params)) {
-    if (key === 'date_from' || key === 'date_to') {
-      formatted[key] = (values as string[]).map(d => `${d} 00:00:00 +0000 UTC`)
-    } else {
-      formatted[key] = values
-    }
-  }
-  return formatted
-}
 import { parseIdempotencyKey, formatMetricValue, getNumericClass, METRICS, METRIC_GROUPS } from '../utils'
-import { useLabels, useAbortController } from '../hooks'
+import { useLabels, useFilterState } from '../hooks'
+import { useGeneralReports } from '../api/hooks'
+import { formatDatesForBackend, buildSearchParams } from '../utils/api'
 import {
   useComparisonReportIds,
   removeFromComparison,
 } from '../modules/ReportComparisonModule'
-import type { LabelFilterState, ComparisonSource, GeneralReportItem } from '../types'
+import type { GeneralReportItem } from '../types'
+
+type ComparisonSource = 'all' | 'long' | 'short'
 
 export function ComparisonPage() {
   const [searchParams, setSearchParams] = useSearchParams()
 
-  const [labelFilter, setLabelFilter] = useState<LabelFilterState>(() => {
-    const paramsJson = searchParams.get('parameters')
-    let parameters: Record<string, (string | number | boolean)[]> = {}
-    if (paramsJson) {
-      try { parameters = JSON.parse(paramsJson) } catch {}
-    }
-    const tsName = searchParams.get('ts_name') || undefined
-    const executionIDs = searchParams.getAll('execution_id')
-    return { parameters, tsName, executionIDs }
-  })
+  const [labelFilter, setLabelFilter] = useFilterState('comparison')
 
   const { availableLabels, availableTradingSystems, labelValuesMap, loading: labelsLoading } = useLabels()
 
-  const [reports, setReports] = useState<GeneralReportItem[]>([])
-  const [loading, setLoading] = useState(false)
-  const [abortControllerRef, , abortRequest] = useAbortController()
   const [source, setSource] = useState<ComparisonSource>('all')
   const [limit, setLimit] = useState(500)
   const [tableScale, setTableScale] = useState<number>(() => {
@@ -67,7 +46,25 @@ export function ComparisonPage() {
       reportIdsFromUrl = [idsParam]
     }
   }
+  const queryClient = useQueryClient()
+  const cancelSearch = useCallback(() => {
+    queryClient.cancelQueries({ queryKey: ['reports'] })
+  }, [queryClient])
+
   const [reportIds, setReportIds] = useState<string[]>(reportIdsFromUrl)
+
+  // Параметры запроса: собираем из фильтра или ID отчётов
+  const [activeParamsString, setActiveParamsString] = useState(() => {
+    if (reportIdsFromUrl.length > 0) {
+      const p = new URLSearchParams()
+      reportIdsFromUrl.forEach(id => p.append('ids', id))
+      p.set('limit', String(limit))
+      return p.toString()
+    }
+    return ''
+  })
+
+  const { data: reports = [], isFetching } = useGeneralReports(activeParamsString)
 
   // Get filtered reports by source (long/short)
   const filteredReports = useMemo(() => {
@@ -88,12 +85,10 @@ export function ComparisonPage() {
     for (const [label, values] of Object.entries(parameters)) {
       if (excludedLabels.includes(label)) continue
       if (values.length === 0) {
-        // Label without value
         if (config[label]) {
           result.push(`${label}=${config[label]}`)
         }
       } else {
-        // Label with values
         for (const value of values) {
           if (config[label] && String(config[label]) === String(value)) {
             result.push(`${label}=${value}`)
@@ -110,82 +105,34 @@ export function ComparisonPage() {
     return (report as unknown as Record<string, unknown>)[metricKey] ?? null
   }
 
-  // Update URL when filter changes
-  const handleFilterChange = (newFilter: LabelFilterState) => {
-    setLabelFilter(newFilter)
-    const params = new URLSearchParams()
-    if (Object.keys(newFilter.parameters).length > 0) {
-      params.set('parameters', JSON.stringify(formatDatesForBackend(newFilter.parameters)))
-    }
-    if (newFilter.tsName) {
-      params.set('ts_name', newFilter.tsName)
-    }
-    setSearchParams(params, { replace: true })
-  }
-
   // Auto-fetch reports when IDs are in URL
   useEffect(() => {
-    if (reportIds.length > 0 && !labelsLoading) {
-      fetchReports()
+    if (reportIds.length > 0 && !labelsLoading && activeParamsString === '') {
+      const p = new URLSearchParams()
+      reportIds.forEach(id => p.append('ids', id))
+      p.set('limit', String(limit))
+      setActiveParamsString(p.toString())
     }
   }, [reportIds, labelsLoading])
 
-  const fetchReports = async (overrideIds?: string[]) => {
-    setLoading(true)
-    abortRequest()
-    abortControllerRef.current = new AbortController()
-
-    try {
-      const params = new URLSearchParams()
-      const idsToUse = overrideIds ?? reportIds
-      if (idsToUse.length > 0) {
-        idsToUse.forEach(id => params.append('ids', id))
-      } else {
-        // Используем parameters напрямую
-        if (Object.keys(labelFilter.parameters).length > 0) {
-          params.set('parameters', JSON.stringify(formatDatesForBackend(labelFilter.parameters)))
-        }
-        if (labelFilter.tsName) {
-          params.set('ts_name', labelFilter.tsName)
-        }
-        if (labelFilter.executionIDs && labelFilter.executionIDs.length > 0) {
-          labelFilter.executionIDs.forEach(id => params.append('execution_id', id))
-        }
-      }
-
-      params.set('limit', String(limit))
-
-      // Update URL
-      const urlParams = new URLSearchParams()
-      if (Object.keys(labelFilter.parameters).length > 0) {
-        urlParams.set('parameters', JSON.stringify(formatDatesForBackend(labelFilter.parameters)))
-      }
-      if (labelFilter.tsName) {
-        urlParams.set('ts_name', labelFilter.tsName)
-      }
-      if (labelFilter.executionIDs && labelFilter.executionIDs.length > 0) {
-        labelFilter.executionIDs.forEach(id => urlParams.append('execution_id', id))
-      }
-      setSearchParams(urlParams, { replace: true })
-
-      const res = await fetch(`${config.apiBaseUrl}/api/v2/reports/general?${params}`, {
-        signal: abortControllerRef.current.signal
-      })
-      if (!res.ok) {
-        setReports([])
-        setLoading(false)
-        return
-      }
-      const data = JSON.parse(await res.text())
-      setReports(data.reports || [])
-    } catch (err: unknown) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
-        return
-      }
-      setReports([])
-    } finally {
-      setLoading(false)
+  // Поиск отчётов
+  const buildParamsString = (overrideIds?: string[]) => {
+    const params = new URLSearchParams()
+    const idsToUse = overrideIds ?? reportIds
+    if (idsToUse.length > 0) {
+      idsToUse.forEach(id => params.append('ids', id))
+    } else {
+      const sp = buildSearchParams(labelFilter)
+      sp.forEach((value, key) => params.append(key, value))
     }
+
+    params.set('limit', String(limit))
+
+    // Update URL
+    const urlParams = buildSearchParams(labelFilter)
+    setSearchParams(urlParams, { replace: true })
+
+    return params.toString()
   }
 
   return (
@@ -196,10 +143,10 @@ export function ComparisonPage() {
         availableTradingSystems={availableTradingSystems}
         labelValuesMap={labelValuesMap}
         value={labelFilter}
-        onChange={handleFilterChange}
+        onChange={setLabelFilter}
         onSaveFilter={() => {}}
-        onApplyFilter={handleFilterChange}
-        filterKey="reports"
+        onApplyFilter={setLabelFilter}
+        storageKey="comparison"
       />
       {comparisonReportIds.length > 0 && (
         <button
@@ -207,9 +154,9 @@ export function ComparisonPage() {
           onClick={() => {
             setShowSelectedOnly(true)
             setReportIds(comparisonReportIds)
-            fetchReports(comparisonReportIds)
+            setActiveParamsString(buildParamsString(comparisonReportIds))
           }}
-          disabled={loading}
+          disabled={isFetching}
         >
           Выбрано для сравнения ({comparisonReportIds.length})
         </button>
@@ -220,11 +167,11 @@ export function ComparisonPage() {
         onClick={() => {
           setShowSelectedOnly(false)
           setReportIds([])
-          fetchReports()
+          setActiveParamsString(buildParamsString())
         }}
-        disabled={loading}
+        disabled={isFetching}
       >
-        {loading ? 'Поиск...' : 'Найти отчеты'}
+        {isFetching ? 'Поиск...' : 'Найти отчеты'}
       </button>
 
       <div className="limit-selector">
@@ -337,7 +284,7 @@ export function ComparisonPage() {
                                       e.stopPropagation()
                                       removeFromComparison(comparisonReportIds, setComparisonReportIds, report.id)
                                       if (showSelectedOnly) {
-                                        fetchReports()
+                                        setActiveParamsString(buildParamsString())
                                       }
                                     }}
                                     title="Убрать из сравнения"
@@ -404,13 +351,17 @@ export function ComparisonPage() {
               )}
             </>
           </div>
-        {loading && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <div className="spinner"></div>
-            <button onClick={abortRequest} className="search-button" style={{ padding: '4px 8px' }} title="Отменить запрос">✕</button>
+        </div>
+      )}
+
+      {isFetching && (
+        <div className="global-loader-overlay">
+          <div className="global-loader">
+            <div className="global-loader-spinner"></div>
+            <div className="global-loader-text">Загрузка отчетов...</div>
+            <button onClick={cancelSearch} className="search-button" style={{ padding: '4px 8px' }} title="Отменить запрос">✕</button>
           </div>
-        )}
-      </div>
+        </div>
       )}
       {selectedConfigReport && (
         <ConfigModal

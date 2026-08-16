@@ -1,6 +1,7 @@
-import { useEffect, useState, useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import type { DealItem } from '../types'
-import { config } from '../config'
+import { useDeals } from '../api/hooks'
+import { ModalShell } from './ModalShell'
 
 interface DealsModalProps {
   executionId: string
@@ -8,55 +9,14 @@ interface DealsModalProps {
 }
 
 export function DealsModal({ executionId, onClose }: DealsModalProps) {
-  const [deals, setDeals] = useState<DealItem[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    const fetchDeals = async () => {
-      try {
-        setLoading(true)
-        const res = await fetch(`${config.apiBaseUrl}/api/v1/deals?execution_id=${executionId}`)
-        if (!res.ok) {
-          throw new Error(`Ошибка ${res.status}`)
-        }
-        const data = await res.json()
-        setDeals(data.deals)
-        setError(null)
-      } catch (err) {
-        console.error('DealsModal - Failed to fetch deals:', err)
-        setError('Не удалось загрузить сделки')
-      } finally {
-        setLoading(false)
-      }
-    }
-
-    fetchDeals()
-  }, [executionId])
-
-  // Close on escape key
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    document.addEventListener('keydown', handleKeyDown)
-    return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [onClose])
+  const { data: deals = [], isFetching, isError } = useDeals(executionId)
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-content modal-wide" onClick={e => e.stopPropagation()}>
-        <div className="modal-header">
-          <h3>Сделки</h3>
-          <button className="modal-close" onClick={onClose}>×</button>
-        </div>
-        <div className="modal-body">
-          {loading && <div className="spinner"></div>}
-          {error && <p className="error">{error}</p>}
-          {!loading && !error && <DealsTable deals={deals} />}
-        </div>
-      </div>
-    </div>
+    <ModalShell title="Сделки" onClose={onClose} className="modal-wide">
+      {isFetching && <div className="spinner"></div>}
+      {isError && <p className="error">Не удалось загрузить сделки</p>}
+      {!isFetching && !isError && <DealsTable deals={deals} />}
+    </ModalShell>
   )
 }
 
@@ -130,7 +90,7 @@ function DealsTable({ deals }: { deals: DealItem[] }) {
             <tr key={deal.id}>
               <td>{idx + 1}</td>
               <td>{deal.ticker}</td>
-              <td>{deal.deal_type === 'long' ? 'L' : 'S'}</td>
+              <td>{deal.type === 'long' ? 'L' : 'S'}</td>
               <td>{new Date(deal.in_date).toLocaleDateString('ru-RU')}</td>
               <td>{deal.in_price?.toFixed(2) ?? '-'}</td>
               <td>{deal.out_date ? new Date(deal.out_date).toLocaleDateString('ru-RU') : '-'}</td>
@@ -138,11 +98,11 @@ function DealsTable({ deals }: { deals: DealItem[] }) {
               <td>{deal.size}</td>
               <td>{deal.commission?.toFixed(2) ?? '-'}</td>
               <td className={deal.profit >= 0 ? 'profit' : 'loss'}>{deal.profit?.toFixed(2) ?? '-'}</td>
-              <td className={deal.profit_rel >= 0 ? 'profit' : 'loss'}>{deal.profit_rel?.toFixed(2) ?? '-'}%</td>
+              <td className={deal.profit_rel >= 0 ? 'profit' : 'loss'}>{(deal.profit_rel * 100).toFixed(2)}%</td>
               <td>{deal.mfe?.toFixed(2) ?? '-'}</td>
-              <td className={deal.mfe_rel >= 0 ? 'profit' : 'loss'}>{deal.mfe_rel?.toFixed(2) ?? '-'}%</td>
+              <td className={deal.mfe_rel >= 0 ? 'profit' : 'loss'}>{(deal.mfe_rel * 100).toFixed(2)}%</td>
               <td className={deal.mae < 0 ? 'loss' : ''}>{deal.mae?.toFixed(2) ?? '-'}</td>
-              <td className={deal.mae_rel < 0 ? 'loss' : ''}>{deal.mae_rel?.toFixed(2) ?? '-'}%</td>
+              <td className={deal.mae_rel < 0 ? 'loss' : ''}>{(deal.mae_rel * 100).toFixed(2)}%</td>
               <td>{deal.slippage?.toFixed(2) ?? '-'}</td>
             </tr>
           ))}

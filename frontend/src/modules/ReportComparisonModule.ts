@@ -1,4 +1,4 @@
-import { useState, useEffect, Dispatch, SetStateAction } from 'react'
+import { useState, useEffect, type Dispatch, type SetStateAction } from 'react'
 
 const STORAGE_KEY = 'comparisonReportIds'
 
@@ -17,7 +17,7 @@ export function useComparisonReportIds(): [string[], Dispatch<SetStateAction<str
 }
 
 // Добавить в сравнение
-export function addToComparison(ids: string[], setIds: Dispatch<SetStateAction<string[]>>, reportId: string) {
+export function addToComparison(_ids: string[], setIds: Dispatch<SetStateAction<string[]>>, reportId: string) {
   const saved = localStorage.getItem(STORAGE_KEY)
   const currentIds = saved ? JSON.parse(saved) : []
 
@@ -29,7 +29,7 @@ export function addToComparison(ids: string[], setIds: Dispatch<SetStateAction<s
 }
 
 // Добавить и перейти к сравнению
-export function addAndGoToComparison(ids: string[], setIds: Dispatch<SetStateAction<string[]>>, reportId: string) {
+export function addAndGoToComparison(_ids: string[], setIds: Dispatch<SetStateAction<string[]>>, reportId: string) {
   const saved = localStorage.getItem(STORAGE_KEY)
   const currentIds = saved ? JSON.parse(saved) : []
 
@@ -40,11 +40,11 @@ export function addAndGoToComparison(ids: string[], setIds: Dispatch<SetStateAct
 }
 
 // Убрать из сравнения
-export function removeFromComparison(ids: string[], setIds: Dispatch<SetStateAction<string[]>>, reportId: string) {
+export function removeFromComparison(_ids: string[], setIds: Dispatch<SetStateAction<string[]>>, reportId: string) {
   const saved = localStorage.getItem(STORAGE_KEY)
   const currentIds = saved ? JSON.parse(saved) : []
 
-  const newIds = currentIds.filter(id => id !== reportId)
+  const newIds = currentIds.filter((id: string) => id !== reportId)
   setIds(newIds)
   localStorage.setItem(STORAGE_KEY, JSON.stringify(newIds))
 }
@@ -52,6 +52,11 @@ export function removeFromComparison(ids: string[], setIds: Dispatch<SetStateAct
 // Открыть отчет
 export function openReport(reportId: string) {
   window.open(`/reports?ids=${encodeURIComponent(JSON.stringify([reportId]))}`, '_blank')
+}
+
+// Открыть прогон
+export function openExecution(executionId: string) {
+  window.open(`/executions?execution_id=${encodeURIComponent(executionId)}`, '_blank')
 }
 
 // Проверить, находится ли ID в списке

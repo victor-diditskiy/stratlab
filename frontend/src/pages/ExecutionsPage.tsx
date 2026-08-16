@@ -1,67 +1,33 @@
-import React, { useState, useEffect, useMemo } from 'react'
-import { useSearchParams } from 'react-router-dom'
-import { config } from '../config'
+import { useState, useEffect, useMemo } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { MultiFilter, DealsModal, ConfigModal } from '../components'
-
-// Форматирует даты в полный формат для отправки на бэк
-const formatDatesForBackend = (params: Record<string, (string | number | boolean)[]>): Record<string, (string | number | boolean)[]> => {
-  const formatted: Record<string, (string | number | boolean)[]> = {}
-  for (const [key, values] of Object.entries(params)) {
-    if (key === 'date_from' || key === 'date_to') {
-      formatted[key] = (values as string[]).map(d => `${d} 00:00:00 +0000 UTC`)
-    } else {
-      formatted[key] = values
-    }
-  }
-  return formatted
-}
 import { GeneralReportModal, CapitalReportModal } from '../components/reports'
 import { useLabels, useFilterState } from '../hooks'
-import type { LabelFilterState, Report, GeneralReportItem, Execution, CapitalReportData } from '../types'
+import { useExecutions, useReportByExecution, useCapitalReport, useDeleteExecutions } from '../api/hooks'
+import { buildSearchParams } from '../utils/api'
 import { parseIdempotencyKey } from '../utils'
 
 export function ExecutionsPage() {
-  const [searchParams, setSearchParams] = useSearchParams()
+  const queryClient = useQueryClient()
 
-  const [labelFilter, setLabelFilter] = useState<LabelFilterState>(() => {
-    const paramsJson = searchParams.get('parameters')
-    let parameters: Record<string, (string | number | boolean)[]> = {}
-    if (paramsJson) {
-      try { parameters = JSON.parse(paramsJson) } catch {}
-    }
-    const tsName = searchParams.get('ts_name') || undefined
-    const executionIDs = searchParams.getAll('execution_id')
-    return { parameters, tsName, executionIDs }
-  })
+  const [labelFilter, setLabelFilter] = useFilterState('executions')
 
   const { availableLabels, availableTradingSystems, labelValuesMap, loading: labelsLoading } = useLabels()
 
-  const [executions, setExecutions] = useState<Execution[]>([])
-  const [loading, setLoading] = useState(false)
+  const [activeParamsString, setActiveParamsString] = useState('')
+  const { data: executions = [], isFetching } = useExecutions(activeParamsString)
+
   const [selectedExecutions, setSelectedExecutions] = useState<Set<string>>(new Set())
   const [deleteMessage, setDeleteMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
   const [selectedDealsExecution, setSelectedDealsExecution] = useState<string | null>(null)
-  const [selectedGeneralReport, setSelectedGeneralReport] = useState<GeneralReportItem | null>(null)
-  const [generalReportLoading, setGeneralReportLoading] = useState(false)
-  const [selectedCapitalReport, setSelectedCapitalReport] = useState<Report | null>(null)
-  const [capitalReportData, setCapitalReportData] = useState<CapitalReportData | null>(null)
-  const [capitalReportLoading, setCapitalReportLoading] = useState(false)
+  const [selectedReportExecutionId, setSelectedReportExecutionId] = useState<string | null>(null)
+  const [selectedCapitalReportExecId, setSelectedCapitalReportExecId] = useState<string | null>(null)
   const [selectedConfigExecution, setSelectedConfigExecution] = useState<string | null>(null)
 
-  // Parse capital report data when selected report changes
-  useEffect(() => {
-    if (!selectedCapitalReport) {
-      setCapitalReportData(null)
-      return
-    }
-    try {
-      const data = typeof selectedCapitalReport.data === 'string' ? JSON.parse(selectedCapitalReport.data) : selectedCapitalReport.data
-      setCapitalReportData(data as CapitalReportData)
-    } catch (err) {
-      console.error('Failed to parse capital report data:', err)
-      setCapitalReportData(null)
-    }
-  }, [selectedCapitalReport])
+  const { data: selectedGeneralReport, isFetching: generalReportLoading } = useReportByExecution(selectedReportExecutionId)
+  const { data: capitalReportData, isFetching: capitalReportLoading } = useCapitalReport(selectedCapitalReportExecId)
+
+  const deleteExecutions = useDeleteExecutions()
 
   // Set page title
   useEffect(() => {
@@ -107,48 +73,13 @@ export function ExecutionsPage() {
     return sortAsc ? ' ▲' : ' ▼'
   }
 
-  const handleFilterChange = (newFilter: LabelFilterState) => {
-    setLabelFilter(newFilter)
-    const params = new URLSearchParams()
-    // Используем единый JSON формат parameters с типами
-    if (Object.keys(newFilter.parameters).length > 0) {
-      params.set('parameters', JSON.stringify(formatDatesForBackend(newFilter.parameters)))
-    }
-    if (newFilter.tsName) {
-      params.set('ts_name', newFilter.tsName)
-    }
-    if (newFilter.executionIDs && newFilter.executionIDs.length > 0) {
-      newFilter.executionIDs.forEach(id => params.append('execution_id', id))
-    }
-    setSearchParams(params, { replace: true })
+  const buildParamsString = () => {
+    return buildSearchParams(labelFilter, { limit }).toString()
   }
 
-  const fetchExecutions = async () => {
-    setLoading(true)
+  const handleFetchExecutions = () => {
     setSelectedExecutions(new Set())
-    try {
-      const params = new URLSearchParams()
-      if (labelFilter.executionIDs && labelFilter.executionIDs.length > 0) {
-        labelFilter.executionIDs.forEach(id => params.append('execution_id', id))
-      }
-      if (labelFilter.tsName) {
-        params.set('ts_name', labelFilter.tsName)
-      }
-      // Используем parameters напрямую
-      if (Object.keys(labelFilter.parameters).length > 0) {
-        params.set('parameters', JSON.stringify(formatDatesForBackend(labelFilter.parameters)))
-      }
-      params.set('limit', String(limit))
-
-      const res = await fetch(`${config.apiBaseUrl}/api/v1/executions?${params}`)
-      const data = await res.json()
-      setExecutions(data.executions || [])
-    } catch (err) {
-      console.error('Failed to fetch executions:', err)
-      setExecutions([])
-    } finally {
-      setLoading(false)
-    }
+    setActiveParamsString(buildParamsString())
   }
 
   const handleSelectExecution = (id: string) => {
@@ -169,32 +100,26 @@ export function ExecutionsPage() {
     }
   }
 
-  const handleDeleteSelected = async () => {
+  const handleDeleteSelected = () => {
     if (selectedExecutions.size === 0) return
 
     if (!confirm(`Удалить ${selectedExecutions.size} прогонов?`)) return
 
-    try {
-      const res = await fetch(`${config.apiBaseUrl}/api/v1/executions`, {
-        method: 'DELETE',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ids: Array.from(selectedExecutions) }),
-      })
-      if (res.ok) {
-        const data = await res.json()
-        setExecutions(executions.filter(e => !selectedExecutions.has(e.id)))
+    deleteExecutions.mutate(Array.from(selectedExecutions), {
+      onSuccess: (data) => {
         setSelectedExecutions(new Set())
         setDeleteMessage({ type: 'success', text: `Удалено ${data.deleted_count} прогонов` })
         setTimeout(() => setDeleteMessage(null), 3000)
-      } else {
+      },
+      onError: () => {
         setDeleteMessage({ type: 'error', text: 'Ошибка удаления прогонов' })
         setTimeout(() => setDeleteMessage(null), 3000)
-      }
-    } catch (err) {
-      console.error('Failed to delete executions:', err)
-      setDeleteMessage({ type: 'error', text: 'Ошибка удаления прогонов' })
-      setTimeout(() => setDeleteMessage(null), 3000)
-    }
+      },
+    })
+  }
+
+  const cancelSearch = () => {
+    queryClient.cancelQueries({ queryKey: ['executions'] })
   }
 
   return (
@@ -204,18 +129,18 @@ export function ExecutionsPage() {
         availableLabels={labelsLoading ? [] : availableLabels}
         labelValuesMap={labelValuesMap}
         value={labelFilter}
-        onChange={handleFilterChange}
+        onChange={setLabelFilter}
         onSaveFilter={() => {}}
-        onApplyFilter={handleFilterChange}
-        filterKey="executions"
+        onApplyFilter={setLabelFilter}
+        storageKey="executions"
         availableTradingSystems={availableTradingSystems}
       />
       <button
         className="search-button"
-        onClick={fetchExecutions}
-        disabled={loading}
+        onClick={handleFetchExecutions}
+        disabled={isFetching}
       >
-        {loading ? 'Поиск...' : 'Найти прогоны'}
+        {isFetching ? 'Поиск...' : 'Найти прогоны'}
       </button>
 
       <div className="limit-selector">
@@ -250,9 +175,9 @@ export function ExecutionsPage() {
           <button
             className="delete-button"
             onClick={handleDeleteSelected}
-            disabled={selectedExecutions.size === 0}
+            disabled={selectedExecutions.size === 0 || deleteExecutions.isPending}
           >
-            Удалить выбранные ({selectedExecutions.size})
+            {deleteExecutions.isPending ? 'Удаление...' : `Удалить выбранные (${selectedExecutions.size})`}
           </button>
         </div>
       )}
@@ -316,35 +241,17 @@ export function ExecutionsPage() {
                 <td className={exec.profit_rel >= 0 ? 'profit-positive' : 'profit-negative'}>
                   {exec.profit_rel.toFixed(2)}%
                 </td>
-                <td>{exec.annual_return ? exec.annual_return.toFixed(2) + '%' : '-'}</td>
-                <td>{exec.avg_profit_percent ? exec.avg_profit_percent.toFixed(2) + '%' : '-'}</td>
+                <td>{exec.annual_return ? (exec.annual_return * 100).toFixed(2) + '%' : '-'}</td>
+                <td>{exec.avg_profit_percent ? (exec.avg_profit_percent * 100).toFixed(2) + '%' : '-'}</td>
                 <td>{exec.profit_factor ? exec.profit_factor.toFixed(2) : '-'}</td>
-                <td>{exec.max_drawdown ? exec.max_drawdown.toFixed(2) + '%' : '-'}</td>
+                <td>{exec.max_drawdown ? (exec.max_drawdown * 100).toFixed(2) + '%' : '-'}</td>
                 <td>
                   <button
                     className="search-button"
-                    onClick={async () => {
-                      setGeneralReportLoading(true)
-                      try {
-                        const params = new URLSearchParams()
-                        params.set('execution_id', exec.id)
-                        const res = await fetch(`${config.apiBaseUrl}/api/v2/reports/general?${params}`)
-                        const data = await res.json()
-                        if (data.reports && data.reports.length > 0) {
-                          setSelectedGeneralReport(data.reports[0])
-                        } else {
-                          alert('Общий отчёт не найден')
-                        }
-                      } catch (err) {
-                        console.error('Failed to fetch general report:', err)
-                        alert('Ошибка загрузки отчёта')
-                      } finally {
-                        setGeneralReportLoading(false)
-                      }
-                    }}
-                    disabled={generalReportLoading}
+                    onClick={() => setSelectedReportExecutionId(exec.id)}
+                    disabled={generalReportLoading && selectedReportExecutionId === exec.id}
                   >
-                    {generalReportLoading ? '...' : 'Общий отчёт'}
+                    {(generalReportLoading && selectedReportExecutionId === exec.id) ? '...' : 'Общий отчёт'}
                   </button>
                   <button
                     className="search-button"
@@ -356,33 +263,10 @@ export function ExecutionsPage() {
                   <button
                     className="search-button"
                     style={{ marginLeft: '4px' }}
-                    onClick={async () => {
-                      setCapitalReportLoading(true)
-                      try {
-                        const params = new URLSearchParams()
-                        params.set('execution_id', exec.id)
-                        const res = await fetch(`${config.apiBaseUrl}/api/v1/reports?${params}`)
-                        const data = await res.json()
-                        if (data.reports && data.reports.length > 0) {
-                          const capitalReport = data.reports.find((r: Report) => r.report_type === 'capital')
-                          if (capitalReport) {
-                            setSelectedCapitalReport(capitalReport)
-                          } else {
-                            alert('Отчёт Capital не найден')
-                          }
-                        } else {
-                          alert('Отчёт не найден')
-                        }
-                      } catch (err) {
-                        console.error('Failed to fetch capital report:', err)
-                        alert('Ошибка загрузки отчёта')
-                      } finally {
-                        setCapitalReportLoading(false)
-                      }
-                    }}
-                    disabled={capitalReportLoading}
+                    onClick={() => setSelectedCapitalReportExecId(exec.id)}
+                    disabled={capitalReportLoading && selectedCapitalReportExecId === exec.id}
                   >
-                    {capitalReportLoading ? '...' : 'Equity'}
+                    {(capitalReportLoading && selectedCapitalReportExecId === exec.id) ? '...' : 'Equity'}
                   </button>
                   <button
                     className="search-button"
@@ -400,7 +284,15 @@ export function ExecutionsPage() {
         <p>Нет прогонов</p>
       )}
 
-      {loading && <div className="spinner"></div>}
+      {isFetching && (
+        <div className="global-loader-overlay">
+          <div className="global-loader">
+            <div className="global-loader-spinner"></div>
+            <div className="global-loader-text">Загрузка прогонов...</div>
+            <button onClick={cancelSearch} className="search-button" style={{ padding: '4px 8px', marginLeft: '10px' }} title="Отменить запрос">✕</button>
+          </div>
+        </div>
+      )}
 
       {selectedDealsExecution && (
         <DealsModal
@@ -412,14 +304,14 @@ export function ExecutionsPage() {
       {selectedGeneralReport && (
         <GeneralReportModal
           report={selectedGeneralReport}
-          onClose={() => setSelectedGeneralReport(null)}
+          onClose={() => setSelectedReportExecutionId(null)}
         />
       )}
 
-      {selectedCapitalReport && capitalReportData && (
+      {selectedCapitalReportExecId && capitalReportData && (
         <CapitalReportModal
           data={capitalReportData}
-          onClose={() => setSelectedCapitalReport(null)}
+          onClose={() => setSelectedCapitalReportExecId(null)}
         />
       )}
 

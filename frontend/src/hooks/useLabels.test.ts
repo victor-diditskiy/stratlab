@@ -1,10 +1,24 @@
+import React from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useLabels } from './useLabels'
 
 // Мок для fetch
 const mockFetch = vi.fn()
 global.fetch = mockFetch
+
+function mockOkResponse(data: unknown) {
+  return { ok: true, status: 200, json: async () => data }
+}
+
+function createWrapper() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  return ({ children }: { children: React.ReactNode }) =>
+    React.createElement(QueryClientProvider, { client: queryClient }, children)
+}
 
 describe('useLabels', () => {
   beforeEach(() => {
@@ -16,17 +30,11 @@ describe('useLabels', () => {
   })
 
   it('загружает данные при монтировании', async () => {
-    mockFetch.mockResolvedValueOnce({
-      json: async () => ({ labels: [{ name: 'label1' }, { name: 'label2' }] }),
-    })
-    mockFetch.mockResolvedValueOnce({
-      json: async () => ({ trading_systems: ['ts1', 'ts2'] }),
-    })
-    mockFetch.mockResolvedValueOnce({
-      json: async () => ({ labels: [{ label: 'window', values: ['10', '20'] }] }),
-    })
+    mockFetch.mockResolvedValueOnce(mockOkResponse({ labels: [{ name: 'label1' }, { name: 'label2' }] }))
+    mockFetch.mockResolvedValueOnce(mockOkResponse({ trading_systems: ['ts1', 'ts2'] }))
+    mockFetch.mockResolvedValueOnce(mockOkResponse({ labels: [{ label: 'window', values: ['10', '20'] }] }))
 
-    const { result } = renderHook(() => useLabels())
+    const { result } = renderHook(() => useLabels(), { wrapper: createWrapper() })
 
     // Изначально loading = true
     expect(result.current.loading).toBe(true)
@@ -44,7 +52,7 @@ describe('useLabels', () => {
   it('устанавливает пустые массивы при ошибке', async () => {
     mockFetch.mockRejectedValueOnce(new Error('Network error'))
 
-    const { result } = renderHook(() => useLabels())
+    const { result } = renderHook(() => useLabels(), { wrapper: createWrapper() })
 
     await waitFor(() => {
       expect(result.current.loading).toBe(false)
@@ -56,17 +64,11 @@ describe('useLabels', () => {
   })
 
   it('корректно обрабатывает пустой ответ', async () => {
-    mockFetch.mockResolvedValueOnce({
-      json: async () => ({}),
-    })
-    mockFetch.mockResolvedValueOnce({
-      json: async () => ({}),
-    })
-    mockFetch.mockResolvedValueOnce({
-      json: async () => ({}),
-    })
+    mockFetch.mockResolvedValueOnce(mockOkResponse({}))
+    mockFetch.mockResolvedValueOnce(mockOkResponse({}))
+    mockFetch.mockResolvedValueOnce(mockOkResponse({}))
 
-    const { result } = renderHook(() => useLabels())
+    const { result } = renderHook(() => useLabels(), { wrapper: createWrapper() })
 
     await waitFor(() => {
       expect(result.current.loading).toBe(false)
@@ -78,17 +80,11 @@ describe('useLabels', () => {
   })
 
   it('делает 3 запроса к API', async () => {
-    mockFetch.mockResolvedValueOnce({
-      json: async () => ({ labels: [] }),
-    })
-    mockFetch.mockResolvedValueOnce({
-      json: async () => ({ trading_systems: [] }),
-    })
-    mockFetch.mockResolvedValueOnce({
-      json: async () => ({ labels: [] }),
-    })
+    mockFetch.mockResolvedValueOnce(mockOkResponse({ labels: [] }))
+    mockFetch.mockResolvedValueOnce(mockOkResponse({ trading_systems: [] }))
+    mockFetch.mockResolvedValueOnce(mockOkResponse({ labels: [] }))
 
-    renderHook(() => useLabels())
+    renderHook(() => useLabels(), { wrapper: createWrapper() })
 
     await waitFor(() => {})
 

@@ -1,28 +1,16 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
-import { config } from '../config'
-
-// Форматирует даты в полный формат для отправки на бэк
-const formatDatesForBackend = (params: Record<string, (string | number | boolean)[]>): Record<string, (string | number | boolean)[]> => {
-  const formatted: Record<string, (string | number | boolean)[]> = {}
-  for (const [key, values] of Object.entries(params)) {
-    if (key === 'date_from' || key === 'date_to') {
-      formatted[key] = (values as string[]).map(d => `${d} 00:00:00 +0000 UTC`)
-    } else {
-      formatted[key] = values
-    }
-  }
-  return formatted
-}
-import { MultiFilter, ConfigModal } from '../components'
-import { parseIdempotencyKey, METRICS, computeHeatmap } from '../utils'
-import { useLabels, useAbortController } from '../hooks'
+import React, { useState, useEffect, useCallback, useMemo } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { MultiFilter } from '../components'
+import { parseIdempotencyKey, METRICS, formatMetricValue, computeHeatmap } from '../utils'
+import { useLabels, useFilterState } from '../hooks'
+import { useGeneralReports } from '../api/hooks'
+import { buildSearchParams } from '../utils/api'
 import {
   useComparisonReportIds,
   addToComparison,
   addAndGoToComparison,
   removeFromComparison,
-  openReport,
+  openExecution,
   isInComparison,
 } from '../modules/ReportComparisonModule'
 import type { LabelFilterState, GeneralReportItem } from '../types'
@@ -37,23 +25,14 @@ export function CubePageWithTitle() {
 }
 
 export function CubePage() {
-  const [searchParams, setSearchParams] = useSearchParams()
+  const [labelFilter, setLabelFilter] = useFilterState('cube')
 
-  const [labelFilter, setLabelFilter] = useState<LabelFilterState>(() => {
-    const paramsJson = searchParams.get('parameters')
-    let parameters: Record<string, (string | number | boolean)[]> = {}
-    if (paramsJson) {
-      try { parameters = JSON.parse(paramsJson) } catch {}
-    }
-    const tsName = searchParams.get('ts_name') || undefined
-    const executionIDs = searchParams.getAll('execution_id')
-    return { parameters, tsName, executionIDs }
-  })
+  // cubeLabels читается из фильтра (useFilterState восстанавливает из URL)
+  const cubeLabels = labelFilter.cubeLabels ?? ['', '', ''] as [string, string, string]
 
   const { availableLabels, availableTradingSystems, labelValuesMap, loading: labelsLoading } = useLabels()
+  const queryClient = useQueryClient()
 
-  const [loading, setLoading] = useState(false)
-  const [abortControllerRef, , abortRequest] = useAbortController()
   const [comparisonReportIds, setComparisonReportIds] = useComparisonReportIds()
 
   // Context menu state
@@ -67,8 +46,7 @@ export function CubePage() {
   useEffect(() => {
     const handleEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        abortRequest()
-        setLoading(false)
+        queryClient.cancelQueries({ queryKey: ['reports'] })
         closeContextMenu()
       }
     }
@@ -101,20 +79,15 @@ export function CubePage() {
     closeContextMenu()
   }
 
-  const handleOpenReport = (reportId: string) => {
-    openReport(reportId)
+  const handleOpenExecution = (reportId: string) => {
+    const report = fetchedReports.find(r => r.id === reportId)
+    if (report?.execution_id) {
+      openExecution(report.execution_id)
+    }
     closeContextMenu()
   }
 
   // Cube state
-  const [cubeLabels, setCubeLabels] = useState<[string, string, string]>(() => {
-    const cubeLabelParams = searchParams.getAll('cube_labels')
-    return [
-      cubeLabelParams[0] || '',
-      cubeLabelParams[1] || '',
-      cubeLabelParams[2] || '',
-    ] as [string, string, string]
-  })
   const [cubeData, setCubeData] = useState<Record<string, Record<string, Record<string, number>>>>({})
   const [viewMode, setViewMode] = useState<'all' | 'selectX' | 'selectY'>('all')
   const [heatmapMode, setHeatmapMode] = useState<'layer' | 'table'>('layer')
@@ -130,47 +103,20 @@ export function CubePage() {
 
   const [heatmapData, setHeatmapData] = useState<Record<string, Record<string, Record<string, string>>>>({})
   const [heatmapCalculating, setHeatmapCalculating] = useState(false)
-  const [cachedReports, setCachedReports] = useState<GeneralReportItem[]>([])
-  const [lastFetchParams, setLastFetchParams] = useState<string>('')
+
+  const [activeParamsString, setActiveParamsString] = useState('')
+  const { data: fetchedReports = [], isFetching } = useGeneralReports(activeParamsString)
 
   // Unique values getters
-  const getUniqueXValues = useCallback(() => {
-    const xValues = new Set<string>()
-    Object.values(cubeData).forEach(xyData => {
-      Object.keys(xyData).forEach(x => xValues.add(x))
-    })
-    return Array.from(xValues).sort((a, b) => Number(a) - Number(b))
-  }, [cubeData])
 
-  const getUniqueYValues = useCallback(() => {
-    const yValues = new Set<string>()
-    Object.values(cubeData).forEach(xyData => {
-      Object.values(xyData).forEach(yData => {
-        Object.keys(yData).forEach(y => yValues.add(y))
-      })
-    })
-    return Array.from(yValues).sort((a, b) => Number(a) - Number(b))
-  }, [cubeData])
-
-  // Filter change handler
+  // Filter change handler — useFilterState сам пишет в URL (включая cubeLabels)
   const handleFilterChange = (newFilter: LabelFilterState) => {
-    setLabelFilter(newFilter)
-    const params = new URLSearchParams()
-    cubeLabels.forEach(l => params.append('cube_labels', l))
-    // Используем единый JSON формат parameters с типами, форматируем даты
-    if (Object.keys(newFilter.parameters).length > 0) {
-      params.set('parameters', JSON.stringify(formatDatesForBackend(newFilter.parameters)))
-    }
-    if (newFilter.tsName) {
-      params.set('ts_name', newFilter.tsName)
-    }
-    setSearchParams(params, { replace: true })
+    setLabelFilter({ ...newFilter, cubeLabels })
   }
 
   const handleCubeLabelChange = (index: number, value: string) => {
     const tempLabels: [string, string, string] = [...cubeLabels] as [string, string, string]
     tempLabels[index] = value
-    setCubeLabels(tempLabels)
 
     // Обновляем parameters: добавляем выбранную метку без значений если её нет
     const newParams = { ...labelFilter.parameters }
@@ -178,22 +124,12 @@ export function CubePage() {
       newParams[value] = []
     }
 
-    const newFilter: LabelFilterState = {
+    setLabelFilter({
       parameters: newParams,
       tsName: labelFilter.tsName,
       executionIDs: labelFilter.executionIDs,
-    }
-    setLabelFilter(newFilter)
-
-    const params = new URLSearchParams()
-    tempLabels.forEach(l => params.append('cube_labels', l))
-    if (Object.keys(newFilter.parameters).length > 0) {
-      params.set('parameters', JSON.stringify(formatDatesForBackend(newFilter.parameters)))
-    }
-    if (newFilter.tsName) {
-      params.set('ts_name', newFilter.tsName)
-    }
-    setSearchParams(params, { replace: true })
+      cubeLabels: tempLabels,
+    })
   }
 
   // Build cube from reports
@@ -227,17 +163,6 @@ export function CubePage() {
   }, [cubeLabels])
 
   // Recalculate cube
-  const recalculateCube = useCallback(() => {
-    if (cachedReports.length === 0) return
-    if (!cubeLabels[0] || !cubeLabels[1] || !cubeLabels[2]) return
-
-    setCellToReportId({})
-
-    const cube = buildCubeFromReports(cachedReports, cubeMetric, (key, id) => {
-      setCellToReportId(prev => ({ ...prev, [key]: id }))
-    })
-    setCubeData(cube)
-  }, [cachedReports, cubeLabels, cubeMetric, buildCubeFromReports])
 
   // Regroup cube data for selected view mode
   const displayData = useMemo<Record<string, Record<string, Record<string, number>>>>(() => {
@@ -311,63 +236,35 @@ export function CubePage() {
     calculateHeatmapAsync(viewMode === 'all' ? heatmapMode : heatmapModePerTable)
   }, [displayData, viewMode, heatmapMode, heatmapModePerTable])
 
-  const buildCube = async () => {
+  // Build params and trigger fetch when reports arrive
+  const buildCube = () => {
     const [label1, label2, label3] = cubeLabels
     if (!label1 || !label2 || !label3) {
       alert('Выберите ровно 3 метки для построения куба')
       return
     }
 
-    if (loading) return
-
-    setLoading(true)
-    abortRequest()
-    abortControllerRef.current = new AbortController()
-
-    try {
-      const params = new URLSearchParams()
-      // Используем единый формат parameters с форматированием дат
-      const formattedParams = formatDatesForBackend(labelFilter.parameters)
-      if (Object.keys(formattedParams).length > 0) {
-        params.set('parameters', JSON.stringify(formattedParams))
-      }
-
-      if (labelFilter.tsName) {
-        params.set('ts_name', labelFilter.tsName)
-      }
-
-      const paramString = params.toString()
-      const res = await fetch(`${config.apiBaseUrl}/api/v2/reports/general?${paramString}`, {
-        signal: abortControllerRef.current?.signal,
-      })
-      const data = await res.json()
-      const reports: GeneralReportItem[] = data.reports || []
-
-      setCachedReports(reports)
-      setLastFetchParams(paramString)
-      setCellToReportId({})
-
-      const cube = buildCubeFromReports(reports, cubeMetric, (key, id) => {
-        setCellToReportId(prev => ({ ...prev, [key]: id }))
-      })
-
-      setCubeData(cube)
-    } catch (err) {
-      if ((err as Error).name === 'AbortError') {
-        return
-      }
-      console.error('Failed to build cube:', err)
-      setCubeData({})
-    } finally {
-      setLoading(false)
-    }
+    setActiveParamsString(buildSearchParams(labelFilter, { limit: 5000 }).toString())
   }
+
+  // When fetchedReports arrive, build cube
+  useEffect(() => {
+    if (fetchedReports.length === 0 || activeParamsString === '') return
+
+    setCellToReportId({})
+
+    const cube = buildCubeFromReports(fetchedReports, cubeMetric, (key, id) => {
+      setCellToReportId(prev => ({ ...prev, [key]: id }))
+    })
+
+    setCubeData(cube)
+  }, [fetchedReports, cubeMetric])
 
   // Auto-load on mount
   const [autoLoadDone, setAutoLoadDone] = useState(false)
 
   useEffect(() => {
-    if (labelsLoading || autoLoadDone || loading) return
+    if (labelsLoading || autoLoadDone || isFetching) return
     const [label1, label2, label3] = cubeLabels
     if (!label1 || !label2 || !label3) return
 
@@ -375,7 +272,7 @@ export function CubePage() {
     buildCube()
   }, [labelsLoading, autoLoadDone, cubeLabels])
 
-  const isAnyLoading = loading || heatmapCalculating
+  const isAnyLoading = isFetching || heatmapCalculating
 
   return (
     <div className="page">
@@ -384,10 +281,10 @@ export function CubePage() {
           <div className="global-loader">
             <div className="global-loader-spinner"></div>
             <div className="global-loader-text">
-              {loading ? 'Загрузка отчетов...' : 'Расчет тепловой карты...'}
+              {isFetching ? 'Загрузка отчетов...' : 'Расчет тепловой карты...'}
             </div>
-            {loading && (
-              <button onClick={abortRequest} className="search-button" style={{ padding: '4px 8px', marginLeft: '10px' }} title="Отменить запрос">✕</button>
+            {isFetching && (
+              <button onClick={() => queryClient.cancelQueries({ queryKey: ['reports'] })} className="search-button" style={{ padding: '4px 8px' }} title="Отменить запрос">✕</button>
             )}
           </div>
         </div>
@@ -398,9 +295,12 @@ export function CubePage() {
         labelValuesMap={labelValuesMap}
         value={labelFilter}
         onChange={handleFilterChange}
-        onSaveFilter={(name) => console.log('Saved filter:', name)}
+        onSaveFilter={() => {}}
         onApplyFilter={handleFilterChange}
-        filterKey="cube"
+        onApplySavedFilter={(filter, savedCubeLabels) => {
+          setLabelFilter(savedCubeLabels ? { ...filter, cubeLabels: savedCubeLabels } : { ...filter, cubeLabels })
+        }}
+        storageKey="cube"
         maxLabels={3}
         onMaxLabelsError={(msg) => alert(msg)}
         cubeLabels={cubeLabels}
@@ -426,9 +326,9 @@ export function CubePage() {
       <button
         className="search-button"
         onClick={buildCube}
-        disabled={loading || !cubeLabels[0] || !cubeLabels[1] || !cubeLabels[2]}
+        disabled={isFetching || !cubeLabels[0] || !cubeLabels[1] || !cubeLabels[2]}
       >
-        {loading ? 'Загрузка...' : 'Построить куб'}
+        {isFetching ? 'Загрузка...' : 'Построить куб'}
       </button>
 
       {Object.keys(cubeData).length > 0 && (
@@ -521,7 +421,7 @@ export function CubePage() {
                                 {value !== undefined ? (
                                   <>
                                     {inComparison && <span className="comparison-star">*</span>}
-                                    {cubeMetric.endsWith('_percent') ? value.toFixed(2) + '%' : value.toFixed(2)}
+                                    {formatMetricValue(value, METRICS.find(m => m.key === cubeMetric)?.format ?? 'number')}
                                   </>
                                 ) : '-'}
                               </td>
@@ -544,7 +444,7 @@ export function CubePage() {
             <button onClick={() => handleAddToComparison(contextMenu.reportId)}>Добавить в сравнение</button>
             <button onClick={() => handleAddAndGoToComparison(contextMenu.reportId)}>Добавить и перейти к сравнению</button>
             <button onClick={() => handleRemoveFromComparison(contextMenu.reportId)}>Убрать из сравнения</button>
-            <button onClick={() => handleOpenReport(contextMenu.reportId)}>Открыть отчет</button>
+            <button onClick={() => handleOpenExecution(contextMenu.reportId)}>Открыть прогон</button>
           </div>
         </>
       )}

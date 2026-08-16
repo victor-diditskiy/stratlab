@@ -1,5 +1,6 @@
 export { ComparisonPage } from './ComparisonPage'
 export { ExecutionsPage } from './ExecutionsPage'
+export { GraphExample } from './GraphExample'
 export { ReportsPage } from './ReportsPage'
 export { CubePage, CubePageWithTitle } from './CubePage'
 export { Scatter3DPage, Scatter3DPageWithTitle } from './Scatter3DPage'

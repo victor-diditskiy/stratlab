@@ -45,8 +45,8 @@ describe('formatMetricValue', () => {
   })
 
   describe('format: percent', () => {
-    it('форматирует число как процент', () => {
-      expect(formatMetricValue(25.5, 'percent')).toBe('25.50%')
+    it('форматирует число как процент (доля → проценты)', () => {
+      expect(formatMetricValue(0.05, 'percent')).toBe('5.00%')
     })
 
     it('форматирует 0 как 0.00%', () => {
@@ -54,7 +54,7 @@ describe('formatMetricValue', () => {
     })
 
     it('форматирует отрицательное число', () => {
-      expect(formatMetricValue(-10.25, 'percent')).toBe('-10.25%')
+      expect(formatMetricValue(-0.1025, 'percent')).toBe('-10.25%')
     })
   })
 

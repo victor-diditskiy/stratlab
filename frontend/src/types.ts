@@ -2,19 +2,7 @@ export interface LabelFilterState {
   parameters: Record<string, (string | number | boolean)[]>
   tsName?: string
   executionIDs: string[]
-}
-
-export interface ExecutionLabel {
-  id: string
-  name: string
-  created_at: string
-}
-
-export interface LabelFilterProps {
-  availableLabels: string[]
-  availableTradingSystems?: string[]
-  value: LabelFilterState
-  onChange: (value: LabelFilterState) => void
+  cubeLabels?: [string, string, string]
 }
 
 export interface SavedFilter {
@@ -34,18 +22,15 @@ export interface MultiFilterProps {
   value: LabelFilterState
   onChange: (value: LabelFilterState) => void
   onSaveFilter?: (name: string) => void
-  savedFilters?: SavedFilter[]
   onApplyFilter?: (filter: LabelFilterState) => void
   onApplySavedFilter?: (filter: LabelFilterState, cubeLabels?: [string, string, string]) => void
   onDeleteFilter?: (id: string) => void
-  filterKey?: string
+  storageKey: string
   maxLabels?: number
   onMaxLabelsError?: (message: string) => void
   cubeLabels?: [string, string, string]
   disableLabelsOnly?: boolean
   hideButtons?: boolean
-  externalStandardFiltersOpen?: boolean
-  externalCustomFiltersOpen?: boolean
 }
 
 // Report types
@@ -56,7 +41,7 @@ export interface Report {
   report_type: string
   idempotency_key: string
   created_at: string
-  data: string | object
+  data: unknown
 }
 
 export interface Execution {
@@ -122,52 +107,20 @@ export interface GeneralReportItem {
   win_rate: number
   sharpe_ratio: number
   sortino_ratio: number
-}
-
-export interface GeneralReportData {
-  total_profit: number
-  total_commission: number
-  total_commission_percent: number
-  total_slippage: number
-  total_slippage_percent: number
-  profit_percent: number
-  total_mfe: number
-  total_mae: number
-  total_mfe_percent: number
-  total_mae_percent: number
-  annual_return: number
-  monthly_return: number
-  deal_count: number
-  avg_profit: number
-  avg_profit_percent: number
-  win_count: number
-  win_percent: number
-  total_win_profit: number
-  avg_win_profit: number
-  avg_win_percent: number
-  max_consecutive_wins: number
-  lose_count: number
-  lose_percent: number
-  total_loss: number
-  avg_loss: number
-  avg_loss_percent: number
-  max_consecutive_losses: number
-  max_drawdown: number
-  max_drawdown_date: string
-  max_drawdown_percent: number
-  max_drawdown_date_percent: string
-  fixed_max_drawdown: number
-  fixed_max_drawdown_percent: number
-  fixed_max_drawdown_date: string
-  max_drawdown_period_days: number
-  max_drawdown_period_start: string
-  max_drawdown_period_end: string
-  profit_factor: number
-  recovery_factor: number
-  fixed_recovery_factor: number
-  win_rate: number
-  sharpe_ratio: number
-  sortino_ratio: number
+  win_loss_ratio: number
+  max_win_to_avg_win: number
+  calmar_ratio: number
+  avg_mfe: number
+  avg_mae: number
+  consecutive_loss_drag: number
+  std_dev: number
+  std_negative_dev: number
+  semideviation: number
+  upside_semideviation: number
+  downside_semideviation: number
+  deviation_stability: number
+  max_drawdown_date?: string
+  fixed_max_drawdown_date?: string
 }
 
 export interface CapitalPoint {
@@ -181,13 +134,19 @@ export interface CapitalReportData {
   capital_curve: CapitalPoint[]
 }
 
-export interface DealReportItem {
+export interface DealListReportData {
+  deals: DealItem[]
+}
+
+export interface DealItem {
+  id: string
+  execution_id: string
   num: number
   ticker: string
   type: string
   in_date: string
-  out_date: string
   in_price: number
+  out_date: string
   out_price: number
   size: number
   commission: number
@@ -202,30 +161,3 @@ export interface DealReportItem {
   mae_rel: number
   mae_date: string
 }
-
-export interface DealListReportData {
-  deals: DealReportItem[]
-}
-
-export interface DealItem {
-  id: string
-  execution_id: string
-  ticker: string
-  deal_type: string
-  in_date: string
-  in_price: number
-  out_date: string
-  out_price: number
-  size: number
-  commission: number
-  profit: number
-  profit_rel: number
-  mfe: number
-  mfe_rel: number
-  mae: number
-  mae_rel: number
-  slippage: number
-}
-
-// Comparison types
-export type ComparisonSource = 'all' | 'long' | 'short'

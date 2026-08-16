@@ -41,7 +41,7 @@ export function formatMetricValue(value: unknown, format: MetricFormat | string)
     return String(value)
   }
   if (format === 'percent') {
-    return `${num.toFixed(2)}%`
+    return `${(num * 100).toFixed(2)}%`
   }
   if (format === 'number') {
     return num.toLocaleString('ru-RU', { maximumFractionDigits: 2 })

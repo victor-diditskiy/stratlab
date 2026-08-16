@@ -1,62 +1,38 @@
 import React, { useState, useEffect } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { config } from '../config'
+import { useQueryClient } from '@tanstack/react-query'
 import { MultiFilter } from '../components'
-
-// Форматирует даты в полный формат для отправки на бэк
-const formatDatesForBackend = (params: Record<string, (string | number | boolean)[]>): Record<string, (string | number | boolean)[]> => {
-  const formatted: Record<string, (string | number | boolean)[]> = {}
-  for (const [key, values] of Object.entries(params)) {
-    if (key === 'date_from' || key === 'date_to') {
-      formatted[key] = (values as string[]).map(d => `${d} 00:00:00 +0000 UTC`)
-    } else {
-      formatted[key] = values
-    }
-  }
-  return formatted
-}
 import { GeneralReportModal, CapitalReportModal, DealsReportModal } from '../components/reports'
 import type { GeneralReportItem, CapitalReportData, DealListReportData } from '../types'
 import { parseIdempotencyKey } from '../utils'
-import { useLabels, useAbortController } from '../hooks'
-import type { LabelFilterState, Report } from '../types'
-
-interface PageProps {
-  title: string
-  showLabelFilter?: boolean
-}
+import { useLabels, useFilterState } from '../hooks'
+import { useReports } from '../api/hooks'
+import { buildSearchParams, parseReportData } from '../utils/api'
+import type { Report } from '../types'
 
 export function ReportsPage() {
   const title = 'Отчеты'
-  const showLabelFilter = true
+  const [searchParams] = useSearchParams()
+  const queryClient = useQueryClient()
 
   const [expandedConfig, setExpandedConfig] = useState<Set<string>>(new Set())
-  const [searchParams, setSearchParams] = useSearchParams()
-
-  // Set page title
-  useEffect(() => {
-    document.title = title
-  }, [title])
-
-  const [labelFilter, setLabelFilter] = useState<LabelFilterState>(() => {
-    const paramsJson = searchParams.get('parameters')
-    let parameters: Record<string, (string | number | boolean)[]> = {}
-    if (paramsJson) {
-      try { parameters = JSON.parse(paramsJson) } catch {}
-    }
-    const tsName = searchParams.get('ts_name') || undefined
-    const executionIDs = searchParams.getAll('execution_id')
-    return { parameters, tsName, executionIDs }
-  })
+  const [labelFilter, setLabelFilter] = useFilterState('reports')
 
   const { availableLabels, availableTradingSystems, labelValuesMap, loading: labelsLoading } = useLabels()
 
-  const [reports, setReports] = useState<Report[]>([])
-  const [loading, setLoading] = useState(false)
   const [selectedReport, setSelectedReport] = useState<Report | null>(null)
   const [parsedReportData, setParsedReportData] = useState<GeneralReportItem | CapitalReportData | DealListReportData | null>(null)
   const [limit, setLimit] = useState(500)
-  const [abortControllerRef, , abortRequest] = useAbortController()
+
+  // Инициализация из URL: если есть ids (например, openReport), используем их
+  const [activeParamsString, setActiveParamsString] = useState(() => {
+    const idsFromUrl = searchParams.get('ids')
+    if (idsFromUrl) {
+      return `ids=${idsFromUrl}`
+    }
+    return ''
+  })
+  const { data: reports = [], isFetching } = useReports(activeParamsString)
 
   // Parse report data when selected report changes
   useEffect(() => {
@@ -64,11 +40,10 @@ export function ReportsPage() {
       setParsedReportData(null)
       return
     }
-    try {
-      const data = typeof selectedReport.data === 'string' ? JSON.parse(selectedReport.data) : selectedReport.data
-      setParsedReportData(data as GeneralReportItem | CapitalReportData | DealListReportData)
-    } catch (err) {
-      console.error('Failed to parse report data:', err)
+    const parsed = parseReportData<GeneralReportItem | CapitalReportData | DealListReportData>(selectedReport.data)
+    if (parsed) {
+      setParsedReportData(parsed)
+    } else {
       setParsedReportData(null)
     }
   }, [selectedReport])
@@ -77,8 +52,7 @@ export function ReportsPage() {
   useEffect(() => {
     const handleEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        abortRequest()
-        setLoading(false)
+        queryClient.cancelQueries({ queryKey: ['reports'] })
         setSelectedReport(null)
       }
     }
@@ -86,76 +60,9 @@ export function ReportsPage() {
     return () => window.removeEventListener('keydown', handleEsc)
   }, [])
 
-  const handleFilterChange = (newFilter: LabelFilterState) => {
-    setLabelFilter(newFilter)
-    const params = new URLSearchParams()
-    // Используем единый JSON формат parameters с типами
-    if (Object.keys(newFilter.parameters).length > 0) {
-      params.set('parameters', JSON.stringify(formatDatesForBackend(newFilter.parameters)))
-    }
-    if (newFilter.tsName) {
-      params.set('ts_name', newFilter.tsName)
-    }
-    if (newFilter.executionIDs && newFilter.executionIDs.length > 0) {
-      newFilter.executionIDs.forEach(id => params.append('execution_id', id))
-    }
-    setSearchParams(params, { replace: true })
-  }
-
-  const fetchReports = async () => {
-    setLoading(true)
-    abortRequest()
-    abortControllerRef.current = new AbortController()
-
-    try {
-      const params = new URLSearchParams()
-
-      // Используем parameters напрямую
-      if (Object.keys(labelFilter.parameters).length > 0) {
-        params.set('parameters', JSON.stringify(formatDatesForBackend(labelFilter.parameters)))
-      }
-
-      if (labelFilter.tsName) {
-        params.set('ts_name', labelFilter.tsName)
-      }
-      if (labelFilter.executionIDs && labelFilter.executionIDs.length > 0) {
-        labelFilter.executionIDs.forEach(id => params.append('execution_id', id))
-      }
-
-      params.set('limit', String(limit))
-
-      // Update URL
-      const urlParams = new URLSearchParams()
-      if (Object.keys(labelFilter.parameters).length > 0) {
-        urlParams.set('parameters', JSON.stringify(labelFilter.parameters))
-      }
-      if (labelFilter.tsName) {
-        urlParams.set('ts_name', labelFilter.tsName)
-      }
-      if (labelFilter.executionIDs && labelFilter.executionIDs.length > 0) {
-        labelFilter.executionIDs.forEach(id => urlParams.append('execution_id', id))
-      }
-      setSearchParams(urlParams, { replace: true })
-
-      const res = await fetch(`${config.apiBaseUrl}/api/v1/reports?${params}`, {
-        signal: abortControllerRef.current.signal
-      })
-      if (!res.ok) {
-        setReports([])
-        setLoading(false)
-        return
-      }
-      const data = await res.json()
-      setReports(data.reports || [])
-    } catch (err: unknown) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
-        return
-      }
-      console.error('Failed to fetch reports:', err)
-      setReports([])
-    } finally {
-      setLoading(false)
-    }
+  const handleSearch = () => {
+    const params = buildSearchParams(labelFilter, { limit })
+    setActiveParamsString(params.toString())
   }
 
   return (
@@ -165,16 +72,17 @@ export function ReportsPage() {
         availableLabels={labelsLoading ? [] : availableLabels}
         labelValuesMap={labelValuesMap}
         value={labelFilter}
-        onChange={handleFilterChange}
-        onApplyFilter={handleFilterChange}
+        onChange={setLabelFilter}
+        onApplyFilter={setLabelFilter}
         availableTradingSystems={availableTradingSystems}
+        storageKey="reports"
       />
       <button
         className="search-button"
-        onClick={fetchReports}
-        disabled={loading}
+        onClick={handleSearch}
+        disabled={isFetching}
       >
-        {loading ? 'Поиск...' : 'Найти отчеты'}
+        {isFetching ? 'Поиск...' : 'Найти отчеты'}
       </button>
 
       <div className="limit-selector">
@@ -190,8 +98,14 @@ export function ReportsPage() {
         </label>
       </div>
 
-      {loading ? (
-        <div className="spinner"></div>
+      {isFetching ? (
+        <div className="global-loader-overlay">
+          <div className="global-loader">
+            <div className="global-loader-spinner"></div>
+            <div className="global-loader-text">Загрузка отчетов...</div>
+            <button onClick={() => queryClient.cancelQueries({ queryKey: ['reports'] })} className="search-button" style={{ padding: '4px 8px' }} title="Отменить запрос">✕</button>
+          </div>
+        </div>
       ) : reports.length > 0 ? (
         <>
           <table className="reports-table">
@@ -311,18 +225,6 @@ export function ReportsPage() {
         </>
       ) : (
         <p>Нет отчетов</p>
-      )}
-
-      {loading && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <div className="spinner"></div>
-          <button
-            onClick={abortRequest}
-            className="search-button"
-            style={{ padding: '4px 8px' }}
-            title="Отменить запрос"
-          >✕</button>
-        </div>
       )}
     </div>
   )
