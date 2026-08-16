@@ -157,10 +157,10 @@ func kWayMerge(groups []filteredGroup) []*store.PriceCandle {
 	for i, g := range groups {
 		if len(g.prices) > 0 {
 			heap.Push(h, heapItem{
-				price:      &g.prices[0],
-				groupIdx:   i,
-				pos:        0,
-				validFrom:  g.validFrom,
+				price:     &g.prices[0],
+				groupIdx:  i,
+				pos:       0,
+				validFrom: g.validFrom,
 			})
 		}
 	}
@@ -185,10 +185,10 @@ func kWayMerge(groups []filteredGroup) []*store.PriceCandle {
 		nextPos := item.pos + 1
 		if nextPos < len(groups[item.groupIdx].prices) {
 			heap.Push(h, heapItem{
-				price:      &groups[item.groupIdx].prices[nextPos],
-				groupIdx:   item.groupIdx,
-				pos:        nextPos,
-				validFrom:  groups[item.groupIdx].validFrom,
+				price:     &groups[item.groupIdx].prices[nextPos],
+				groupIdx:  item.groupIdx,
+				pos:       nextPos,
+				validFrom: groups[item.groupIdx].validFrom,
 			})
 		}
 	}

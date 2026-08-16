@@ -170,7 +170,7 @@ func (g *GluedPriceCachePool) readPartPrices(c *GluedCache, from, to time.Time) 
 	// BinarySearchFunc находит первую цену после даты to, поэтому от endIdx нужно отнят 1, чтобы выполнялось price.Datime < to
 	endIdx, _ := slices.BinarySearchFunc(c.prices, nil, callback(to))
 
-	if startIdx != 0 && endIdx != 0 {
+	if endIdx != 0 {
 		prices := c.prices[startIdx:endIdx]
 
 		return prices
