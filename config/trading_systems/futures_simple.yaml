@@ -4,8 +4,8 @@ name: "FuturesSimple"
 description: "Simple futures trading system"
 
 # Common settings
-enable_saving_execution: false
-enable_saving_deals: false
+enable_saving_execution: true
+enable_saving_deals: true
 
 idempotencyKey:
   - version
@@ -27,15 +27,17 @@ idempotencyKey:
 
 version: 1
 instrument_type: "CNY"
-start_capital: 1000000
+start_capital: 100000
 absolute_commission: 0.45 # 0.45 RUB per contract
 allocation_per_position: 1  # 0.5 = 50%, 2 = 200% allocation per position
 
 # Period
-date_from: "2025-01-02T00:00:00Z"
-date_to: "2025-10-30T23:59:59Z"
 #date_from: "2025-01-01T00:00:00Z"
-#date_to: "2026-05-18T23:59:59Z"
+#date_to: "2026-07-30T23:59:59Z"
+date_from: "2022-06-01T00:00:00Z"
+date_to: "2024-12-31T23:59:59Z"
+#date_from: "2025-11-05T00:00:00Z"
+#date_to: "2026-08-01T23:59:59Z"
 #date_from: "2025-04-01T00:00:00Z"
 #date_to: "2025-10-30T23:59:59Z"
 #date_from: "2024-10-01T00:00:00Z"
@@ -44,10 +46,10 @@ date_to: "2025-10-30T23:59:59Z"
 #date_to: "2026-05-18T23:59:59Z"
 
 
-start_window_time: 636
-end_window_time: 811
-open_deal_time: 812
-close_deal_time: 606
+start_window_time: 630
+end_window_time: 810
+open_deal_time: 811
+close_deal_time: 605
 
 long_threshold: 0.004 # 0.4 %
 short_threshold: -0.002 # 0.2 %

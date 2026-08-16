@@ -12,6 +12,7 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/price/cache"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/gluer"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/future_rtc"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
 )
 
@@ -28,8 +29,8 @@ func main() {
 	log.Println("Подключение к БД установлено")
 
 	// Получаем конфиг из TS
-	futureSimpleTS := c.FuturesSimpleTS()
-	config := futureSimpleTS.GetConfig().(*trading_system.FuturesSimpleConfig)
+	futuresRTCTS := c.FuturesRTC()
+	config := futuresRTCTS.GetConfig().(*trading_system.FuturesRTCConfig)
 
 	// Вывод конфига в формате JSON
 	jsonConfig, err := json.MarshalIndent(config, "", "  ")
@@ -55,30 +56,27 @@ func main() {
 		dateTo,
 	)
 
-	// Downcast к FuturesSimpleTS для вызова SetPriceCache
-	futuresSimpleTSImpl, ok := futureSimpleTS.(*trading_system.FuturesSimpleTS)
+	// Downcast к FuturesRTC для вызова SetPriceCache
+	futuresRTCImpl, ok := futuresRTCTS.(*future_rtc.FuturesRTC)
 	if !ok {
-		log.Fatal("Не удалось преобразовать TradingSystem в FuturesSimpleTS")
+		log.Fatal("Не удалось преобразовать TradingSystem в FuturesRTC")
 	}
 
-	// Передаём кэш в FuturesSimpleTS
-	futuresSimpleTSImpl.SetGluedPriceCache(gluedPriceCache)
+	// Передаём кэш в FuturesRTC
+	futuresRTCImpl.SetGluedPriceCache(gluedPriceCache)
 
-	log.Println("GluedPriceCachePool создан и передан в FuturesSimpleTS")
+	log.Println("GluedPriceCachePool создан и передан в FuturesRTC")
 
 	// Получение Executor и запуск
 	executor := c.TSExecutor()
 
 	// Выполнение торговой системы
-	log.Println("Запуск FutureSimple Trading System...")
-	result, err := executor.Execute(ctx, futureSimpleTS)
+	log.Println("Запуск FuturesRTC Trading System...")
+	result, err := executor.Execute(ctx, futuresRTCTS)
 	if err != nil {
 		log.Fatalf("Ошибка выполнения ТС: %v", err)
 	}
 
-	if result.Execution != nil {
-		log.Println(fmt.Sprintf("Прогон %s выполнен", result.Execution.ID))
-	}
 	// Проверяем, был ли прогон пропущен
 	if result.IsSkipped {
 		log.Printf("Прогон уже существует, пропущен. Execution ID: %s", result.Execution.ID)
@@ -92,7 +90,7 @@ func main() {
 	dg := groupDealsByDate(resultDeals)
 	println(len(dg))
 
-	capital := *config.StartCapital
+	capital := config.StartCapital
 	fmt.Println("\n=== Сделки ===")
 	inc := int(0)
 
@@ -116,51 +114,15 @@ func main() {
 				println(header)
 			}
 
-			fmt.Printf("%d\t%s\t%.2f\t%.2f\t%.2f\t%.2f\t%.2f\t%.2f\n",
+			fmt.Printf("%d\t%s\t%.2f\t%.2f\t%.2f\t%.2f\n",
 				inc,
 				deal.InDate.Format("2006-01-02"),
 				capital,
 				deal.Profit/capital*100,
 				deal.Commission/capital*100,
 				deal.Slippage/capital*100,
-				deal.MAE,
-				deal.MFE,
 			)
-			/**
-			fmt.Printf("\t\t%d Date: %s. Ticker: %s, Size: %d, InPrice: %.2f; OutPrice: %.2f; P/L: %.2f%%, MFE: %.2f%%, MAE: %.2f%%\n",
-				inc,
-				deal.InDate.Format("2006-01-02"),
-				deal.Ticker,
-				deal.Size,
-				deal.InPrice,
-				deal.OutPrice,
-				deal.ProfitRel,
-				deal.MFERel,
-				deal.MAERel,
-			)
-			fmt.Printf("\t\t%d Date: %s. Ticker: %s, Size: %d, InPrice: %.2f; OutPrice: %.2f; P/L: %.2f%%, MFE: %.2f%%, MAE: %.2f%%\n",
-				inc,
-				deal.InDate.Format("2006-01-02"),
-				deal.Ticker,
-				deal.Size,
-				deal.InPrice,
-				deal.OutPrice,
-				deal.ProfitRel,
-				deal.MFERel,
-				deal.MAERel,
-			)
-
-			*/
 		}
-		/*
-			fmt.Printf(
-				"\t\t\tКапитал: %.2f, P/L, %%: %.2f%%; Coms, %%: %.2f%%; Slippage: %.2f P/L: %.2f\n\n",
-				capital,
-				subtotal/groupStartCapital*100,
-				commission/groupStartCapital*100,
-				slippage/groupStartCapital*100,
-				subtotal,
-			)*/
 	}
 
 	var totalPosition float64
@@ -181,11 +143,11 @@ func main() {
 		"\nВсего сделок: %d, Капитал: %.2f, P/L: %.2f%%, Coms, %%: %.2f%%, Slippage: %.2f%%, MFE: %.2f%%, MAE: %.2f%%\n",
 		len(resultDeals),
 		capital,
-		totalProfit/(*config.StartCapital)*100,
-		totalCommission/(*config.StartCapital)*100,
-		totalSlippage/(*config.StartCapital)*100,
-		totalMFE/(*config.StartCapital)*100,
-		totalMAE/(*config.StartCapital)*100,
+		totalProfit/(config.StartCapital)*100,
+		totalCommission/(config.StartCapital)*100,
+		totalSlippage/(config.StartCapital)*100,
+		totalMFE/(config.StartCapital)*100,
+		totalMAE/(config.StartCapital)*100,
 	)
 }
 
