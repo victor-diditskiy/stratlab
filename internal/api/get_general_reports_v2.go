@@ -12,6 +12,89 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 )
 
+// GetGeneralReportsResponse defines response for getting general reports
+type GetGeneralReportsResponse struct {
+	Total      int                 `json:"total"`
+	NextCursor string              `json:"next_cursor,omitempty"`
+	Reports    []GeneralReportItem `json:"reports"`
+}
+
+// GeneralReportItem represents a single general report in the response
+type GeneralReportItem struct {
+	ID             string `json:"id"`
+	ExecutionID    string `json:"execution_id"`
+	TSName         string `json:"ts_name"`
+	IdempotencyKey string `json:"idempotency_key"`
+	CreatedAt      string `json:"created_at"`
+	// Базовые метрики
+	TotalProfit            float64 `json:"total_profit"`
+	TotalCommission        float64 `json:"total_commission"`
+	TotalCommissionPercent float64 `json:"total_commission_percent"`
+	TotalSlippage          float64 `json:"total_slippage"`
+	TotalSlippagePercent   float64 `json:"total_slippage_percent"`
+	ProfitPercent          float64 `json:"profit_percent"`
+	TotalMFE               float64 `json:"total_mfe"`
+	TotalMAE               float64 `json:"total_mae"`
+	TotalMFEPercent        float64 `json:"total_mfe_percent"`
+	TotalMAEPercent        float64 `json:"total_mae_percent"`
+	AnnualReturn           float64 `json:"annual_return"`
+	MonthlyReturn          float64 `json:"monthly_return"`
+	DealCount              int     `json:"deal_count"`
+	AvgProfit              float64 `json:"avg_profit"`
+	AvgProfitPercent       float64 `json:"avg_profit_percent"`
+
+	// Выигрышные сделки
+	WinCount           int     `json:"win_count"`
+	WinPercent         float64 `json:"win_percent"`
+	TotalWinProfit     float64 `json:"total_win_profit"`
+	AvgWinProfit       float64 `json:"avg_win_profit"`
+	AvgWinPercent      float64 `json:"avg_win_percent"`
+	MaxConsecutiveWins int     `json:"max_consecutive_wins"`
+
+	// Убыточные сделки
+	LoseCount            int     `json:"lose_count"`
+	LosePercent          float64 `json:"lose_percent"`
+	TotalLoss            float64 `json:"total_loss"`
+	AvgLoss              float64 `json:"avg_loss"`
+	AvgLossPercent       float64 `json:"avg_loss_percent"`
+	MaxConsecutiveLosses int     `json:"max_consecutive_losses"`
+
+	// Продвинутые метрики
+	MaxDrawdown             float64 `json:"max_drawdown"`
+	MaxDrawdownDate         string  `json:"max_drawdown_date"`
+	MaxDrawdownPercent      float64 `json:"max_drawdown_percent"`
+	FixedMaxDrawdown        float64 `json:"fixed_max_drawdown"`
+	FixedMaxDrawdownPercent float64 `json:"fixed_max_drawdown_percent"`
+	FixedMaxDrawdownDate    string  `json:"fixed_max_drawdown_date"`
+
+	// Период макс. просадки
+	MaxDrawdownPeriodDays  int    `json:"max_drawdown_period_days"`
+	MaxDrawdownPeriodStart string `json:"max_drawdown_period_start"`
+	MaxDrawdownPeriodEnd   string `json:"max_drawdown_period_end"`
+
+	ProfitFactor        float64 `json:"profit_factor"`
+	RecoveryFactor      float64 `json:"recovery_factor"`
+	FixedRecoveryFactor float64 `json:"fixed_recovery_factor"`
+	WinRate             float64 `json:"win_rate"`
+
+	SharpeRatio  float64 `json:"sharpe_ratio"`
+	SortinoRatio float64 `json:"sortino_ratio"`
+
+	// Новые метрики
+	WinLossRatio          float64 `json:"win_loss_ratio"`
+	MaxWinToAvgWin        float64 `json:"max_win_to_avg_win"`
+	CalmarRatio           float64 `json:"calmar_ratio"`
+	AvgMFE                float64 `json:"avg_mfe"`
+	AvgMAE                float64 `json:"avg_mae"`
+	ConsecutiveLossDrag   float64 `json:"consecutive_loss_drag"`
+	StdDev                float64 `json:"std_dev"`
+	StdNegativeDev        float64 `json:"std_negative_dev"`
+	Semideviation         float64 `json:"semideviation"`
+	UpsideSemideviation   float64 `json:"upside_semideviation"`
+	DownsideSemideviation float64 `json:"downside_semideviation"`
+	DeviationStability    float64 `json:"deviation_stability"`
+}
+
 // GetGeneralReportsV2Request defines request parameters for getting general reports v2
 type GetGeneralReportsV2Request struct {
 	ExecutionID string `json:"execution_id"`
@@ -98,7 +181,7 @@ func (s *Server) handleGetGeneralReportsV2(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// Build response (reuse existing response type)
+	// Build response
 	resp := GetGeneralReportsResponse{
 		Total:      len(reports),
 		NextCursor: nextCursor,
@@ -147,9 +230,11 @@ func (s *Server) handleGetGeneralReportsV2(w http.ResponseWriter, r *http.Reques
 
 			// Продвинутые метрики
 			MaxDrawdown:             rpt.Data.MaxDrawdown,
+			MaxDrawdownDate:         rpt.Data.MaxDrawdownDate.Format("2006-01-02"),
 			MaxDrawdownPercent:      rpt.Data.MaxDrawdownPercent,
 			FixedMaxDrawdown:        rpt.Data.FixedMaxDrawdown,
 			FixedMaxDrawdownPercent: rpt.Data.FixedMaxDrawdownPercent,
+			FixedMaxDrawdownDate:    rpt.Data.FixedMaxDrawdownDate.Format("2006-01-02"),
 
 			// Период макс. просадки
 			MaxDrawdownPeriodDays:  rpt.Data.MaxDrawdownPeriodDays,
@@ -163,6 +248,20 @@ func (s *Server) handleGetGeneralReportsV2(w http.ResponseWriter, r *http.Reques
 
 			SharpeRatio:  rpt.Data.SharpeRatio,
 			SortinoRatio: rpt.Data.SortinoRatio,
+
+			// Новые метрики
+			WinLossRatio:          rpt.Data.WinLossRatio,
+			MaxWinToAvgWin:        rpt.Data.MaxWinToAvgWin,
+			CalmarRatio:           rpt.Data.CalmarRatio,
+			AvgMFE:                rpt.Data.AvgMFE,
+			AvgMAE:                rpt.Data.AvgMAE,
+			ConsecutiveLossDrag:   rpt.Data.ConsecutiveLossDrag,
+			StdDev:                rpt.Data.StdDev,
+			StdNegativeDev:        rpt.Data.StdNegativeDev,
+			Semideviation:         rpt.Data.Semideviation,
+			UpsideSemideviation:   rpt.Data.UpsideSemideviation,
+			DownsideSemideviation: rpt.Data.DownsideSemideviation,
+			DeviationStability:    rpt.Data.DeviationStability,
 		})
 	}
 

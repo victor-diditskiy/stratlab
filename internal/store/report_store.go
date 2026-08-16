@@ -96,43 +96,6 @@ func (s *ReportStore) GetReportsByExecutionID(ctx context.Context, executionID s
 	return reports, nil
 }
 
-// GetReportByExecutionIDAndType returns a report for a given execution ID and type
-func (s *ReportStore) GetReportByExecutionIDAndType(ctx context.Context, executionID string, reportType ReportType) (*Report, error) {
-	db := s.getDB(ctx)
-
-	query := squirrel.Select(
-		"r.id", "r.execution_id", "e.ts_name", "r.report_type", "r.data", "e.idempotency_key", "r.created_at",
-	).From("reports r").
-		Join("trading_system_executions e ON r.execution_id = e.id").
-		Where("r.execution_id = ? AND r.report_type = ?", executionID, reportType).
-		Limit(1)
-
-	sql, args, err := query.PlaceholderFormat(squirrel.Dollar).ToSql()
-	if err != nil {
-		return nil, errors.Wrap(err, "failed to build query")
-	}
-
-	r := &Report{}
-	err = db.QueryRowContext(ctx, sql, args...).Scan(
-		&r.ID,
-		&r.ExecutionID,
-		&r.TSName,
-		&r.ReportType,
-		&r.Data,
-		&r.IdempotencyKey,
-		&r.CreatedAt,
-	)
-
-	if err == errNoRows {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, errors.Wrapf(err, "failed to get report for execution %s and type %s", executionID, reportType)
-	}
-
-	return r, nil
-}
-
 // SaveGeneralReport saves a general report to the database
 func (s *ReportStore) SaveGeneralReport(ctx context.Context, executionID string, data *GeneralReportData) error {
 	db := s.getDB(ctx)
@@ -155,15 +118,18 @@ func (s *ReportStore) SaveGeneralReport(ctx context.Context, executionID string,
 			fixed_max_drawdown, fixed_max_drawdown_date, fixed_max_drawdown_percent,
 			profit_factor, recovery_factor, fixed_recovery_factor, win_rate,
 			sharpe_ratio, sortino_ratio,
-			win_loss_ratio, math_expectation, max_win_to_avg_win, calmar_ratio,
-			avg_mfe, avg_mae
+			win_loss_ratio, max_win_to_avg_win, calmar_ratio,
+			avg_mfe, avg_mae,
+			consecutive_loss_drag, std_dev, std_negative_dev,
+				semideviation, upside_semideviation, downside_semideviation, deviation_stability
 		)
 		VALUES (
 			$1, $2, $3, $4, $5, $6, $7, $8, $9,
 			$10, $11, $12, $13, $14, $15, $16, $17, $18, $19,
 			$20, $21, $22, $23, $24, $25, $26, $27, $28, $29,
 			$30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40,
-			$41, $42, $43, $44, $45, $46, $47, $48, $49
+			$41, $42, $43, $44, $45, $46, $47, $48, $49,
+			$50, $51, $52, $53, $54, $55
 		)
 		ON CONFLICT (execution_id) DO UPDATE SET
 			total_profit = EXCLUDED.total_profit,
@@ -209,11 +175,17 @@ func (s *ReportStore) SaveGeneralReport(ctx context.Context, executionID string,
 			sharpe_ratio = EXCLUDED.sharpe_ratio,
 			sortino_ratio = EXCLUDED.sortino_ratio,
 			win_loss_ratio = EXCLUDED.win_loss_ratio,
-			math_expectation = EXCLUDED.math_expectation,
 			max_win_to_avg_win = EXCLUDED.max_win_to_avg_win,
 			calmar_ratio = EXCLUDED.calmar_ratio,
 			avg_mfe = EXCLUDED.avg_mfe,
 			avg_mae = EXCLUDED.avg_mae,
+			consecutive_loss_drag = EXCLUDED.consecutive_loss_drag,
+			std_dev = EXCLUDED.std_dev,
+			std_negative_dev = EXCLUDED.std_negative_dev,
+				semideviation = EXCLUDED.semideviation,
+				upside_semideviation = EXCLUDED.upside_semideviation,
+				downside_semideviation = EXCLUDED.downside_semideviation,
+				deviation_stability = EXCLUDED.deviation_stability,
 			created_at = NOW()
 	`
 
@@ -234,8 +206,10 @@ func (s *ReportStore) SaveGeneralReport(ctx context.Context, executionID string,
 		data.FixedMaxDrawdown, data.FixedMaxDrawdownDate, data.FixedMaxDrawdownPercent,
 		data.ProfitFactor, data.RecoveryFactor, data.FixedRecoveryFactor, data.WinRate,
 		data.SharpeRatio, data.SortinoRatio,
-		data.WinLossRatio, data.MathExpectation, data.MaxWinToAvgWin, data.CalmarRatio,
+		data.WinLossRatio, data.MaxWinToAvgWin, data.CalmarRatio,
 		data.AvgMFE, data.AvgMAE,
+		data.ConsecutiveLossDrag, data.StdDev, data.StdNegativeDev,
+		data.Semideviation, data.UpsideSemideviation, data.DownsideSemideviation, data.DeviationStability,
 	)
 
 	if err != nil {
@@ -262,11 +236,14 @@ func (s *ReportStore) GetGeneralReport(ctx context.Context, executionID string) 
 			lose_count, lose_percent, total_loss,
 			avg_loss, avg_loss_percent, max_consecutive_losses,
 			max_drawdown, max_drawdown_date, max_drawdown_percent,
+			max_drawdown_period_days, max_drawdown_period_start, max_drawdown_period_end,
 			fixed_max_drawdown, fixed_max_drawdown_date, fixed_max_drawdown_percent,
 			profit_factor, recovery_factor, fixed_recovery_factor, win_rate,
 			sharpe_ratio, sortino_ratio,
-			win_loss_ratio, math_expectation, max_win_to_avg_win, calmar_ratio,
-			avg_mfe, avg_mae
+			win_loss_ratio, max_win_to_avg_win, calmar_ratio,
+			avg_mfe, avg_mae,
+			consecutive_loss_drag, std_dev, std_negative_dev,
+				semideviation, upside_semideviation, downside_semideviation, deviation_stability
 		FROM reports_general
 		WHERE execution_id = $1
 		LIMIT 1
@@ -274,6 +251,7 @@ func (s *ReportStore) GetGeneralReport(ctx context.Context, executionID string) 
 
 	var data GeneralReportData
 	var maxDrawdownDate, fixedMaxDrawdownDate sql.NullTime
+	var maxDrawdownPeriodStart, maxDrawdownPeriodEnd sql.NullTime
 
 	err := db.QueryRowContext(ctx, query, executionID).Scan(
 		&data.TotalProfit, &data.TotalCommission, &data.TotalCommissionPercent,
@@ -287,11 +265,14 @@ func (s *ReportStore) GetGeneralReport(ctx context.Context, executionID string) 
 		&data.LoseCount, &data.LosePercent, &data.TotalLoss,
 		&data.AvgLoss, &data.AvgLossPercent, &data.MaxConsecutiveLosses,
 		&data.MaxDrawdown, &maxDrawdownDate, &data.MaxDrawdownPercent,
+		&data.MaxDrawdownPeriodDays, &maxDrawdownPeriodStart, &maxDrawdownPeriodEnd,
 		&data.FixedMaxDrawdown, &fixedMaxDrawdownDate, &data.FixedMaxDrawdownPercent,
 		&data.ProfitFactor, &data.RecoveryFactor, &data.FixedRecoveryFactor, &data.WinRate,
 		&data.SharpeRatio, &data.SortinoRatio,
-		&data.WinLossRatio, &data.MathExpectation, &data.MaxWinToAvgWin, &data.CalmarRatio,
+		&data.WinLossRatio, &data.MaxWinToAvgWin, &data.CalmarRatio,
 		&data.AvgMFE, &data.AvgMAE,
+		&data.ConsecutiveLossDrag, &data.StdDev, &data.StdNegativeDev,
+		&data.Semideviation, &data.UpsideSemideviation, &data.DownsideSemideviation, &data.DeviationStability,
 	)
 
 	if err == errNoRows {
@@ -306,6 +287,12 @@ func (s *ReportStore) GetGeneralReport(ctx context.Context, executionID string) 
 	}
 	if fixedMaxDrawdownDate.Valid {
 		data.FixedMaxDrawdownDate = fixedMaxDrawdownDate.Time
+	}
+	if maxDrawdownPeriodStart.Valid {
+		data.MaxDrawdownPeriodStart = maxDrawdownPeriodStart.Time
+	}
+	if maxDrawdownPeriodEnd.Valid {
+		data.MaxDrawdownPeriodEnd = maxDrawdownPeriodEnd.Time
 	}
 
 	return &data, nil
@@ -536,6 +523,13 @@ var allowedMetrics = map[string]bool{
 	"calmar_ratio":               true,
 	"avg_mfe":                    true,
 	"avg_mae":                    true,
+	"consecutive_loss_drag":      true,
+	"std_dev":                    true,
+	"std_negative_dev":           true,
+	"semideviation":              true,
+	"upside_semideviation":       true,
+	"downside_semideviation":     true,
+	"deviation_stability":        true,
 }
 
 // UUID regex pattern
@@ -579,8 +573,10 @@ func (s *ReportStore) FindGeneralByV2(ctx context.Context, filters GeneralReport
 		"r.fixed_max_drawdown", "r.fixed_max_drawdown_date", "r.fixed_max_drawdown_percent",
 		"r.profit_factor", "r.recovery_factor", "r.fixed_recovery_factor", "r.win_rate",
 		"r.sharpe_ratio", "r.sortino_ratio",
-		"r.win_loss_ratio", "r.math_expectation", "r.max_win_to_avg_win", "r.calmar_ratio",
+		"r.win_loss_ratio", "r.max_win_to_avg_win", "r.calmar_ratio",
 		"r.avg_mfe", "r.avg_mae",
+		"r.consecutive_loss_drag", "r.std_dev", "r.std_negative_dev",
+		"r.semideviation", "r.upside_semideviation", "r.downside_semideviation", "r.deviation_stability",
 		"e.parameters",
 	).From("reports_general r").
 		Join("trading_system_executions e ON r.execution_id = e.id")
@@ -781,8 +777,10 @@ func (s *ReportStore) FindGeneralByV2(ctx context.Context, filters GeneralReport
 			&r.Data.FixedMaxDrawdown, &fixedMaxDrawdownDate, &r.Data.FixedMaxDrawdownPercent,
 			&r.Data.ProfitFactor, &r.Data.RecoveryFactor, &r.Data.FixedRecoveryFactor, &r.Data.WinRate,
 			&r.Data.SharpeRatio, &r.Data.SortinoRatio,
-			&r.Data.WinLossRatio, &r.Data.MathExpectation, &r.Data.MaxWinToAvgWin, &r.Data.CalmarRatio,
+			&r.Data.WinLossRatio, &r.Data.MaxWinToAvgWin, &r.Data.CalmarRatio,
 			&r.Data.AvgMFE, &r.Data.AvgMAE,
+			&r.Data.ConsecutiveLossDrag, &r.Data.StdDev, &r.Data.StdNegativeDev,
+			&r.Data.Semideviation, &r.Data.UpsideSemideviation, &r.Data.DownsideSemideviation, &r.Data.DeviationStability,
 			&parameters,
 		)
 		if err != nil {

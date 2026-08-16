@@ -126,16 +126,10 @@ func TestStore_SaveGeneralReport(t *testing.T) {
 	err = store.Reports.SaveGeneralReport(ctx, createdExec.ID, reportData)
 	require.NoError(t, err, "Failed to save general report")
 
-	// Verify
-	savedReport, err := store.Reports.GetReportByExecutionIDAndType(ctx, createdExec.ID, ReportTypeGeneral)
+	// Verify using GetGeneralReport (reads from reports_general)
+	savedData, err := store.Reports.GetGeneralReport(ctx, createdExec.ID)
 	require.NoError(t, err)
-	assert.NotNil(t, savedReport)
-	assert.Equal(t, createdExec.ID, savedReport.ExecutionID)
-	assert.Equal(t, ReportTypeGeneral, savedReport.ReportType)
-
-	var savedData GeneralReportData
-	err = json.Unmarshal(savedReport.Data, &savedData)
-	require.NoError(t, err)
+	require.NotNil(t, savedData)
 	assert.Equal(t, reportData.TotalProfit, savedData.TotalProfit)
 	assert.Equal(t, reportData.DealCount, savedData.DealCount)
 	assert.Equal(t, reportData.SharpeRatio, savedData.SharpeRatio)
@@ -186,9 +180,10 @@ func TestStore_SaveCapitalReport(t *testing.T) {
 	require.NoError(t, err, "Failed to save capital report")
 
 	// Verify
-	savedReport, err := store.Reports.GetReportByExecutionIDAndType(ctx, createdExec.ID, ReportTypeCapital)
+	reports, err := store.Reports.FindBy(ctx, ReportFilters{ExecutionID: createdExec.ID, ReportType: string(ReportTypeCapital), Limit: 1})
 	require.NoError(t, err)
-	assert.NotNil(t, savedReport)
+	require.Len(t, reports, 1)
+	savedReport := reports[0]
 	assert.Equal(t, ReportTypeCapital, savedReport.ReportType)
 
 	var savedData CapitalReportData
@@ -272,9 +267,10 @@ func TestStore_SaveDealListReport(t *testing.T) {
 	require.NoError(t, err, "Failed to save deal list report")
 
 	// Verify
-	savedReport, err := store.Reports.GetReportByExecutionIDAndType(ctx, createdExec.ID, ReportTypeDealList)
+	reports, err := store.Reports.FindBy(ctx, ReportFilters{ExecutionID: createdExec.ID, ReportType: string(ReportTypeDealList), Limit: 1})
 	require.NoError(t, err)
-	assert.NotNil(t, savedReport)
+	require.Len(t, reports, 1)
+	savedReport := reports[0]
 	assert.Equal(t, ReportTypeDealList, savedReport.ReportType)
 
 	var savedData DealListReportData
@@ -332,9 +328,10 @@ func TestStore_SaveDivDispersionReport(t *testing.T) {
 	require.NoError(t, err, "Failed to save div dispersion report")
 
 	// Verify
-	savedReport, err := store.Reports.GetReportByExecutionIDAndType(ctx, createdExec.ID, ReportTypeDivDispersion)
+	reports, err := store.Reports.FindBy(ctx, ReportFilters{ExecutionID: createdExec.ID, ReportType: string(ReportTypeDivDispersion), Limit: 1})
 	require.NoError(t, err)
-	assert.NotNil(t, savedReport)
+	require.Len(t, reports, 1)
+	savedReport := reports[0]
 	assert.Equal(t, ReportTypeDivDispersion, savedReport.ReportType)
 
 	var savedData DivDispersionReportData
@@ -362,13 +359,7 @@ func TestStore_GetReportsByExecutionID(t *testing.T) {
 	createdExec, err := store.Executions.CreateExecution(ctx, exec)
 	require.NoError(t, err)
 
-	// Save multiple reports
-	err = store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
-		TotalProfit: 10000,
-		DealCount:   10,
-	})
-	require.NoError(t, err)
-
+	// Save multiple reports (SaveGeneralReport saves to reports_general, not reports table)
 	err = store.Reports.SaveCapitalReport(ctx, createdExec.ID, &CapitalReportData{
 		CapitalCurve: []CapitalPoint{{Date: time.Now(), Capital: 100000}},
 	})
@@ -379,22 +370,21 @@ func TestStore_GetReportsByExecutionID(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	// Get all reports
+	// Get all reports from reports table
 	reports, err := store.Reports.GetReportsByExecutionID(ctx, createdExec.ID)
 	require.NoError(t, err)
-	assert.Len(t, reports, 3)
+	assert.Len(t, reports, 2)
 
 	// Verify types
 	types := make(map[ReportType]bool)
 	for _, r := range reports {
 		types[r.ReportType] = true
 	}
-	assert.True(t, types[ReportTypeGeneral])
 	assert.True(t, types[ReportTypeCapital])
 	assert.True(t, types[ReportTypeDealList])
 }
 
-func TestStore_GetReportByExecutionIDAndType_NotFound(t *testing.T) {
+func TestStore_GetReportNotFound(t *testing.T) {
 	db, cleanup := setupReportTestDB(t)
 	defer cleanup()
 
@@ -412,14 +402,14 @@ func TestStore_GetReportByExecutionIDAndType_NotFound(t *testing.T) {
 	require.NoError(t, err)
 
 	// Try to get non-existent report
-	report, err := store.Reports.GetReportByExecutionIDAndType(ctx, createdExec.ID, ReportTypeGeneral)
+	report, err := store.Reports.GetGeneralReport(ctx, createdExec.ID)
 	require.NoError(t, err)
 	assert.Nil(t, report)
 
 	// Try with non-existent execution ID
-	report, err = store.Reports.GetReportByExecutionIDAndType(ctx, "00000000-0000-0000-0000-000000000000", ReportTypeGeneral)
+	noReports, err := store.Reports.FindBy(ctx, ReportFilters{ExecutionID: "00000000-0000-0000-0000-000000000000", ReportType: string(ReportTypeGeneral)})
 	require.NoError(t, err)
-	assert.Nil(t, report)
+	assert.Len(t, noReports, 0)
 }
 
 func TestStore_ReportFindBy(t *testing.T) {
@@ -457,10 +447,9 @@ func TestStore_ReportFindBy(t *testing.T) {
 	err = labelStore.BindLabelValue(ctx, createdExec.ID, val2.ID)
 	require.NoError(t, err)
 
-	// Save a report
-	err = store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
-		TotalProfit: 10000,
-		DealCount:   10,
+	// Save a report into reports table (SaveGeneralReport goes to reports_general, not reports)
+	err = store.Reports.SaveCapitalReport(ctx, createdExec.ID, &CapitalReportData{
+		CapitalCurve: []CapitalPoint{{Date: time.Now(), Capital: 100000}},
 	})
 	require.NoError(t, err)
 
@@ -652,9 +641,9 @@ func TestStore_FindGeneralByCursor(t *testing.T) {
 
 	// Test 1: First page without cursor
 	reports, _, err := store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
-		TSName:    tsName,
-		Limit:    3,
-		Cursor:   "",
+		TSName: tsName,
+		Limit:  3,
+		Cursor: "",
 	})
 	require.NoError(t, err)
 	assert.Len(t, reports, 3)
@@ -664,9 +653,9 @@ func TestStore_FindGeneralByCursor(t *testing.T) {
 
 	// Test 2: Second page with cursor
 	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
-		TSName:  tsName,
-		Limit:   3,
-		Cursor:  cursor,
+		TSName: tsName,
+		Limit:  3,
+		Cursor: cursor,
 	})
 	require.NoError(t, err)
 	// Should have remaining records (max 2)
@@ -674,8 +663,8 @@ func TestStore_FindGeneralByCursor(t *testing.T) {
 
 	// Test 3: Filter by non-existent TSName returns empty
 	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
-		TSName:  "NonExistentTS",
-		Cursor:  "",
+		TSName: "NonExistentTS",
+		Cursor: "",
 	})
 	require.NoError(t, err)
 	assert.Len(t, reports, 0)
@@ -723,7 +712,7 @@ func TestStore_FindGeneralByV2(t *testing.T) {
 		// Сохраняем general report
 		reportData := &GeneralReportData{
 			TotalProfit:  float64(i * 1000),
-			DealCount:   i + 1,
+			DealCount:    i + 1,
 			WinCount:     i,
 			ProfitFactor: float64(i+1) * 1.5,
 		}
@@ -803,14 +792,14 @@ func TestStore_FindGeneralByMetrics_V2(t *testing.T) {
 
 	// Создаём 5 отчётов с разными метриками
 	testReports := []struct {
-		profitPercent        float64
-		annualReturn         float64
-		avgProfitPercent     float64
-		dealCount            int
-		profitFactor         float64
-		recoveryFactor       float64
-		maxDrawdownPercent   float64
-		fixedMaxDrawdown     float64
+		profitPercent         float64
+		annualReturn          float64
+		avgProfitPercent      float64
+		dealCount             int
+		profitFactor          float64
+		recoveryFactor        float64
+		maxDrawdownPercent    float64
+		fixedMaxDrawdown      float64
 		maxDrawdownPeriodDays int
 	}{
 		// Report 1: высокая прибыль
@@ -853,7 +842,7 @@ func TestStore_FindGeneralByMetrics_V2(t *testing.T) {
 	}
 
 	// Тест 1: Фильтр по ProfitPercent >= 10
-	// Должен вернуть 3 записи (15.0, 8.0, 25.0)
+	// Report 1 (15.0) и Report 5 (25.0) — подходят
 	reports, _, err := store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
 		TSName: tsName,
 		ByMetrics: &FilterByMetrics{
@@ -861,13 +850,13 @@ func TestStore_FindGeneralByMetrics_V2(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
-	assert.Len(t, reports, 3, "Должно быть 3 отчёта с ProfitPercent >= 10")
+	assert.Len(t, reports, 2, "Должно быть 2 отчёта с ProfitPercent >= 10 (Report 1, 5)")
 	for _, r := range reports {
 		assert.GreaterOrEqual(t, r.Data.ProfitPercent, 10.0, "ProfitPercent должен быть >= 10")
 	}
 
 	// Тест 2: Фильтр по ProfitPercent <= 5
-	// Должен вернуть 3 записи (2.0, -5.0, 8.0 т.к. <= 5)
+	// Report 3 (2.0) и Report 4 (-5.0) — подходят
 	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
 		TSName: tsName,
 		ByMetrics: &FilterByMetrics{
@@ -875,7 +864,7 @@ func TestStore_FindGeneralByMetrics_V2(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
-	assert.Len(t, reports, 3, "Должно быть 3 отчёта с ProfitPercent <= 5")
+	assert.Len(t, reports, 2, "Должно быть 2 отчёта с ProfitPercent <= 5 (Report 3, 4)")
 	for _, r := range reports {
 		assert.LessOrEqual(t, r.Data.ProfitPercent, 5.0, "ProfitPercent должен быть <= 5")
 	}
@@ -892,7 +881,6 @@ func TestStore_FindGeneralByMetrics_V2(t *testing.T) {
 	assert.Len(t, reports, 2, "Должно быть 2 отчёта с AnnualReturn >= 15")
 
 	// Тест 4: Фильтр по DealCount >= 50
-	// Должен вернуть 3 записи (96, 50, 150)
 	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
 		TSName: tsName,
 		ByMetrics: &FilterByMetrics{
@@ -903,7 +891,6 @@ func TestStore_FindGeneralByMetrics_V2(t *testing.T) {
 	assert.Len(t, reports, 3, "Должно быть 3 отчёта с DealCount >= 50")
 
 	// Тест 5: Фильтр по DealCount <= 30
-	// Должен вернуть 2 записи (20, 30)
 	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
 		TSName: tsName,
 		ByMetrics: &FilterByMetrics{
@@ -914,7 +901,6 @@ func TestStore_FindGeneralByMetrics_V2(t *testing.T) {
 	assert.Len(t, reports, 2, "Должно быть 2 отчёта с DealCount <= 30")
 
 	// Тест 6: Фильтр по ProfitFactor >= 1.0
-	// Должен вернуть 3 записи (1.03, 1.5, 2.5)
 	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
 		TSName: tsName,
 		ByMetrics: &FilterByMetrics{
@@ -925,7 +911,6 @@ func TestStore_FindGeneralByMetrics_V2(t *testing.T) {
 	assert.Len(t, reports, 3, "Должно быть 3 отчёта с ProfitFactor >= 1.0")
 
 	// Тест 7: Фильтр по RecoveryFactor >= 1.0
-	// Должен вернуть 2 записи (1.2, 3.0)
 	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
 		TSName: tsName,
 		ByMetrics: &FilterByMetrics{
@@ -936,8 +921,6 @@ func TestStore_FindGeneralByMetrics_V2(t *testing.T) {
 	assert.Len(t, reports, 2, "Должно быть 2 отчёта с RecoveryFactor >= 1.0")
 
 	// Тест 8: Фильтр по MaxDrawdownPercent <= 5.0
-	// Должен вернуть 3 записи (5.25 НЕ включён, 3.5, 4.0, 5.25 > 5.0 так что нет)
-	// Wait: 5.25 > 5.0, значит только 3.5 и 4.0
 	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
 		TSName: tsName,
 		ByMetrics: &FilterByMetrics{
@@ -948,7 +931,6 @@ func TestStore_FindGeneralByMetrics_V2(t *testing.T) {
 	assert.Len(t, reports, 2, "Должно быть 2 отчёта с MaxDrawdownPercent <= 5.0")
 
 	// Тест 9: Фильтр по FixedMaxDrawdownPercent <= 1.5
-	// Должен вернуть 3 записи (1.83 НЕТ, 1.0, 0.8)
 	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
 		TSName: tsName,
 		ByMetrics: &FilterByMetrics{
@@ -959,7 +941,6 @@ func TestStore_FindGeneralByMetrics_V2(t *testing.T) {
 	assert.Len(t, reports, 2, "Должно быть 2 отчёта с FixedMaxDrawdownPercent <= 1.5")
 
 	// Тест 10: Фильтр по MaxDrawdownPeriodDays <= 100
-	// Должен вернуть 2 записи (50, 40)
 	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
 		TSName: tsName,
 		ByMetrics: &FilterByMetrics{
@@ -981,18 +962,22 @@ func TestStore_FindGeneralByMetrics_V2(t *testing.T) {
 	assert.Len(t, reports, 2, "Должно быть 2 отчёта с ProfitFactor >= 1.0 AND RecoveryFactor >= 1.0")
 
 	// Тест 12: Комбинированный фильтр - AnnualReturn >= 10 AND MaxDrawdownPercent <= 6
+	// Report 1: AnnualReturn=18.5, MaxDrawdownPercent=5.25 (подходит)
+	// Report 5: AnnualReturn=30.0, MaxDrawdownPercent=4.0 (подходит)
+	// Report 2: AnnualReturn=10.0, MaxDrawdownPercent=3.5 (подходит)
+	// Итого подходят Report 1, 2, 5 - ожидаем 3
 	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
 		TSName: tsName,
 		ByMetrics: &FilterByMetrics{
-			AnnualReturn:        &ValueFilter{GTE: ptrFloat64(10.0)},
-			MaxDrawdownPercent:  &ValueFilter{LTE: ptrFloat64(6.0)},
+			AnnualReturn:       &ValueFilter{GTE: ptrFloat64(10.0)},
+			MaxDrawdownPercent: &ValueFilter{LTE: ptrFloat64(6.0)},
 		},
 	})
 	require.NoError(t, err)
-	assert.Len(t, reports, 1, "Должен быть 1 отчёт с AnnualReturn >= 10 AND MaxDrawdownPercent <= 6")
-	assert.Equal(t, 18.5, reports[0].Data.AnnualReturn)
+	assert.Len(t, reports, 3, "Должно быть 3 отчёта с AnnualReturn >= 10 AND MaxDrawdownPercent <= 6 (Report 1, 2, 5)")
 
 	// Тест 13: Фильтр по AvgProfitPercent >= 0.5
+	// Report 1 (0.8) и Report 5 (1.5) — подходят
 	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
 		TSName: tsName,
 		ByMetrics: &FilterByMetrics{
@@ -1000,10 +985,11 @@ func TestStore_FindGeneralByMetrics_V2(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
-	assert.Len(t, reports, 3, "Должно быть 3 отчёта с AvgProfitPercent >= 0.5")
+	assert.Len(t, reports, 2, "Должно быть 2 отчёта с AvgProfitPercent >= 0.5 (Report 1, 5)")
 }
 
 // Helper function to create float64 pointers
 func ptrFloat64(f float64) *float64 {
 	return &f
 }
+
