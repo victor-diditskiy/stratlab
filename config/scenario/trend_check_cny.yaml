@@ -1,0 +1,75 @@
+description: Сценарии для TrendCheck
+price_cache: "futures"
+price_cache_workers: 5
+combination_workers: 5
+date_from: "2022-05-01"
+date_to: "2026-08-01"
+scenarios:
+  -
+  - name: CNY
+    status: enabled # enabled, disabled - для исключения запуска сценария
+    trading_system: TrendCheck
+    parameters:
+      - name: both
+        type: both
+        params:
+          - name: date_from
+            type: list
+            value: [  '2022-06-01', '2022-09-01', '2022-12-01', '2023-03-01', '2023-06-01', '2023-09-01', '2023-12-01', '2024-03-01', '2024-06-01', '2024-09-01', '2024-12-01', '2025-03-01', '2025-06-01', '2025-09-01', '2025-12-01', '2026-03-01', '2026-06-01'  ]
+          - name: date_to
+            type: list
+            value: [ '2022-09-01', '2022-12-01', '2023-03-01', '2023-06-01', '2023-09-01', '2023-12-01', '2024-03-01', '2024-06-01', '2024-09-01', '2024-12-01', '2025-03-01', '2025-06-01', '2025-09-01', '2025-12-01', '2026-03-01', '2026-06-01', '2026-09-01']
+
+
+      - name: instrument_type
+        type: list
+        value: [ CNY ]
+
+      - name: allocation_per_position
+        type: list
+        value: [ 1 ]
+
+      - name: both
+        type: both
+        params:
+        - name: short_ma_period
+          type: list
+          value: [ 5, 10, 15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165, 180, 195, 210, 225,  240, 300, 420, 480, 600, 750, 900]
+
+        - name: long_ma_period
+          type: list
+          value: [ 50, 100, 150, 300, 450, 600, 750, 900, 1050, 1200, 1350, 1500, 1650, 1800, 1950, 2100, 2250, 2400, 3000, 4200, 4800, 6000, 7500, 9000]
+
+  - name: CNY
+    status: disabled # enabled, disabled - для исключения запуска сценария
+    trading_system: TrendCheck
+    parameters:
+      - name: both
+        type: both
+        params:
+          - name: date_from
+            type: list
+            value: [ '2022-06-01']
+          - name: date_to
+            type: list
+            value: [ '2026-08-01']
+
+      - name: instrument_type
+        type: list
+        value: [ CNY ]
+
+      - name: allocation_per_position
+        type: list
+        value: [ 1 ]
+
+
+      - name: both
+        type: both
+        params:
+          - name: short_ma_period
+            type: list
+            value: [ 5, 10, 15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165, 180, 195, 210, 225,  240, 300, 420, 480, 600, 750, 900, 1350, 1800, 2700 ]
+
+          - name: long_ma_period
+            type: list
+            value: [ 50, 100, 150, 300, 450, 600, 750, 900, 1050, 1200, 1350, 1500, 1650, 1800, 1950, 2100, 2250, 2400, 3000, 4200, 4800, 6000, 7500, 9000, 13500, 18000, 27000 ]

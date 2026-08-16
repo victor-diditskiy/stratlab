@@ -1,0 +1,160 @@
+description: Сценарии для FilteredTrendV1
+price_cache: "futures"
+price_cache_workers: 5
+combination_workers: 5
+date_from: "2022-05-01"
+date_to: "2026-08-01"
+scenarios:
+
+  - name: Анализ пропуска открытия и закрытия сделок на утренней и вечерней сессиях
+    status: disabled # enabled, disabled - для исключения запуска сценария
+    trading_system: FilteredTrendV1
+    parameters:
+      - name: both
+        type: both
+        params:
+          - name: date_from
+            type: list
+            value: [ '2022-06-01' ]
+          - name: date_to
+            type: list
+            value: [ '2026-08-01' ]
+
+      - name: label
+        type: list
+        value: [ 'skip_deal_on_sessions' ]
+
+      - name: instrument_type
+        type: list
+        value: [ CNY ]
+
+      - name: allocation_per_position
+        type: list
+        value: [ 1, 2, 3, 4 ]
+
+      - name: both
+        type: both
+        params:
+          - name: short_ma_period
+            type: list
+            value: [ 5, 10, 15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165, 180, 195, 210, 225,  240, 300, 420, 480, 600, 750, 900 ]
+
+          - name: long_ma_period
+            type: list
+            value: [ 50, 100, 150, 300, 450, 600, 750, 900, 1050, 1200, 1350, 1500, 1650, 1800, 1950, 2100, 2250, 2400, 3000, 4200, 4800, 6000, 7500, 9000 ]
+
+      - name: skip_opening_on_morning_session
+        type: list
+        value: [ true, false ]
+
+      - name: skip_closing_on_morning_session
+        type: list
+        value: [ true, false ]
+
+      - name: skip_opening_on_evening_session
+        type: list
+        value: [ true, false ]
+
+      - name: skip_closing_on_evening_session
+        type: list
+        value: [ true, false ]
+
+  - name: Анализ зависимости короткой скользящей от длинной с пропуском открытия на вечерней сессии
+    status: enabled # enabled, disabled - для исключения запуска сценария
+    trading_system: FilteredTrendV1
+    parameters:
+      - name: both
+        type: both
+        params:
+          - name: date_from
+            type: list
+            value: [ '2022-06-01' ]
+          - name: date_to
+            type: list
+            value: [ '2026-08-01' ]
+
+      - name: label
+        type: list
+        value: [ 'matrix-of-short-long' ]
+
+      - name: instrument_type
+        type: list
+        value: [ CNY ]
+
+      - name: allocation_per_position
+        type: list
+        value: [ 1, 2 ]
+
+      - name: short_ma_period
+        type: list
+        value: [ 5, 10, 15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165, 180, 195, 210, 225,  240 ]
+
+      - name: long_ma_period
+        type: list
+        value: [ 300, 450, 600, 750, 900, 1050, 1200, 1350, 1500, 1650, 1800, 1950, 2100, 2250, 2400 ]
+
+      - name: skip_opening_on_morning_session
+        type: list
+        value: [ false ]
+
+      - name: skip_closing_on_morning_session
+        type: list
+        value: [ false ]
+
+      - name: skip_opening_on_evening_session
+        type: list
+        value: [ true ]
+
+      - name: skip_closing_on_evening_session
+        type: list
+        value: [ false ]
+
+  - name: Анализ пропуска открытия и закрытия сделок на утренней сессии и открытия на вечерней сессии
+    status: enabled # enabled, disabled - для исключения запуска сценария
+    trading_system: FilteredTrendV1
+    parameters:
+      - name: both
+        type: both
+        params:
+          - name: date_from
+            type: list
+            value: [ '2022-06-01' ]
+          - name: date_to
+            type: list
+            value: [ '2026-08-01' ]
+
+      - name: label
+        type: list
+        value: [ 'matrix-of-short-long-periods-v2' ]
+
+      - name: instrument_type
+        type: list
+        value: [ CNY ]
+
+      - name: allocation_per_position
+        type: list
+        value: [ 1, 2 ]
+
+      - name: short_ma_period
+        type: list
+        value: [ 5, 10, 15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165, 180, 195, 210, 225,  240 ]
+
+      - name: long_ma_period
+        type: list
+        value: [ 300, 450, 600, 750, 900, 1050, 1200, 1350, 1500, 1650, 1800, 1950, 2100, 2250, 2400 ]
+
+      - name: skip_opening_on_morning_session
+        type: list
+        value: [ true ]
+
+      - name: skip_closing_on_morning_session
+        type: list
+        value: [ true ]
+
+      - name: skip_opening_on_evening_session
+        type: list
+        value: [ true ]
+
+      - name: skip_closing_on_evening_session
+        type: list
+        value: [ false ]
