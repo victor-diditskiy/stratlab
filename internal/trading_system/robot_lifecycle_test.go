@@ -1,0 +1,145 @@
+package trading_system
+
+import (
+	"context"
+	"database/sql"
+	"os"
+	"testing"
+	"time"
+
+	_ "github.com/lib/pq"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/victor-diditskiy/finam-downloader/internal/store"
+)
+
+func setupLifecycleTestDB(t *testing.T) (*store.Store, *sql.DB) {
+	if testing.Short() {
+		t.Skip("skipping integration test in short mode")
+	}
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL environment variable is not set")
+	}
+	db, err := sql.Open("postgres", dsn)
+	require.NoError(t, err)
+	require.NoError(t, db.Ping())
+	t.Cleanup(func() {
+		_, _ = db.Exec("DELETE FROM robots")
+		db.Close()
+	})
+	st := store.NewStore(db)
+	_, _ = db.Exec("DELETE FROM robots")
+	return st, db
+}
+
+func robotCount(t *testing.T, db *sql.DB) int {
+	t.Helper()
+	var n int
+	require.NoError(t, db.QueryRow(`SELECT count(*) FROM robots`).Scan(&n))
+	return n
+}
+
+func validRobotConfig() *RobotConfig {
+	return &RobotConfig{
+		Name:         "lifecycle-robot",
+		StrategyType: "FuturesUniversalClassic",
+		Symbol:       "CRU6@RTSX",
+		Exchange:     "finam",
+		Config:       &FuturesSimpleConfig{Version: "1", LongThreshold: 0.5, ShortThreshold: -0.5},
+	}
+}
+
+// TestRobotService_EnsureRunning_NoDuplicate проверяет саморегистрацию find-or-create (AC-HAPPY.1/2/3).
+func TestRobotService_EnsureRunning_NoDuplicate(t *testing.T) {
+	st, db := setupLifecycleTestDB(t)
+	ctx := context.Background()
+	svc := NewRobotService(st.Robots)
+
+	rc := validRobotConfig()
+	robot, err := svc.EnsureRunning(ctx, rc)
+	require.NoError(t, err)
+	assert.Equal(t, store.RobotStatusRunning, robot.Status)
+	assert.Equal(t, "finam", robot.Exchange)
+	require.NotEmpty(t, robot.Config, "стратегический конфиг маршалится в robots.config")
+
+	// Повторная регистрация того же name не создаёт дубликат (AC-HAPPY.2).
+	robot2, err := svc.EnsureRunning(ctx, rc)
+	require.NoError(t, err)
+	assert.Equal(t, robot.ID, robot2.ID, "тот же робот, без дубликата")
+	assert.Equal(t, 1, robotCount(t, db))
+}
+
+// TestRobotService_MarkError проверяет перевод робота в error с сообщением (AC-ERR.*).
+func TestRobotService_MarkError(t *testing.T) {
+	st, _ := setupLifecycleTestDB(t)
+	ctx := context.Background()
+	svc := NewRobotService(st.Robots)
+
+	robot, err := svc.EnsureRunning(ctx, validRobotConfig())
+	require.NoError(t, err)
+
+	require.NoError(t, svc.MarkError(ctx, robot.ID, "boom"))
+	got, err := st.Robots.GetByID(ctx, robot.ID)
+	require.NoError(t, err)
+	assert.Equal(t, store.RobotStatusError, got.Status)
+	require.NotNil(t, got.LastError)
+	assert.Equal(t, "boom", *got.LastError)
+}
+
+// TestRunManager_StartRun_ClosesStuck проверяет закрытие «зависших» running-запусков и старт нового (AC-EDGE.4, AC-HAPPY.4).
+func TestRunManager_StartRun_ClosesStuck(t *testing.T) {
+	st, _ := setupLifecycleTestDB(t)
+	ctx := context.Background()
+	robotService := NewRobotService(st.Robots)
+	manager := NewRunManager(st.Runs)
+
+	robot, err := robotService.EnsureRunning(ctx, validRobotConfig())
+	require.NoError(t, err)
+
+	// «Зависший» running-запуск (вручную создаём и переводим в running).
+	stuck := &store.RobotRun{RobotID: robot.ID, Status: store.RobotRunStarted, StartedAt: time.Now().UTC()}
+	require.NoError(t, st.Runs.CreateRun(ctx, stuck))
+	require.NoError(t, st.Runs.MarkRunRunning(ctx, stuck.ID))
+
+	// Старт нового закрывает зависший и создаёт новый.
+	run, err := manager.StartRun(ctx, robot.ID, time.Now().UTC())
+	require.NoError(t, err)
+	require.NotEqual(t, stuck.ID, run.ID)
+
+	stuckAfter, err := st.Runs.GetRunByID(ctx, stuck.ID)
+	require.NoError(t, err)
+	require.NotNil(t, stuckAfter)
+	assert.Equal(t, store.RobotRunCrashed, stuckAfter.Status, "зависший запуск переведён в crashed")
+	require.NotNil(t, stuckAfter.FinishedAt)
+
+	// Новый запуск в статусе started, балансы NULL на реальном пути.
+	require.Equal(t, store.RobotRunStarted, run.Status)
+	assert.Nil(t, run.InitialBalance)
+	assert.Nil(t, run.Pnl)
+}
+
+// TestRunManager_Finish проверяет завершение запуска по статусу/причине (AC-HAPPY.5/6).
+func TestRunManager_Finish(t *testing.T) {
+	st, _ := setupLifecycleTestDB(t)
+	ctx := context.Background()
+	robotService := NewRobotService(st.Robots)
+	manager := NewRunManager(st.Runs)
+
+	robot, err := robotService.EnsureRunning(ctx, validRobotConfig())
+	require.NoError(t, err)
+	run, err := manager.StartRun(ctx, robot.ID, time.Now().UTC())
+	require.NoError(t, err)
+
+	reason := "completed"
+	finished := time.Now().UTC()
+	require.NoError(t, manager.Finish(ctx, run.ID, store.RobotRunCompleted, &reason, nil, finished))
+
+	after, err := st.Runs.GetRunByID(ctx, run.ID)
+	require.NoError(t, err)
+	assert.Equal(t, store.RobotRunCompleted, after.Status)
+	require.NotNil(t, after.FinishedAt)
+	require.NotNil(t, after.ExitReason)
+	assert.Equal(t, "completed", *after.ExitReason)
+}
