@@ -1,0 +1,48 @@
+# Checkpoint: Фаза 6 — Восстановление позиций и подавление повторного открытия
+
+Задача: t-20. trading-robot
+Этап: 6. Реализация → Фаза 6
+Статус: ✅ завершено (core; оркестрационная обвязка Ошибок — фаза 7)
+
+## Требования
+- R3.4: отличимость открытой позиции для восстановления.
+- AC-HAPPY.10/11: перезапуск с открытой позицией не дублирует открытие — стратегия продолжает с восстановленной позицией.
+- AC-EDGE.1: чистый старт без открытых позиций — пропуск восстановления.
+- AC-ERR.4: ошибка восстановления фатальна (перевод робота в error / запуска в crashed выполняется оркестратором).
+- (AC-EDGE.4 — закрытие «зависших» running-запусков — реализуется менеджером запусков в фазе 7.)
+
+## Сделанные изменения
+
+### engine — восстановление (task 6.2 core)
+- `internal/trading_system/engine/restore.go` (новый):
+  - `PositionRestorer` — интерфейс стратегии: `RestorePosition(ctx, order, state) error`.
+  - `RestoreOpenPositions(ctx, positions, robotID, strategy) (int, error)`:
+    - если стратегия не реализует `PositionRestorer` → пропуск (0, nil);
+    - загружает открытые позиции из `positions.GetOpenPositionsByRobot`;
+    - для каждой восстанавливает Order/OrderState (`posToOrder`: сторона, symbol, open_order_id, opened_at) и внедряет;
+    - ошибка загрузки/инжекции — фатальная (AC-ERR.4);
+    - чистый старт без позиций → 0, nil (AC-EDGE.1).
+
+### strategy universal_classic (task 6.1)
+- `universal_classic.go`: метод `RestorePosition(ctx, order, state)` — заполняет `f.state.openOrder/openState`. После этого сигнал на открытие (`openOrder == nil`) не размещает новый ордер; закрытие по расписанию продолжает штатно.
+
+### Тесты
+- `universal_classic_restore_test.go` (unit):
+  - `TestUniversalClassic_RestorePosition_NoReopen` — после инжекции BUY-позиции на OpenDealTime страховочный ордер НЕ ставится, закрытие SELL происходит; состояние очищается (AC-HAPPY.10/11).
+- `engine/restore_open_positions_test.go` (integration + unit, TEST_DATABASE_URL, пакет engine):
+  - `FromDB` — открытая позиция робота восстанавливается (1 шт., сторона/символ верны);
+  - `CleanStart` — без позиций 0, nil (AC-EDGE.1);
+  - `NonRestorer` — стратегия без RestorePosition не ломается, пропуск;
+  - `RestoreError` — ошибка инжекции фатальна (AC-ERR.4).
+
+## Результаты тестов
+- `go build` engine / universal_classic / store: OK.
+- `go test ./internal/trading_system/engine/` (весь пакет): ok (вкл. restore и ранее починенные engine_test).
+- `go test ./internal/trading_system/strategies/futures/universal_classic/ -run 'Restore|Emits|NoEmitter'`: ok.
+
+## Примечания / что отложено на фазу 7
+- Обвязка «ошибка восстановления → robots.error + robot_runs.crashed» и «закрытие зависших running-запусков при старте (AC-EDGE.4)» выполняется оркестратором/менеджером запусков в фазе 7 (task 7.1): `RestoreOpenPositions` уже возвращает фатальную ошибку, остаётся её обработать в жизненном цикле.
+- Реальный вызов recovery до `Run` движка — в wiring фазы 7.2.
+
+## Открытые вопросы
+- Нет.

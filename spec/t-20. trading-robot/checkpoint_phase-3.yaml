@@ -1,0 +1,20 @@
+# Checkpoint фазы 3: Логирование с ротацией
+plan_id: "t-20"
+phase: "phase-3"
+updated_at: "2026-08-26"
+
+progress:
+  - id: task-3.1
+    name: "Логгер zap+lumberjack (мультивывод, ротация, per-robot)"
+    status: "✅ готово"
+    changes:
+      - "internal/trading_system/helper/rotating_logger.go — NewRobotLogger: zap JSON-энкодер + zapcore.NewMultiWriteSyncer (stdout + файл), lumberjack.Logger с MaxSize/MaxBackups/MaxAge/Compress, per-robot путь; LogConfig + DefaultLogConfig(robotName)"
+      - "internal/trading_system/helper/rotating_logger_test.go — 2 unit-теста: (1) мультивывод stdout+файл в JSON без потери, (2) N сообщений = N записей без задвоения"
+      - "go.mod: добавлена прямая зависимость gopkg.in/natefinch/lumberjack.v2 v2.2.1 + обновлён vendor"
+    validation: "go test ./internal/trading_system/helper/ -run RobotLogger → ok (2/2 PASS). go build helper OK; gofmt чистый."
+
+phase_checkpoint:
+  description: "Движок/стратегия логируют JSON в stdout и файл с ротацией per-robot."
+  criteria:
+    - "✅ Лог-файл создаётся; запись присутствует и в stdout, и в файле (JSON) без задвоения/потери"
+    - "✅ Конфигурация ротации (размер/бэкапы/возраст/сжатие) применяется к lumberjack.Logger"

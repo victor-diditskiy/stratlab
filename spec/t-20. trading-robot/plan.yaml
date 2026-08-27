@@ -1,0 +1,305 @@
+plan:
+  name: "Инфраструктура вокруг торгового робота"
+  jira_id: "t-20"
+  service: "finam-downloader"
+  spec_dir: "spec/t-20. trading-robot"
+  phases:
+    # ============================================================
+    # Фаза 1 — Схема БД и хранилище (инфраструктура, нижний слой)
+    # ============================================================
+    - id: phase-1
+      name: "Схема БД и хранилище"
+      description: >
+        Создание goose-миграций пяти таблиц (robots, robot_runs, finam_positions,
+        finam_orders, strategy_snapshots), сущностей и репозиториев в internal/store
+        с CHECK-констрейнтами статусов и уникальными индексами (robots.name, finam_orders.order_id).
+      tasks:
+        - id: task-1.1
+          name: "Миграции robots/robot_runs/finam_positions/finam_orders/strategy_snapshots"
+          description: >
+            goose-миграции: 5 таблиц; CHECK robots.status ∈ {stopped,running,error,pending_stop};
+            CHECK robot_runs.status ∈ {started,running,stopped,crashed,completed}; уникальный индекс robots.name;
+            уникальный ключ finam_orders.order_id (идемпотентность); strategy_snapshots — только схема, не заполняется.
+            Денежные поля — NUMERIC (decimal). Открытые позиции различимы флагом opened/closed.
+          artifact: "migrations/"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage:
+            - "R1-R3, R7 (схема)"
+          validation: "goose up применён к пустой БД; миграции идемпотентны/повторяемы; CHECK и индексы корректны (psql \\d)"
+        - id: task-1.2
+          name: "Сущности Robot, RobotRun, FinamPosition, FinamOrder"
+          description: >
+            Структуры в internal/store по паттерну проекта. Денежные/ценовые поля — github.com/shopspring/decimal
+            (НЕ CustomDecimal из proposal). Поля статусов, JSONB-конфиг, связи robot_id/run_id/order_id.
+          artifact: "internal/store/"
+          depends_on: ["task-1.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: low
+          ac_coverage:
+            - "R1-R3"
+          validation: "go build ./internal/store/... ; сущности соответствуют таблицам миграций"
+        - id: task-1.3
+          name: "Репозитории Robot/RobotRun/Position/Order + integration-тесты"
+          description: >
+            RobotRepository (Create/GetByID/GetByName/Update/UpdateStatus/List/Delete, find-or-create по name),
+            RobotRunRepository, PositionRepository, OrderRepository. Idempotent-вставка ордера по order_id.
+            Integration-тесты против реальной БД (TEST_DATABASE_URL): саморегистрация, идемпотентность name,
+            запуски, позиции/ордера, открытые позиции, восстановление.
+          artifact: "internal/store/*_store.go"
+          depends_on: ["task-1.2"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/store"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.1, AC-HAPPY.2, AC-HAPPY.4, AC-HAPPY.5, AC-EDGE.1, AC-EDGE.4, AC-EDGE.5, AC-ERR.1, AC-ERR.2, AC-ERR.3, AC-ERR.4"
+          validation: "go test ./internal/store/... -run RobotRun -cover ; integration на реальной БД проходит"
+      checkpoint:
+        description: "Схема БД и хранилище работают: робот find-or-create, запуски, позиции/ордера без дубликатов, открытые позиции читаются."
+        criteria:
+          - "Миграции применены, индекс robots.name и ключ finam_orders.order_id уникальны"
+          - "Репозитории покрыты integration-тестами на реальной БД, идемпотентность name/order подтверждена"
+    # ============================================================
+    # Фаза 2 — Конфигурация робота (RobotConfig)
+    # ============================================================
+    - id: phase-2
+      name: "Конфигурация робота RobotConfig"
+      description: >
+        Структура RobotConfig (robot-метаданные name/strategy_type/symbol/exchange + вложенный Config *FuturesSimpleConfig),
+        загрузчик, mapper RobotConfig↔JSON↔FuturesSimpleConfig, добавление json-тегов в FuturesSimpleConfig,
+        обновление конфиг-файла под формат RobotConfig.
+      tasks:
+        - id: task-2.1
+          name: "RobotConfig, LoadRobotConfig, mapper, json-теги FuturesSimpleConfig"
+          description: >
+            internal/trading_system/robot_config.go: RobotConfig верхнего уровня + вложенный Config.
+            LoadRobotConfig(path) рядом с config_loader.go. Мapper RobotConfig↔JSON↔FuturesSimpleConfig для robots.config.
+            Добавить json-теги в FuturesSimpleConfig (в дополнение к yaml). Robot-метаданные НЕ вносить в FuturesSimpleConfig.
+            Unit-тесты mapper и валидации (пустой name/strategy_type/symbol → ошибка).
+          artifact: "internal/trading_system/robot_config.go, internal/trading_system/ts_config.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.1, AC-HAPPY.3, AC-HAPPY.15, AC-EDGE.8, AC-ERR.5, AC-ERR.7"
+          validation: "go test ./internal/trading_system/... -run RobotConfig ; round-trip JSON→struct→JSON идентичен"
+        - id: task-2.2
+          name: "Обновить config/robot/futures_universal_classic_v1.yaml под формат RobotConfig"
+          description: >
+            Привести конфиг к структуре RobotConfig: имя робота, strategy_type, symbol, exchange + вложенный strategy-config.
+          artifact: "config/robot/futures_universal_classic_v1.yaml"
+          depends_on: ["task-2.1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.1"
+          validation: "LoadRobotConfig успешно парсит файл; сверка с сохранённым robots.config корректна"
+      checkpoint:
+        description: "Конфиг робота грузится из файла в RobotConfig и маршалится в JSON для robots.config."
+        criteria:
+          - "RobotConfig валиден и парсится; робот без name/strategy_type/symbol отклоняется"
+          - "Round-trip JSON идентичен; config/robot обновлён"
+    # ============================================================
+    # Фаза 3 — Логирование с ротацией
+    # ============================================================
+    - id: phase-3
+      name: "Логирование с ротацией"
+      description: >
+        Логгер с мультивыводом (stdout + файл) через zap + lumberjack: JSON, per-robot путь,
+        параметры ротации (MaxSize/MaxBackups/MaxAge/Compress) без задвоения.
+      tasks:
+        - id: task-3.1
+          name: "Логгер zap+lumberjack (мультивывод, ротация, per-robot)"
+          description: >
+            Логгер: zap JSON-энкодер + zapcore.NewMultiWriteSyncer (stdout+файл); файл sub-записью через
+            gopkg.in/natefinch/lumberjack.v2 с MaxSize/MaxBackups/MaxAge/Compress; отдельный логгер на робота (per-robot путь).
+            Добавить зависимость lumberjack в go.mod + vendor. Unit-тест применения ротации и мультивывода.
+          artifact: "internal/trading_system/helper/log.go (или logging)"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.12"
+          validation: "go test -run Log ; запись пишется и в stdout, и в файл, в JSON, без потери/задвоения"
+      checkpoint:
+        description: "Движок/стратегия логируют JSON в stdout и файл с ротацией per-robot."
+        criteria:
+          - "Лог-файл создаётся с конфигурируемой ротацией; запись присутствует в stdout и файле"
+    # ============================================================
+    # Фаза 4 — Мониторинг Prometheus
+    # ============================================================
+    - id: phase-4
+      name: "Мониторинг Prometheus /metrics"
+      description: >
+        HTTP-эндпоинт /metrics через prometheus/client_golang + promhttp: статусный гейдж по роботам из БД,
+        счётчики запусков/ошибок, счётчик открытых/закрытых позиций, PnL (по данным БД при наличии).
+      tasks:
+        - id: task-4.1
+          name: "Эндпоинт /metrics + метрики состояния роботов"
+          description: >
+            Подключить prometheus/client_golang + promhttp; зарегистрировать метрики в реестре;
+            статусный гейдж по роботам (из БД), счётчики запусков/ошибок, позиций, PnL (по данным БД при наличии).
+            Добавить зависимость в go.mod + vendor. Integration HTTP-тест /metrics (в т.ч. пустой реестр — нулевые метрики без паники).
+          artifact: "internal/monitoring/ (или /metrics в cmd/trading_robot)"
+          depends_on: ["task-1.3"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.13, AC-EDGE.7"
+          validation: "go test -run Metrics ; curl /metrics возвращает метрики; пустой реестр без паники"
+      checkpoint:
+        description: "/metrics отдаёт статус роботов, количества запусков/ошибок, позиций и PnL."
+        criteria:
+          - "HTTP GET /metrics 200 с корректными метриками; пустой реестр → нулевые значения"
+    # ============================================================
+    # Фаза 5 — События позиции/ордера (хуки) и персистентность
+    # ============================================================
+    - id: phase-5
+      name: "События позиции/ордера и их персистентность"
+      description: >
+        Опциональный хук-интерфейс событий открытия/закрытия позиции и размещения ордера, реализуемый
+        universal_classic и вызываемый в точках открытия/закрытия; интерфейс RobotEventSink на store
+        с идемпотентной записью (unique order_id). Без перепроектирования Strategy/Engine.
+      tasks:
+        - id: task-5.1
+          name: "Опциональный хук событий в стратегии + реализация universal_classic"
+          description: >
+            Опциональный интерфейс-эмиттер событий (PositionEventEmitter: OnPositionOpened/OnPositionClosed/OnOrderPlaced),
+            реализуемый FuturesUniversalClassic; вызовы в точках открытия (PlaceOrder open) и закрытия (PlaceOrder close)
+            по фактическому состоянию позиции; движок получает события через опциональный интерфейс. Unit-тесты на gomock.
+          artifact: "internal/trading_system/strategies/futures/universal_classic/"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.7, AC-HAPPY.8, AC-EDGE.6, AC-EDGE.5"
+          validation: "go test -run UniversalClassicEvent ; события эмитятся на открытие/закрытие при наличии восстановленной позиции"
+        - id: task-5.2
+          name: "RobotEventSink и персистентность событий (идемпотентно)"
+          description: >
+            Интерфейс RobotEventSink (OnPositionOpened/OnPositionClosed/OnOrderPlaced) на store;
+            движок перенаправляет события стратегии в sink для записи finam_positions/finam_orders со связью на робот/запуск.
+            Идемпотентность записи события (at-least-once): unique order_id, обработка повторов без дубликатов.
+            Ошибка персистентности логируется и не приводит к повторному открытию/потере согласованности.
+          artifact: "internal/trading_system/engine/, internal/store/"
+          depends_on: ["task-5.1", "task-1.3"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.7, AC-HAPPY.8, AC-HAPPY.9, AC-EDGE.5, AC-EDGE.6, AC-ERR.3"
+          validation: "go test -run RobotEventSink ; повторная доставка события не создаёт дубликат; ошибка БД не ломает согласованность"
+      checkpoint:
+        description: "Открытие/закрытие позиции и ордера логируются в finam_positions/finam_orders по событиям из стратегии, идемпотентно."
+        criteria:
+          - "Запись finam_positions создаётся на открытии, обновляется на закрытии; ордера в finam_orders связаны с роботом/запуском/позицией"
+          - "Повторная доставка события не дублирует записи"
+    # ============================================================
+    # Фаза 6 — Восстановление позиций и подавление повторного открытия
+    # ============================================================
+    - id: phase-6
+      name: "Восстановление позиций и подавление повторного открытия"
+      description: >
+        Опциональный интерфейс инжекции восстановленной позиции (RestorePosition), реализуемый universal_classic;
+        движок при старте загружает открытые позиции из finam_positions и инжектирует их в стратегию до начала торговли,
+        чтобы повторное открытие (openOrder == nil) не происходило.
+      tasks:
+        - id: task-6.1
+          name: "Опциональный интерфейс RestorePosition + реализация universal_classic"
+          description: >
+            Опциональный интерфейс инжекции восстановленного открытого состояния (сторона, Order/OrderState),
+            реализуемый FuturesUniversalClassic: заполняет f.state.openOrder/openState. Unit-тесты на gomock:
+            после инжекции сигнал на открытие не размещает новый ордер.
+          artifact: "internal/trading_system/strategies/futures/universal_classic/"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.10, AC-HAPPY.11"
+          validation: "go test -run UniversalClassicRestore ; при инжектированной позиции повторный open-ордер не размещается"
+        - id: task-6.2
+          name: "Восстановление открытых позиций из finam_positions при старте"
+          description: >
+            Движок/оркестратор при старте загружает открытые позиции для инструмента из БД finam_positions
+            (источник истины; сверки с биржей НЕТ) и передаёт в стратегию через RestorePosition до запуска Run.
+            Чистый старт без открытых позиций → пропуск (AC-EDGE.1). Ошибка восстановления → robots.error + robot_runs.crashed (AC-ERR.4).
+            Закрытие «зависших» running-запусков при старте (AC-EDGE.4). Integration-тесты engine.
+          artifact: "internal/trading_system/engine/, internal/trading_system/ (сервис робота/запусков)"
+          depends_on: ["task-6.1", "task-1.3"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.10, AC-HAPPY.11, AC-HAPPY.14, AC-EDGE.1, AC-EDGE.4, AC-ERR.4"
+          validation: "go test -run Restore ; перезапуск с открытой позицией не дублирует открытие; зависший запуск помечается"
+      checkpoint:
+        description: "Перезапуск робота восстанавливает открытые позиции и не открывает их повторно."
+        criteria:
+          - "После восстановления стратегия продолжает с открытой позицией, ровно один open-ордер/позиция"
+          - "Ошибка восстановления переводит робота в error, запуск в crashed"
+    # ============================================================
+    # Фаза 7 — Оркестрация жизненного цикла и точка входа
+    # ============================================================
+    - id: phase-7
+      name: "Оркестрация жизненного цикла робота"
+      description: >
+        Сервис робота (саморегистрация find-or-create, update status, update config, сверка конфига),
+        менеджер запусков (создание robot_runs, завершение при stop/crash, закрытие зависших),
+        связывание всех компонентов в cmd/trading_robot/main.go и DI.
+      tasks:
+        - id: task-7.1
+          name: "Сервис робота и менеджер запусков (жизненный цикл)"
+          description: >
+            Сервис робота: find-or-create по name при первом запуске (status running), update status (с error_message),
+            сверка/обновление robots.config при перезапуске (невалидный → не применять, робот в error).
+            Менеджер запусков: создаёт robot_runs (started/running), завершает при stop/crash (stopped/crashed/completed),
+            баланс/PnL = NULL на реальном пути. Робот в error при сбоях саморегистрации/запуска. Unit + integration-тесты.
+          artifact: "internal/trading_system/ (robot_service, run_manager)"
+          depends_on: ["task-1.3", "task-2.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.1, AC-HAPPY.2, AC-HAPPY.3, AC-HAPPY.4, AC-HAPPY.5, AC-HAPPY.6, AC-HAPPY.15, AC-EDGE.2, AC-EDGE.8, AC-ERR.1, AC-ERR.2, AC-ERR.5, AC-ERR.6, AC-ERR.7"
+          validation: "go test -run RobotService/RunManager ; запуск/остановка/сбой корректно обновляют robots и robot_runs; конфиг сверяется"
+        - id: task-7.2
+          name: "Связывание в cmd/trading_robot/main.go и DI"
+          description: >
+            Точка входа: поднять саморегистрацию, менеджер запусков, события (sink), восстановление, логгер и /metrics;
+            запуск движка робота поверх реального пути. Регистрация новых компонентов в internal/di (container/factory).
+            Сериализация е2е-запуска (integration engine, реальная БД).
+          artifact: "cmd/trading_robot/main.go, internal/di/"
+          depends_on: ["task-7.1", "task-5.2", "task-6.2", "task-3.1", "task-4.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.1, AC-HAPPY.13, AC-HAPPY.10, AC-HAPPY.12"
+          validation: "go build ./cmd/trading_robot/... ; запуск робота регистрирует робота, фиксирует запуск, экспонирует /metrics и логирует с ротацией"
+      checkpoint:
+        description: "Команда trading_robot использует всю инфраструктуру: саморегистрация, запуски, позиции/ордера, восстановление, логи, метрики."
+        criteria:
+          - "Первый запуск саморегистрирует робота (running) и создаёт robot_runs; повторный — без дубликата"
+          - "Открытая позиция сохраняется и восстанавливается; /metrics и логи работают"

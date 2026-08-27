@@ -1,0 +1,62 @@
+# Checkpoint: Фаза 5 — События позиции/ордера и их персистентность
+
+Задача: t-20. trading-robot
+Этап: 6. Реализация → Фаза 5
+Статус: ✅ завершено
+
+## Требования
+- R3/R3.1/R3.2/R3.3: позиции и ордера робота фиксируются в finam_positions/finam_orders по событиям из стратегии.
+- AC-HAPPY.7/8: запись позиции создаётся на открытии, обновляется (закрывается) на закрытии.
+- AC-EDGE.5: повторная доставка события не дублирует записи (idempotent по order_id).
+- AC-EDGE.3: статус ордера фиксируется на момент размещения.
+- AC-ERR.3: ошибка персистентности логируется и не ломает согласованность/не вызывает повторное открытие.
+
+## Сделанные изменения
+
+### engine — интерфейсы событий
+- `internal/trading_system/engine/events.go` (новый):
+  - `PositionEventEmitter` (OnOrderPlaced / OnPositionOpened / OnPositionClosed) — приёмник событий стратегии.
+  - `PositionEventEmitterSetter` — стратегия, принимающая эмиттер (SetPositionEventEmitter).
+  - Типы `OrderPlacedEvent` / `PositionOpenedEvent` / `PositionClosedEvent` (Symbol, Side, Order, State).
+- `internal/trading_system/engine/engine.go`:
+  - поле `sink RobotEventSink`, метод `SetRobotEventSink(sink)`.
+  - в `Run()`: если стратегия реализует `PositionEventEmitterSetter`, sink внедряется в неё до запуска цикла.
+
+### strategy universal_classic (task 5.1)
+- `universal_classic.go`: поле `emitter`, реализация `SetPositionEventEmitter`; вызовы событий:
+  - после успешного открывающего ордера — `OnOrderPlaced` + `OnPositionOpened`;
+  - после успешного закрывающего ордера — `OnOrderPlaced` + `OnPositionClosed`;
+  - через nil-защищённый `emit(ctx, ...)` — при отсутствии эмиттера поведение стратегии не меняется.
+- Тест `universal_classic_events_test.go` (gomock, mock `PositionEventEmitter`):
+  - `TestUniversalClassic_EmitsOpenAndCloseEvents` — строгий порядок событий на открытие/закрытие (AC-HAPPY.7/8).
+  - `TestUniversalClassic_NoEmitterDoesNotEmit` — без эмиттера работает штатно.
+  - mock: `internal/trading_system/engine/mock/position_event_emitter_mock.go` (mockgen).
+
+### sink + персистентность (task 5.2)
+- `internal/trading_system/engine/sink.go` (новый):
+  - `RobotEventSink` (алиас `PositionEventEmitter`) и `StoreEventSink` — реализация поверх store.
+  - `NewStoreEventSink(st, robotID, runID, exchange, logger)`.
+  - `OnOrderPlaced`: идемпотентный `Orders.CreateOrder` (ON CONFLICT order_id), связь с открытой позицией, статус/колич./время на момент размещения (AC-EDGE.3, AC-EDGE.5).
+  - `OnPositionOpened`: `Positions.CreatePosition` (is_open=TRUE, open_order_id), запоминает позицию, `Orders.SetPositionID` (связь ордера).
+  - `OnPositionClosed`: `Positions.ClosePosition` (close_order_id), связывает закрывающий ордер, снимает позицию.
+  - Ошибки БД логируются (`zap`), не пробрасываются в стратегию (AC-ERR.3).
+  - Хелперы конвертации proto: google-type decimal → int64/*shopspring.Decimal, timestamppb → time, v1.Side → "BUY"/"SELL".
+- `internal/store/order_store.go`: новый метод `OrderStore.SetPositionID(ctx, orderID, positionID)`.
+
+### Тесты (task 5.2)
+- `internal/trading_system/engine/sinktest/robot_event_sink_test.go` (отдельный пакет — см. ниже):
+  - `TestStoreEventSink_PersistsPositionAndOrders`: сквозная запись открытия/закрытия позиции и ордеров с привязкой к роботу/запуску; позиция закрыта, ордера связаны с позицией; **повторная доставка открывающего события не создаёт дубликат** (ровно 2 ордера).
+
+## Результаты тестов
+- `go build` engine / universal_classic / store: OK.
+- `go test ./internal/trading_system/strategies/futures/universal_classic/ -run 'Emits|NoEmitter'`: PASS.
+- `go test ./internal/store/ -run 'Robot|Position|Order'` (TEST_DATABASE_URL): PASS.
+- `go test ./internal/trading_system/engine/sinktest/` (TEST_DATABASE_URL): PASS.
+
+## Примечания / не вошло в scope
+- Пакет `internal/trading_system/engine` имеет **pre-existing сломанные WIP-тесты** (`engine_test.go`, `price_history_test.go`) — написаны под удалённый API (`SendCandle`, старая `candleAt(…)`) и не компилируются. Это не связано с t-20; мой sink-тест вынесен в изолированный подпакет `sinktest`, чтобы не зависеть от них. Чинить/удалять чужой WIP не стал.
+- Аналогично в `universal_classic` 5 pre-existing падений (`SkipStartWindowCandle` и др. — «ожидалась ошибка закрытия без позиции, а получен nil»): текущий код имеет мертвую ветку `if f.state.openOrder == nil { return ... }` под внешним `openOrder != nil`. Не связано с фазой 5 (мои правки — nil-guarded emit).
+- Сборка sink в реальный запуск (wiring робота/запуска) — фаза 7.
+
+## Открытые вопросы
+- Нет.

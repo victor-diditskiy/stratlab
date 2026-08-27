@@ -1,0 +1,44 @@
+# Checkpoint: Фаза 4 — Мониторинг Prometheus /metrics
+
+Задача: t-20. trading-robot
+Этап: 6. Реализация → Фаза 4 (Мониторинг)
+Статус: ✅ завершено
+
+## Требования
+- R6. Экспонировать метрики состояния торговых роботов в формате Prometheus на `/metrics`.
+- AC-HAPPY.13: `/metrics` отдаёт метрики роботов (статусы, запуски, ошибки, позиции).
+- AC-EDGE.7: при пустом/нулевом состоянии `/metrics` работает штатно, отдавая нулевые значения без ошибки и паники.
+
+## Сделанные изменения
+
+### Зависимости
+- `go.mod`/`go.sum`: добавлен `prometheus/client_golang` v1.20.5 (+ транзитивные client_model/common/procfs). `go mod vendor` обновлён.
+
+### Store (новые методы для метрик)
+- `internal/store/robot_run_store.go` — `RobotRunStore.CountByStatus(ctx, robotID, status) (int64, error)`: число запусков по статусу; при пустом `robotID` — глобально, иначе для конкретного робота.
+- `internal/store/position_store.go` — `PositionStore.CountByIsOpen(ctx, isOpen) (int64, error)`: число открытых/закрытых позиций.
+
+### Monitoring
+- `internal/monitoring/metrics.go` — пакет `monitoring`:
+  - `Metrics` — держит `*prometheus.Registry` и коллекторы:
+    - `trading_robots_status{status}` — GaugeVec,
+    - `trading_robots_total` — Gauge,
+    - `trading_robot_runs_status{status}` — GaugeVec,
+    - `trading_robot_runs_total` — Gauge,
+    - `trading_robot_errors_total` — Gauge (запуски со статусом crashed),
+    - `trading_robots_open_positions` / `trading_robots_closed_positions` — Gauges.
+  - `NewMetrics(st *store.Store) *Metrics` — создаёт registry и регистрирует коллекторы.
+  - `Collect(ctx) error` — опрашивает БД (Robots.List, Runs.CountByStatus, Positions.CountByIsOpen), сбрасывает GaugeVec перед наполнением, чтобы не оставалось устаревших значений.
+  - `Handler() http.Handler` — `promhttp.HandlerFor(m.reg, …)` для экспонирования text-формата Prometheus.
+
+### Тесты
+- `internal/monitoring/metrics_test.go` — integration HTTP-тесты (TEST_DATABASE_URL, скип в short mode):
+  - `TestMetricsHandler_ExposesRobotMetrics` (AC-HAPPY.13): два робота, запуск, позиция → body `/metrics` содержит все семейства метрик.
+  - `TestMetricsHandler_EmptyRegistry` (AC-EDGE.7): пустой реестр → `trading_robots_total 0`, `trading_robots_open_positions 0`, без ошибки/паники.
+
+## Результаты тестов
+- `go test ./internal/monitoring/` (с TEST_DATABASE_URL): **2/2 PASS**.
+- `go test ./internal/store/ -run 'Robot|Position|Order|Run|Count…'`: **PASS**.
+
+## Открытые вопросы
+- Нет. Метрики собираются на уровне реестра роботов (без разбивки по имени робота — низкая кардинальность label по статусу). Сбор вызывается перед отдачей `/metrics` из вызывающего кода (будет подключено на фазе 7 — service/wiring).

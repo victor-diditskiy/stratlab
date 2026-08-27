@@ -1,0 +1,48 @@
+# Checkpoint фазы 1: Схема БД и хранилище
+plan_id: "t-20"
+phase: "phase-1"
+updated_at: "2026-08-26"
+
+progress:
+  - id: task-1.1
+    name: "Миграции robots/robot_runs/finam_positions/finam_orders/strategy_snapshots"
+    status: "✅ готово"
+    changes:
+      - "migrations/20260826000001_create_robots.sql — таблица robots, UNIQUE name, CHECK status, idx symbol"
+      - "migrations/20260826000002_create_robot_runs.sql — таблица robot_runs, FK robot_id CASCADE, CHECK status, idx robot_id"
+      - "migrations/20260826000003_create_finam_positions.sql — FK robot/run, is_open, open/close order_id, decimal NULL-поля, idx (robot_id, is_open)"
+      - "migrations/20260826000004_create_finam_orders.sql — UNIQUE order_id (идемпотентность), FK robot/run/position, idx"
+      - "migrations/20260826000005_create_strategy_snapshots.sql — только схема, не заполняется (R7)"
+    validation: "goose up на dev-БД shares_analyzer → версия 20260826000005; \\d проверен: констрейнты, индексы, FK, UNIQUE на месте. Все 5 миграций OK."
+  - id: task-1.2
+    name: "Сущности Robot, RobotRun, FinamPosition, FinamOrder"
+    status: "✅ готово"
+    changes:
+      - "internal/store/robot.go — Robot + RobotStatus (stopped/running/error/pending_stop), config/metadata JSONB"
+      - "internal/store/robot_run.go — RobotRun + RobotRunStatus (started/running/stopped/crashed/completed), decimal баланс/PnL *decimal.Decimal"
+      - "internal/store/finam_position.go — FinamPosition (is_open, side, open/close order_id), decimal NULL-поля"
+      - "internal/store/finam_order.go — FinamOrder (order_id — ключ идемпотентности, status/filled_quantity, transact_at)"
+      - "Добавлена зависимость github.com/shopspring/decimal v1.4.0 (прямая) + обновлён vendor"
+    validation: "go build ./internal/store/... OK; gofmt чистый; go vet по новым файлам без замечаний"
+  - id: task-1.3
+    name: "Репозитории Robot/RobotRun/Position/Order + integration-тесты"
+    status: "✅ готово"
+    changes:
+      - "internal/store/robot_store.go — RobotStore: CreateOrGetByName (саморегистрация/идемпотентность), Create, GetByID/GetByName, Update, UpdateStatus, UpdateConfig, List, ListByIDs, Delete"
+      - "internal/store/robot_run_store.go — RobotRunStore: CreateRun, GetRunByID, MarkRunRunning, FinishRun, CloseStuckRuns (AC-EDGE.4), SetRunBalance"
+      - "internal/store/position_store.go — PositionStore: CreatePosition (open), GetPositionByID, GetOpenPositionsByRobot (recovery), ClosePosition (close + NULL-поля)"
+      - "internal/store/order_store.go — OrderStore: CreateOrder (идемпотентно по order_id, AC-EDGE.5), GetOrderByID"
+      - "internal/store/store.go — Store: добавлены Robots/Runs/Positions/Orders + инициализация в NewStore"
+      - "internal/store/robot_infra_store_test.go — 6 integration-тестов на реальной БД"
+      - "Исправлены 2 предсуществующих бага миграций: 20260714000001 (ADD COLUMN IF NOT EXISTS), 20260812101729 (DROP INDEX IF EXISTS + корректный индекс) — разблокирован чистый феш-сетап тестовой БД"
+    validation: "TEST_DATABASE_URL go test ./internal/store/ -run ... — 6/6 PASS. go build ./internal/store/... OK; gofmt чистый; go vet чисто."
+
+phase_checkpoint:
+  description: "Схема БД и хранилище работают: робот find-or-create, запуски, позиции/ордера без дубликатов, открытые позиции читаются."
+  criteria:
+    - "✅ Миграции применены, индекс robots.name и ключ finam_orders.order_id уникальны"
+    - "✅ Репозитории покрыты integration-тестами на реальной БД (6/6 PASS)"
+
+notes:
+  - "Исправлены 2 предсуществующих бага истории миграций (вне исходного скоупа t-20), без которых невозможен чистый феш-сетап тестовой БД: 20260714000001 (ADD COLUMN distribution не идемпотентен) и 20260812101729 (DROP несуществующего индекса + конфликт индекса). Правки идемпотентны и безопасны для уже мигрированных БД."
+  - "Предсуществующие ошибки сборки ./... в несвязанных WIP-пакетах (internal/finam/broker — trengin; backtests/fund/index_outsiders; cmd/app/trading_system/fund_index) — вне скоупа t-20, не затрагиваются."

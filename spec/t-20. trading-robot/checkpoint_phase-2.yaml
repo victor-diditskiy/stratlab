@@ -1,0 +1,33 @@
+# Checkpoint фазы 2: Конфигурация робота RobotConfig
+plan_id: "t-20"
+phase: "phase-2"
+updated_at: "2026-08-26"
+
+progress:
+  - id: task-2.1
+    name: "RobotConfig, LoadRobotConfig, mapper, json-теги FuturesSimpleConfig"
+    status: "✅ готово"
+    changes:
+      - "internal/trading_system/robot_config.go — RobotConfig (name/strategy_type/symbol/exchange + вложенный Config), LoadRobotConfig + Validate (name/strategy_type/symbol/Config обязательны), DefaultExchange (finam), ConfigJSON/ParseConfigJSON (mapper для robots.config JSONB)"
+      - "internal/trading_system/ts_config.go — всем полям FuturesSimpleConfig добавлены json-теги (в дополнение к yaml) для round-trip через robots.config (R1.7)"
+      - "internal/trading_system/robot_config_test.go — 6 unit-тестов (валидный load, отсутствие полей, Validate, DefaultExchange, JSON round-trip, пустой JSON)"
+    validation: "go test ./internal/trading_system/ -run 'RobotConfig|ParseConfigJSON' → ok. Реальный config/robot yaml грузится: name=cny-classic-robot, strategy=FuturesUniversalClassic, symbol=CRU6@RTSX, exchange=finam."
+  - id: task-2.2
+    name: "Обновить config/robot/futures_universal_classic_v1.yaml под формат RobotConfig"
+    status: "✅ готово"
+    changes:
+      - "config/robot/futures_universal_classic_v1.yaml — реструктурирован: robot-метаданные (name/strategy_type/symbol/exchange) + вложенный config (FuturesSimpleConfig)"
+    validation: "LoadRobotConfig(config/robot/futures_universal_classic_v1.yaml) парсит без ошибок; ConfigJSON даёт 754 байта JSON"
+
+phase_checkpoint:
+  description: "Конфиг робота грузится из файла в RobotConfig и маршалится в JSON для robots.config."
+  criteria:
+    - "✅ RobotConfig валиден и парсится; робот без name/strategy_type/symbol отклоняется"
+    - "✅ Round-trip JSON идентичен; config/robot обновлён под формат RobotConfig"
+
+incidental_fixes:
+  - "Сопутствующие правки (вне исходного скоупа t-20), необходимые для компиляции/прогона тестов пакета, pre-existing WIP пользователя:"
+  - "executor_test.go: обновлены вызовы getIdempotencyKey под 3-значную сигнатуру (4 места)"
+  - "futures_simple_test.go: вызовы NewFuturesSimpleTS приведены к 6-аргументной сигнатуре (6 мест); неиспользуемый priceCache → _"
+  - "internal/trading_system/deals/mocks/deal_factory.go: регенерирован mock для deals.DealFactory (был stale — отсутствовали WithBars и др., что ломало сборку тестов)"
+  - "Модель: go test ./internal/trading_system/ по-прежнему падает на runtime-assert'ах в других WIP-тестах (div_farming_test, momentum_test, simple_ts_test, futures_simple_test) — не относятся к t-20."

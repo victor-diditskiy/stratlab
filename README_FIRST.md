@@ -117,15 +117,15 @@ Skills — часть репозитория. Они версионируютс�
 ```bash
 # Начинаешь новую задачу
 mkdir spec/MKK-123
-cp spec/proposal.md spec/MKK-123/proposal.md
-# заполняешь proposal.md
+cp spec/proposal_depr.md spec/MKK-123/proposal_depr.md
+# заполняешь proposal_depr.md
 echo "MKK-123" > .claude/current-task.md
 
 ```
 
 Создай описание задачи:
 ```bash
-# spec/MKK-123/proposal.md — опиши задачу своими словами
+# spec/MKK-123/proposal_depr.md — опиши задачу своими словами
 # Достаточно 5-10 предложений: что нужно сделать и зачем
 # Не нужно быть точным — агент уточнит всё что непонятно
 ```

@@ -1,0 +1,64 @@
+# Checkpoint: Фаза 7 — Оркестрация жизненного цикла робота и точка входа
+
+Задача: t-20. trading-robot
+Этап: 6. Реализация → Фаза 7
+Статус: ✅ завершено
+
+## Требования
+- R1/R2: реестр роботов и менеджер запусков; саморегистрация, статусы, конфиг.
+- AC-HAPPY.1/2/3: первый запуск саморегистрирует робота (running), повторный — без дубликата.
+- AC-HAPPY.4/.5/.6: создание запуска, перевод в running, завершение (status/причина).
+- AC-EDGE.4: закрытие «зависших» running-запусков при старте.
+- AC-EDGE.8/AC-ERR.5: невалидный конфиг не применяется (валидация на LoadRobotConfig).
+- AC-ERR.1/.2/.4: робот в error при сбоях саморегистрации/восстановления/запуска.
+- AC-HAPPY.13: /metrics экспонируется при запуске робота.
+- Баланс/PnL = NULL на реальном пути.
+
+## Сделанные изменения
+
+### Сервис робота (task 7.1)
+- `internal/trading_system/robot_service.go` (новый) — `RobotService`:
+  - `EnsureRunning(ctx, rc)` — find-or-create по name (status running), синхронизация стратегии/символа/биржи/конфига (`robots.config` JSONB). Повторный запуск без дубликата (AC-HAPPY.2).
+  - `MarkError(ctx, robotID, msg)` — перевод в `error` с `last_error` (AC-ERR.1/4/5).
+  - `MarkStopped(ctx, robotID)` — штатный останов.
+  - Валидность конфига гарантируется `LoadRobotConfig`/`Validate` ранее (AC-EDGE.8, AC-ERR.5).
+
+### Менеджер запусков (task 7.1)
+- `internal/trading_system/run_manager.go` (новый) — `RunManager`:
+  - `StartRun(ctx, robotID, startedAt)` — `CloseStuckRuns` (AC-EDGE.4) + `CreateRun` (started) (AC-HAPPY.4).
+  - `MarkRunning(ctx, runID)`.
+  - `Finish(ctx, runID, status, exitReason, errorMessage, finishedAt)` (AC-HAPPY.5/6).
+  - Балансы/PnL не заполняются → NULL на реальном пути.
+
+### DI (task 7.2)
+- `internal/di/container.go`: методы `Store()`, `RobotService()`, `RunManager()`.
+- `internal/di/factory.go`: регистрация `store`, `robotService`, `runManager`.
+
+### Точка входа (task 7.2)
+- `cmd/trading_robot/main.go` — полная оркестрация:
+  - LoadRobotConfig → RobotService.EnsureRunning → RunManager.StartRun/MarkRunning;
+  - стратегия + `StoreEventSink` (R3) → `RestoreOpenPositions` до Run (R3.4, AC-ERR.4: ошибка → robot error + run crashed);
+  - движок + реактивный провайдер цен;
+  - HTTP `/metrics` (R6, AC-HAPPY.13);
+  - на сигнал — остановка провайдера, `run stopped` + `robot stopped`; на ошибку движка — `run crashed` + `robot error`;
+  - логгер с ротацией (help.NewRobotLogger, R4).
+
+### Тесты (task 7.1)
+- `internal/trading_system/robot_lifecycle_test.go` (integration, TEST_DATABASE_URL):
+  - `EnsureRunning_NoDuplicate` — саморегистрация ++ повтор без дубликата, config маршалится (AC-HAPPY.1/2/3);
+  - `MarkError` — робот в error с last_error;
+  - `StartRun_ClosesStuck` — зависший running → crashed, новый started, балансы NULL (AC-EDGE.4, AC-HAPPY.4);
+  - `Finish` — статус/причина/время завершения (AC-HAPPY.5/6).
+
+## Результаты тестов
+- `go build ./cmd/trading_robot/ ./internal/di/ ./internal/trading_system/ ...`: OK.
+- `go vet` cmd/trading_robot, trading_system, di: OK.
+- `go test ./internal/trading_system/ -run 'RobotService|RunManager'`: 4/4 PASS.
+- Регрессия: engine (все), monitoring (2), sinktest, restore — все ok.
+
+## Примечания
+- Ручной смоук реального запуска с биржей (accountID из FINAM_ACCOUNT_ID) требует живого соединения Finam — не выполнялся; корректность подтверждена на уровне integration-тестов сервисов и сборки.
+- Некомпилируемые WIP-тесты сломанных пакетов (broker/feature_importance/…) не относятся к t-20.
+
+## Открытые вопросы
+- Реальный e2e-прогон с живой биржей (опционально, вне автоматических тестов).
