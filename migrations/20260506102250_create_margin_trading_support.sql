@@ -8,7 +8,7 @@ CREATE TABLE margin_trading_support
     FOREIGN KEY (ticker) REFERENCES securities (trade_code)
 );
 
--- Для списка 'alfa' (broker = 'alfa')
+-- Для списка 'alfa' (client = 'alfa')
 INSERT INTO margin_trading_support (broker, ticker)
 VALUES ('alfa', 'ABIO'),
        ('alfa', 'ABRD'),
@@ -112,7 +112,7 @@ VALUES ('alfa', 'ABIO'),
        ('alfa', 'YDEX'),
        ('alfa', 'ZAYM');
 
--- Для списка 'finam' (broker = 'finam')
+-- Для списка 'finam' (client = 'finam')
 INSERT INTO margin_trading_support (broker, ticker)
 VALUES ('finam', 'BRZL'),
        ('finam', 'USBN'),

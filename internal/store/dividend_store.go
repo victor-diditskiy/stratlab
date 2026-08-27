@@ -170,7 +170,7 @@ func (s *dividendStoreImpl) GetBy(ctx context.Context, filter DividendFilter) ([
 
 	// Если указан брокер, делаем join с margin_trading_support
 	if filter.Broker != "" {
-		query += fmt.Sprintf(" INNER JOIN margin_trading_support mts ON pd.ticker = mts.ticker AND mts.broker = $%d", argIndex)
+		query += fmt.Sprintf(" INNER JOIN margin_trading_support mts ON pd.ticker = mts.ticker AND mts.client = $%d", argIndex)
 		args = append(args, filter.Broker)
 		argIndex++
 	}

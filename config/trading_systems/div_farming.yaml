@@ -42,7 +42,7 @@ commission_rate: 0.00049  # 0.049% commission
 #margin_commission_rate: 0.3145 # 25%/year
 margin_commission_alfa_broker: true
 allocation_per_position: 1  # 50% allocation per position
-filter_by_broker: alfa # Filter dividends by broker: alfa or finam
+filter_by_broker: alfa # Filter dividends by client: alfa or finam
 open_after_cut_off_days: 0 # Открытие позиции через n дней после отсечки
 keep_period: 4 # Период удержания позиции в днях
 entry_candle: 30 # Номер свечи входа, считается от первой свечи дня

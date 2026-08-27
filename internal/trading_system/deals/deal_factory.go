@@ -19,7 +19,7 @@ type DealFactory interface {
 	WithMarginCommission(rate float64) DealFactory
 	// WithAbsoluteCommission sets absolute commission per unit
 	WithAbsoluteCommission(commission float64) DealFactory
-	// WithAlfaBroker enables Alfa broker tariffs for margin commission calculation
+	// WithAlfaBroker enables Alfa client tariffs for margin commission calculation
 	WithAlfaBroker(enabled bool) DealFactory
 	// WithInPrice sets entry candles slice (first element is entry candle with date and price)
 	WithInPrice(candles []*store.PriceCandle) DealFactory
@@ -54,7 +54,7 @@ type dealFactory struct {
 	commissionRate              *float64
 	marginCommissionRate        *float64
 	absoluteCommission          *float64             // Commission per unit
-	useAlfaBroker               bool                 // Use Alfa broker tariffs for margin commission
+	useAlfaBroker               bool                 // Use Alfa client tariffs for margin commission
 	inCandles                   []*store.PriceCandle // Entry candles (first element is entry candle)
 	outCandles                  []*store.PriceCandle // Exit candles (first element is exit candle)
 	size                        *int64
@@ -212,7 +212,7 @@ func (f *dealFactory) WithAbsoluteCommission(commission float64) DealFactory {
 	return f
 }
 
-// WithAlfaBroker enables Alfa broker tariffs for margin commission calculation
+// WithAlfaBroker enables Alfa client tariffs for margin commission calculation
 func (f *dealFactory) WithAlfaBroker(enabled bool) DealFactory {
 	f.useAlfaBroker = enabled
 	return f

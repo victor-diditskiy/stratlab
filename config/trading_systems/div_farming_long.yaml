@@ -29,7 +29,7 @@ start_capital: 300_000
 commission_rate: 0.00049  # 0.049% commission
 margin_commission_rate: 0 # 25%/year
 allocation_per_position: 1  # 50% allocation per position
-filter_by_broker: alfa # Filter dividends by broker: alfa or finam
+filter_by_broker: alfa # Filter dividends by client: alfa or finam
 open_after_cut_off_days: 0 # Открытие позиции через n дней после отсечки
 keep_period: 3 # Период удержания позиции в днях
 entry_candle: 30 # Номер свечи входа, считается от первой свечи дня
