@@ -420,6 +420,8 @@ func (fts *SimpleTrendTS) GetTickersForCache(ctx context.Context) ([]string, err
 
 // calculateSMA вычисляет простое скользящее среднее для period баров назад от currentIdx (не включая currentIdx)
 // Если i-period < 0, то берём от 0 до i (не включая i)
+// Проблема текущих SMA - при длинне 451 бар, берется посл индекс 450, от него считаемся начала свечи(SMA2) = 448,
+// и берутся элементы 448, 449. Получается, что берется SMA со сдвигом на 1 бар назад.
 func calculateSMA(prices []*store.PriceCandle, currentIdx, period int) *float64 {
 	if currentIdx <= 0 || len(prices) == 0 {
 		return nil

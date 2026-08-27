@@ -223,9 +223,16 @@ func (fts *FilteredTrendV1TS) Execute(ctx context.Context) ([]*store.Deal, strin
 						return nil, "", fmt.Errorf("failed to make deal: %w", err)
 					}
 
+					position = nil
 					capital += deal.Profit
 					dealsList = append(dealsList, deal)
+				} else {
+					position = nil
 				}
+			}
+
+			if position != nil {
+				continue
 			}
 
 			skipOpeningOnMorningDeal := config.SkipOpeningOnMorningSession && price.Datetime.Hour() < 10
