@@ -721,6 +721,68 @@ describe('MultiFilter', () => {
     })
   })
 
+  it('применение сохранённого фильтра с maxLabels сохраняет все булевы флаги skip_*', async () => {
+    // Mock localStorage
+    const localStorageMock = (() => {
+      let store: Record<string, string> = {}
+      return {
+        getItem: vi.fn((key: string) => store[key] ?? null),
+        setItem: vi.fn((key: string, value: string) => { store[key] = value }),
+        removeItem: vi.fn((key: string) => { delete store[key] }),
+        clear: vi.fn(() => { store = {} }),
+        get length() { return Object.keys(store).length },
+        key: vi.fn(() => null),
+      }
+    })()
+    Object.defineProperty(window, 'localStorage', { value: localStorageMock })
+
+    // Сохранённый фильтр напрямую в localStorage (id начинается с storageKey 'default')
+    const saved = {
+      id: 'default:1',
+      name: 'Фильтр с флагами',
+      parameters: {
+        label: ['matrix-of-short-long-periods-v2'],
+        skip_closing_on_evening_session: [false],
+        skip_closing_on_morning_session: [false],
+        skip_opening_on_evening_session: [false],
+        skip_opening_on_morning_session: [false],
+      },
+      tsName: '',
+      executionIDs: [],
+      cubeLabels: ['label', '', ''],
+      createdAt: '2026-08-20T00:00:00',
+    }
+    localStorageMock.setItem('savedFilters', JSON.stringify([saved]))
+
+    const onApplySavedFilter = vi.fn()
+    renderWrapped(
+      <MultiFilter
+        {...defaultProps}
+        maxLabels={3}
+        onApplySavedFilter={onApplySavedFilter}
+      />
+    )
+
+    fireEvent.click(screen.getByText('Кастомные фильтры'))
+    const applyButton = await screen.findByText('Применить')
+    fireEvent.click(applyButton)
+
+    await waitFor(() => {
+      expect(onApplySavedFilter).toHaveBeenCalledWith(
+        expect.objectContaining({
+          parameters: {
+            label: ['matrix-of-short-long-periods-v2'],
+            skip_closing_on_evening_session: [false],
+            skip_closing_on_morning_session: [false],
+            skip_opening_on_evening_session: [false],
+            skip_opening_on_morning_session: [false],
+          },
+        }),
+        ['label', '', ''],
+      )
+    })
+  })
+
   it('ExecutionIdInput: добавление execution ID', async () => {
     const onApplyFilter = vi.fn()
     renderWrapped(

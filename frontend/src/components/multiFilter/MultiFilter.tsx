@@ -9,6 +9,7 @@ import {
   useEnterHandler,
 } from '../../hooks'
 import type { LabelFilterState, MultiFilterProps, SavedFilter } from '../../types'
+import { limitLabelParameters } from '../../utils/multiFilterHelpers'
 import { TsAutocomplete } from './TsAutocomplete'
 import { ExecutionIdInput } from './ExecutionIdInput'
 import { DateMultiselect } from './DateMultiselect'
@@ -171,11 +172,7 @@ export function MultiFilter({
 
   // ── Применение сохранённого фильтра ──
   const handleApplySavedFilter = (filter: SavedFilter) => {
-    let parameters = filter.parameters
-    if (maxLabels !== undefined && Object.keys(parameters).length > maxLabels) {
-      const entries = Object.entries(parameters).slice(0, maxLabels)
-      parameters = Object.fromEntries(entries)
-    }
+    const parameters = limitLabelParameters(filter.parameters, maxLabels)
     const filterState: LabelFilterState = {
       parameters,
       tsName: filter.tsName,
@@ -217,9 +214,7 @@ export function MultiFilter({
         parameters[p.name] = p.values
       }
     })
-    const finalParams = maxLabels !== undefined && Object.keys(parameters).length > maxLabels
-      ? Object.fromEntries(Object.entries(parameters).slice(0, maxLabels))
-      : parameters
+    const finalParams = limitLabelParameters(parameters, maxLabels)
     onChange({
       parameters: finalParams,
       tsName: sf.trading_system,
