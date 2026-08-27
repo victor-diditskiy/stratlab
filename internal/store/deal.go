@@ -24,6 +24,15 @@ func (t DealType) String() string {
 	return string(t)
 }
 
+// DealTypeValue возвращает тип сделки: приоритет у Type, иначе — алиас DealType.
+// Поля Type и DealType — взаимозаменяемые алиасы; код может заполнять любое из них.
+func (d *Deal) DealTypeValue() DealType {
+	if d.Type != "" {
+		return d.Type
+	}
+	return d.DealType
+}
+
 type Deal struct {
 	ID          string
 	ExecutionID string

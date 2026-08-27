@@ -53,7 +53,7 @@ func (s *DealStore) SaveDeals(ctx context.Context, dealList []*Deal) error {
 		args = append(args,
 			d.ExecutionID,
 			d.Ticker,
-			d.Type.String(),
+			d.DealTypeValue().String(),
 			d.InDate,
 			d.InPrice,
 			d.OutDate,
@@ -177,6 +177,7 @@ func (s *DealStore) FindBy(ctx context.Context, filter DealFilter) ([]*Deal, err
 		if err != nil {
 			return nil, errors.Wrap(err, "failed to scan deal")
 		}
+		d.DealType = d.Type // алиас: держим оба поля согласованными
 		_ = json.Unmarshal([]byte(dailyMFEStr), &d.DailyMFE)
 		_ = json.Unmarshal([]byte(dailyMAEStr), &d.DailyMAE)
 		dealList = append(dealList, d)
