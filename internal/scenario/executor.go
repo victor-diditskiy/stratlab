@@ -467,6 +467,12 @@ func (e *Executor) prewarmGluedPriceCache(ctx context.Context, config *ScenarioC
 		if instrumentType != "" {
 			instrumentTypes[instrumentType] = struct{}{}
 		}
+
+		instrumentTypes["Si"] = struct{}{}
+		instrumentTypes["SBRF"] = struct{}{}
+		instrumentTypes["GAZR"] = struct{}{}
+		instrumentTypes["Gold"] = struct{}{}
+		instrumentTypes["SILV"] = struct{}{}
 	}
 
 	if len(instrumentTypes) == 0 {

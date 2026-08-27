@@ -23,7 +23,7 @@ idempotencyKey:
   - skip_closing_on_evening_session
 
 version: 1
-label:
+label: my_trading_starting_period
 instrument_type: "CNY"
 start_capital: 1000000
 absolute_commission: 0.45 # 0.45 RUB per contract
@@ -37,7 +37,7 @@ date_to: "2026-08-01T00:00:00Z"
 short_ma_period: 45
 long_ma_period: 450
 
-skip_opening_on_morning_session: true
-skip_closing_on_morning_session: true
+skip_opening_on_morning_session: false
+skip_closing_on_morning_session: false
 skip_opening_on_evening_session: true
 skip_closing_on_evening_session: false

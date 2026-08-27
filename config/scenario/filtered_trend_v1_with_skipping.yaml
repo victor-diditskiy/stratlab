@@ -60,7 +60,7 @@ scenarios:
         value: [ true, false ]
 
   - name: Анализ зависимости короткой скользящей от длинной с пропуском открытия на вечерней сессии
-    status: enabled # enabled, disabled - для исключения запуска сценария
+    status: disabled # enabled, disabled - для исключения запуска сценария
     trading_system: FilteredTrendV1
     parameters:
       - name: both
@@ -87,11 +87,11 @@ scenarios:
 
       - name: short_ma_period
         type: list
-        value: [ 5, 10, 15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165, 180, 195, 210, 225,  240 ]
+        value: [ 5, 10, 15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165, 180, 195, 210, 225,  240, 300, 420, 480, 600, 750, 900 ]
 
       - name: long_ma_period
         type: list
-        value: [ 300, 450, 600, 750, 900, 1050, 1200, 1350, 1500, 1650, 1800, 1950, 2100, 2250, 2400 ]
+        value: [ 300, 450, 600, 750, 900, 1050, 1200, 1350, 1500, 1650, 1800, 1950, 2100, 2250, 2400, 3000, 4200, 4800, 6000, 7500, 9000 ]
 
       - name: skip_opening_on_morning_session
         type: list
@@ -137,24 +137,24 @@ scenarios:
 
       - name: short_ma_period
         type: list
-        value: [ 5, 10, 15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165, 180, 195, 210, 225,  240 ]
+        value: [ 5, 10, 15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165, 180, 195, 210, 225,  240, 300, 420, 480, 600, 750, 900 ]
 
       - name: long_ma_period
         type: list
-        value: [ 300, 450, 600, 750, 900, 1050, 1200, 1350, 1500, 1650, 1800, 1950, 2100, 2250, 2400 ]
+        value: [ 300, 450, 600, 750, 900, 1050, 1200, 1350, 1500, 1650, 1800, 1950, 2100, 2250, 2400, 3000, 4200, 4800, 6000, 7500, 9000 ]
 
       - name: skip_opening_on_morning_session
         type: list
-        value: [ true ]
+        value: [ false, true ]
 
       - name: skip_closing_on_morning_session
         type: list
-        value: [ true ]
+        value: [ false, true ]
 
       - name: skip_opening_on_evening_session
         type: list
-        value: [ true ]
+        value: [ false, true ]
 
       - name: skip_closing_on_evening_session
         type: list
-        value: [ false ]
+        value: [ false, true ]

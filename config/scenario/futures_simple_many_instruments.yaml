@@ -1,0 +1,184 @@
+description: Сценарии для FutureSimple по годам
+price_cache: "futures"
+price_cache_workers: 1
+combination_workers: 1
+date_from: "2022-06-01"
+date_to: "2026-08-19"
+scenarios:
+  - name: Проверка разных инструментов
+    status: enabled # enabled, disabled - для исключения запуска сценария
+    trading_system: FuturesSimple
+    parameters:
+
+      - name: label
+        type: list
+        value: [ 'different-instruments-currencies' ]
+
+      - name: both
+        type: both
+        params:
+          - name: date_from
+            type: list
+            value: [ '2022-06-01', '2025-11-01']
+          - name: date_to
+            type: list
+            value: [ '2026-08-19', '2026-08-19']
+
+      - name: allocation_per_position
+        type: list
+        value: [ 1 ]
+
+      - name: instrument_type
+        type: list
+        value: [ CNY, Si ]
+
+      - name: start_window_time
+        type: list
+        value: [ 605 ]
+
+      - name: both
+        type: both
+        params:
+          - name: end_window_time
+            type: list
+            value: [ 750, 810, 870, 930, 990, 1050, 1110 ]
+
+          - name: open_deal_time
+            type: list
+            value: [ 751, 811, 871, 931, 991, 1051, 1111 ]
+
+      - name: both
+        type: both
+        params:
+          - name: long_threshold
+            type: list
+            value: [ 0, 0.02, 0.004 ]
+
+          - name: short_threshold
+            type: list
+            value: [ 0, -0.001, -0.002 ]
+
+      - name: close_deal_time
+        type: list
+        value: [ 630 ]
+
+  - name: Проверка инструментов - фондовые фьючи
+    status: enabled # enabled, disabled - для исключения запуска сценария
+    trading_system: FuturesSimple
+    parameters:
+
+      - name: label
+        type: list
+        value: [ 'different-instruments-fund' ]
+
+      - name: both
+        type: both
+        params:
+          - name: date_from
+            type: list
+            value: [ '2022-06-01', '2025-11-01']
+          - name: date_to
+            type: list
+            value: [ '2026-08-19', '2026-08-19']
+
+      - name: allocation_per_position
+        type: list
+        value: [ 1 ]
+
+      - name: instrument_type
+        type: list
+        value: [ SBRF, GAZR ]
+
+      - name: start_window_time
+        type: list
+        value: [ 605 ]
+
+      - name: both
+        type: both
+        params:
+          - name: end_window_time
+            type: list
+            value: [ 750, 810, 870, 930, 990, 1050, 1110 ]
+
+          - name: open_deal_time
+            type: list
+            value: [ 751, 811, 871, 931, 991, 1051, 1111 ]
+
+      - name: both
+        type: both
+        params:
+          - name: long_threshold
+            type: list
+            value: [ 0, 0.004, 0.01, 0.04 ]
+
+          - name: short_threshold
+            type: list
+            value: [ 0, -0.002, -0.01, -0.02 ]
+
+      - name: close_deal_time
+        type: list
+        value: [ 630 ]
+
+      - name: label
+        type: list
+        value: [ 'different-instruments-commodities' ]
+
+
+  - name: Проверка инструментов - золото и серебро
+    status: enabled # enabled, disabled - для исключения запуска сценария
+    trading_system: FuturesSimple
+    parameters:
+
+      - name: both
+        type: both
+        params:
+          - name: date_from
+            type: list
+            value: [ '2022-06-01', '2025-11-01']
+          - name: date_to
+            type: list
+            value: [ '2026-08-19', '2026-08-19']
+
+      - name: allocation_per_position
+        type: list
+        value: [ 1 ]
+
+      - name: instrument_type
+        type: list
+        value: [ Gold, SILV ]
+
+      - name: start_window_time
+        type: list
+        value: [ 605 ]
+
+      - name: both
+        type: both
+        params:
+          - name: end_window_time
+            type: list
+            value: [ 750, 810, 870, 930, 990, 1050, 1110 ]
+
+          - name: open_deal_time
+            type: list
+            value: [ 751, 811, 871, 931, 991, 1051, 1111 ]
+
+      - name: both
+        type: both
+        params:
+          - name: long_threshold
+            type: list
+            value: [ 0, 0.004, 0.01, 0.04 ]
+
+          - name: short_threshold
+            type: list
+            value: [ 0, -0.002, -0.01, -0.02 ]
+
+      - name: close_deal_time
+        type: list
+        value: [ 630 ]
+
+
+
+
+
+
