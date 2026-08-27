@@ -82,7 +82,7 @@ func TestFactory_Execute(t *testing.T) {
 		factory, err := factory.WithTradingSystem("test_system")
 		require.NoError(t, err)
 
-		resultDeals, err := factory.Execute(context.Background())
+		resultDeals, _, err := factory.Execute(context.Background())
 
 		require.NoError(t, err)
 		assert.Equal(t, expectedDeals, resultDeals)
@@ -91,7 +91,7 @@ func TestFactory_Execute(t *testing.T) {
 	t.Run("returns error when no trading systems registered", func(t *testing.T) {
 		factory := NewFactory()
 
-		resultDeals, err := factory.Execute(context.Background())
+		resultDeals, _, err := factory.Execute(context.Background())
 
 		require.Error(t, err)
 		assert.Nil(t, resultDeals)
@@ -104,7 +104,7 @@ func TestFactory_Execute(t *testing.T) {
 
 		factory := NewFactory(mockSystem)
 
-		resultDeals, err := factory.Execute(context.Background())
+		resultDeals, _, err := factory.Execute(context.Background())
 
 		require.Error(t, err)
 		assert.Nil(t, resultDeals)
@@ -125,7 +125,7 @@ func TestFactory_Execute(t *testing.T) {
 		factory, err := factory.WithTradingSystem("test_system")
 		require.NoError(t, err)
 
-		resultDeals, err := factory.Execute(context.Background())
+		resultDeals, _, err := factory.Execute(context.Background())
 
 		require.Error(t, err)
 		assert.Nil(t, resultDeals)
@@ -194,7 +194,7 @@ func TestFactory_Execute_Integration(t *testing.T) {
 		factory, err := factory.WithTradingSystem("system1")
 		require.NoError(t, err)
 
-		deals1, err := factory.Execute(context.Background())
+		deals1, _, err := factory.Execute(context.Background())
 		require.NoError(t, err)
 		assert.Len(t, deals1, 1)
 		assert.Equal(t, "SYSTEM1", deals1[0].Ticker)
@@ -203,7 +203,7 @@ func TestFactory_Execute_Integration(t *testing.T) {
 		factory, err = factory.WithTradingSystem("system2")
 		require.NoError(t, err)
 
-		deals2, err := factory.Execute(context.Background())
+		deals2, _, err := factory.Execute(context.Background())
 		require.NoError(t, err)
 		assert.Len(t, deals2, 1)
 		assert.Equal(t, "SYSTEM2", deals2[0].Ticker)

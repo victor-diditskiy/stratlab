@@ -250,7 +250,7 @@ short_threshold: -0.002
 		}).AnyTimes()
 
 	// Create price cache with mock store
-	priceCache := cache.NewPool(
+	_ = cache.NewPool(
 		context.Background(),
 		mockPriceStore,
 		time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
@@ -263,11 +263,11 @@ short_threshold: -0.002
 	gluerInstance := gluer.New()
 
 	// Create FuturesSimpleTS
-	fts, err := NewFuturesSimpleTS(configPath, priceCache, mockSecurityStore, dealFactory, gluerInstance, nil, nil, nil)
+	fts, err := NewFuturesSimpleTS(configPath, mockSecurityStore, dealFactory, gluerInstance, nil, nil)
 	require.NoError(t, err)
 
 	// Execute
-	resultDeals, err := fts.Execute(ctx)
+	resultDeals, _, err := fts.Execute(ctx)
 	require.NoError(t, err)
 
 	// Verify 5 deals created
@@ -494,7 +494,7 @@ short_threshold: -0.002
 		}).AnyTimes()
 
 	// Create price cache with mock store
-	priceCache := cache.NewPool(
+	_ = cache.NewPool(
 		context.Background(),
 		mockPriceStore,
 		time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
@@ -507,11 +507,11 @@ short_threshold: -0.002
 	gluerInstance := gluer.New()
 
 	// Create FuturesSimpleTS
-	fts, err := NewFuturesSimpleTS(configPath, priceCache, mockSecurityStore, dealFactory, gluerInstance, nil, nil, nil)
+	fts, err := NewFuturesSimpleTS(configPath, mockSecurityStore, dealFactory, gluerInstance, nil, nil)
 	require.NoError(t, err)
 
 	// Execute
-	resultDeals, err := fts.Execute(ctx)
+	resultDeals, _, err := fts.Execute(ctx)
 	require.NoError(t, err)
 
 	// Verify NO deals created (koef in threshold range)
@@ -737,7 +737,7 @@ short_threshold: -0.002
 		}).AnyTimes()
 
 	// Create price cache with mock store
-	priceCache := cache.NewPool(
+	_ = cache.NewPool(
 		context.Background(),
 		mockPriceStore,
 		time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
@@ -750,11 +750,11 @@ short_threshold: -0.002
 	gluerInstance := gluer.New()
 
 	// Create FuturesSimpleTS
-	fts, err := NewFuturesSimpleTS(configPath, priceCache, mockSecurityStore, dealFactory, gluerInstance, nil, nil, nil)
+	fts, err := NewFuturesSimpleTS(configPath, mockSecurityStore, dealFactory, gluerInstance, nil, nil)
 	require.NoError(t, err)
 
 	// Execute
-	resultDeals, err := fts.Execute(ctx)
+	resultDeals, _, err := fts.Execute(ctx)
 	require.NoError(t, err)
 
 	// Verify NO deals created (ticker changed between entry and exit)
@@ -813,7 +813,7 @@ short_threshold: -0.002
 	}).Return(nil, testErr)
 
 	// Create price cache with mock store
-	priceCache := cache.NewPool(
+	_ = cache.NewPool(
 		context.Background(),
 		mockPriceStore,
 		time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
@@ -826,11 +826,11 @@ short_threshold: -0.002
 	gluerInstance := gluer.New()
 
 	// Create FuturesSimpleTS
-	fts, err := NewFuturesSimpleTS(configPath, priceCache, mockSecurityStore, dealFactory, gluerInstance, nil, nil, nil)
+	fts, err := NewFuturesSimpleTS(configPath, mockSecurityStore, dealFactory, gluerInstance, nil, nil)
 	require.NoError(t, err)
 
 	// Execute should return error
-	_, err = fts.Execute(ctx)
+	_, _, err = fts.Execute(ctx)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to find securities")
 	assert.Contains(t, err.Error(), "security store error")
@@ -1069,7 +1069,7 @@ short_threshold: -0.002
 	mockDealFactory.EXPECT().MakeDeal(gomock.Any(), gomock.Any()).Return(nil, dealFactoryErr)
 
 	// Create price cache with mock store
-	priceCache := cache.NewPool(
+	_ = cache.NewPool(
 		context.Background(),
 		mockPriceStore,
 		time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
@@ -1080,12 +1080,12 @@ short_threshold: -0.002
 	gluerInstance := gluer.New()
 
 	// Create FuturesSimpleTS
-	fts, err := NewFuturesSimpleTS(configPath, priceCache, mockSecurityStore, mockDealFactory, gluerInstance, nil, nil, nil)
+	fts, err := NewFuturesSimpleTS(configPath, mockSecurityStore, mockDealFactory, gluerInstance, nil, nil)
 	require.NoError(t, err)
 
 	// Execute should return error from dealFactory
-	_, err = fts.Execute(ctx)
-	require.Error(t,err)
+	_, _, err = fts.Execute(ctx)
+	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to make deal")
 	assert.Contains(t, err.Error(), "deal factory error")
 }
@@ -1349,7 +1349,7 @@ close_before_weekend: true
 		}).AnyTimes()
 
 	// Create price cache with mock store
-	priceCache := cache.NewPool(
+	_ = cache.NewPool(
 		context.Background(),
 		mockPriceStore,
 		time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
@@ -1362,11 +1362,11 @@ close_before_weekend: true
 	gluerInstance := gluer.New()
 
 	// Create FuturesSimpleTS
-	fts, err := NewFuturesSimpleTS(configPath, priceCache, mockSecurityStore, dealFactory, gluerInstance, nil, nil, nil)
+	fts, err := NewFuturesSimpleTS(configPath, mockSecurityStore, dealFactory, gluerInstance, nil, nil)
 	require.NoError(t, err)
 
 	// Execute
-	resultDeals, err := fts.Execute(ctx)
+	resultDeals, _, err := fts.Execute(ctx)
 	require.NoError(t, err)
 
 	// Verify: 5 deals created (one per day Jan 6-10)

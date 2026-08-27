@@ -4,15 +4,13 @@ import (
 	"context"
 	"fmt"
 	"github.com/pkg/errors"
-	"os"
-
 	"github.com/samber/lo"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/cache"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/gluer"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/indicators"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/report"
-	"gopkg.in/yaml.v3"
 	"time"
 )
 
@@ -90,7 +88,7 @@ func NewFuturesSimpleTS(
 	reportGenerator *report.ReportGenerator,
 	executions *store.ExecutionStore,
 ) (*FuturesSimpleTS, error) {
-	config, err := loadFuturesSimpleConfig(configPath)
+	config, err := LoadFuturesSimpleConfig(configPath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load futures simple config: %w", err)
 	}
@@ -180,16 +178,17 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*store.Deal, string,
 	var maxMFE, maxMAE float64
 	var maxMFEDate, maxMAEDate time.Time
 	for i, price := range gluedPrices {
-		// Время истории смещено на 1 мениту в будущее, поэтому время счеви в реале 13:31 это 13:32 в истории
-		timeInMinutes := fts.getPriceTime(price) - 1
+		// Время истории смещено на 1 мениту в будущее, поэтому время свечи в реале 13:31 это 13:32 в истории
+		//timeInMinutes := fts.getPriceTime(price) - 1
+		timeInMinutes := fts.getPriceTime(price)
 
 		if timeInMinutes == config.StartWindowTime {
-			startWindowSMA = calculateSMA(gluedPrices, i, 5)
+			startWindowSMA = indicators.CalculateSMA(gluedPrices, i, 5)
 			startWindowPriceIdx = i
 		}
 
 		if timeInMinutes == config.EndWindowTime {
-			endWindowSMA = calculateSMA(gluedPrices, i, 5)
+			endWindowSMA = indicators.CalculateSMA(gluedPrices, i, 5)
 			closeWindowPriceIdx = i
 
 			if startWindowSMA != nil && endWindowSMA != nil && *startWindowSMA > 0 {
@@ -415,7 +414,7 @@ func (fts *FuturesSimpleTS) ShouldSaveExecution() bool {
 
 // LoadConfig загружает конфиг из файла
 func (fts *FuturesSimpleTS) LoadConfig(path string) (interface{}, error) {
-	return loadFuturesSimpleConfig(path)
+	return LoadFuturesSimpleConfig(path)
 }
 
 // Name возвращает название торговой системы
@@ -445,46 +444,6 @@ func (fts *FuturesSimpleTS) configureDealFactory(dealFactory deals.DealFactory, 
 	if config.AbsoluteCommission != 0 {
 		dealFactory.WithAbsoluteCommission(config.AbsoluteCommission)
 	}
-}
-
-// loadFuturesSimpleConfig загружает FuturesSimpleConfig из файла
-func loadFuturesSimpleConfig(path string) (*FuturesSimpleConfig, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read config file: %w", err)
-	}
-
-	var config FuturesSimpleConfig
-	if err := yaml.Unmarshal(data, &config); err != nil {
-		return nil, fmt.Errorf("failed to parse config: %w", err)
-	}
-
-	return &config, nil
-}
-
-// calculateSMA вычисляет простое скользящее среднее для period баров назад от currentIdx (не включая currentIdx)
-// Если i-period < 0, то берём от 0 до i (не включая i)
-func calculateSMA(prices []*store.PriceCandle, currentIdx, period int) *float64 {
-	if currentIdx <= 0 || len(prices) == 0 {
-		return nil
-	}
-
-	// Определяем startIdx: i-period (не включая i)
-	startIdx := currentIdx - period
-	if startIdx < 0 {
-		startIdx = 0
-	}
-	available := currentIdx - startIdx
-	if available <= 0 {
-		return nil
-	}
-
-	var sum float64
-	for i := startIdx; i < currentIdx; i++ {
-		sum += prices[i].Close
-	}
-	sma := sum / float64(available)
-	return &sma
 }
 
 // GetInstrumentType возвращает тип инструмента для кэша склеенных цен

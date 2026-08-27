@@ -2,6 +2,8 @@ package trading_system
 
 import (
 	"fmt"
+	"gopkg.in/yaml.v3"
+	"os"
 	"reflect"
 	"strconv"
 	"strings"
@@ -372,36 +374,38 @@ func formatValueV2(v reflect.Value) interface{} {
 
 // FuturesSimpleConfig хранит настройки для FuturesSimpleTS
 type FuturesSimpleConfig struct {
-	Version string `yaml:"version"`
+	Version string `yaml:"version" json:"version"`
 	// Список полей для генерации ключа идемпотентности
-	IdempotencyKey        []string `yaml:"idempotencyKey"`
-	EnableSavingDeals     bool     `yaml:"enable_saving_deals"`     // Сохранять сделки в БД
-	EnableSavingExecution bool     `yaml:"enable_saving_execution"` // Сохранять executions в БД
+	IdempotencyKey        []string `yaml:"idempotencyKey" json:"idempotencyKey,omitempty"`
+	EnableSavingDeals     bool     `yaml:"enable_saving_deals" json:"enable_saving_deals"`         // Сохранять сделки в БД
+	EnableSavingExecution bool     `yaml:"enable_saving_execution" json:"enable_saving_execution"` // Сохранять executions в БД
+
+	Label *string `yaml:"label" json:"label,omitempty" scenario:"name=label,type=string"`
 
 	// Общие настройки
-	InstrumentType        string  `yaml:"instrument_type"`                                                              // Тип инструмента
-	StartCapital          float64 `yaml:"start_capital" scenario:"name=start_capital,type=float64"`                     // начальный капитал
-	AbsoluteCommission    float64 `yaml:"absolute_commission" scenario:"name=absolute_commission,type=float64"`         // абсолютная комиссия за контракт
-	AllocationPerPosition float64 `yaml:"allocation_per_position" scenario:"name=allocation_per_position,type=float64"` // аллокация на позицию
+	InstrumentType        string  `yaml:"instrument_type" json:"instrument_type" scenario:"name=instrument_type,type=string"`                          // Тип инструмента
+	StartCapital          float64 `yaml:"start_capital" json:"start_capital" scenario:"name=start_capital,type=float64"`                               // начальный капитал
+	AbsoluteCommission    float64 `yaml:"absolute_commission" json:"absolute_commission" scenario:"name=absolute_commission,type=float64"`             // абсолютная комиссия за контракт
+	AllocationPerPosition float64 `yaml:"allocation_per_position" json:"allocation_per_position" scenario:"name=allocation_per_position,type=float64"` // аллокация на позицию
 
 	// Период
-	DateFrom *time.Time `yaml:"date_from" scenario:"name=date_from,type=time.Time"` // начальная дата
-	DateTo   *time.Time `yaml:"date_to" scenario:"name=date_to,type=time.Time"`     // конечная дата
+	DateFrom *time.Time `yaml:"date_from" json:"date_from,omitempty" scenario:"name=date_from,type=time.Time"` // начальная дата
+	DateTo   *time.Time `yaml:"date_to" json:"date_to,omitempty" scenario:"name=date_to,type=time.Time"`       // конечная дата
 
 	// Временные окна (минуты от начала дня)
-	StartWindowTime int `yaml:"start_window_time" scenario:"name=start_window_time,type=int"` // начало окна входа (минуты от 00:00)
-	EndWindowTime   int `yaml:"end_window_time" scenario:"name=end_window_time,type=int"`     // конец окна входа (минуты от 00:00)
-	OpenDealTime    int `yaml:"open_deal_time" scenario:"name=open_deal_time,type=int"`       // время входа в сделку (минуты от 00:00)
-	CloseDealTime   int `yaml:"close_deal_time" scenario:"name=close_deal_time,type=int"`     // время выхода из сделки (минуты от 00:00)
+	StartWindowTime int `yaml:"start_window_time" json:"start_window_time" scenario:"name=start_window_time,type=int"` // начало окна входа (минуты от 00:00)
+	EndWindowTime   int `yaml:"end_window_time" json:"end_window_time" scenario:"name=end_window_time,type=int"`       // конец окна входа (минуты от 00:00)
+	OpenDealTime    int `yaml:"open_deal_time" json:"open_deal_time" scenario:"name=open_deal_time,type=int"`          // время входа в сделку (минуты от 00:00)
+	CloseDealTime   int `yaml:"close_deal_time" json:"close_deal_time" scenario:"name=close_deal_time,type=int"`       // время выхода из сделки (минуты от 00:00)
 
 	// Пороги
-	LongThreshold        float64 `yaml:"long_threshold" scenario:"name=long_threshold,type=float64"`                 // порог для входа в long
-	ShortThreshold       float64 `yaml:"short_threshold" scenario:"name=short_threshold,type=float64"`               // порог для входа в short
-	ThresholdAlivePeriod int     `yaml:"threshold_alive_period" scenario:"name=threshold_alive_period,type=float64"` // порог для входа в short
+	LongThreshold        float64 `yaml:"long_threshold" json:"long_threshold" scenario:"name=long_threshold,type=float64"`                         // порог для входа в long
+	ShortThreshold       float64 `yaml:"short_threshold" json:"short_threshold" scenario:"name=short_threshold,type=float64"`                      // порог для входа в short
+	ThresholdAlivePeriod int     `yaml:"threshold_alive_period" json:"threshold_alive_period" scenario:"name=threshold_alive_period,type=float64"` // период жизни порога
 
-	CloseBeforeWeekend bool     `yaml:"close_before_weekend" scenario:"name=close_before_weekend,type=bool"`
-	TakeProfit         *float64 `yaml:"take_profit" scenario:"name=take_profit,type=float64"` //
-	StopLoss           *float64 `yaml:"stop_loss" scenario:"name=stop_loss,type=float64"`     //
+	CloseBeforeWeekend bool     `yaml:"close_before_weekend" json:"close_before_weekend" scenario:"name=close_before_weekend,type=bool"`
+	TakeProfit         *float64 `yaml:"take_profit" json:"take_profit,omitempty" scenario:"name=take_profit,type=float64"` //
+	StopLoss           *float64 `yaml:"stop_loss" json:"stop_loss,omitempty" scenario:"name=stop_loss,type=float64"`       //
 }
 
 func (c *FuturesSimpleConfig) Clone() *FuturesSimpleConfig {
@@ -474,6 +478,21 @@ func (c *FuturesSimpleConfig) GenerateKey() (string, map[string]interface{}, err
 	}
 
 	return strings.Join(parts, ";"), params, nil
+}
+
+// LoadFuturesSimpleConfig загружает FuturesSimpleConfig из файла
+func LoadFuturesSimpleConfig(path string) (*FuturesSimpleConfig, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read config file: %w", err)
+	}
+
+	var config FuturesSimpleConfig
+	if err := yaml.Unmarshal(data, &config); err != nil {
+		return nil, fmt.Errorf("failed to parse config: %w", err)
+	}
+
+	return &config, nil
 }
 
 // FuturesRTCConfig хранит настройки для FuturesRTC TS (копия FuturesSimpleConfig)
@@ -585,8 +604,10 @@ func (c *FundIndexConfig) GenerateKey() (string, map[string]interface{}, error) 
 
 // TrendCheckConfig хранит настройки для TrendCheckTS
 type TrendCheckConfig struct {
-	Version string  `yaml:"version"`
-	Label   *string `yaml:"label" scenario:"name=label,type=string"`
+	Version string `yaml:"version"`
+
+	Label *string `yaml:"label" scenario:"name=label,type=string"`
+
 	// Список полей для генерации ключа идемпотентности
 	IdempotencyKey        []string `yaml:"idempotencyKey"`
 	EnableSavingDeals     bool     `yaml:"enable_saving_deals"`     // Сохранять сделки в БД

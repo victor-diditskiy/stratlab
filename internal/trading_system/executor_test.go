@@ -30,7 +30,7 @@ func TestGetIdempotencyKey(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			key, err := getIdempotencyKey(tt.config)
+			key, _, err := getIdempotencyKey(tt.config)
 			require.NoError(t, err)
 			if tt.expectedKey != "" {
 				assert.NotEmpty(t, key)
@@ -87,7 +87,7 @@ func TestTradingSystemExecutor_Creation(t *testing.T) {
 
 // TestGetConfig_NilConfig проверяет работу с nil конфигом
 func TestGetConfig_NilConfig(t *testing.T) {
-	key, err := getIdempotencyKey(nil)
+	key, _, err := getIdempotencyKey(nil)
 	require.NoError(t, err)
 	assert.Empty(t, key)
 }
@@ -95,7 +95,7 @@ func TestGetConfig_NilConfig(t *testing.T) {
 // TestGetConfig_PointerConfig проверяет работу с указателем на конфиг
 func TestGetConfig_PointerConfig(t *testing.T) {
 	config := &SimpleConfig{}
-	key, err := getIdempotencyKey(config)
+	key, _, err := getIdempotencyKey(config)
 	require.NoError(t, err)
 	// SimpleConfig не имеет GenerateKey, поэтому пустой ключ
 	assert.Empty(t, key)
@@ -109,7 +109,7 @@ func BenchmarkGetIdempotencyKey(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_, _ = getIdempotencyKey(config)
+		_, _, _ = getIdempotencyKey(config)
 	}
 }
 

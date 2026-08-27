@@ -183,8 +183,8 @@ type mockTradingSystem struct {
 	mockErr   error
 }
 
-func (m *mockTradingSystem) Execute(ctx context.Context) ([]*deals.Deal, error) {
-	return m.mockDeals, m.mockErr
+func (m *mockTradingSystem) Execute(ctx context.Context) ([]*store.Deal, string, error) {
+	return m.mockDeals, "", m.mockErr
 }
 
 func (m *mockTradingSystem) Name() trading_system.TradingSystemName {
@@ -205,6 +205,17 @@ func (m *mockTradingSystem) LoadConfig(path string) (interface{}, error) {
 
 func (m *mockTradingSystem) ShouldSaveDeals() bool {
 	return false
+}
+
+func (m *mockTradingSystem) ShouldSaveExecution() bool {
+	return false
+}
+
+func (m *mockTradingSystem) Clone() trading_system.TradingSystem {
+	return &mockTradingSystem{
+		mockDeals: m.mockDeals,
+		mockErr:   m.mockErr,
+	}
 }
 
 // mockTSExecutor - мок для TSExecutorInterface
@@ -234,8 +245,8 @@ func (m *mockTradingSystemWithConfigAndError) ApplyConfig(cfg interface{}) error
 	return m.applyErr
 }
 
-func (m *mockTradingSystemWithConfigAndError) Execute(ctx context.Context) ([]*deals.Deal, error) {
-	return m.executeDeals, m.executeErr
+func (m *mockTradingSystemWithConfigAndError) Execute(ctx context.Context) ([]*store.Deal, string, error) {
+	return m.executeDeals, "", m.executeErr
 }
 
 func TestExecutor_Execute_WithParamsError(t *testing.T) {
