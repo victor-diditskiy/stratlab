@@ -1,6 +1,7 @@
 package di
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/futures/trend_check"
@@ -8,9 +9,11 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/multi_strategy"
 	"os"
 
+	finam "github.com/Ruvad39/go-finam-grpc"
 	_ "github.com/lib/pq"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/price/gluer"
+	"github.com/victor-diditskiy/finam-downloader/internal/price/provider"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/future_rtc"
@@ -53,6 +56,14 @@ func BuildContainer() (*Container, error) {
 	c.Register("reportStore", reportStore)
 	c.Register("labelStore", labelStore)
 	c.Register("featureImportanceStore", featureImportanceStore)
+
+	// 3. Store-корень и сервисы жизненного цикла робота (t-20, R1–R3)
+	rootStore := store.NewStore(db)
+	robotService := trading_system.NewRobotService(rootStore.Robots)
+	runManager := trading_system.NewRunManager(rootStore.Runs)
+	c.Register("store", rootStore)
+	c.Register("robotService", robotService)
+	c.Register("runManager", runManager)
 
 	reportGen := report.NewReportGenerator(reportStore)
 	c.Register("reportGenerator", reportGen)
@@ -204,6 +215,25 @@ func BuildContainer() (*Container, error) {
 		tradingDatesStore,
 	)
 	c.Register("tsExecutor", executor)
+
+	// Finam-зависимости trading-робота. Инициализируем только если задан API-ключ,
+	// чтобы остальные команды (без FINAM_API_KEY) не создавали клиент и не ходили в сеть.
+	if apiKey := os.Getenv("FINAM_API_KEY"); apiKey != "" {
+		finamClient, err := finam.NewClient(context.Background(), apiKey)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create finam client: %w", err)
+		}
+		finamClient.NewAccountServiceClient()
+
+		clientAdapter := provider.NewRealClientAdapter(finamClient)
+		latestCandlesProvider := provider.NewLatestCandlesProvider(clientAdapter)
+		realTimeCandlesProvider := provider.NewRealtimePriceCandleProvider(clientAdapter)
+
+		c.Register("finamClient", finamClient)
+		c.Register("clientAdapter", clientAdapter)
+		c.Register("latestCandlesProvider", latestCandlesProvider)
+		c.Register("realTimeCandlesProvider", realTimeCandlesProvider)
+	}
 
 	return c, nil
 }

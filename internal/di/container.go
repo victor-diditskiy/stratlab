@@ -2,10 +2,14 @@ package di
 
 import (
 	"database/sql"
-	trading "github.com/victor-diditskiy/finam-downloader/internal/trading_system/factory"
 	"sync"
 
+	finam "github.com/Ruvad39/go-finam-grpc"
+	trading "github.com/victor-diditskiy/finam-downloader/internal/trading_system/factory"
+
 	"github.com/pkg/errors"
+	finamclient "github.com/victor-diditskiy/finam-downloader/internal/finam/client"
+	"github.com/victor-diditskiy/finam-downloader/internal/price/provider"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
 	tsreport "github.com/victor-diditskiy/finam-downloader/internal/trading_system/report"
@@ -145,4 +149,41 @@ func (c *Container) FuturesRTC() trading_system.TradingSystem {
 // MultiStrategyTS возвращает MultiStrategyTS
 func (c *Container) MultiStrategyTS() trading_system.TradingSystem {
 	return c.MustResolve("multiStrategyTS").(trading_system.TradingSystem)
+}
+
+// ============= Зависимости trading-робота =============
+
+// FinamClient возвращает клиент Finam
+func (c *Container) FinamClient() *finam.Client {
+	return c.MustResolve("finamClient").(*finam.Client)
+}
+
+// ClientAdapter возвращает адаптер над клиентом Finam
+func (c *Container) ClientAdapter() *provider.RealClientAdapter {
+	return c.MustResolve("clientAdapter").(*provider.RealClientAdapter)
+}
+
+// LatestCandlesProvider возвращает провайдер последних свечей
+func (c *Container) LatestCandlesProvider() finamclient.LatestCandlesProvider {
+	return c.MustResolve("latestCandlesProvider").(finamclient.LatestCandlesProvider)
+}
+
+// Store возвращает корневой store-доступ (роботы, запуски, позиции, ордера) (t-20, R1–R3).
+func (c *Container) Store() *store.Store {
+	return c.MustResolve("store").(*store.Store)
+}
+
+// RobotService возвращает сервис жизненного цикла робота (t-20, R1).
+func (c *Container) RobotService() *trading_system.RobotService {
+	return c.MustResolve("robotService").(*trading_system.RobotService)
+}
+
+// RunManager возвращает менеджер запусков робота (t-20, R2).
+func (c *Container) RunManager() *trading_system.RunManager {
+	return c.MustResolve("runManager").(*trading_system.RunManager)
+}
+
+// RealtimePriceCandleProvider возвращает провайдер потоковых цен
+func (c *Container) RealtimePriceCandleProvider() *provider.RealtimePriceCandleProvider {
+	return c.MustResolve("realTimeCandlesProvider").(*provider.RealtimePriceCandleProvider)
 }
