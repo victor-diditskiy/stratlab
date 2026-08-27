@@ -542,8 +542,8 @@ func TestExecutionStore_CreateExecutionWithLabels(t *testing.T) {
 
 	// Проверяем поиск по комбинации
 	labelsMap := map[string]string{
-		"keep_period":          "3",
-		"commission_rate":      "0.00049",
+		"keep_period":            "3",
+		"commission_rate":        "0.00049",
 		"start_window_time.hour": "10",
 	}
 	executions, err = labelStore.GetExecutionsByLabels(ctx, labelsMap)

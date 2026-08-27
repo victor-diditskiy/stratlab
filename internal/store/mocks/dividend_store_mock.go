@@ -13,8 +13,8 @@ import (
 	context "context"
 	reflect "reflect"
 
-	store "github.com/victor-diditskiy/finam-downloader/internal/store"
 	gomock "github.com/golang/mock/gomock"
+	store "github.com/victor-diditskiy/finam-downloader/internal/store"
 )
 
 // MockDividendStore is a mock of DividendStore interface.

@@ -844,7 +844,7 @@ func TestMetricsFilterV2_CombinedFilters(t *testing.T) {
 		TSName: tsName,
 		ByMetrics: &FilterByMetrics{
 			ProfitPercent: &ValueFilter{GTE: ptrFloat64(5.0)},
-			ProfitFactor:   &ValueFilter{GTE: ptrFloat64(1.0)},
+			ProfitFactor:  &ValueFilter{GTE: ptrFloat64(1.0)},
 		},
 	})
 	assert.Len(t, reports, 3, "ProfitPercent >= 5 AND ProfitFactor >= 1.0")

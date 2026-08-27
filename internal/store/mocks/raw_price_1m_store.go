@@ -9,9 +9,9 @@ import (
 	reflect "reflect"
 	time "time"
 
-	gomock "go.uber.org/mock/gomock"
 	finam "github.com/victor-diditskiy/finam-downloader/internal/finam"
 	store "github.com/victor-diditskiy/finam-downloader/internal/store"
+	gomock "go.uber.org/mock/gomock"
 )
 
 // MockRawPrice1MStore is a mock of RawPrice1MStore interface.

@@ -992,4 +992,3 @@ func TestStore_FindGeneralByMetrics_V2(t *testing.T) {
 func ptrFloat64(f float64) *float64 {
 	return &f
 }
-

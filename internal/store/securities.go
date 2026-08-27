@@ -38,14 +38,14 @@ type SecuritiesStore struct {
 var _ SecuritiesStoreInterface = (*SecuritiesStore)(nil)
 
 type Security struct {
-	ID                int64
-	Supertype         string     // Тип бумаги
-	InstrumentType    string     // Тип инструмента
-	InstrumentCategory string   // Категория инструмента
-	TradeCode         string     // Тикер,
-	EmitentFullName   *string    // Название
-	LastDayOfAppeal   *time.Time // Название
-	PriceStep         *float64   // Шаг цены
+	ID                 int64
+	Supertype          string     // Тип бумаги
+	InstrumentType     string     // Тип инструмента
+	InstrumentCategory string     // Категория инструмента
+	TradeCode          string     // Тикер,
+	EmitentFullName    *string    // Название
+	LastDayOfAppeal    *time.Time // Название
+	PriceStep          *float64   // Шаг цены
 }
 
 type SecurityType string

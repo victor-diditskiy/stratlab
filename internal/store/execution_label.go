@@ -21,9 +21,9 @@ type ExecutionLabelValue struct {
 
 // ExecutionLabelBinding — связь прогона со значением метки (публичный интерфейс)
 type ExecutionLabelBinding struct {
-	Execution   *TradingSystemExecution
-	LabelValue  *ExecutionLabelValue
-	CreatedAt   time.Time
+	Execution  *TradingSystemExecution
+	LabelValue *ExecutionLabelValue
+	CreatedAt  time.Time
 }
 
 // ExecutionLabelBindingRaw — внутренняя структура для работы с БД

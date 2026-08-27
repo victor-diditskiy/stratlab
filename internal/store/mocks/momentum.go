@@ -8,8 +8,8 @@ import (
 	context "context"
 	reflect "reflect"
 
-	gomock "go.uber.org/mock/gomock"
 	store "github.com/victor-diditskiy/finam-downloader/internal/store"
+	gomock "go.uber.org/mock/gomock"
 )
 
 // MockMomentumStoreInterface is a mock of MomentumStoreInterface interface.
