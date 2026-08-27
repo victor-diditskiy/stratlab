@@ -10,10 +10,14 @@ import (
 )
 
 type Store struct {
-	db          *sql.DB
-	Reports     *ReportStore
-	Deals       *DealStore
-	Executions  *ExecutionStore
+	db         *sql.DB
+	Reports    *ReportStore
+	Deals      *DealStore
+	Executions *ExecutionStore
+	Robots     *RobotStore    // реестр роботов (R1)
+	Runs       *RobotRunStore // история запусков (R2)
+	Positions  *PositionStore // позиции (R3)
+	Orders     *OrderStore    // ордера (R3.3)
 }
 
 type MomentumKoefs struct {
@@ -59,6 +63,10 @@ func NewStore(db *sql.DB) *Store {
 	s.Reports = NewReportStore(db)
 	s.Deals = NewDealStore(db)
 	s.Executions = NewExecutionStore(db)
+	s.Robots = NewRobotStore(db)
+	s.Runs = NewRobotRunStore(db)
+	s.Positions = NewPositionStore(db)
+	s.Orders = NewOrderStore(db)
 	return s
 }
 
