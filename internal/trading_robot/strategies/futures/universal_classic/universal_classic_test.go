@@ -7,6 +7,7 @@ import (
 
 	v1 "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1"
 	"github.com/google/uuid"
+	"github.com/pkg/errors"
 	"github.com/stretchr/testify/require"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
@@ -39,8 +40,9 @@ func (b *recordingBus) Publish(_ context.Context, ev events.Event) error {
 	return nil
 }
 
-func newUniversalClassic(bt *recordingBus) (*FuturesUniversalClassic, *trading_system.FuturesSimpleConfig) {
-	cfg := &trading_system.FuturesSimpleConfig{
+// testCfg возвращает базовую конфигурацию стратегии для тестов.
+func testCfg() *trading_system.FuturesSimpleConfig {
+	return &trading_system.FuturesSimpleConfig{
 		StartWindowTime: winStart,
 		EndWindowTime:   winEnd,
 		OpenDealTime:    winOpen,
@@ -50,7 +52,39 @@ func newUniversalClassic(bt *recordingBus) (*FuturesUniversalClassic, *trading_s
 		LongThreshold:  0.5,
 		ShortThreshold: -0.5,
 	}
-	return NewFuturesUniversalClassic(bt, cfg, nil), cfg
+}
+
+func newUniversalClassic(bt *recordingBus) (*FuturesUniversalClassic, *trading_system.FuturesSimpleConfig) {
+	cfg := testCfg()
+	// nil-сеcurities: проверка LastDayOfAppeal пропускается (fail-open) — существующие
+	// сценарии открытия/закрытия не зависят от SecurityStore.
+	return NewFuturesUniversalClassic(bt, nil, cfg, nil), cfg
+}
+
+// fakeSecurities — фейк SecurityStore: возвращает заранее заданный результат по TradeCode,
+// считает вызовы FindBy (для проверки кеширования) и может вернуть ошибку.
+type fakeSecurities struct {
+	set       map[string][]*store.Security // результат по trade code (nil-срез = не найден)
+	err       error                        // если задан — возвращается вместо результата
+	findCalls int                          // число вызовов FindBy
+}
+
+func (f *fakeSecurities) FindBy(_ context.Context, fl store.SecurityFilter) ([]*store.Security, error) {
+	f.findCalls++
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.set[fl.TradeCode], nil
+}
+
+// securityWithLastDay возвращает security с заданным LastDayOfAppeal.
+func securityWithLastDay(t time.Time) *store.Security {
+	return &store.Security{TradeCode: testTicker, LastDayOfAppeal: &t}
+}
+
+// securityNoLastDay возвращает security без LastDayOfAppeal (торги бессрочны / не заполнен).
+func securityNoLastDay() *store.Security {
+	return &store.Security{TradeCode: testTicker, LastDayOfAppeal: nil}
 }
 
 // candleAt возвращает свечу на день dayOffset (от 2026-01-05) и минуту от 00:00.
@@ -334,4 +368,123 @@ func TestUniversalClassic_NoCloseForDraft(t *testing.T) {
 		}
 	}
 	require.Zero(t, closes, "закрытие по draft не публикуется (26g)")
+}
+
+// ---------- Сценарий: не открываем в последний день обращения фьючерса (LastDayOfAppeal) ----------
+
+func TestUniversalClassic_NoOpenOnLastDayOfAppeal(t *testing.T) {
+	bt := &recordingBus{}
+	// LastDayOfAppeal == дата свечи candleAt (2026-01-05).
+	lastDay := time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
+	s := NewFuturesUniversalClassic(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityWithLastDay(lastDay)}}}, testCfg(), nil)
+
+	startHist := smaHist(100)
+	bullish := smaHist(150) // koef = 0.5 → сторона BUY, открытие готово к публикации
+	ctx := context.Background()
+
+	require.NoError(t, s.HandleCandle(ctx, startHist, candleAt(0, winStart, 100), nil, false))
+	require.NoError(t, s.HandleCandle(ctx, bullish, candleAt(0, winEnd, 100), nil, false))
+	require.NoError(t, s.HandleCandle(ctx, bullish, candleAt(0, winOpen, 100), nil, false))
+
+	opens, _ := forwardAll(bt)
+	require.Zero(t, opens, "в последний день обращения открытие не публикуется")
+}
+
+func TestUniversalClassic_OpenBeforeLastDayOfAppeal(t *testing.T) {
+	bt := &recordingBus{}
+	// LastDayOfAppeal на другой день — открытие разрешено.
+	lastDay := time.Date(2026, 1, 7, 0, 0, 0, 0, time.UTC)
+	s := NewFuturesUniversalClassic(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityWithLastDay(lastDay)}}}, testCfg(), nil)
+
+	startHist := smaHist(100)
+	bullish := smaHist(150)
+	ctx := context.Background()
+
+	require.NoError(t, s.HandleCandle(ctx, startHist, candleAt(0, winStart, 100), nil, false))
+	require.NoError(t, s.HandleCandle(ctx, bullish, candleAt(0, winEnd, 100), nil, false))
+	require.NoError(t, s.HandleCandle(ctx, bullish, candleAt(0, winOpen, 100), nil, false))
+
+	openSig, ok := lastSignalOf(bt, events.IntentOpen)
+	require.True(t, ok, "не в последний день обращения открытие публикуется")
+	require.Equal(t, testSymbol, openSig.Symbol)
+}
+
+// ---------- Корнеры: кеширование security и ошибки SecurityStore ----------
+
+// TestUniversalClassic_NoLastDayOfAppealOpens — LastDayOfAppeal не заполнен → открытие разрешено.
+func TestUniversalClassic_NoLastDayOfAppealOpens(t *testing.T) {
+	bt := &recordingBus{}
+	s := NewFuturesUniversalClassic(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityNoLastDay()}}}, testCfg(), nil)
+
+	startHist := smaHist(100)
+	bullish := smaHist(150)
+	ctx := context.Background()
+
+	require.NoError(t, s.HandleCandle(ctx, startHist, candleAt(0, winStart, 100), nil, false))
+	require.NoError(t, s.HandleCandle(ctx, bullish, candleAt(0, winEnd, 100), nil, false))
+	require.NoError(t, s.HandleCandle(ctx, bullish, candleAt(0, winOpen, 100), nil, false))
+
+	openSig, ok := lastSignalOf(bt, events.IntentOpen)
+	require.True(t, ok, "без LastDayOfAppeal открытие публикуется (fail-open)")
+	require.Equal(t, v1.Side_SIDE_BUY, openSig.Side)
+}
+
+// TestUniversalClassic_SecurityCachedOnce — security извлекается из SecurityStore один раз
+// и кешируется на весь жизненный цикл стратегии.
+func TestUniversalClassic_SecurityCachedOnce(t *testing.T) {
+	bt := &recordingBus{}
+	fake := &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityNoLastDay()}}}
+	s := NewFuturesUniversalClassic(bt, fake, testCfg(), nil)
+
+	startHist := smaHist(100)
+	bullish := smaHist(150)
+	ctx := context.Background()
+
+	require.NoError(t, s.HandleCandle(ctx, startHist, candleAt(0, winStart, 100), nil, false))
+	require.NotNil(t, s.state.security, "security извлечён и закеширован")
+	require.NoError(t, s.HandleCandle(ctx, bullish, candleAt(0, winEnd, 100), nil, false))
+	require.NoError(t, s.HandleCandle(ctx, bullish, candleAt(0, winOpen, 100), nil, false))
+	require.NoError(t, s.HandleCandle(ctx, bullish, candleAt(0, winClose, 100), openPos("BUY"), false))
+
+	require.Equal(t, 1, fake.findCalls, "security запрашивается из store ровно один раз")
+}
+
+// TestUniversalClassic_SecurityNotFound — security не найден по TradeCode → ошибка, сигнала нет.
+func TestUniversalClassic_SecurityNotFound(t *testing.T) {
+	bt := &recordingBus{}
+	// В наборе нет testTicker → FindBy возвращает пустой слайс.
+	s := NewFuturesUniversalClassic(bt, &fakeSecurities{set: map[string][]*store.Security{}}, testCfg(), nil)
+	ctx := context.Background()
+
+	err := s.HandleCandle(ctx, smaHist(100), candleAt(0, winStart, 100), nil, false)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "no securities")
+	opens, _ := forwardAll(bt)
+	require.Zero(t, opens)
+}
+
+// TestUniversalClassic_MultipleSecuritiesFound — более одного security по TradeCode → ошибка.
+func TestUniversalClassic_MultipleSecuritiesFound(t *testing.T) {
+	bt := &recordingBus{}
+	s := NewFuturesUniversalClassic(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityNoLastDay(), securityNoLastDay()}}}, testCfg(), nil)
+	ctx := context.Background()
+
+	err := s.HandleCandle(ctx, smaHist(100), candleAt(0, winStart, 100), nil, false)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "too many")
+	opens, _ := forwardAll(bt)
+	require.Zero(t, opens)
+}
+
+// TestUniversalClassic_SecurityStoreError — ошибка SecurityStore при FindBy → ошибка.
+func TestUniversalClassic_SecurityStoreError(t *testing.T) {
+	bt := &recordingBus{}
+	s := NewFuturesUniversalClassic(bt, &fakeSecurities{err: errors.New("db down")}, testCfg(), nil)
+	ctx := context.Background()
+
+	err := s.HandleCandle(ctx, smaHist(100), candleAt(0, winStart, 100), nil, false)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "db down")
+	opens, _ := forwardAll(bt)
+	require.Zero(t, opens)
 }

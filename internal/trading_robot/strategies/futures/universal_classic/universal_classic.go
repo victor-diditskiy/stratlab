@@ -8,6 +8,7 @@ package universal_classic
 
 import (
 	"context"
+	"time"
 
 	v1 "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1"
 	"github.com/google/uuid"
@@ -33,11 +34,18 @@ type bus interface {
 	Publish(ctx context.Context, ev events.Event) error
 }
 
+// securitiesStore — узкая зависимость поиска security по TradeCode (реализуется
+// *store.SecuritiesStore). Нужна для блокировки открытия в последний день обращения фьючерса.
+type securitiesStore interface {
+	FindBy(ctx context.Context, filter store.SecurityFilter) ([]*store.Security, error)
+}
+
 // FuturesUniversalClassic — стратегия классического фьючерсного входа по SMA-коэффициенту.
 type FuturesUniversalClassic struct {
-	bus    bus
-	config *trading_system.FuturesSimpleConfig
-	logger *zap.Logger
+	bus        bus
+	securities securitiesStore
+	config     *trading_system.FuturesSimpleConfig
+	logger     *zap.Logger
 
 	// state — только вычислительное состояние (окна SMA и koef). Позицию стратегия НЕ хранит:
 	// она приходит в HandleCandle извне (треб. 14).
@@ -51,18 +59,22 @@ type state struct {
 	startWindowIdx *int
 	endWindowIdx   *int
 	koef           *float64
+	security       *store.Security
 }
 
-// NewFuturesUniversalClassic создаёт стратегию поверх шины событий (треб. 13). logger необязателен.
-func NewFuturesUniversalClassic(bus bus, config *trading_system.FuturesSimpleConfig, logger *zap.Logger) *FuturesUniversalClassic {
+// NewFuturesUniversalClassic создаёт стратегию поверх шины событий (треб. 13). securities
+// используется для блокировки открытия в последний день обращения (может быть nil — проверка
+// пропускается). logger необязателен.
+func NewFuturesUniversalClassic(bus bus, securities securitiesStore, config *trading_system.FuturesSimpleConfig, logger *zap.Logger) *FuturesUniversalClassic {
 	if logger == nil {
 		logger = zap.NewNop()
 	}
 	return &FuturesUniversalClassic{
-		bus:    bus,
-		config: config,
-		logger: logger,
-		state:  &state{},
+		bus:        bus,
+		securities: securities,
+		config:     config,
+		logger:     logger,
+		state:      &state{},
 	}
 }
 
@@ -85,6 +97,13 @@ func (f *FuturesUniversalClassic) HandleCandle(
 	// Быстрый выход при остановке движка (ctx.Done): не начинаем длинные операции.
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+
+	if f.state.security == nil {
+		err := f.setSecurityBy(ctx, latestCandle.Ticker)
+		if err != nil {
+			return errors.Wrapf(err, "failed to set security by ticker %s", latestCandle.Ticker)
+		}
 	}
 
 	symbol := helper.CreateSymbolByTicker(latestCandle.Ticker, helper.Futures)
@@ -136,6 +155,19 @@ func (f *FuturesUniversalClassic) HandleCandle(
 			return nil
 		}
 
+		// В последний день обращения фьючерса (LastDayOfAppeal) позицию не открываем: её нельзя
+		// штатно закрыть после прекращения торгов. Как прецедент cachedCandle — state не сбрасываем.
+		lastDay, err := f.isLastDayOfAppeal(latestCandle.Ticker, latestCandle.Datetime)
+		if err != nil {
+			return err
+		}
+		if lastDay {
+			f.logger.Warn("open skipped: last day of appeal",
+				zap.String("symbol", symbol), zap.Int("time_min", curTimeInMinutes),
+				zap.String("trade_code", latestCandle.Ticker))
+			return nil
+		}
+
 		if err := f.publishSignal(ctx, events.IntentOpen, symbol, openSide); err != nil {
 			return err
 		}
@@ -169,6 +201,51 @@ func (f *FuturesUniversalClassic) HandleCandle(
 	}
 
 	return nil
+}
+
+func (f *FuturesUniversalClassic) setSecurityBy(ctx context.Context, ticker string) error {
+	if f.securities == nil {
+		return nil // проверка LastDayOfAppeal пропускается (fail-open)
+	}
+
+	securities, err := f.securities.FindBy(ctx, store.SecurityFilter{TradeCode: ticker})
+	if err != nil {
+		return errors.Wrapf(err, "failed to find security by trade code %s", ticker)
+	}
+
+	switch len(securities) {
+	case 0:
+		return errors.Errorf("no securities found by trade code %s", ticker)
+	case 1:
+		f.state.security = securities[0]
+		return nil
+	default:
+		return errors.Errorf("too many(%d) securities found by trade code %s", len(securities), ticker)
+	}
+}
+
+// isLastDayOfAppeal возвращает true, если на дату свечи tradeCode наступает последний день
+// обращения фьючерса (LastDayOfAppeal) — открывать позицию нельзя. При securities == nil
+// (или security не найден / LastDayOfAppeal не заполнен) проверка пропускается (fail-open).
+func (f *FuturesUniversalClassic) isLastDayOfAppeal(tradeCode string, candleDate time.Time) (bool, error) {
+	security := f.state.security
+	if security == nil {
+		return false, nil // security не закеширован (nil-стора / пропущена загрузка) — fail-open
+	}
+
+	candleDay := candleDate.UTC().Truncate(24 * time.Hour)
+
+	if security.LastDayOfAppeal == nil {
+		return false, nil
+	}
+	if security.LastDayOfAppeal.UTC().Truncate(24 * time.Hour).Equal(candleDay) {
+		f.logger.Info("last day of appeal matched",
+			zap.String("trade_code", tradeCode),
+			zap.String("last_day", security.LastDayOfAppeal.String()))
+		return true, nil
+	}
+
+	return false, nil
 }
 
 // publishSignal публикует StrategySignal с уникальным RequestID (A1, треб. 6) и логирует.

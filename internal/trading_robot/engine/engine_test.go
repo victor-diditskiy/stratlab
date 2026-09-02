@@ -14,6 +14,7 @@ import (
 
 	clientmock "github.com/victor-diditskiy/finam-downloader/internal/finam/client/mock"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	mock_store "github.com/victor-diditskiy/finam-downloader/internal/store/mocks"
 )
 
 const testSymbol = "SBER@MISX"
@@ -53,11 +54,18 @@ func (f *fakeStrategy) HandleCandle(ctx context.Context, history *PriceHistory, 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
-	f.handled = append(f.handled, c)
+	// Исторические (cached) свечи «в решения не идут» (AC-HAPPY.16) — как реальная стратегия,
+	// фейк их пропускает. Это ключевой для отладки фиче: движок передаёт cachedCandle,
+	// а решение о пропуске — всегда на стороне стратегии.
+	if cachedCandle {
+		return nil
+	}
+
+	f.handled = append(f.handled, latestCandle)
 	f.positions = append(f.positions, position)
-	f.histLens = append(f.histLens, len(h.Slice))
-	keys := make([]string, 0, len(h.Map))
-	for k := range h.Map {
+	f.histLens = append(f.histLens, len(history.Slice))
+	keys := make([]string, 0, len(history.Map))
+	for k := range history.Map {
 		keys = append(keys, k)
 	}
 	f.histKeys = append(f.histKeys, keys)
@@ -186,25 +194,50 @@ func (f *fakeFatalSetter) trigger(err error) {
 
 type engineFixture struct {
 	e     *engine
+	sec   *mock_store.MockSecuritiesStoreInterface
 	svc   *clientmock.MockAssetService
 	prov  *clientmock.MockLatestCandlesProvider
 	strat *fakeStrategy
 	pm    *fakePosManager
 }
 
-func newEngine(ctrl *gomock.Controller) *engineFixture {
+// newEngineFixture собирает фикстуру движка БЕЗ настройки FindBy: тест сам задаёт
+// поведение SecurityStore через sec.EXPECT().FindBy(...).
+func newEngineFixture(ctrl *gomock.Controller) *engineFixture {
 	svc := clientmock.NewMockAssetService(ctrl)
 	prov := clientmock.NewMockLatestCandlesProvider(ctrl)
 	strat := &fakeStrategy{name: "fake"}
 	pm := &fakePosManager{}
+	sec := mock_store.NewMockSecuritiesStoreInterface(ctrl)
 
 	return &engineFixture{
-		e:     New(svc, prov, strat, pm, zap.NewNop()),
+		e:     New(sec, svc, prov, strat, pm, zap.NewNop()),
+		sec:   sec,
 		svc:   svc,
 		prov:  prov,
 		strat: strat,
 		pm:    pm,
 	}
+}
+
+// newEngine возвращает фикстуру, где SecurityStore по testSymbol отдаёт «безвредный»
+// security без LastDayOfAppeal (движок не блокируется и не останавливается по дате).
+func newEngine(ctrl *gomock.Controller) *engineFixture {
+	fx := newEngineFixture(ctrl)
+	fx.sec.EXPECT().
+		FindBy(gomock.Any(), store.SecurityFilter{TradeCode: testSymbol}).
+		Return([]*store.Security{{TradeCode: testSymbol}}, nil).AnyTimes()
+	return fx
+}
+
+// newEngineWithSecurities возвращает фикстуру, где FindBy отдаёт ровно заданные securities.
+// Используется для тестов last_day_of_appeal и корнеров getSecurity.
+func newEngineWithSecurities(ctrl *gomock.Controller, securities []*store.Security) *engineFixture {
+	fx := newEngineFixture(ctrl)
+	fx.sec.EXPECT().
+		FindBy(gomock.Any(), store.SecurityFilter{TradeCode: testSymbol}).
+		Return(securities, nil).AnyTimes()
+	return fx
 }
 
 // readErr читает одно значение из errChan с таймаутом.
@@ -232,6 +265,22 @@ func waitErrClose(t *testing.T, ch <-chan error) {
 			if !ok {
 				return
 			}
+		case <-timeout:
+			t.Fatal("timeout waiting for errChan to close")
+		}
+	}
+}
+
+// waitErrCloseClean дожидается закрытия errChan и ПРОВЕРЯЕТ, что движок не отправлял
+// ошибку (чистый stop без эскалации — как при наступлении last day of appeal).
+func waitErrCloseClean(t *testing.T, ch <-chan error) {
+	t.Helper()
+	timeout := time.After(2 * time.Second)
+	for {
+		select {
+		case v, ok := <-ch:
+			require.False(t, ok, "ожидался чистый stop без значения в errChan, получено значение: %v", v)
+			return
 		case <-timeout:
 			t.Fatal("timeout waiting for errChan to close")
 		}
@@ -278,9 +327,11 @@ func TestEngine_New(t *testing.T) {
 	prov := clientmock.NewMockLatestCandlesProvider(ctrl)
 	strat := &fakeStrategy{name: "fake"}
 	pm := &fakePosManager{}
+	sec := mock_store.NewMockSecuritiesStoreInterface(ctrl)
 
-	e := New(svc, prov, strat, pm, zap.NewNop())
+	e := New(sec, svc, prov, strat, pm, zap.NewNop())
 
+	require.Equal(t, sec, e.securities, "SecurityStore провязывается в конструктор")
 	require.Equal(t, svc, e.assetService)
 	require.Equal(t, prov, e.latestCandlesProvider)
 	require.Equal(t, strat, e.strategy)
@@ -861,4 +912,168 @@ func TestEngine_GetHistory(t *testing.T) {
 		require.Empty(t, ph.Slice)
 		require.NotNil(t, ph.Map)
 	})
+}
+
+// ---------- getSecurity ----------
+
+func TestEngine_GetSecurity(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("single security returned", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		sm := mock_store.NewMockSecuritiesStoreInterface(ctrl)
+		want := &store.Security{TradeCode: testSymbol, LastDayOfAppeal: &lDayForTest}
+		sm.EXPECT().FindBy(gomock.Any(), store.SecurityFilter{TradeCode: testSymbol}).
+			Return([]*store.Security{want}, nil)
+
+		e := &engine{securities: sm, logger: zap.NewNop()}
+		got, err := e.getSecurity(ctx, testSymbol)
+		require.NoError(t, err)
+		require.Equal(t, want, got, "ровно один security возвращается как есть")
+	})
+
+	t.Run("no securities -> error", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		sm := mock_store.NewMockSecuritiesStoreInterface(ctrl)
+		sm.EXPECT().FindBy(gomock.Any(), store.SecurityFilter{TradeCode: testSymbol}).
+			Return([]*store.Security{}, nil)
+
+		e := &engine{securities: sm, logger: zap.NewNop()}
+		_, err := e.getSecurity(ctx, testSymbol)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "no securities")
+	})
+
+	t.Run("too many securities -> error", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		sm := mock_store.NewMockSecuritiesStoreInterface(ctrl)
+		sm.EXPECT().FindBy(gomock.Any(), store.SecurityFilter{TradeCode: testSymbol}).
+			Return([]*store.Security{{TradeCode: testSymbol}, {TradeCode: testSymbol}}, nil)
+
+		e := &engine{securities: sm, logger: zap.NewNop()}
+		_, err := e.getSecurity(ctx, testSymbol)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "too many")
+	})
+
+	t.Run("store error -> wrapped error", func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		defer ctrl.Finish()
+		sm := mock_store.NewMockSecuritiesStoreInterface(ctrl)
+		sm.EXPECT().FindBy(gomock.Any(), store.SecurityFilter{TradeCode: testSymbol}).
+			Return(nil, sentinelErr)
+
+		e := &engine{securities: sm, logger: zap.NewNop()}
+		_, err := e.getSecurity(ctx, testSymbol)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "failed to find security")
+		require.ErrorIs(t, err, sentinelErr)
+	})
+}
+
+// ---------- isLastDayOfAppeal ----------
+
+// lDayForTest — дата «последнего дня обращения», используемая в тестах.
+var lDayForTest = time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
+
+func secWithLastDay(t time.Time) *store.Security {
+	return &store.Security{TradeCode: testSymbol, LastDayOfAppeal: &t}
+}
+
+func TestEngine_IsLastDayOfAppeal(t *testing.T) {
+	e := &engine{logger: zap.NewNop()}
+
+	require.False(t, e.isLastDayOfAppeal(nil, lDayForTest), "nil security -> не last day")
+	require.False(t, e.isLastDayOfAppeal(&store.Security{TradeCode: testSymbol}, lDayForTest),
+		"LastDayOfAppeal не заполнен -> не last day")
+
+	other := lDayForTest.AddDate(0, 0, 3)
+	require.False(t, e.isLastDayOfAppeal(secWithLastDay(other), lDayForTest), "другой день -> не last day")
+
+	require.True(t, e.isLastDayOfAppeal(secWithLastDay(lDayForTest), lDayForTest), "тот же день -> last day")
+
+	// Сравнение по календарной дате: время суток свечи не влияет.
+	require.True(t, e.isLastDayOfAppeal(secWithLastDay(lDayForTest), lDayForTest.Add(11*time.Hour)),
+		"та же дата, другое время суток -> всё равно last day")
+}
+
+// ---------- Run: stop по last day of appeal ----------
+
+// TestEngine_Run_LastDayOfAppeal_NoPosition_Stops — при наступлении последнего дня обращения
+// без открытой позиции движок штатно останавливается (WARN) и НЕ вызывает стратегию
+// (не нужно открывать в последний день).
+func TestEngine_Run_LastDayOfAppeal_NoPosition_Stops(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	fx := newEngineWithSecurities(ctrl, []*store.Security{secWithLastDay(lDayForTest)})
+	ctx, cancel, errC := startWithEmptyHistory(t, fx, time.Time{})
+	defer cancel()
+
+	fx.e.SendPrice(ctx, candleAt(time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC), 1))
+
+	waitErrCloseClean(t, errC) // чистый stop без эскалации в errChan
+	require.True(t, fx.e.priceChanClosed.Load())
+	require.Zero(t, fx.strat.len(), "без позиции в last day движок останавливается до вызова стратегии")
+}
+
+// TestEngine_Run_LastDayOfAppeal_OpenPosition_Before10_Continues — c открытой позицией в
+// последний день до 10:00 движок продолжает работать: стратегия вызывается (чтобы успеть закрыться).
+func TestEngine_Run_LastDayOfAppeal_OpenPosition_Before10_Continues(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	fx := newEngineWithSecurities(ctrl, []*store.Security{secWithLastDay(lDayForTest)})
+	fx.pm.setPosition(openPos())
+	ctx, cancel, errC := startWithEmptyHistory(t, fx, time.Time{})
+	defer cancel()
+
+	fx.e.SendPrice(ctx, candleAt(time.Date(2026, 1, 5, 9, 0, 0, 0, time.UTC), 1))
+
+	waitHandled(t, fx.strat, 1)
+	require.Equal(t, openPos(), fx.strat.positionAt(0), "AC-EDGE.4: позиция передаётся в стратегию")
+	assertNoErrValue(t, errC) // движок жив
+
+	cancel()
+	waitErrClose(t, errC)
+}
+
+// TestEngine_Run_LastDayOfAppeal_OpenPosition_After10_Stops — c открытой позицией в последний
+// день ПОСЛЕ 10:00 движок останавливается (CRITICAL «HAS OPEN POSITION») до вызова стратегии.
+func TestEngine_Run_LastDayOfAppeal_OpenPosition_After10_Stops(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	fx := newEngineWithSecurities(ctrl, []*store.Security{secWithLastDay(lDayForTest)})
+	fx.pm.setPosition(openPos())
+	ctx, cancel, errC := startWithEmptyHistory(t, fx, time.Time{})
+	defer cancel()
+
+	fx.e.SendPrice(ctx, candleAt(time.Date(2026, 1, 5, 11, 0, 0, 0, time.UTC), 1))
+
+	waitErrCloseClean(t, errC)
+	require.True(t, fx.e.priceChanClosed.Load())
+	require.Zero(t, fx.strat.len(), "при открытой позиции после 10:00 движок останавливается до стратегии")
+}
+
+// TestEngine_Run_NotLastDayOfAppeal_Continues — до наступления последнего дня обращения движок
+// работает штатно (свеча обрабатывается стратегией, errChan пуст).
+func TestEngine_Run_NotLastDayOfAppeal_Continues(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	fx := newEngineWithSecurities(ctrl, []*store.Security{secWithLastDay(lDayForTest.AddDate(0, 0, 3))})
+	ctx, cancel, errC := startWithEmptyHistory(t, fx, time.Time{})
+	defer cancel()
+
+	fx.e.SendPrice(ctx, candleAt(time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC), 1))
+
+	waitHandled(t, fx.strat, 1)
+	assertNoErrValue(t, errC)
+
+	cancel()
+	waitErrClose(t, errC)
 }

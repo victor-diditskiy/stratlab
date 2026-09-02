@@ -43,9 +43,16 @@ type fatalHandlerSetter interface {
 	SetFatalHandler(func(error))
 }
 
+// securitiesStore — узкая зависимость поиска security по TradeCode (реализуется
+// *store.SecuritiesStore). Нужна для блокировки открытия в последний день обращения фьючерса.
+type securitiesStore interface {
+	FindBy(ctx context.Context, filter store.SecurityFilter) ([]*store.Security, error)
+}
+
 type engine struct {
 	assetService          finamclient.AssetService
 	latestCandlesProvider finamclient.LatestCandlesProvider
+	securities            securitiesStore
 	strategy              Strategy
 	positions             positionManager
 	logger                *zap.Logger
@@ -71,6 +78,7 @@ type engine struct {
 // positionManager (PM) провязывается в errChan из конструктора (треб. 18/21, AC-ERR.5);
 // эскалация Executor — через WireFatal (треб. 18).
 func New(
+	securities securitiesStore,
 	assetService finamclient.AssetService,
 	latestCandlesProvider finamclient.LatestCandlesProvider,
 	strategy Strategy,
@@ -81,6 +89,7 @@ func New(
 		logger = zap.NewNop()
 	}
 	e := &engine{
+		securities:            securities,
 		assetService:          assetService,
 		latestCandlesProvider: latestCandlesProvider,
 		strategy:              strategy,
@@ -122,6 +131,12 @@ func (e *engine) run(ctx context.Context, symbol string) {
 		close(e.prices)
 	}()
 	defer close(e.errChan)
+
+	security, err := e.getSecurity(ctx, symbol)
+	if err != nil {
+		e.errChan <- errors.Wrapf(err, "failed to get security by trade code %s", symbol)
+		return
+	}
 
 	priceHistory, err := e.getHistory(ctx, symbol)
 	if err != nil {
@@ -182,6 +197,26 @@ func (e *engine) run(ctx context.Context, symbol string) {
 			// draft/отсутствующей позиции, снапшот — для открытой.
 			position := e.positions.GetPosition(symbol)
 
+			if e.isLastDayOfAppeal(security, price.Datetime) {
+				if position == nil {
+					e.logger.Warn("WARNING engine stop because of last day of security appeal comes",
+						zap.String("symbol", symbol),
+						zap.String("strategy", e.strategy.Name()),
+					)
+
+					return
+				}
+
+				if price.Datetime.Hour() > 10 {
+					e.logger.Error("CRITICAL engine stop because of last day of security appeal comes. HAS OPEN POSITION",
+						zap.String("symbol", symbol),
+						zap.String("strategy", e.strategy.Name()),
+					)
+
+					return
+				}
+			}
+
 			// Обрабатываем свечу. Одиночные ошибки логируются и не валят робота
 			// (транзиентные сбои), но при strategyErrThreshold последовательных
 			// ошибках движок останавливается и уходит в errChan (AC-ERR.2).
@@ -215,6 +250,45 @@ func (e *engine) run(ctx context.Context, symbol string) {
 			}
 		}
 	}
+}
+
+func (e *engine) getSecurity(ctx context.Context, ticker string) (*store.Security, error) {
+	securities, err := e.securities.FindBy(ctx, store.SecurityFilter{TradeCode: ticker})
+	if err != nil {
+		return nil, errors.Wrapf(err, "failed to find security by trade code %s", ticker)
+	}
+
+	switch len(securities) {
+	case 0:
+		return nil, errors.Errorf("no securities found by trade code %s", ticker)
+	case 1:
+		return securities[0], nil
+	default:
+		return nil, errors.Errorf("too many(%d) securities found by trade code %s", len(securities), ticker)
+	}
+}
+
+// isLastDayOfAppeal возвращает true, если на дату свечи tradeCode наступает последний день
+// обращения фьючерса (LastDayOfAppeal) — открывать позицию нельзя. При security == nil
+// (или security не найден / LastDayOfAppeal не заполнен) проверка пропускается (fail-open).
+func (e *engine) isLastDayOfAppeal(security *store.Security, candleDate time.Time) bool {
+	if security == nil {
+		return false // security не загружен — проверка пропускается (fail-open)
+	}
+
+	candleDay := candleDate.UTC().Truncate(24 * time.Hour)
+
+	if security.LastDayOfAppeal == nil {
+		return false
+	}
+	if !security.LastDayOfAppeal.UTC().Truncate(24 * time.Hour).Equal(candleDay) {
+		return false
+	}
+
+	e.logger.Info("last day of appeal matched",
+		zap.String("trade_code", security.TradeCode),
+		zap.String("last_day", security.LastDayOfAppeal.String()))
+	return true
 }
 
 // recordStrategyError инкрементирует счётчик последовательных ошибок стратегии.
