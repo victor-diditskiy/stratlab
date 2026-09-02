@@ -1,0 +1,93 @@
+# Checkpoint — Phase 1 (инфраструктура Event Bus: internal/events)
+# Фаза: phase-1 (plan.yaml) · T-21 robot-refactoring · 2026-08-31
+# Роль: 05-task-execution.md. Выполнено, ждёт подтверждения перед phase-2.
+
+phase:
+  id: phase-1
+  name: "Инфраструктура Event Bus (internal/events)"
+  status: "выполнено (ожидает подтверждения)"
+  requirements: "4–7, 29a, 29i, 29j"
+  ac_coverage:
+    - "AC-HAPPY.10"
+    - "AC-RACE.3"
+  validation: "go build ./internal/events/... — зелёная; go test -race -cover ./internal/events/... — ok, покрытие 100% (цель 80%); gofmt чист."
+
+# ---------------------- Прогресс по задачам ----------------------
+tasks:
+  - id: task-1.1
+    name: "Типы событий и топики"
+    status: "done"
+    changes:
+      - "internal/events/types.go: базовый Event{Topic() string, Timestamp() time.Time}; EventBase как
+        носитель времени (встраивается в события; SetTimestamp/Timestamp) — разрешён конфликт
+        «поле Timestamp vs метод Timestamp()», время доступно через метод и проставляется шиной."
+      - "Топики: strategy.signal / execution.request / execution.result / position.updated (треб. 5)."
+      - "StrategySignal{Intent(IntentOpen/IntentClose), Symbol, Side(v1.Side), Size, Price *float64,
+        Confidence, Reason, Timestamp, RequestID uuid.UUID} (треб. 6, A1)."
+      - "ExecutionRequest{RobotID, RunID, Exchange, Symbol, Side, Size} (треб. 12a)."
+      - "ExecutionResult{RequestID, OrderID, Success, FilledQuantity, Reason} (треб. 12, 12d/12e)."
+      - "PositionEvent{PositionID, RobotID, Symbol, Status} (топик position.updated; в рефакторинге
+        подписчиков нет — A2)."
+    verification:
+      - "События резолвят корректный Topic (экспортируемые константы и метод Topic())."
+      - "Использованы google/uuid (RequestID) и go.uber.org/zap — обе в go.mod/vendor."
+
+  - id: task-1.2
+    name: "In-memory синхронный Event Bus"
+    status: "done"
+    changes:
+      - "internal/events/bus.go: NewInMemoryBus(logger), Publish(ctx, Event) error,
+        Subscribe(topic, Handler) (Subscription, error), Unsubscribe через Subscription."
+      - "Синхронная детерминированная доставка (та же горутина, в порядке регистрации) — V-21."
+      - "Неподписанные топики — no-op (возвращает nil) (треб. 7, AC-HAPPY.10)."
+      - "TODO(robot-refactoring): async delivery — out of scope T-21 (tech debt, V-21)."
+      - "Логи публикации/приёма на debug с topic (29i) и латентность обработки (topic, duration_ms)
+        на debug (29j)."
+      - "auto-stamp: если издатель не задал время, шина проставляет time.Now().UTC() (stampIfZero)."
+      - "Ошибка обработчика продолжает остальных подписчиков, возвращается первая (устойчивость на
+        синхронной доставке)."
+    verification:
+      - "Защита подписок sync.RWMutex; снимок обработчиков под коротким RLock; мутации Subscribe/
+        Unsubscribe под Lock."
+      - "go build ./internal/events/... — без ошибок."
+
+  - id: task-1.3
+    name: "Unit-тесты events (вкл. race)"
+    status: "done"
+    changes:
+      - "internal/events/bus_test.go: доставка подписанному топику, no-op неподписанного,
+        несколько подписчиков, Unsubscribe, ошибка обработчика (продолжение остальных + возврат),
+        синхронность (обработчик до возврата Publish), авто-stamp времени, сохранение заданного
+        времени, резолв Topic, валидация Subscribe (пустой topic/nil-handler)."
+      - "TestConcurrentPublishSubscribe_NoRace: 8 горутин, Subscribe/Unsubscribe + Publish под
+        go test -race (AC-RACE.3)."
+    verification:
+      - "go test -race ./internal/events/... — ok, покрытие 100.0% (цель 80%, треб. 31)."
+
+# ---------------------- Проверка по 05-task-execution ----------------------
+# Требования: 4 (Bus+Event, NewInMemoryBus(logger), синхронность V-21, TODO async) ✅;
+#   5 (4 типа событий + топики) ✅; 6 (StrategySignal с RequestID uuid, A1) ✅;
+#   7 (только PM/Executor; no-op остальных) ✅; 29a/29i/29j (zap, debug-логи, латентность по
+#   топикам) ✅.
+# Критерии приёмки: AC-HAPPY.10 (publish/subscribe, no-op, синхронная доставка) ✅ (unit);
+#   AC-RACE.3 (нет гонок, go test -race) ✅.
+# Ограничения: events.Bus = Publish/Subscribe, in-memory, синхронная детерминированная доставка
+#   (V-21), no-op неподписанных, TODO-комментарий async; Event = Topic()/Timestamp() ✅.
+# Кодстайл: ctx первым параметром; errors wrap через pkg/errors; имена событий CamelCase;
+#   gofmt чист ✅.
+# Смежные файлы (п.8): events — новый пакет, потребителей (PM/Executor/Strategy) пока нет
+#   (появляются в phase-3/4/5) → доработка смежных файлов не требуется на этом этапе.
+
+# ---------------------- Замечания / вне скоупа ----------------------
+notes:
+  - "Подписка PM/Executor и активация Start()/Stop() — этап phase-3/4 (V-13); шина определяет
+    только примитивы публикации/подписки."
+  - "position.updated объявлен (тип + топик), но подписчиков нет (A2) — no-op, как задумано."
+  - "Решение «поле vs метод Timestamp»: реализовано через встроенный EventBase (метод Timestamp()/
+    SetTimestamp), т.к. в Go нельзя иметь одновременно поле и метод с именем Timestamp в одном типе;
+    контракт Event.Timestamp() соблюдён."
+
+next:
+  phase: phase-2
+  note: "Дождаться явного подтверждения пользователя перед переходом к phase-2 (данные и аудит:
+        миграции status/position_events, PositionStore, OrderPlaceTimeout→5s)."

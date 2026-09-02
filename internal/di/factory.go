@@ -15,6 +15,7 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/price/gluer"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/provider"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/future_rtc"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/config"
@@ -59,8 +60,8 @@ func BuildContainer() (*Container, error) {
 
 	// 3. Store-корень и сервисы жизненного цикла робота (t-20, R1–R3)
 	rootStore := store.NewStore(db)
-	robotService := trading_system.NewRobotService(rootStore.Robots)
-	runManager := trading_system.NewRunManager(rootStore.Runs)
+	robotService := trading_robot.NewRobotService(rootStore.Robots)
+	runManager := trading_robot.NewRunManager(rootStore.Runs)
 	c.Register("store", rootStore)
 	c.Register("robotService", robotService)
 	c.Register("runManager", runManager)

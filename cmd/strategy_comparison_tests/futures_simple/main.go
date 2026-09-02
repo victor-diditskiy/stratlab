@@ -3,8 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/engine"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/strategies/futures/universal_classic"
+	"go.uber.org/zap/zapcore"
 	"log"
 	"os"
 	"strings"
@@ -12,86 +11,74 @@ import (
 	"time"
 
 	v1 "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1"
-	"github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/assets"
-	"github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/marketdata"
-	"github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/orders"
+	"go.uber.org/zap"
+
 	"github.com/victor-diditskiy/finam-downloader/internal/di"
+	"github.com/victor-diditskiy/finam-downloader/internal/events"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/cache"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/gluer"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/engine"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/strategies/futures/universal_classic"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
-	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-// execID — идентификатор прогона (executionID). Захардкожен: по нему достаются сделки из trades_test_1.txt.
+// execID — идентификатор прогона (executionID). По нему достаются сделки из trades_test_1.txt.
 const execID = "5e80f55e-a524-40a2-a7a8-40eea1f9df3e"
 
 const tradesFile = "trades.txt"
 
-// ============= Кастомный поставщик свечей =============
+// ============= Рекордер сигналов стратегии (вместо мока OrderPlacer) =============
 
-// candlesProvider реализует strategy.LatestCandlesProvider.
-// ForLastDays отдаёт только первые longMA+1 склеенных свечей от начала периода
-// (греющий горизонт), все последующие подаются в стратегию через OnBar.
-type candlesProvider struct {
-	glued  []*store.PriceCandle
-	warmup int // longMA + 1
-}
-
-func (p *candlesProvider) ForLastDays(_ context.Context, _ string, _ marketdata.TimeFrame, _ int64) ([]*store.PriceCandle, error) {
-	if len(p.glued) > p.warmup {
-		return p.glued[:p.warmup], nil
-	}
-	return p.glued, nil
-}
-
-// ============= Рекордер-мок OrderPlacer =============
-
+// orderRecord — заявка-сигнал стратегии (открытие или закрытие), записанная в память.
 type orderRecord struct {
-	N      int // порядковый номер заявки (для пар «вход/выход»)
+	N      int // порядковый номер (для пар «вход/выход»)
+	Intent events.Intent
 	ExecID string
 	Side   v1.Side
 	Symbol string
 	At     time.Time
 }
 
-// recordingOrderPlacer не отправляет заявки брокеру, а записывает их в память.
-// Все заявки помечаются общим execID (идентификатор прогона).
-type recordingOrderPlacer struct {
+// signalRecorder подписывается на strategy.signal и записывает интенты стратегии
+// (вместо прямого вызова OrderPlacer — треб. 24a: харнесс слушает шину). Момент заявки
+// фиксируется по текущей обрабатываемой свече (setNow), как раньше у recordingOrderPlacer.
+type signalRecorder struct {
 	mu      sync.Mutex
 	current time.Time
 	records []orderRecord
 	n       int
 }
 
-// setNow фиксирует datetime текущей обрабатываемой свечи — чтобы даты заявок
-// соответствовали датам свечей (M1), а не системному времени.
-func (m *recordingOrderPlacer) setNow(t time.Time) {
+func (m *signalRecorder) setNow(t time.Time) {
 	m.mu.Lock()
 	m.current = t
 	m.mu.Unlock()
 }
 
-func (m *recordingOrderPlacer) now() time.Time {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.current
-}
-
-func (m *recordingOrderPlacer) PlaceOrder(_ context.Context, side v1.Side, symbol string, _ int) (*orders.Order, *orders.OrderState, error) {
+// handle — подписчик strategy.signal (запускается шиной синхронно внутри Publish).
+func (m *signalRecorder) handle(_ context.Context, ev events.Event) error {
+	sig, ok := ev.(*events.StrategySignal)
+	if !ok {
+		return nil
+	}
 	m.mu.Lock()
 	m.n++
-	rec := orderRecord{N: m.n, ExecID: execID, Side: side, Symbol: symbol, At: m.current}
-	m.records = append(m.records, rec)
+	m.records = append(m.records, orderRecord{
+		N: m.n, Intent: sig.Intent, ExecID: execID,
+		Side: sig.Side, Symbol: sig.Symbol, At: m.current,
+	})
 	m.mu.Unlock()
-
-	return &orders.Order{Side: side, Symbol: symbol, Comment: execID},
-		&orders.OrderState{ExecId: execID, TransactAt: timestamppb.New(rec.At)},
-		nil
+	return nil
 }
 
-// takeRecords возвращает и очищает записанные заявки.
-func (m *recordingOrderPlacer) takeRecords() []orderRecord {
+func (m *signalRecorder) count() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.n
+}
+
+func (m *signalRecorder) takeRecords() []orderRecord {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	recs := m.records
@@ -99,68 +86,63 @@ func (m *recordingOrderPlacer) takeRecords() []orderRecord {
 	return recs
 }
 
-// ============= Кастомный мок AssetService =============
-
-// mockAssetService реализует finamclient.AssetService для тестового прогона.
-// Не ходит в реальный gRPC-брокер: GetTime отдаёт фиксированное brokerTime
-// (первая «живая» свеча), остальные методы не используются движком и возвращают nil.
-type mockAssetService struct {
-	brokerTime time.Time
-}
-
-func (m *mockAssetService) GetTime(_ context.Context) (time.Time, error) {
-	return m.brokerTime, nil
-}
-
-func (m *mockAssetService) GetExchanges(_ context.Context) (*assets.ExchangesResponse, error) {
-	return nil, nil
-}
-
-func (m *mockAssetService) GetAssets(_ context.Context) (*assets.AssetsResponse, error) {
-	return nil, nil
-}
-
-func (m *mockAssetService) GetAsset(_ context.Context, _, _ string) (*assets.GetAssetResponse, error) {
-	return nil, nil
-}
-
-func (m *mockAssetService) GetAssetParams(_ context.Context, _, _ string) (*assets.GetAssetParamsResponse, error) {
-	return nil, nil
-}
-
-func (m *mockAssetService) GetSchedule(_ context.Context, _ string) (*assets.ScheduleResponse, error) {
-	return nil, nil
-}
-
 // ============= Прогон на исторических данных =============
 
-func runBacktest(ctx context.Context, glued []*store.PriceCandle, instrumentType string, config *trading_system.FuturesSimpleConfig, warmup int) []orderRecord {
-	candles := &candlesProvider{glued: glued, warmup: warmup}
-	placer := &recordingOrderPlacer{}
+func runBacktest(ctx context.Context, glued []*store.PriceCandle, config *trading_system.FuturesSimpleConfig, warmup int) []orderRecord {
+	encCfg := zapcore.EncoderConfig{
+		TimeKey:        "ts",
+		LevelKey:       "level",
+		MessageKey:     "message",
+		CallerKey:      "caller",
+		StacktraceKey:  "stacktrace",
+		EncodeTime:     zapcore.ISO8601TimeEncoder,
+		EncodeLevel:    zapcore.LowercaseLevelEncoder,
+		EncodeDuration: zapcore.SecondsDurationEncoder,
+		EncodeCaller:   zapcore.ShortCallerEncoder,
+	}
+	encoder := zapcore.NewJSONEncoder(encCfg)
 
-	s := universal_classic.NewFuturesUniversalClassic(placer, config)
+	// Мультивывод: stdout
+	sync := zapcore.NewMultiWriteSyncer(zapcore.AddSync(os.Stdout))
 
-	// brokerTime = первая «живая» свеча: движок пропускает свечи раньше brokerTime
-	// как исторические, значит все подаваемые бары должны быть не раньше него.
-	assetSvc := &mockAssetService{brokerTime: glued[warmup].Datetime}
-	eng := engine.New(assetSvc, candles, s)
+	core := zapcore.NewCore(encoder, sync, zapcore.InfoLevel)
+	logger := zap.New(core, zap.AddCaller())
+	// Nop-логгер: stdout занят выводом сделок/сравнения; стратегия и шина логируют на debug,
+	// для харнесса они не нужны.
+	bus := events.NewInMemoryBus(logger)
+	strategy := universal_classic.NewFuturesUniversalClassic(bus, config, logger)
 
-	runCtx, cancel := context.WithCancel(ctx)
-	done := eng.Run(runCtx, glued[0].Ticker)
+	rec := &signalRecorder{}
+	_, _ = bus.Subscribe(events.TopicStrategySignal, rec.handle)
 
-	// Подаём склеенные свечи (все, кроме греющего горизонта longMA+1) как «живые» бары.
-	for _, candle := range glued[warmup:] {
-		//candle.Datetime = candle.Datetime.Add(-time.Minute)
-		placer.setNow(candle.Datetime)
-		eng.SendPrice(runCtx, candle)
+	// Греющий горизонт (warmup свечей) — как раньше поднимал getHistory движка.
+	hist := &engine.PriceHistory{Map: make(map[string]*store.PriceCandle)}
+	for _, c := range glued[:min(warmup, len(glued))] {
+		hist.Slice = append(hist.Slice, c)
+		hist.Map[c.Datetime.Format(time.RFC3339)] = c
 	}
 
-	// Останавливаем Run. Since OnBar блокируется до приёма бара Run'ом, к этому моменту
-	// последний бар уже получен; ожидаем завершения обработки через done.
-	cancel()
-	<-done
+	// Харнесс ведёт позицию сам (аналог PositionManager в проде): по IntentOpen открывает,
+	// по IntentClose закрывает. Сторона позиции берётся из опубликованного сигнала.
+	var pos *store.FinamPosition
+	for _, candle := range glued[min(warmup, len(glued)):] {
+		rec.setNow(candle.Datetime)
+		hist.Slice = append(hist.Slice, candle)
+		hist.Map[candle.Datetime.Format(time.RFC3339)] = candle
 
-	return placer.takeRecords()
+		before := rec.count()
+		_ = strategy.HandleCandle(ctx, hist, candle, pos, false)
+		for _, r := range rec.records[before:] {
+			switch r.Intent {
+			case events.IntentOpen:
+				pos = &store.FinamPosition{Side: sideName(r.Side), Status: store.PositionStatusOpen}
+			case events.IntentClose:
+				pos = nil
+			}
+		}
+	}
+
+	return rec.takeRecords()
 }
 
 func main() {
@@ -198,7 +180,7 @@ func main() {
 	}
 	log.Printf("Склеенных свечей получено: %d", len(glued))
 
-	records := runBacktest(ctx, glued, config.InstrumentType, config, 30)
+	records := runBacktest(ctx, glued, config, 30)
 	log.Printf("Всего заявок размещено: %d", len(records))
 
 	trades := buildTrades(records)
@@ -326,4 +308,11 @@ func parseSide(s string) v1.Side {
 		return v1.Side_SIDE_BUY
 	}
 	return v1.Side_SIDE_SELL
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }

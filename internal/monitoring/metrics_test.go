@@ -64,7 +64,7 @@ func TestMetricsHandler_ExposesRobotMetrics(t *testing.T) {
 	require.NoError(t, err)
 	run := &store.RobotRun{RobotID: robot.ID, Status: store.RobotRunStarted, StartedAt: time.Now().UTC()}
 	require.NoError(t, st.Runs.CreateRun(ctx, run))
-	pos := &store.FinamPosition{RobotID: robot.ID, Symbol: "CRU6@RTSX", Side: "BUY", OpenedAt: time.Now().UTC()}
+	pos := &store.FinamPosition{RobotID: robot.ID, Symbol: "CRU6@RTSX", Side: "BUY", Status: store.PositionStatusOpen, OpenedAt: time.Now().UTC()}
 	require.NoError(t, st.Positions.CreatePosition(ctx, pos))
 
 	m := NewMetrics(st)
@@ -91,6 +91,32 @@ func TestMetricsHandler_EmptyRegistry(t *testing.T) {
 	body := getBody(t, m.Handler())
 	assert.Contains(t, body, "trading_robots_total 0")
 	assert.Contains(t, body, "trading_robots_open_positions 0")
+}
+
+// TestTradingRecorder_EmitsMetrics проверяет, что рекордер торгового пути (треб. 30) инкрементирует
+// счётчики и они попадают в /metrics. Чистый юнит-тест: БД не нужна, т.к. реестр рекордера не
+// зависит от store (store требуется только в Collect для состояния роботов).
+func TestTradingRecorder_EmitsMetrics(t *testing.T) {
+	m := NewMetrics(nil) // store не используется, пока не вызван Collect
+	r := m.NewTradingRecorder()
+
+	r.SignalPublished("CRU6@RTSX")
+	r.SignalPublished("CRU6@RTSX")
+	r.SignalRejected("CRU6@RTSX", "in_flight")
+	r.ExecutionRequested("CRU6@RTSX")
+	r.ExecutionSucceeded("CRU6@RTSX")
+	r.ExecutionFailed("CRU6@RTSX")
+	r.PositionRestoreObserve("CRU6@RTSX", 0.05)
+	r.OrderPlaceObserve("CRU6@RTSX", 0.11)
+
+	body := getBody(t, m.Handler())
+	assert.Contains(t, body, `signals_published_total{symbol="CRU6@RTSX"} 2`)
+	assert.Contains(t, body, `signals_rejected_total{reason="in_flight",symbol="CRU6@RTSX"} 1`)
+	assert.Contains(t, body, `execution_requests_total{symbol="CRU6@RTSX"} 1`)
+	assert.Contains(t, body, `execution_success_total{symbol="CRU6@RTSX"} 1`)
+	assert.Contains(t, body, `execution_failure_total{symbol="CRU6@RTSX"} 1`)
+	assert.Contains(t, body, "position_restore_duration_seconds_count")
+	assert.Contains(t, body, "order_place_duration_seconds_count")
 }
 
 // setupEmptyStore возвращает store без роботов (чек-понтер на пустую тест-БД).

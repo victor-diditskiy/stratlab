@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	v1 "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1"
 	"github.com/Ruvad39/go-finam-grpc"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/order_management"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/order_management"
 	"log"
 	"sync"
 	"time"

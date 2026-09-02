@@ -23,7 +23,7 @@ func TestMetricsFilterV2_ProfitPercent(t *testing.T) {
 		{
 			name:        "GTE 10 - высокая прибыль",
 			filter:      &ValueFilter{GTE: ptrFloat64(10.0)},
-			wantCount:   3, // 15.0, 8.0, 25.0
+			wantCount:   2, // >= 10: 15.0, 25.0
 			description: "отчёты с ProfitPercent >= 10",
 		},
 		{
@@ -35,7 +35,7 @@ func TestMetricsFilterV2_ProfitPercent(t *testing.T) {
 		{
 			name:        "LTE 5 - низкая прибыль или убыток",
 			filter:      &ValueFilter{LTE: ptrFloat64(5.0)},
-			wantCount:   3, // 2.0, -5.0, 8.0 (8.0 <= 5.0 НЕТ - это 3)
+			wantCount:   2, // <= 5: 2.0, -5.0
 			description: "отчёты с ProfitPercent <= 5",
 		},
 		{
@@ -47,7 +47,7 @@ func TestMetricsFilterV2_ProfitPercent(t *testing.T) {
 		{
 			name:        "GTE 0 AND LTE 10 - средняя прибыль",
 			filter:      nil, // комбинированный ниже
-			wantCount:   3,
+			wantCount:   2,   // 0 <= x <= 10: 8.0, 2.0
 			description: "отчёты с 0 <= ProfitPercent <= 10",
 		},
 	}
@@ -198,7 +198,7 @@ func TestMetricsFilterV2_AvgProfitPercent(t *testing.T) {
 		{
 			name:        "GTE 0.5 - высокая средняя прибыль",
 			filter:      &ValueFilter{GTE: ptrFloat64(0.5)},
-			wantCount:   3, // 0.8, 0.4, 1.5 -> >= 0.5: 0.8, 1.5 = 2
+			wantCount:   2, // >= 0.5: 0.8, 1.5
 			description: "отчёты с AvgProfitPercent >= 0.5",
 		},
 		{
@@ -210,13 +210,13 @@ func TestMetricsFilterV2_AvgProfitPercent(t *testing.T) {
 		{
 			name:        "LTE 0.2 - низкая средняя прибыль",
 			filter:      &ValueFilter{LTE: ptrFloat64(0.2)},
-			wantCount:   3, // 0.1, -0.2, 0.4
+			wantCount:   2, // <= 0.2: 0.1, -0.2
 			description: "отчёты с AvgProfitPercent <= 0.2",
 		},
 		{
 			name:        "GTE 0 - положительная средняя прибыль",
 			filter:      &ValueFilter{GTE: ptrFloat64(0.0)},
-			wantCount:   3, // 0.8, 0.4, 0.1, 1.5 - те где >= 0: 0.8, 0.4, 0.1, 1.5 = 4
+			wantCount:   4, // >= 0: 0.8, 0.4, 0.1, 1.5
 			description: "отчёты с AvgProfitPercent >= 0",
 		},
 	}
@@ -276,13 +276,13 @@ func TestMetricsFilterV2_DealCount(t *testing.T) {
 		{
 			name:        "GTE 50 - много сделок",
 			filter:      &ValueFilter{GTE: ptrFloat64(50.0)},
-			wantCount:   2, // 96, 50, 150 -> >= 50: 96, 50, 150 = 3
+			wantCount:   3, // >= 50: 96, 50, 150
 			description: "отчёты с DealCount >= 50",
 		},
 		{
 			name:        "GTE 100 - очень много сделок",
 			filter:      &ValueFilter{GTE: ptrFloat64(100.0)},
-			wantCount:   2, // 96, 150 -> >= 100: 150 = 1 (96 < 100)
+			wantCount:   1, // >= 100: 150
 			description: "отчёты с DealCount >= 100",
 		},
 		{
@@ -480,7 +480,7 @@ func TestMetricsFilterV2_RecoveryFactor(t *testing.T) {
 		{
 			name:        "GTE 0 - положительное восстановление",
 			filter:      &ValueFilter{GTE: ptrFloat64(0.0)},
-			wantCount:   3, // 0.15, 0.5, 1.2, 3.0 -> >= 0: 0.15, 0.5, 1.2, 3.0 = 4
+			wantCount:   4, // >= 0: 0.15, 0.5, 1.2, 3.0
 			description: "отчёты с RecoveryFactor >= 0",
 		},
 	}
@@ -546,7 +546,7 @@ func TestMetricsFilterV2_MaxDrawdownPercent(t *testing.T) {
 		{
 			name:        "LTE 4.0 - малая просадка",
 			filter:      &ValueFilter{LTE: ptrFloat64(4.0)},
-			wantCount:   1, // 3.5, 4.0 -> <= 4.0: 3.5 = 1
+			wantCount:   2, // <= 4.0: 3.5, 4.0
 			description: "отчёты с MaxDrawdownPercent <= 4.0",
 		},
 		{
@@ -630,7 +630,7 @@ func TestMetricsFilterV2_FixedMaxDrawdownPercent(t *testing.T) {
 		{
 			name:        "GTE 1.5 - высокая фиксированная просадка",
 			filter:      &ValueFilter{GTE: ptrFloat64(1.5)},
-			wantCount:   2, // 1.83, 2.5, 4.0
+			wantCount:   3, // >= 1.5: 1.83, 2.5, 4.0
 			description: "отчёты с FixedMaxDrawdownPercent >= 1.5",
 		},
 		{
@@ -702,7 +702,7 @@ func TestMetricsFilterV2_MaxDrawdownPeriodDays(t *testing.T) {
 		{
 			name:        "LTE 60 - быстрое восстановление",
 			filter:      &ValueFilter{LTE: ptrFloat64(60.0)},
-			wantCount:   1, // 50, 40 -> <= 60: 50, 40 = 2
+			wantCount:   2, // <= 60: 50, 40
 			description: "отчёты с MaxDrawdownPeriodDays <= 60",
 		},
 		{

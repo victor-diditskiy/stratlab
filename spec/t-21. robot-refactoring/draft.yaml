@@ -1,0 +1,1009 @@
+# architecture_evolution_plan.yaml
+# План эволюции архитектуры торгового робота
+# От текущей архитектуры к целевой (event-driven)
+
+version: "1.0"
+date: "2026-08-27"
+
+# ============================================================================
+# 0. МЕТАДАННЫЕ
+# ============================================================================
+
+metadata:
+  doc_type: architecture_evolution_plan
+  target_system: cmd/trading_robot/main.go
+  language: go
+  current_pattern: orchestrator_bootstrap
+  target_pattern: event_driven_orchestrator
+  concurrency: goroutines + channels + event_bus
+  shutdown: cancellable_context
+
+# ============================================================================
+# 1. АНАЛИЗ ТЕКУЩЕЙ АРХИТЕКТУРЫ (ПРОБЛЕМЫ)
+# ============================================================================
+
+current_architecture_issues:
+  - id: issue_1
+    component: engine
+    problem: "Нарушение Single Responsibility Principle"
+    description: |
+      Engine отвечает за: управление историей свечей, вызов стратегии, 
+      эскалацию ошибок, восстановление позиций, управление подписками.
+      Слишком много обязанностей.
+
+  - id: issue_2
+    component: strategy
+    problem: "Смешение сигналов и исполнения"
+    description: |
+      Стратегия напрямую вызывает OrderPlacer для размещения ордеров.
+      Это смешивает принятие решений (что делать) и исполнение (как делать).
+      Невозможно добавить риск-менеджмент до исполнения.
+
+  - id: issue_3
+    component: all
+    problem: "Жесткая связанность компонентов"
+    description: |
+      Компоненты общаются напрямую: strategy->orderPlacer, strategy->sink.
+      Добавление нового компонента (мониторинг, аналитика) требует изменения кода.
+
+  - id: issue_4
+    component: strategy
+    problem: "Только одна стратегия"
+    description: |
+      Поддерживается только одна стратегия (futures_universal_classic).
+      Смена стратегии требует перекомпиляции.
+
+  - id: issue_5
+    component: positions
+    problem: "Нет аудита позиций"
+    description: |
+      Хранится только текущее состояние позиций, нет истории изменений.
+      Невозможно детерминированное восстановление после сбоя.
+
+  - id: issue_6
+    component: interfaces
+    problem: "Скрытые контракты через type-assertions"
+    description: |
+      Engine использует type-assertions для проверки наличия интерфейсов
+      у стратегии (PositionRestorer, PositionEventEmitterSetter).
+      Ошибки обнаруживаются только в рантайме.
+
+# ============================================================================
+# 2. ЦЕЛЕВАЯ АРХИТЕКТУРА
+# ============================================================================
+
+target_architecture:
+  description: "Event-Driven Architecture with CQRS"
+
+  components:
+    - id: event_bus
+      type: in-memory event bus
+      file: internal/events/bus.go
+      responsibility: |
+        - publish/subscribe events
+        - decouple all components
+        - provide audit trail
+      status: NEW
+
+    - id: strategy
+      type: signal generator
+      file: internal/trading_system/strategies/futures/universal_classic/universal_classic.go
+      responsibility: |
+        - analyze market data
+        - generate trading signals
+        - publish signals to Event Bus
+      changes: |
+        - REMOVE: OrderPlacer dependency
+        - REMOVE: PositionEventEmitterSetter implementation
+        - REMOVE: PositionRestorer implementation
+        - ADD: EventBus dependency
+        - CHANGE: HandleCandle publishes StrategySignal instead of placing orders
+      status: MODIFIED
+
+    - id: position_manager
+      type: position and risk management
+      file: internal/trading_system/position/manager.go
+      responsibility: |
+        - subscribe to strategy signals
+        - validate signals (risk limits, position sizing)
+        - maintain position state in memory
+        - persist positions to DB
+        - restore positions on startup
+        - publish execution requests
+      status: NEW
+
+    - id: executor
+      type: order execution
+      file: internal/trading_system/executor/executor.go
+      responsibility: |
+        - subscribe to execution requests
+        - place orders via OrderPlacer
+        - publish execution results
+      status: NEW
+
+    - id: order_placer
+      type: broker order wrapper
+      file: internal/trading_system/order_management/order_placer.go
+      responsibility: place order via finam grpc
+      changes: "CONSUMED_BY: strategy -> executor"
+      status: MODIFIED
+
+    - id: engine
+      type: data flow orchestrator
+      file: internal/trading_system/engine/engine.go
+      responsibility: |
+        - keep local M1 history
+        - call strategy.HandleCandle per candle
+        - threshold escalation of strategy errors
+        - expose errCh; stop on ctx.Done
+      changes: |
+        - REMOVE: PositionRestorer logic
+        - REMOVE: PositionEventEmitter logic
+        - REMOVE: Sink logic
+      status: MODIFIED
+
+    - id: price_provider
+      type: realtime candles stream
+      file: internal/price/provider/realtime_provider.go
+      responsibility: stream candles
+      changes: none
+      status: UNCHANGED
+
+    - id: store
+      type: DB access
+      file: internal/store
+      responsibility: PostgreSQL persistence
+      changes: |
+        - ADD: positions table management via PositionManager
+      status: MODIFIED
+
+    - id: robot_service
+      type: status service
+      file: internal/trading_system/robot_service.go
+      responsibility: robot status management
+      changes: none
+      status: UNCHANGED
+
+    - id: run_manager
+      type: run lifecycle service
+      file: internal/trading_system/run_manager.go
+      responsibility: run status management
+      changes: none
+      status: UNCHANGED
+
+  removed_components:
+    - id: engine_sink
+      file: internal/trading_system/engine/sink.go
+      reason: "Logic moved to PositionManager"
+
+    - id: engine_restore
+      file: internal/trading_system/engine/restore.go
+      reason: "Logic moved to PositionManager"
+
+    - id: engine_events
+      file: internal/trading_system/engine/events.go
+      reason: "Interfaces no longer needed"
+
+  removed_interfaces:
+    - PositionEventEmitter
+    - PositionEventEmitterSetter
+    - PositionRestorer
+    - RobotEventSink
+
+# ============================================================================
+# 3. ТИПЫ СОБЫТИЙ (НОВЫЕ)
+# ============================================================================
+
+event_types:
+  - id: StrategySignal
+    topic: "strategy.signal"
+    fields:
+      - name: StrategyID
+        type: string
+        description: "ID of strategy that generated signal"
+      - name: Symbol
+        type: string
+        description: "Trading symbol"
+      - name: Side
+        type: Side
+        description: "BUY or SELL"
+      - name: Size
+        type: float64
+        description: "Position size"
+      - name: Price
+        type: "*float64"
+        description: "Optional limit price"
+      - name: Confidence
+        type: float64
+        description: "Signal confidence (0-1)"
+      - name: Reason
+        type: string
+        description: "Why signal was generated"
+      - name: Timestamp
+        type: time.Time
+        description: "Event timestamp"
+    publisher: strategy
+    subscribers: [position_manager, monitoring]
+
+  - id: ExecutionRequest
+    topic: "execution.request"
+    fields:
+      - name: RequestID
+        type: string
+        description: "Unique request ID"
+      - name: Symbol
+        type: string
+        description: "Trading symbol"
+      - name: Side
+        type: Side
+        description: "BUY or SELL"
+      - name: Size
+        type: float64
+        description: "Position size to execute"
+      - name: Timestamp
+        type: time.Time
+        description: "Event timestamp"
+    publisher: position_manager
+    subscribers: [executor]
+
+  - id: ExecutionResult
+    topic: "execution.result"
+    fields:
+      - name: RequestID
+        type: string
+        description: "Original request ID"
+      - name: OrderID
+        type: string
+        description: "Broker order ID"
+      - name: Symbol
+        type: string
+        description: "Trading symbol"
+      - name: Side
+        type: Side
+        description: "BUY or SELL"
+      - name: Size
+        type: float64
+        description: "Requested size"
+      - name: FilledSize
+        type: float64
+        description: "Actually filled size"
+      - name: Price
+        type: float64
+        description: "Average fill price"
+      - name: Status
+        type: OrderStatus
+        description: "Order status"
+      - name: Timestamp
+        type: time.Time
+        description: "Event timestamp"
+    publisher: executor
+    subscribers: [position_manager, monitoring]
+
+  - id: PositionEvent
+    topic: "position.updated"
+    fields:
+      - name: PositionID
+        type: string
+        description: "Position ID"
+      - name: Symbol
+        type: string
+        description: "Trading symbol"
+      - name: Side
+        type: Side
+        description: "Position side"
+      - name: Size
+        type: float64
+        description: "Current position size"
+      - name: AvgPrice
+        type: float64
+        description: "Average entry price"
+      - name: UnrealizedPNL
+        type: float64
+        description: "Unrealized profit/loss"
+      - name: Timestamp
+        type: time.Time
+        description: "Event timestamp"
+    publisher: position_manager
+    subscribers: [monitoring, analytics]
+
+# ============================================================================
+# 4. ИНТЕРФЕЙСЫ КОМПОНЕНТОВ
+# ============================================================================
+
+interfaces:
+  - id: engine_Engine
+    file: internal/trading_system/engine/engine.go
+    methods:
+      - "Run(ctx context.Context, symbol string) <-chan error"
+    role: "Point of entry; returns error channel"
+    implemented_by: "*engine"
+    consumed_by: main
+    status: MODIFIED
+
+  - id: engine_Strategy
+    file: internal/trading_system/engine/strategy.go
+    methods:
+      - "Name() string"
+      - "HandleCandle(ctx context.Context, history *PriceHistory, latestCandle *store.PriceCandle) error"
+    role: "Trading logic hook; strategy generates signals"
+    implemented_by: "*universal_classic.FuturesUniversalClassic"
+    consumed_by: engine.run
+    status: MODIFIED
+
+  - id: events_Bus
+    file: internal/events/bus.go
+    methods:
+      - "Publish(ctx context.Context, event Event) error"
+      - "Subscribe(topic string, handler Handler) (Subscription, error)"
+    role: "Message bus for decoupled communication"
+    implemented_by: "*events.InMemoryBus"
+    consumed_by: [strategy, position_manager, executor]
+    status: NEW
+
+  - id: events_Event
+    file: internal/events/types.go
+    methods:
+      - "Topic() string"
+      - "Timestamp() time.Time"
+    role: "Base event interface"
+    implemented_by:
+      - StrategySignal
+      - ExecutionRequest
+      - ExecutionResult
+      - PositionEvent
+    status: NEW
+
+  - id: position_Manager
+    file: internal/trading_system/position/manager.go
+    methods:
+      - "Restore(ctx context.Context, symbol string) error"
+      - "GetPosition(ctx context.Context, symbol string) (*Position, error)"
+    role: "Position lifecycle management"
+    implemented_by: "*position.Manager"
+    consumed_by: main
+    status: NEW
+
+  - id: executor_Executor
+    file: internal/trading_system/executor/executor.go
+    methods:
+      - "Start(ctx context.Context) error"
+      - "Stop() error"
+    role: "Order execution"
+    implemented_by: "*executor.Executor"
+    consumed_by: main
+    status: NEW
+
+  - id: order_management_OrderPlacer
+    file: internal/trading_system/order_management/order_placer.go
+    methods:
+      - "PlaceOrder(ctx context.Context, side v1.Side, symbol string, size int) (*orders.Order, *orders.OrderState, error)"
+    role: "Place buy/sell order via broker grpc"
+    implemented_by: "*order_management.orderPlacer"
+    consumed_by: executor
+    status: MODIFIED
+
+  removed_interfaces:
+    - id: engine_PositionEventEmitter
+      reason: "Logic moved to PositionManager"
+    - id: engine_PositionEventEmitterSetter
+      reason: "Logic moved to PositionManager"
+    - id: engine_PositionRestorer
+      reason: "Logic moved to PositionManager"
+    - id: engine_RobotEventSink
+      reason: "Logic moved to PositionManager"
+
+# ============================================================================
+# 5. DATA FLOW - ЦЕЛЕВАЯ АРХИТЕКТУРА
+# ============================================================================
+
+data_flow:
+  - source: price_provider
+    target: engine
+    mechanism: Subscribe/SendPrice
+    payload: "*store.PriceCandle"
+    status: UNCHANGED
+
+  - source: engine
+    target: strategy
+    mechanism: method call HandleCandle
+    payload: "(ctx, *PriceHistory, *PriceCandle) -> error"
+    status: UNCHANGED
+
+  - source: strategy
+    target: event_bus
+    mechanism: Publish
+    payload: "StrategySignal"
+    topic: "strategy.signal"
+    status: NEW
+
+  - source: event_bus
+    target: position_manager
+    mechanism: Subscribe/Handler
+    payload: "StrategySignal"
+    topic: "strategy.signal"
+    action: "validate, update position, persist to DB"
+    status: NEW
+
+  - source: position_manager
+    target: event_bus
+    mechanism: Publish
+    payload: "ExecutionRequest"
+    topic: "execution.request"
+    status: NEW
+
+  - source: event_bus
+    target: executor
+    mechanism: Subscribe/Handler
+    payload: "ExecutionRequest"
+    topic: "execution.request"
+    action: "place order via broker"
+    status: NEW
+
+  - source: executor
+    target: event_bus
+    mechanism: Publish
+    payload: "ExecutionResult"
+    topic: "execution.result"
+    status: NEW
+
+  - source: position_manager
+    target: store
+    mechanism: "SQL"
+    payload: "positions table"
+    action: "save/update position state"
+    status: MODIFIED
+
+  - source: position_manager
+    target: store
+    mechanism: "SQL"
+    payload: "SELECT position"
+    action: "restore position on startup"
+    status: NEW
+
+  - source: engine
+    target: main
+    mechanism: errCh
+    payload: "fatal/startup error or closed(nil)"
+    status: UNCHANGED
+
+  - source: main
+    target: engine, price_provider, executor, position_manager
+    mechanism: ctx.cancel()
+    payload: "shutdown signal"
+    status: MODIFIED
+
+  - source: main
+    target: robot_service/run_manager
+    mechanism: method calls
+    payload: "status updates -> store"
+    status: UNCHANGED
+
+  removed_flows:
+    - source: strategy
+      target: order_placer
+      mechanism: PlaceOrder
+      reason: "Replaced by event-driven flow"
+
+    - source: strategy
+      target: engine_sink
+      mechanism: OnOrderPlaced/OnPositionOpened/OnPositionClosed
+      reason: "Replaced by PositionManager"
+
+    - source: engine
+      target: engine_sink
+      mechanism: SetFailureHandler
+      reason: "No longer needed"
+
+    - source: engine
+      target: store
+      mechanism: RestoreOpenPositions
+      reason: "Moved to PositionManager"
+
+# ============================================================================
+# 6. ПОСЛЕДОВАТЕЛЬНОСТЬ ЗАПУСКА (ЦЕЛЕВАЯ)
+# ============================================================================
+
+startup_sequence:
+  - step: 1
+    action: context.WithCancel
+    description: "Create root context for all subsystems"
+
+  - step: 2
+    action: validate env
+    description: "FINAM_API_KEY, FINAM_ACCOUNT_ID"
+
+  - step: 3
+    action: di.BuildContainer
+    description: "Build DI container"
+
+  - step: 4
+    action: LoadRobotConfig
+    description: "Load robot configuration"
+
+  - step: 5
+    action: helper.NewRobotLogger
+    description: "Create rotating zap logger"
+
+  - step: 6
+    action: RobotService.EnsureRunning
+    description: "Set robot status running (R1)"
+
+  - step: 7
+    action: RunManager.StartRun
+    description: "Create run, set status started (R2)"
+
+  - step: 8
+    action: events.NewInMemoryBus
+    description: "Create Event Bus"
+    status: NEW
+
+  - step: 9
+    action: position.NewManager
+    description: "Create Position Manager"
+    status: NEW
+
+  - step: 10
+    action: position_manager.Restore
+    description: "Restore positions from DB"
+    status: NEW
+
+  - step: 11
+    action: executor.NewExecutor
+    description: "Create Executor"
+    status: NEW
+
+  - step: 12
+    action: universal_classic.NewFuturesUniversalClassic
+    description: "Create Strategy with Event Bus (no OrderPlacer)"
+    status: MODIFIED
+
+  - step: 13
+    action: engine.NewEngine
+    description: "Create Engine (without sink/restorer)"
+    status: MODIFIED
+
+  - step: 14
+    action: engine.Run
+    description: "Start Engine, returns errCh"
+    status: MODIFIED
+
+  - step: 15
+    action: price_provider.Run
+    description: "Start price stream"
+    status: UNCHANGED
+
+  - step: 16
+    action: price_provider.Subscribe
+    description: "Subscribe Engine to candles"
+    status: UNCHANGED
+
+  - step: 17
+    action: startMetricsServer
+    description: "Start /metrics endpoint"
+    status: UNCHANGED
+
+  - step: 18
+    action: await_shutdown
+    description: "Wait for shutdown in loop"
+    status: UNCHANGED
+
+# ============================================================================
+# 7. ЖИЗНЕННЫЙ ЦИКЛ: ОСТАНОВКА (ЦЕЛЕВОЙ)
+# ============================================================================
+
+shutdown:
+  mechanism: cancellable_context
+  loop: "for { select { ... } }"
+
+  cases:
+    - event: "sigCh (1st)"
+      action: "cancel(); reason='stopped by signal'; arm stopTimer"
+
+    - event: "sigCh (2nd)"
+      action: "return (forced)"
+
+    - event: "errCh err!=nil"
+      action: "Finish(RobotRunCrashed)+MarkError -> return"
+
+    - event: "errCh ok==false"
+      action: "Finish(RobotRunStopped)+MarkStopped -> return"
+
+    - event: "stopTimer"
+      action: "return (forced exit)"
+
+  sequence:
+    - step: 1
+      action: "cancel root ctx"
+      description: "Signal all components to stop"
+
+    - step: 2
+      action: "engine receives ctx.Done()"
+      description: "Engine stops processing"
+
+    - step: 3
+      action: "price_provider receives ctx.Done()"
+      description: "Price provider calls Stop()"
+
+    - step: 4
+      action: "executor receives ctx.Done()"
+      description: "Executor stops processing"
+
+    - step: 5
+      action: "position_manager receives ctx.Done()"
+      description: "Position manager stops processing"
+
+    - step: 6
+      action: "main waits for errCh close"
+      description: "Wait for engine to fully stop"
+
+    - step: 7
+      action: "RunManager.Finish(status)"
+      description: "Persist final run status"
+
+    - step: 8
+      action: "RobotService.MarkStopped/MarkError"
+      description: "Update robot status"
+
+# ============================================================================
+# 8. СРАВНЕНИЕ "БЫЛО" vs "СТАЛО"
+# ============================================================================
+
+comparison:
+  engine_responsibility:
+    was: "data flow + strategy + position restore + event persistence"
+    now: "data flow + strategy only"
+
+  strategy_responsibility:
+    was: "analysis + order placement + event emission"
+    now: "analysis + signal generation"
+
+  order_placement_path:
+    was: "strategy -> OrderPlacer (direct)"
+    now: "strategy -> Bus -> PositionManager -> Bus -> Executor -> OrderPlacer"
+
+  position_management:
+    was: "engine.RestoreOpenPositions + strategy via PositionRestorer"
+    now: "PositionManager (dedicated component)"
+
+  event_persistence:
+    was: "StoreEventSink (injected into strategy)"
+    now: "PositionManager (saves positions to DB)"
+
+  communication:
+    was: "direct method calls and channels"
+    now: "Event Bus (decoupled)"
+
+  component_count:
+    was: "5 core components (Engine, Strategy, Sink, OrderPlacer, PriceProvider)"
+    now: "7 core components (+EventBus, +PositionManager, +Executor)"
+
+  interfaces:
+    was: "8 interfaces (including PositionRestorer, PositionEventEmitter)"
+    now: "6 interfaces (removed PositionRestorer/EventEmitter)"
+
+  flexibility:
+    was: "Single strategy, hard to extend"
+    now: "Multiple strategies possible, easy to add components"
+
+  testability:
+    was: "Integration tests complex"
+    now: "Components isolated, easier to mock"
+
+# ============================================================================
+# 9. КЛЮЧЕВЫЕ СВОЙСТВА ЦЕЛЕВОЙ АРХИТЕКТУРЫ
+# ============================================================================
+
+properties:
+  decoupling: |
+    - Components communicate via Event Bus
+    - No direct dependencies between strategy and execution
+    - Easy to add new subscribers (monitoring, analytics)
+
+  single_responsibility: |
+    - Engine: data flow only
+    - Strategy: signal generation only
+    - PositionManager: positions + risk only
+    - Executor: order execution only
+
+  extensibility: |
+    - Add new strategies: just publish signals
+    - Add new risk rules: PositionManager
+    - Add new execution algos: new Executor
+    - Add monitoring: subscribe to events
+
+  testability: |
+    - Strategy tested with mock Bus
+    - PositionManager tested with mock Bus + Store
+    - Executor tested with mock Bus + OrderPlacer
+
+  auditability: |
+    - All signals stored in Event Bus (optional Event Store later)
+    - Full trace of decisions: signal -> execution -> position update
+
+  graceful_shutdown: |
+    - Single cancel context for all components
+    - Wait for errCh (engine stopped)
+    - Final status update to DB
+
+# ============================================================================
+# 10. НОВЫЕ МЕТРИКИ
+# ============================================================================
+
+metrics:
+  - name: signals_published_total
+    type: counter
+    description: "Count of strategy signals published"
+
+  - name: signals_rejected_total
+    type: counter
+    description: "Signals rejected by risk management"
+
+  - name: execution_requests_total
+    type: counter
+    description: "Count of execution requests"
+
+  - name: execution_success_total
+    type: counter
+    description: "Successful executions"
+
+  - name: execution_failure_total
+    type: counter
+    description: "Failed executions"
+
+  - name: position_restore_duration
+    type: histogram
+    description: "Time to restore positions on startup"
+
+  - name: event_bus_latency
+    type: histogram
+    description: "Event publish/subscribe latency"
+
+# ============================================================================
+# 11. УДАЛЕННЫЕ СУЩНОСТИ
+# ============================================================================
+
+removed:
+  files:
+    - path: internal/trading_system/engine/sink.go
+      reason: "Logic moved to PositionManager"
+
+    - path: internal/trading_system/engine/restore.go
+      reason: "Logic moved to PositionManager"
+
+    - path: internal/trading_system/engine/events.go
+      reason: "Interfaces no longer needed"
+
+  interfaces:
+    - name: PositionEventEmitter
+      reason: "Replaced by Event Bus events"
+
+    - name: PositionEventEmitterSetter
+      reason: "Replaced by Event Bus events"
+
+    - name: PositionRestorer
+      reason: "Moved to PositionManager"
+
+    - name: RobotEventSink
+      reason: "Moved to PositionManager"
+
+  dependencies:
+    - source: strategy
+      target: OrderPlacer
+      reason: "Replaced by event-driven flow"
+
+    - source: strategy
+      target: Sink
+      reason: "Replaced by PositionManager"
+
+    - source: engine
+      target: Sink
+      reason: "No longer needed"
+
+    - source: engine
+      target: Restorer
+      reason: "Moved to PositionManager"
+
+# ============================================================================
+# 12. ФАЙЛЫ ДЛЯ СОЗДАНИЯ/МОДИФИКАЦИИ
+# ============================================================================
+
+files_to_create:
+  - path: internal/events/bus.go
+    description: "Event Bus implementation (InMemory)"
+    lines_estimate: 150
+
+  - path: internal/events/types.go
+    description: "Event types definitions"
+    lines_estimate: 120
+
+  - path: internal/trading_system/position/manager.go
+    description: "Position Manager (risk, positions, persistence)"
+    lines_estimate: 300
+
+  - path: internal/trading_system/executor/executor.go
+    description: "Order Executor (subscribes to execution requests)"
+    lines_estimate: 120
+
+files_to_modify:
+  - path: internal/trading_system/strategies/futures/universal_classic/universal_classic.go
+    changes: |
+      - REMOVE: orderPlacer field
+      - ADD: bus events.Bus field
+      - REMOVE: Config.OrderPlacer
+      - ADD: Config.Bus
+      - CHANGE: HandleCandle publishes StrategySignal instead of calling PlaceOrder
+    lines_changed_estimate: 50
+
+  - path: internal/trading_system/engine/engine.go
+    changes: |
+      - REMOVE: sink field
+      - REMOVE: restorer field
+      - REMOVE: RestoreOpenPositions call in Run
+      - REMOVE: SetRobotEventSink method
+      - REMOVE: SetFailureHandler logic
+      - SIMPLIFY: EngineConfig (remove EventEmitter, PositionRestorer)
+    lines_changed_estimate: 80
+
+  - path: cmd/trading_robot/main.go
+    changes: |
+      - ADD: eventBus creation
+      - ADD: positionManager creation and restore
+      - ADD: executor creation
+      - CHANGE: strategy creation (pass Bus, not OrderPlacer)
+      - CHANGE: engine creation (simplified config)
+    lines_changed_estimate: 60
+
+files_to_remove:
+  - path: internal/trading_system/engine/sink.go
+    lines_estimate: 100
+
+  - path: internal/trading_system/engine/restore.go
+    lines_estimate: 80
+
+  - path: internal/trading_system/engine/events.go
+    lines_estimate: 60
+
+# ============================================================================
+# 13. ОЦЕНКА РАБОТЫ
+# ============================================================================
+
+effort_estimate:
+  total_days: 21
+  breakdown:
+    - phase: "Phase 1: Infrastructure (Event Bus + Events)"
+      days: 4
+      files: [internal/events/bus.go, internal/events/types.go]
+
+    - phase: "Phase 2: Position Manager"
+      days: 5
+      files: [internal/trading_system/position/manager.go]
+
+    - phase: "Phase 3: Executor"
+      days: 3
+      files: [internal/trading_system/executor/executor.go]
+
+    - phase: "Phase 4: Modify Strategy"
+      days: 3
+      files: [internal/trading_system/strategies/futures/universal_classic/universal_classic.go]
+
+    - phase: "Phase 5: Simplify Engine"
+      days: 3
+      files: [internal/trading_system/engine/engine.go]
+
+    - phase: "Phase 6: Update main.go"
+      days: 2
+      files: [cmd/trading_robot/main.go]
+
+    - phase: "Phase 7: Remove old files"
+      days: 1
+      files: [internal/trading_system/engine/sink.go, internal/trading_system/engine/restore.go, internal/trading_system/engine/events.go]
+
+# ============================================================================
+# 14. МИГРАЦИОННАЯ СТРАТЕГИЯ
+# ============================================================================
+
+migration_strategy:
+  type: "big_bang"
+  description: |
+    Все изменения вносятся в одном PR.
+    Система либо полностью работает в новом режиме, либо не компилируется.
+    Feature flags не используются для избежания технического долга.
+
+  safety_measures:
+    - "All tests must pass before merge"
+    - "Canary deployment in sandbox environment"
+    - "Rollback plan: revert to previous commit"
+    - "Comprehensive integration tests"
+    - "Load testing in staging"
+
+  rollback_plan:
+    - "Revert Git commit"
+    - "Deploy previous version from backup"
+    - "Restore database backup if needed"
+
+# ============================================================================
+# 15. КРИТЕРИИ УСПЕХА
+# ============================================================================
+
+success_criteria:
+  - "All existing functionality works as before"
+  - "Strategy no longer depends on OrderPlacer"
+  - "PositionManager correctly manages positions"
+  - "Executor correctly executes orders"
+  - "All events are published and subscribed correctly"
+  - "Position restore works on startup"
+  - "Graceful shutdown works with all components"
+  - "All unit tests pass"
+  - "Integration tests pass"
+  - "Performance is not degraded (p95 latency < 100ms)"
+  - "All removed files are deleted from repository"
+  - "Documentation is updated"
+
+# ============================================================================
+# 16. ТЕСТ-ПЛАН
+# ============================================================================
+
+test_plan:
+  unit_tests:
+    - package: internal/events
+      coverage_target: 80%
+      description: "Test Event Bus publish/subscribe"
+
+    - package: internal/trading_system/position
+      coverage_target: 85%
+      description: "Test PositionManager logic"
+
+    - package: internal/trading_system/executor
+      coverage_target: 80%
+      description: "Test Executor logic"
+
+    - package: internal/trading_system/strategies/futures/universal_classic
+      coverage_target: 75%
+      description: "Test strategy with mock Bus"
+
+    - package: internal/trading_system/engine
+      coverage_target: 70%
+      description: "Test simplified Engine"
+
+  integration_tests:
+    - name: "End-to-end trading flow"
+      description: "Signal -> PositionManager -> Executor -> OrderPlacer"
+
+    - name: "Position restore on startup"
+      description: "Restore positions from DB before trading"
+
+    - name: "Graceful shutdown"
+      description: "All components stop correctly on context cancel"
+
+    - name: "Error escalation"
+      description: "Engine correctly escalates strategy errors"
+
+  performance_tests:
+    - name: "Event Bus latency"
+      target: "p95 < 1ms"
+
+    - name: "Full trading flow latency"
+      target: "signal -> execution < 50ms"
+
+    - name: "Position restore time"
+      target: "< 1s for 1000 positions"
+
+# ============================================================================
+# 17. ДОПОЛНИТЕЛЬНАЯ ДОКУМЕНТАЦИЯ
+# ============================================================================
+
+notes: |
+  Данный план описывает эволюцию архитектуры торгового робота от текущего состояния
+  к целевой event-driven архитектуре. Основные изменения:
+
+  1. Внедрение Event Bus для слабой связанности компонентов
+  2. Выделение PositionManager для управления позициями и риск-менеджмента
+  3. Выделение Executor для исполнения ордеров
+  4. Стратегия становится "чистым генератором сигналов"
+  5. Engine упрощается до оркестратора потока данных
+
+  Все изменения вносятся в одном PR без использования feature flags для
+  избежания технического долга и упрощения поддержки.
+
+  Время реализации: ~21 день (3 недели)
+  Риск: средний (изменение core logic, но с сохранением существующего поведения)

@@ -1,0 +1,83 @@
+# Checkpoint — Phase 8 (Удаление устаревшего)
+# Фаза: phase-8 (plan.yaml, задачи 8.1–8.3) · T-21 robot-refactoring · 2026-09-01
+# Роль: 05-task-execution.md. Выполнено (8.1/8.2 уже на 6-й/5-й фазе; 8.3 — отклонение задокументировано).
+# Останавливаюсь после фазы, жду подтверждения перед phase-9.
+
+phase:
+  id: phase-8
+  name: "Удаление sink/restore/events и устаревших тестов/моков"
+  status: "выполнено"
+  requirements: "27, 28; i3; constraints «Идентичность»"
+  ac_coverage: []
+  validation: >-
+    go build ./internal/trading_robot/... ./internal/events/... ./internal/store/... — зелёная;
+    go test -short ./internal/trading_robot/... ./internal/events/... ./internal/store/... — ok;
+    go test -race engine/position/executor/strategies — ok, без гонок; go vet/gofmt — чисто.
+    go build ./... падает ТОЛЬКО в pre-existing WIP-пакетах (wlattner/fund_index/
+    trading_robot_deprecated/backtests/fund/trengin) — не из фазы.
+
+# ---------------------- Прогресс по задачам ----------------------
+tasks:
+  - id: task-8.1
+    name: "Удалить sink.go, restore.go, events.go"
+    status: "done (на phase-6, task-6.1)"
+    changes:
+      - "internal/trading_robot/engine: sink.go, restore.go, events.go удалены на phase-6 (треб. 17/27)
+        вместе с SetRobotEventSink/RestoreOpenPositions/PositionEventEmitter/RobotEventSink и моками
+        (логика перенесена в PM/Executor, фазы 3–4). Остаточных ссылок на удалённые символы в коде
+        нет (только комментарий в internal/store/finam_order.go про SetPositionID — не код)."
+    verification:
+      - "go build ./internal/trading_robot/... — зелёный без этих файлов."
+
+  - id: task-8.2
+    name: "Удалить/переписать устаревшие тесты и моки"
+    status: "done (на phase-5/6)"
+    changes:
+      - "Удалены: engine/sinktest/, engine/mock/position_event_emitter_mock.go,
+        restore_open_positions_test.go (phase-6); universal_classic_restore_test.go (phase-5).
+        engine_test.go переписан под Bus/PM-сигнатуру (phase-6, task-6.5).
+        universal_classic_events_test.go ПЕРЕПИСАН на bus-путь (phase-5), не устарел — оставлен
+        как валидный тест нового пути (треб. 28)."
+    verification:
+      - "go test -short ./internal/trading_robot/... — зелёный."
+
+  - id: task-8.3
+    name: "Перенести order_placer_mock под executor"
+    status: "deviation (оставлен у владельца интерфейса)"
+    changes:
+      - "order_management/mock/order_placer_mock.go (gomock-мок интерфейса order_management.OrderPlacer)
+        НЕ перенесён: его реально потребляет отдельная подсистема internal/trading_system/strategies/
+        filtered_trend_v1 (стратегия вне trading_robot фьючерсного флоу). Перенос сломал бы её тесты
+        (gomock-мок жёстко привязан к интерфейсу order_management.OrderPlacer, а не к узкому
+        executor.orderPlacer) — нарушение критерия checkpoint'а «go test ./... зелёные».
+        Executor использует собственный узкофункциональный fakePlacer (hand-rolled, phase-4),
+        согласованный с V-17 (интерфейсы рядом с потребителем) и стилем fake-position/engine."
+    verification:
+      - "order_management/mock остаётся у владельца интерфейса; executor-тесты зелёные через fakePlacer;
+        filtered_trend_v1 тесты не сломаны (go vet ./internal/trading_system/strategies/filtered_trend_v1/... — чисто)."
+
+# ---------------------- Покрытие требований ----------------------
+# 27 (логика перенесена в PM/Executor; engine/{sink,restore,events} удалены) ✅ (на 6-й фазе).
+# 28 (устаревшие тесты/моки удалены/переписаны) ✅ (на 5-й/6-й фазе; universal_classic_events_test
+#   переписан на bus — валиден).
+# i3 / constraints «Идентичность»: мок лежит у владельца интерфейса, а НЕ у исполнителя (отклонение
+#   8.3 задокументировано: у executor нет generated-мока, есть узкий fake — см. notes).
+# Критерии checkpoint: sink/restore/events и связанные тесты/моки удалены ✅ (кроме осознанно
+#   оставленного order_management/mock под реального потребителя); go build/go test зелёные ✅.
+
+# ---------------------- Замечания / вне скоупа ----------------------
+notes:
+  - "Отклонение 8.3 (по «Идентичности» прокомментировал реального потребителя): план исходил из
+    того, что OrderPlacer потребляет только Executor; фактически его интерфейс и generated-мок
+    использует отдельная подсистема filtered_trend_v1 (trading_system). Оставляю mock у владельца
+    интерфейса order_management — это единственный способ не сломать её тесты; Executor тестируется
+    узким fakePlacer. При желании можно вынести generated-мок в третий пакет под both-потребителей —
+    вне скоупа данной фазы."
+  - "go build ./... имеет pre-existing поломки в WIP-пакетах (wlattner/fund_index/
+    trading_robot_deprecated/backtests/fund/trengin) — не из фазы (подтверждено повторным прогоном)."
+
+next:
+  phase: phase-9
+  note: "Дождаться явного подтверждения пользователя перед переходом к phase-9 (метрики событий
+        торгового пути в internal/monitoring/metrics.go + инкременты PM/Executor/Engine/Strategy,
+        латентность по топикам 29j, V-22 производительность, итоговая верификация критериев 33–40)."

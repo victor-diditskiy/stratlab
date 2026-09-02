@@ -1,0 +1,998 @@
+plan:
+  name: "Рефакторинг торгового робота в event-driven (eventual) архитектуру"
+  jira_id: "T-21"
+  service: "finam-downloader"
+  spec_dir: "spec/t-21. robot-refactoring"
+
+  # Источник декомпозиции: proposal.md §9 (этапы 0–8) + requirements 1–40.
+  # Данные/аудит вынесены отдельной фазой (миграции + PositionStore), т.к. они —
+  # предусловие двухфазного создания (PM) и персиста ордера (Executor).
+  # Порядок: инфраструктура → данные → бизнес-логика (PM/Executor/Strategy/Engine) →
+  # интеграция → удаление устаревшего → метрики/SP.
+
+  phases:
+    # ===== ФАЗА 0: ПЕРЕНОС ПАКЕТА =====
+    - id: phase-0
+      name: "Перенос пакета робота в internal/trading_robot"
+      description: >-
+        Механический git mv кода робота из internal/trading_system в internal/trading_robot
+        без изменения логики (треб. 1–3, 38): engine, strategies/.../universal_classic,
+        order_management, robot_service, run_manager, robot_config, helper. Обновить
+        импорты в cmd/trading_robot/main.go и internal/di/container.go. Исследовательский
+        стек (backtests/statistic/deals/report, cmd/simpletrend, cmd/app/trading_system)
+        не затрагивается (AC-EDGE.7).
+      tasks:
+        - id: task-0.1
+          name: "git mv файлов робота"
+          description: >-
+            Перенести engine, strategies, order_management, robot_service.go, run_manager.go,
+            robot_config.go, helper в internal/trading_robot. Чистое перемещение без правки логики.
+          artifact: "internal/trading_robot/**"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+          context_budget: high
+          ac_coverage:
+            - "AC-EDGE.7"
+          validation: "git mv выполнен; diff по содержимому пуст (только пути)."
+        - id: task-0.2
+          name: "Фикс импортов после переноса"
+          description: >-
+            Обновить пути импортов internal/trading_system → internal/trading_robot
+            в cmd/trading_robot/main.go, internal/di/container.go и внутри перенесённых пакетов.
+            go build ./... — зелёный.
+          artifact: "cmd/trading_robot/main.go, internal/di/container.go"
+          depends_on: ["task-0.1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage:
+            - "AC-EDGE.7"
+          validation: "go build ./... без ошибок; internal/trading_system/backtests/*, statistic, deals, report, cmd/simpletrend не изменены."
+      checkpoint:
+        description: "Этап 0 — перенос без изменения логики"
+        criteria:
+          - "Код робота целиком в internal/trading_robot."
+          - "go build ./... зелёный, импорты обновлены."
+          - "Исследовательский стек и прочие cmd/* не затронуты (git status по ним чист)."
+
+    # ===== ФАЗА 1: ИНФРАСТРУКТУРА СОБЫТИЙ =====
+    - id: phase-1
+      name: "Инфраструктура Event Bus (internal/events)"
+      description: >-
+        Новый домен internal/events: in-memory синхронная шина и типы событий (треб. 4–7,
+        A1/A2). Синхронная доставка фиксируется явно (V-21), no-op для неподписанных топиков,
+        подписываются только PM/Executor. TODO-комментарий про async-перевод (tech debt, V-21).
+      tasks:
+        - id: task-1.1
+          name: "Типы событий и топики"
+          description: >-
+            internal/events/types.go: базовый Event{Topic(), Timestamp()}; StrategySignal
+            (IntentOpen/IntentClose, Symbol, Side, Size, Price, Confidence, Reason, Timestamp,
+            RequestID uuid — A1); ExecutionRequest (RequestID, PositionID, RobotID, RunID,
+            Exchange, symbol, side, size); ExecutionResult (RequestID, OrderID, success,
+            FilledQuantity); PositionEvent.
+            Маппинг на топики strategy.signal / execution.request / execution.result / position.updated.
+          artifact: "internal/events/types.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.3"
+            - "AC-HAPPY.10"
+          validation: "go build ./internal/events/...; типы и топики соответствуют треб. 5–7."
+        - id: task-1.2
+          name: "In-memory синхронный Event Bus"
+          description: >-
+            internal/events/bus.go: NewInMemoryBus(logger), Publish(ctx, Event) error,
+            Subscribe(topic, handler) (Subscription, error). Синхронная (та же горутина)
+            детерминированная доставка; неподписанные топики — no-op; лог публикации/приёма
+            на debug (29i). TODO-комментарий про async-перевод (V-21, вне скоупа). Событийная
+            латентность по топикам — debug-лог (29j).
+          artifact: "internal/events/bus.go"
+          depends_on: ["task-1.1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.10"
+          validation: "go build ./internal/events/...; доставка синхронная и детерминированная; no-op на неподписанные топики."
+        - id: task-1.3
+          name: "Unit-тесты events (вкл. race)"
+          description: >-
+            Покрытие publish/subscribe, no-op топики, отписка, конкурентная доставка.
+            go test -race по internal/events (AC-RACE.3), покрытие 80% (треб. 31).
+          artifact: "internal/events/bus_test.go"
+          depends_on: ["task-1.2"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.10"
+            - "AC-RACE.3"
+          validation: "go test -race ./internal/events/... зелёный; coverage ≈ 80%."
+      checkpoint:
+        description: "Этап 1 — шина и типы событий"
+        criteria:
+          - "internal/events собирается, доставка синхронная (V-21), no-op для неиспользуемых топиков."
+          - "go test -race ./internal/events/... зелёный."
+
+    # ===== ФАЗА 2: ДАННЫЕ И АУДИТ (store + миграции) =====
+    - id: phase-2
+      name: "Данные и аудит: enum-status позиции + position_events"
+      description: >-
+        Двухфазная позиция и аудит (треб. 25/25a/26/26b–26f, A3, решения [B]–[F]).
+        Единый enum status (draft/open/closed/failed) вместо is_open; транзакционные методы
+        unit-of-work (переход + position_events в одной sql.Tx, AC-RACE.5); OrderPlaceTimeout
+        10s→5s (V-22, треб. 39). Базис: domain/store + миграции goose.
+      tasks:
+        - id: task-2.1
+          name: "Миграция enum status в finam_positions"
+          description: >-
+            goose-миграция: добавить колонку status (draft/open/closed/failed), мигрировать
+            is_open→status, удалить is_open; пересоздать индекс (robot_id,is_open)→(robot_id,status)
+            частичный по открытым; opened_at nullable, проставляется на open, не на draft ([C]).
+          artifact: "migrations/*_add_status_to_finam_positions.sql"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.4"
+          validation: "goose up/down применимы и идемпотентны; статус корректно мигрирует существующие строки."
+        - id: task-2.2
+          name: "Миграция таблицы position_events"
+          description: >-
+            goose-миграция append-only журнала: position_id, robot_id, run_id, symbol,
+            from_status→to_status, timestamp, request_id/order_id. Без UPDATE/DELETE (треб.
+            26b–26f). finam_positions остаётся источником истины.
+          artifact: "migrations/*_create_position_events.sql"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.9"
+          validation: "goose up/down зелёный; таблица создаётся как неизменяемый журнал."
+        - id: task-2.3
+          name: "Поле status и методы двухфазного создания в PositionStore"
+          description: >-
+            FinamPosition: IsOpen→Status (draft/open/closed/failed). PositionStore:
+            CreatePosition(status=draft, без open_order_id), MarkOpen(id, openOrderID)
+            (+opened_at), MarkFailed(id), ClosePosition(id, closeOrderID,...)→closed,
+            GetOpenPositionsByRobot (status=open), GetDraftPositionsByRobot; CountByIsOpen
+            заменяется на GetOpenPositionsByRobot ([B]). Открытие по умолчанию — draft.
+          artifact: "internal/store/finam_position.go, internal/store/position_store.go"
+          depends_on: ["task-2.1", "task-2.2"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.4"
+          validation: "go build ./internal/store/...; методы двухфазного создания присутствуют и компилируются."
+        - id: task-2.4
+          name: "Транзакционные методы unit-of-work (переход + аудит)"
+          description: >-
+            MarkOpen/MarkFailed/ClosePosition/откат draft выполняются транзакционным
+            store-методом: переход в finam_positions и запись position_events в одной sql.Tx
+            ([F], треб. 26). Одиночные методы переписываются на *Tx-варианты.
+          artifact: "internal/store/position_store.go"
+          depends_on: ["task-2.3"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage:
+            - "AC-RACE.5"
+          validation: "Переход и аудит в одной транзакции (тест на откат при сбое БД)."
+        - id: task-2.5
+          name: "OrderPlaceTimeout 10s → 5s"
+          description: >-
+            internal/config/timeout.go: OrderPlaceTimeout = 5s (V-22, треб. 39; в коде сейчас
+            10s). GracefulShutdownTimeout остаётся 5s.
+          artifact: "internal/config/timeout.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage: []
+          validation: "OrderPlaceTimeout == 5 * time.Second."
+        - id: task-2.6
+          name: "Integration-тесты store против реальной БД"
+          description: >-
+            TEST_DATABASE_URL: миграции статуса и position_events, двухфазное создание
+            (draft→open/failed), транзакционность перехода+аудита, идемпотентность create order.
+          artifact: "internal/store/*_test.go"
+          depends_on: ["task-2.4", "task-2.5"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.4"
+            - "AC-HAPPY.9"
+            - "AC-RACE.5"
+            - "AC-EDGE.5"
+          validation: "go test ./internal/store/... с TEST_DATABASE_URL зелёный."
+      checkpoint:
+        description: "Этап 2 — данные и аудит готовы"
+        criteria:
+          - "Миграции применимы; finam_positions на enum status; position_events append-only."
+          - "PositionStore поддерживает двухфазное создание и транзакции перехода+аудита."
+          - "go test ./internal/store/... зелёный; OrderPlaceTimeout = 5s."
+
+    # ===== ФАЗА 3: POSITION MANAGER =====
+    - id: phase-3
+      name: "PositionManager — единственный источник истины позиции"
+      description: >-
+        internal/trading_robot/position/manager.go (треб. 8–11, 12c/26a, 21–23, 31). Подписка
+        на StrategySignal/ExecutionResult, pending-гейт, двухфазное создание, восстановление
+        и откат draft, GetPosition (nil для draft), эскалация AC-ERR, механика блокировок V-20.
+      tasks:
+        - id: task-3.1
+          name: "Manager: подписки, pending-гейт, риск-валидация"
+          description: >-
+            position.NewManager(bus, store, robotID, runID, exchange, logger): конструктор
+            регистрирует подписки на strategy.signal и execution.result. Обработка onStrategySignal:
+            валидация интента (in_flight / duplicate_open / no_position) с метрикой и отклонением.
+            pending[symbol]=RequestID+positionID (решение [D]), снятие по ExecutionResult.
+          artifact: "internal/trading_robot/position/manager.go"
+          depends_on: ["task-1.2", "task-1.3", "task-2.3"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.2"
+            - "AC-EDGE.1"
+            - "AC-EDGE.2"
+            - "AC-EDGE.3"
+            - "AC-RACE.2"
+          validation: "Единичный сигнал проходит; дубли отклоняются по reason; го счётчики чисты."
+        - id: task-3.2
+          name: "Механика блокировок PM (V-20)"
+          description: >-
+            sync.Mutex закрывает только память (pending, открытые позиции), никогда поверх
+            сети/SQL/Publish (синхронная шина). onStrategySignal: короткий Lock→гейты+pending→
+            Unlock до публикаций/сети; CreatePosition(draft) и Publish вне лока. onExecutionResult
+            и GetPosition — отдельные короткие критические секции (повторный Lock безопасен).
+          artifact: "internal/trading_robot/position/manager.go"
+          depends_on: ["task-3.1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: high
+          ac_coverage:
+            - "AC-RACE.7"
+            - "AC-RACE.8"
+          validation: "Полный торговый путь не дедлокается (race/дедлок-тест, AC-RACE.7)."
+        - id: task-3.3
+          name: "Двухфазное создание позиции"
+          description: >-
+            До Publish(execution.request) — CreatePosition(status=draft) без open_order_id;
+            ExecutionRequest несёт обязательный PositionID (draft.ID). По ExecutionResult.success —
+            MarkOpen(positionID, OrderID) (12c, решение [D]); обратная связь заявки (position_id)
+            проставляется Executor'ом при CreateOrder из ExecutionRequest.PositionID, пост-хок
+            SetPositionID PM НЕ вызывает (12f); по failure — MarkFailed + снятие pending.
+            позиция существует в БД до исполнения (AC-HAPPY.2).
+          artifact: "internal/trading_robot/position/manager.go"
+          depends_on: ["task-3.2"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.4"
+            - "AC-ERR.1"
+          validation: "draft создаётся до запроса; success→open+pending снят; failure→failed."
+        - id: task-3.4
+          name: "Restore + откат «зависших» draft"
+          description: >-
+            pm.Restore(ctx, symbol): поднимает status=open в память (AC-HAPPY.1); стратегия не
+            публикует повторный OPEN (gap_2). До engine.Run обработать остаточные drafts: перевести
+            в failed с причиной restart_aborted (правило 26a), атомарно с position_events.
+          artifact: "internal/trading_robot/position/manager.go"
+          depends_on: ["task-3.3"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-EDGE.4"
+            - "AC-EDGE.6"
+          validation: "Открытые подняты, повторного OPEN нет; draft откачен в failed (restart_aborted)."
+        - id: task-3.5
+          name: "GetPosition — короткая секция чтения, nil для draft"
+          description: >-
+            PM.GetPosition(symbol) для HandleCandle: консистентный снапшот; для draft возвращает
+            nil (не-открытую) ([E], треб. 25a). Никогда не блокируется на сети/БД (AC-RACE.4/8).
+          artifact: "internal/trading_robot/position/manager.go"
+          depends_on: ["task-3.2"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage:
+            - "AC-RACE.4"
+          validation: "GetPosition отдаёт snapshot, для draft — nil, без блокировок на сети."
+        - id: task-3.6
+          name: "Эскалация AC-ERR через SetFatalHandler"
+          description: >-
+            PositionManager принимает SetFatalHandler(func(error)), провязывается в движок→errChan.
+            Критическая ошибка персистентности позиции — немедленно CRITICAL (zap.Bool("critical",
+            true)); некритичные — по порогу N; fatalOnce защищает errChan.
+          artifact: "internal/trading_robot/position/manager.go"
+          depends_on: ["task-3.4"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage:
+            - "AC-ERR.3"
+            - "AC-ERR.4"
+            - "AC-ERR.8"
+          validation: "Критическая ошибка останавливает робота сразу; маркер critical сохранён."
+        - id: task-3.7
+          name: "Unit + race-тесты position"
+          description: >-
+            Гейты (open/close/in_flight), дедлок V-20 (полный торговый путь на синхронной шине),
+            восстановление без повторного OPEN, эскалация. go test -race по position (AC-RACE.3/7),
+            покрытие 85% (треб. 31).
+          artifact: "internal/trading_robot/position/manager_test.go"
+          depends_on: ["task-3.6"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage:
+            - "AC-RACE.3"
+            - "AC-RACE.7"
+          validation: "go test -race ./internal/trading_robot/position/... зелёный, без дедлока."
+        - id: task-3.8
+          name: "Обязательный PositionID заявки (string + NOT NULL)"
+          description: >-
+            FinamOrder.PositionID становится обязательным string (не *string); goose-миграция:
+            снять FK, position_id UUID→VARCHAR(100), backfill '' вместо NULL, SET NOT NULL (12f).
+            ExecutionRequest.PositionID обязателен (draft.ID/openPos.ID от PM). Legacy-sink
+            (order-first) передаёт "" в position_id и связывает SetPositionID до своего удаления
+            (треб. 27) — разрыв обратной совместимости синка намеренный. SetPositionID остаётся
+            в store (использует sink), из PM убран.
+          artifact: >-
+            "internal/store/finam_order.go",
+            "migrations/*_make_finam_orders_position_id_mandatory.sql",
+            "internal/trading_robot/engine/sink.go",
+            "internal/trading_robot/engine/sinktest/robot_event_sink_test.go"
+          depends_on: ["task-3.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.3"
+            - "AC-HAPPY.4"
+          validation: >-
+            go test -short ./internal/... зелёный; миграция применяется к TEST_DATABASE_URL
+            (integration), FK снят, position_id NOT NULL.
+      checkpoint:
+        description: "Этап 3 — PM готов"
+        criteria:
+          - "PM — единственный владелец позиций (draft→open/failed), источник истины."
+          - "Нет самодедлока (V-20); pending до Publish; сеть/SQL вне лока."
+          - "Restore + откат draft работают; go test -race зелёный."
+
+    # ===== ФАЗА 4: EXECUTOR =====
+    - id: phase-4
+      name: "Executor — единственный исполнитель заявок"
+      description: >-
+        internal/trading_robot/executor/executor.go (треб. 12, 12a–12e, 21–23). Подписка на
+        ExecutionRequest, OrderPlacer, персист в finam_orders, идемпотентность по RequestID,
+        публикация ExecutionResult, эскалация AC-ERR.
+      tasks:
+        - id: task-4.1
+          name: "Executor: подписка и исполнение"
+          description: >-
+            NewExecutor(bus, orderPlacer, orders, logger): конструктор регистрирует подписку на
+            execution.request; orders — узкая персистентность заявок (12b/12f; отклонение от
+            ранней сигнатуры (bus, orderPlacer, logger) — см. треб. 12a). onExecutionRequest:
+            читает RobotID/RunID/Exchange/PositionID из события, вызывает OrderPlacer.PlaceOrder
+            (OrderPlaceTimeout), персистит заявку, публикует ExecutionResult{success}.
+          artifact: "internal/trading_robot/executor/executor.go"
+          depends_on: ["task-1.2", "task-2.3"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.3"
+          validation: "Один запрос → один PlaceOrder, публикуется ExecutionResult."
+        - id: task-4.2
+          name: "Идемпотентность исполнения по RequestID"
+          description: >-
+            Дедуп ExecutionRequest на стороне Executor: один RequestID → ровно один PlaceOrder
+            (AC-RACE.1, треб. 12e). Повторная доставка (at-least-once) не даёт двойной ордер.
+          artifact: "internal/trading_robot/executor/executor.go"
+          depends_on: ["task-4.1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage:
+            - "AC-RACE.1"
+          validation: "Повторная доставка того же RequestID не вызывает повторный PlaceOrder."
+        - id: task-4.3
+          name: "Персистентность ордера в finam_orders"
+          description: >-
+            После PlaceOrder Executor сохраняет строку через OrderStore.CreateOrder с
+            RobotID/RunID из события и ОБЯЗАТЕЛЬНЫМ position_id из ExecutionRequest.PositionID
+            (12b, 12a, 12f; AC-HAPPY.3, AC-EDGE.5). Связывание заявки с позицией — при
+            CreateOrder; пост-хок SetPositionID не выполняется (AC-HAPPY.4).
+          artifact: "internal/trading_robot/executor/executor.go"
+          depends_on: ["task-4.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.3"
+            - "AC-EDGE.5"
+          validation: "В finam_orders строка с position_id из ExecutionRequest; идемпотентность
+            по order_id (ok=false)."
+        - id: task-4.4
+          name: "Эскалация и критичность сбоя персиста"
+          description: >-
+            SetFatalHandler на Executor; сбой CreateOrder ПОСЛЕ размещения ордера — КРИТИЧЕН
+            (AC-ERR.7): немедленный стоп (CRITICAL + fatalOnce), success-результат НЕ публикуется,
+            публикуется failure (PM → draft→failed); маркер critical сохранён (AC-ERR.8).
+            Пороговой ветки у Executor нет (порог — только в PM, AC-ERR.4). Учёт OrderPlaceTimeout.
+          artifact: "internal/trading_robot/executor/executor.go"
+          depends_on: ["task-4.3"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage:
+            - "AC-ERR.7"
+            - "AC-ERR.8"
+          validation: "Сбой CreateOrder останавливает робота сразу; success без строки заявки невозможен."
+        - id: task-4.5
+          name: "Unit + race-тесты executor"
+          description: >-
+            Дедуп, критичная эскалация персиста, персист, мок OrderPlacer. go test -race по
+            executor (AC-RACE.1/3), покрытие 80% (треб. 31).
+          artifact: "internal/trading_robot/executor/executor_test.go"
+          depends_on: ["task-4.4"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage:
+            - "AC-RACE.1"
+            - "AC-RACE.3"
+          validation: "go test -race ./internal/trading_robot/executor/... зелёный."
+      checkpoint:
+        description: "Этап 4 — Executor готов"
+        criteria:
+          - "Один RequestID → один ордер у брокера (идемпотентность)."
+          - "Ордер персистится в finam_orders с position_id (из ExecutionRequest); сбой персиста КРИТИЧЕН (стоп)."
+          - "go test -race ./internal/trading_robot/executor/... зелёный."
+
+    # ===== ФАЗА 5: СТРАТЕГИЯ UNIVERSAL_CLASSIC =====
+    - id: phase-5
+      name: "Стратегия universal_classic через Bus"
+      description: >-
+        Новая сигнатура (треб. 13–16, gap_1): конструктор (bus, config, logger), HandleCandle(..., position),
+        публикация единого StrategySignal с Intent, удаление PlaceOrder/emit, сторона закрытия по
+        position.Side (AC-EDGE.12). Обновление futures_simple под bus-ханесс (треб. 24a, AC-EDGE.8).
+      tasks:
+        - id: task-5.1
+          name: "Новая сигнатура конструктора и HandleCandle"
+          description: >-
+            NewFuturesUniversalClassic(bus, config, logger) (вместо orderPlacer/config);
+            HandleCandle(ctx, history, latestCandle, position *store.FinamPosition) (13, 14);
+            стратегия не хранит позицию.
+          artifact: "internal/trading_robot/strategies/futures/universal_classic/universal_classic.go"
+          depends_on: ["task-1.2", "task-3.5"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.12"
+            - "AC-EDGE.4"
+          validation: "go build ./internal/trading_robot/strategies/... — компилируется."
+        - id: task-5.2
+          name: "Публикация StrategySignal, закрытие через IntentClose"
+          description: >-
+            Стратегия публикует StrategySignal{IntentOpen/IntentClose, RequestID} вместо вызова
+            OrderPlacer/emit (16, gap_1). Сторона закрытия — по position.Side (маппинг BUY/SELL→
+            v1.Side, getOpponentSide) (15, AC-EDGE.12).
+          artifact: "internal/trading_robot/strategies/futures/universal_classic/universal_classic.go"
+          depends_on: ["task-5.1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.5"
+            - "AC-EDGE.12"
+          validation: "Open—IntentOpen, close—IntentClose с обратной стороной; PlaceOrder/emit удалены."
+        - id: task-5.3
+          name: "Zap-логирование стратегии"
+          description: >-
+            Перенос логов ТС/стратегии в zap (29a/29b/29i): окна SMA, koef, пропуск открытия,
+            публикация сигнала с request_id. Удалить stdlib log.
+          artifact: "internal/trading_robot/strategies/futures/universal_classic/universal_classic.go"
+          depends_on: ["task-5.2"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.12"
+            - "AC-HAPPY.15"
+          validation: "Проект без stdlib log в стратегии; запись через logger (JSON)."
+        - id: task-5.4
+          name: "Обновить futures_simple потребление (24a)"
+          description: >-
+            cmd/strategy_comparison_tests/futures_simple/main.go: подписаться на strategy.signal
+            вместо мока OrderPlacer, записывать интенты (open/close), строить пары сделок в
+            buildTrades. go build ./cmd/strategy_comparison_tests/futures_simple/... (AC-EDGE.8).
+          artifact: "cmd/strategy_comparison_tests/futures_simple/main.go"
+          depends_on: ["task-5.2"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage:
+            - "AC-EDGE.8"
+          validation: "futures_simple компилируется и корректно работает (интенты + buildTrades)."
+        - id: task-5.5
+          name: "Unit-тесты стратегии с mock bus"
+          description: >-
+            Публикация OPEN/CLOSE, сторона закрытия, отсутствие позиции (AC-EDGE.12/AC-HAPPY.16),
+            покрытие 75% (треб. 31). Переписать universal_classic_events_test под bus.
+          artifact: "internal/trading_robot/strategies/futures/universal_classic/universal_classic_test.go"
+          depends_on: ["task-5.3"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage:
+            - "AC-EDGE.12"
+          validation: "go test ./internal/trading_robot/strategies/... зелёный; coverage ≈ 75%."
+      checkpoint:
+        description: "Этап 5 — стратегия на шине"
+        criteria:
+          - "Стратегия не зависит от OrderPlacer; закрытие через IntentClose (gap_1)."
+          - "Логирование через zap; stdlib log удалён."
+          - "futures_simple компилируется и работает; unit-тесты зелёные."
+
+    # ===== ФАЗА 6: ENGINE =====
+    - id: phase-6
+      name: "Упрощение Engine (WireFatal, pm, dedupe)"
+      description: >-
+        engine.New(..., pm, logger) + WireFatal(ex), убрать sink/restorer/SetRobotEventSink/
+        RestoreOpenPositions, dedupe до 1 решения/мин (треб. 17–20, V-10, AC-ERR.5/2).
+      tasks:
+        - id: task-6.1
+          name: "Engine: pm в конструкторе, WireFatal(ex)"
+          description: >-
+            engine.New(assetService, latestCandlesProvider, strategy, positionManager, logger) (V-10);
+            убрать sink/restorer/SetRobotEventSink/RestoreOpenPositions; WireFatal(ex) связывает
+            эскалацию Executor в errChan; эскалация PM провязывается из конструктора (17, 18, 21).
+          artifact: "internal/trading_robot/engine/engine.go, internal/trading_robot/engine/strategy.go"
+          depends_on: ["task-3.6", "task-4.4", "task-5.1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: high
+          ac_coverage:
+            - "AC-ERR.5"
+          validation: "go build ./internal/trading_robot/engine/... — компилируется без sink/restore."
+        - id: task-6.2
+          name: "Dedupe обработки свечей минуты"
+          description: >-
+            HandleCandle не чаще раза в минуту (handledMinute + brokerTime-фильтр, треб. 19);
+            повторные свечи минуты — dedupe-пропуск на debug (AC-HAPPY.6/16). Агрегация fill-свечей
+            в M1 OHLC — вне скоупа (AC-EDGE.7).
+          artifact: "internal/trading_robot/engine/engine.go"
+          depends_on: ["task-6.1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.6"
+            - "AC-HAPPY.16"
+          validation: "В минуту одно решение; dedupe-лог уровня debug."
+        - id: task-6.3
+          name: "Позиция из PM в HandleCandle"
+          description: >-
+            Движок берёт позицию через positionManager.GetPosition(symbol) и передаёт в
+            HandleCandle (V-10, треб. 18, ребро engine→PM).
+          artifact: "internal/trading_robot/engine/engine.go"
+          depends_on: ["task-6.1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage:
+            - "AC-EDGE.4"
+          validation: "HandleCandle получает позицию (nil для draft/отсутствующей)."
+        - id: task-6.4
+          name: "Эскалация стратегии (пороги + CRITICAL)"
+          description: >-
+            Пороговая эскалация стратегии (AC-ERR.2, треб. 20): после N ошибок HandleCandle подряд —
+            escalate→errChan; лог с zap.Bool("critical", true) и текстом CRITICAL.
+          artifact: "internal/trading_robot/engine/engine.go"
+          depends_on: ["task-6.2"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage:
+            - "AC-ERR.2"
+          validation: "N ошибок подряд → errChan; робот останавливается."
+        - id: task-6.5
+          name: "Unit-тесты engine"
+          description: >-
+            Dedupe, поток свечей, эскалация, SendPrice edge cases, context cancel. Покрытие 70%
+            (треб. 31). Переписать engine_test под новую сигнатуру (без эмиттера).
+          artifact: "internal/trading_robot/engine/engine_test.go"
+          depends_on: ["task-6.4"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.6"
+            - "AC-ERR.2"
+          validation: "go test ./internal/trading_robot/engine/... зелёный."
+      checkpoint:
+        description: "Этап 6 — Engine упрощён"
+        criteria:
+          - "Engine без sink/restorer; pm в конструкторе; WireFatal(ex) есть."
+          - "Dedupe 1/мин; эскалация стратегии с CRITICAL-маркером."
+          - "go test ./internal/trading_robot/engine/... зелёный."
+
+    # ===== ФАЗА 7: ИНТЕГРАЦИЯ =====
+    - id: phase-7
+      name: "Интеграция cmd/trading_robot/main.go"
+      description: >-
+        Последовательность запуска и активация подписок (треб. 24, V-13): bus→pm→pm.Restore→
+        executor→strategy→engine→pm.Start()/ex.Start()→Run→price_provider→metrics→shutdown.
+        Graceful shutdown с дрейном in-flight (AC-RACE.6).
+      tasks:
+        - id: task-7.1
+          name: "Последовательность запуска робота"
+          description: >-
+            main.go: корневой ctx → env → di → config → логгер → EnsureRunning (R1) → StartRun/
+            MarkRunning (R2) → bus → NewManager → pm.Restore → NewExecutor → NewFuturesUniversalClassic
+            → engine.New(..., pm, logger) → eng.WireFatal(ex) (треб. 24 п.1–6).
+          artifact: "cmd/trading_robot/main.go"
+          depends_on: ["task-6.1", "task-5.1", "task-4.1", "task-3.4"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.8"
+          validation: "go build ./cmd/trading_robot/... — компилируется."
+        - id: task-7.2
+          name: "Активация подписок pm.Start()/ex.Start()"
+          description: >-
+            Явные pm.Start()/ex.Start() ДО engine.Run (V-13, треб. 24 п.7): гарантирует подписку
+            до первых сигналов; первый StrategySignal не теряется (AC-HAPPY.10, AC-RACE.6).
+          artifact: "cmd/trading_robot/main.go"
+          depends_on: ["task-7.1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.10"
+            - "AC-RACE.6"
+          validation: "Start вызывается до engine.Run; сигналы не теряются (порядок детерминирован)."
+        - id: task-7.3
+          name: "Graceful shutdown с дрейном PM/Executor"
+          description: >-
+            Остановка: engine (закрытие errCh), pm.Stop()/ex.Stop() (дождаться in-flight) до
+            финализации статусов; повторный сигнал/таймаут — принудительный выход (треб. 23/24,
+            AC-RACE.6). Статусы R4–R6 (Finish(Stopped)/MarkStopped, Crashed/MarkError) — без изменений.
+          artifact: "cmd/trading_robot/main.go"
+          depends_on: ["task-7.2"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.7"
+            - "AC-RACE.6"
+            - "AC-ERR.6"
+          validation: "SIGTERM → корректный дрейн; нет висящих in-flight; статусы финализированы."
+        - id: task-7.4
+          name: "e2e интеграционные тесты полного пути"
+          description: >-
+            e2e: Signal(Open)→PM→Executor→OrderPlacer→Result→PM (персист ордера + связка order↔
+            position), закрытие (Signal(Close)), восстановление без повторного OPEN, эскалация
+            (N сбоев/критическая), graceful shutdown с дрейном, partial fill (AC-EDGE.9/13).
+          artifact: "internal/trading_robot/**/*_e2e_test.go"
+          depends_on: ["task-7.3", "task-2.6"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/store"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.11"
+            - "AC-EDGE.9"
+            - "AC-EDGE.13"
+          validation: "go test с e2e-метками зелёный (TEST_DATABASE_URL)."
+      checkpoint:
+        description: "Этап 7 — живой робот на новой архитектуре"
+        criteria:
+          - "Полная последовательность запуска (треб. 24), Start до Run, Stop в shutdown."
+          - "Статусы R1–R6 сохранены; e2e торговый путь зелёный."
+
+    # ===== ФАЗА 8: УДАЛЕНИЕ УСТАРЕВШЕГО =====
+    - id: phase-8
+      name: "Удаление sink/restore/events и устаревших тестов/моков"
+      description: >-
+        Логика перенесена в PM/Executor (треб. 27–28), поэтому удалить engine/sink.go, restore.go,
+        events.go и связанные тесты/моки; перенести order_placer_mock под executor. ТОЛЬКО после
+        этапа 7 (constraints: не удалять до переноса всей логики).
+      tasks:
+        - id: task-8.1
+          name: "Удалить sink.go, restore.go, events.go"
+          description: >-
+            internal/trading_robot/engine: удалить sink.go, restore.go, events.go и упоминания
+            PositionEventEmitter/RobotEventSink (логика теперь в PM/Executor, треб. 27).
+          artifact: "internal/trading_robot/engine/{sink,restore,events}.go"
+          depends_on: ["task-7.3"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage: []
+          validation: "go build ./... — зелёный без этих файлов."
+        - id: task-8.2
+          name: "Удалить/переписать устаревшие тесты и моки"
+          description: >-
+            engine/sinktest/, engine/mock/position_event_emitter_mock.go,
+            restore_open_positions_test.go, engine_test.go (эмиттер→Bus переписан в 6.5),
+            universal_classic_events_test.go, universal_classic_restore_test.go (треб. 28).
+          artifact: "internal/trading_robot/engine/**"
+          depends_on: ["task-8.1", "task-6.5", "task-5.5"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage: []
+          validation: "Устаревшие файлы удалены; go test ./... зелёный."
+        - id: task-8.3
+          name: "Перенести order_placer_mock под executor"
+          description: >-
+            order_management/mock/order_placer_mock.go переезжает под executor (потребитель —
+            Executor, треб. 28, constraints Идентичность).
+          artifact: "internal/trading_robot/executor/mock/order_placer_mock.go"
+          depends_on: ["task-8.1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage: []
+          validation: "Мок доступен из executor-тестов; старый путь удалён."
+      checkpoint:
+        description: "Этап 8 — устаревшее удалено"
+        criteria:
+          - "sink/restore/events и связанные тесты/моки удалены (треб. 27–28, i3)."
+          - "go build ./... и go test ./... зелёные."
+
+    # ===== ФАЗА 9: МЕТРИКИ И ПРОИЗВОДИТЕЛЬНОСТЬ =====
+    - id: phase-9
+      name: "Метрики и финальная верификация (SP, V-22/V-23)"
+      description: >-
+        Новые метрики событий (треб. 30) в internal/monitoring/metrics.go + инкременты в
+        PM/Executor/Engine/Strategy; латентность по топикам — логи (29j), event_bus_latency —
+        future-задел (V-23). Финальная зелёная сборка и проверка критериев успеха 33–40.
+      tasks:
+        - id: task-9.1
+          name: "Метрики событий торгового пути"
+          description: >-
+            signals_published_total, signals_rejected_total{reason}, execution_requests_total,
+            execution_success_total, execution_failure_total, position_restore_duration (hist),
+            order_place_duration (hist) — регистрация в metrics.go и инкременты в местах событий
+            (треб. 30). Не ломать существующие gauges (constraints: internal/monitoring).
+          artifact: "internal/monitoring/metrics.go"
+          depends_on: ["task-7.3", "task-3.6", "task-4.4", "task-6.4"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.11"
+            - "AC-ERR.1"
+          validation: "Метрики зарегистрированы; инкременты срабатывают на торговом пути."
+        - id: task-9.2
+          name: "Латентность по топикам + event_bus_latency как задел"
+          description: >-
+            Debug-логи латентности обработки по топикам (29j). Метрика event_bus_latency НЕ
+            регистрируется на синхронной шине, держится как future-задел под async (V-23),
+            фиксируется в инвентаре и через TODO в bus.go.
+          artifact: "internal/events/bus.go"
+          depends_on: ["task-1.2"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage: []
+          validation: "29j реализован; event_bus_latency не регистрируется (future/tech debt)."
+        - id: task-9.3
+          name: "Проверка производительности (V-22)"
+          description: >-
+            Полный торговый путь (HandleCandle→Signal→PM→Executor→OrderPlacer→Result→PM) + отдельно
+            брокер (order_place_duration); накладные шины-и-PM p95<1ms; OrderPlaceTimeout=5s
+            подтверждён (треб. 39). Порог 50ms ко всему пути не предъявляется (брокер ≫ 50ms).
+          artifact: "internal/trading_robot/**/*_bench_test.go"
+          depends_on: ["task-9.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage: []
+          validation: "Замеры фиксируют путь целиком и брокера отдельно; p95 шины-и-PM < 1ms."
+        - id: task-9.4
+          name: "Финальная верификация и зелёная сборка"
+          description: >-
+            Полная проверка критериев успеха 33–40: контракты R1–R6 сохранены, стратегия без
+            OrderPlacer, PM — источник истины (gap_2), эскалация gap_3, удалённые файлы удалены,
+            бэктесты не затронуты, все юнит/интеграционные/e2e тесты зелёные. Метрики критерия
+            успеха (V-22) выполнены.
+          artifact: "spec/t-21. robot-refactoring/stage_changelog.md"
+          depends_on: ["task-9.3", "task-8.2"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: high
+          ac_coverage:
+            - "AC-EDGE.7"
+          validation: "go build ./... && go test -race ./... зелёные; чек-лист критериев успеха закрыт."
+      checkpoint:
+        description: "Этап 9 — метрики и готовность"
+        criteria:
+          - "Все метрики требования 30 зарегистрированы и срабатывают."
+          - "Критерии успеха 33–40 выполнены; поэтапные зелёные PR сформированы."
+
+    # ===== ФАЗА 10: ВОССТАНОВЛЕНИЕ ЧЕРЕЗ COMMENT (ДОРАБОТКА) =====
+    - id: phase-10
+      name: "Восстановление позиции через поиск заявки у брокера (comment)"
+      description: >-
+        Доработка (spec/.../fixes-and-updates.md): восстановление позиции через брокерскую заявку.
+        Executor формирует comment `robotID:positionID:side` на открывающей заявке (треб. 12g);
+        OrderPlacer дополняется методом GetOrders (треб. 26a-ii); PM при восстановлении
+        классифицирует draft по брокерскому comment → open / pending / failed; новый статус
+        pending (треб. 25a/26g) блокирует повторное открытие; сбой GetOrders — критично
+        (AC-EDGE.19). Решения Q1–Q3 зафиксированы в verification.md (Приложение A).
+      tasks:
+        - id: task-10.1
+          name: "OrderPlacer.GetOrders + comment на открывающей заявке"
+          description: >-
+            В order_management.OrderPlacer добавить GetOrders(ctx, accountId) (*orders.OrdersResponse,
+            error); сигнатура PlaceOrder(ctx, side, symbol, size) не меняется (вызовы out-of-scope
+            filtered_trend_v1 сохраняются). Executor формирует comment `robotID:positionID:side` из
+            ExecutionRequest (RobotID/PositionID/Side) и применяет его к orders.Order.Comment до
+            PlaceOrder (треб. 12g). Регенерировать mock order_placer_mock.go (метод GetOrders) и
+            добавить GetOrders-стаб в filtered_trend_v1/recordingOrderPlacer (узкий скоуп-риппл).
+          artifact: >-
+            "internal/trading_robot/order_management/order_placer.go",
+            "internal/trading_robot/executor/executor.go",
+            "internal/trading_robot/order_management/mock/order_placer_mock.go",
+            "cmd/strategy_comparison_tests/filtered_trend_v1/main.go"
+          depends_on: ["task-4.1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.17"
+          validation: >-
+            go build ./... зелёный; на открывающей заявке order.Comment == robotID:positionID:side;
+            filtered_trend_v1 компилируется (GetOrders-стаб добавлен).
+        - id: task-10.2
+          name: "PositionStore.MarkPending (draft → pending) + аудит"
+          description: >-
+            Новый статус pending в enum (draft/pending/open/closed/failed; VARCHAR без CHECK —
+            миграция не требуется, треб. 25a). PositionStore.MarkPending(id): транзакционный
+            переход draft→pending атомарно с записью position_events (AC-RACE.5), как прочие
+            переходы (треб. 26/26g). Семантика: pending — заявка размещена, но не исполнена.
+          artifact: "internal/store/position_store.go, internal/store/finam_position.go"
+          depends_on: ["task-2.4"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage:
+            - "AC-EDGE.16"
+            - "AC-RACE.5"
+          validation: "MarkPending(draft→pending) транзакционен с аудитом; тест на откат при сбое БД."
+        - id: task-10.3
+          name: "PM: восстановление draft через брокерский comment"
+          description: >-
+            pm.Restore: заменить безусловный откат draft на поиск связанной заявки через
+            OrderPlacer.GetOrders(accountId) и парсинг comment (треб. 26a i–vi):
+            FILLED/EXECUTED → MarkOpen (opened_at из TransactAt/AcceptAt, иначе now);
+            NEW/PARTIALLY_FILLED → MarkPending (26g); терминальный неисполненный (CANCELED/REJECTED/
+            EXPIRED/FAILED/DENIED_BY_BROKER/REJECTED_BY_EXCHANGE) → MarkFailed(restart_aborted);
+            нет заявки/нет совпадения → MarkFailed(restart_aborted). Сбой GetOrders на старте —
+            критическая эскалация (SetFatalHandler CRITICAL, стоп, AC-EDGE.19/AC-ERR.3/8).
+            PM.GetPosition для pending возвращает не-nil (блокирует новое открытие, 26g); GetOrders
+            вне критических секций (AC-RACE.8).
+          artifact: "internal/trading_robot/position/manager.go"
+          depends_on: ["task-10.1", "task-10.2", "task-3.4"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: high
+          ac_coverage:
+            - "AC-EDGE.15"
+            - "AC-EDGE.16"
+            - "AC-EDGE.17"
+            - "AC-EDGE.18"
+            - "AC-EDGE.19"
+            - "AC-RACE.8"
+          validation: >-
+            Restore классифицирует draft по веткам; повторное открытие блокируется; GetOrders не
+            удерживает лок PM.
+        - id: task-10.4
+          name: "Стратегия: закрытие только для status = open"
+          description: >-
+            universal_classic.HandleCandle: ветка IntentClose выполняется при
+            position != nil && position.Status == PositionStatusOpen (треб. 14/26g); по pending/draft
+            не публикуется ни IntentOpen (position != nil), ни IntentClose (нет фактического open).
+            Пометить равнозначность FILLED/EXECUTED комментарием в коде условия (МИНОР-3).
+          artifact: "internal/trading_robot/strategies/futures/universal_classic/universal_classic.go"
+          depends_on: ["task-5.2", "task-10.3"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage:
+            - "AC-EDGE.20"
+          validation: >-
+            По pending не публикуется ни open, ни close; по open на CloseDealTime — IntentClose.
+        - id: task-10.5
+          name: "Интеграция cmd/trading_robot/main.go (инъекция accountID/placer)"
+          description: >-
+            Инъецировать accountID и placer с GetOrders в PositionManager (для Restore через
+            OrderPlacer.GetOrders, треб. 26a-ii). Последовательность запуска (треб. 24) дополняется
+            провязкой этой зависимости до pm.Restore.
+          artifact: "cmd/trading_robot/main.go"
+          depends_on: ["task-10.1", "task-10.3", "task-7.1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.1"
+          validation: "go build ./cmd/trading_robot/...; PM получает accountID + placer.GetOrders; pm.Restore вызывается до engine.Run."
+        - id: task-10.6
+          name: "Тесты доработки (unit/integration/race)"
+          description: >-
+            unit executor/placer — order.Comment == robotID:positionID:side (AC-HAPPY.17); unit парсера
+            comment (валидный/невалидный/чужие id); integration Manager.Restore с фейком GetOrders:
+            FILLED→MarkOpen, NEW/PARTIALLY→MarkPending, терминальный→MarkFailed, нет совпадения→
+            MarkFailed, ошибка GetOrders→эскалация/стоп (AC-EDGE.15–19); стратегия no open/close по
+            pending (AC-EDGE.20); MarkPending транзакционен (AC-RACE.5); GetOrders не под локом PM
+            (AC-RACE.8); go test -race по position/executor.
+          artifact: >-
+            "internal/trading_robot/executor/executor_test.go",
+            "internal/trading_robot/position/manager_test.go",
+            "internal/store/position_store_test.go"
+          depends_on: ["task-10.4", "task-10.5"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/store"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.17"
+            - "AC-EDGE.15"
+            - "AC-EDGE.16"
+            - "AC-EDGE.17"
+            - "AC-EDGE.18"
+            - "AC-EDGE.19"
+            - "AC-EDGE.20"
+            - "AC-RACE.8"
+          validation: >-
+            go test -race ./internal/trading_robot/executor/... ./internal/trading_robot/position/... зелёный;
+            go test ./internal/store/... с TEST_DATABASE_URL зелёный.
+      checkpoint:
+        description: "Этап 10 — доработка завершена (восстановление через comment)"
+        criteria:
+          - "OrderPlacer.GetOrders есть; comment robotID:positionID:side на открывающей заявке (АС-HAPPY.17)."
+          - "Restore классифицирует draft (open/pending/failed) по брокерскому comment; сбой GetOrders — критично (AC-EDGE.15–19)."
+          - "Статус pending блокирует повторное открытие; стратегия закрывает только open (AC-EDGE.20)."
+          - "go test -race ./... зелёный; checkpoint-phase-10 + stage_changelog + fixes-and-updates актуализированы."

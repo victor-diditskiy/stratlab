@@ -1,0 +1,103 @@
+# Checkpoint — Phase 7 (Интеграция cmd/trading_robot/main.go)
+# Фаза: phase-7 (plan.yaml, задачи 7.1–7.4) · T-21 robot-refactoring · 2026-09-01
+# Роль: 05-task-execution.md. Задачи 7.1–7.3 выполнены; 7.4 (e2e) гейтится на TEST_DATABASE_URL.
+# Останавливаюсь после фазы, жду подтверждения перед phase-8.
+
+phase:
+  id: phase-7
+  name: "Интеграция cmd/trading_robot/main.go"
+  status: "выполнено (7.1–7.3; 7.4 — гейтится на TEST_DATABASE_URL)"
+  requirements: "24 (последовательность запуска, V-13), 23 (graceful shutdown), 21/18 (эскалация)"
+  ac_coverage:
+    - "AC-HAPPY.1"
+    - "AC-HAPPY.7"
+    - "AC-HAPPY.8"
+    - "AC-HAPPY.10"
+    - "AC-ERR.5"
+    - "AC-ERR.6"
+    - "AC-RACE.6"
+  validation: >-
+    go build ./cmd/trading_robot/... — компилируется (AC-HAPPY.8); go vet/gofmt — чисто;
+    короткие и race-тесты trading_robot/events/store/engine/strategies — зелёные, не регрессированы.
+    go build ./... падает ТОЛЬКО в pre-existing WIP-пакетах (wlattner/fund_index/
+    trading_robot_deprecated/trengin/backtests/fund) — не из фазы. e2e полного пути (7.4)
+    требует TEST_DATABASE_URL (реальная PostgreSQL) — в этой сессии не задан, отложен.
+
+# ---------------------- Прогресс по задачам ----------------------
+tasks:
+  - id: task-7.1
+    name: "Последовательность запуска робота"
+    status: "done"
+    changes:
+      - "cmd/trading_robot/main.go: корневой ctx → env → di → конфиг → логгер → EnsureRunning (R1) →
+        StartRun/MarkRunning (R2) → bus → pm.NewManager → pm.Restore(rc.Symbol) → ex.NewExecutor →
+        strategy → engine.New(..., pm, logger) → eng.WireFatal(ex) (треб. 24 п.1–6). sink/restorer/
+        SetRobotEventSink исключены — персист и восстановление на PM/Executor (фазы 3–6)."
+      - "pm.Restore обязателен ДО engine.Run (AC-EDGE.4/6): открытые позиции подняты в память,
+        «зависшие» draft откатаны в failed (26a); ошибка Restore → MarkError + Finish(Crashed) + exit."
+    verification:
+      - "go build ./cmd/trading_robot/... — компилируется (AC-HAPPY.8)."
+
+  - id: task-7.2
+    name: "Активация подписок pm.Start()/ex.Start()"
+    status: "done"
+    changes:
+      - "Явные pm.Start()/ex.Start() ДО engine.Run и SendPrice (V-13, треб. 24 п.7): подписки
+        зарегистрированы в конструкторах, активированы перед стартом движка — первый
+        StrategySignal не теряется (AC-HAPPY.10). Провайдер цен подключается после активации."
+    verification:
+      - "Порядок детерминирован: Start() до Run(); в коде прокомментирована V-13."
+
+  - id: task-7.3
+    name: "Graceful shutdown с дрейном PM/Executor"
+    status: "done"
+    changes:
+      - "Остановка по сигналу: cancel() (ctx.Done → run() дорабатывает свечу и закрывает errCh);
+        барьер graceful drain — ожидание закрытия errCh; затем pm.Stop()/ex.Stop() и
+        Finish(Stopped)/MarkStopped. Причина ctx.Done-синхронной шины (V-21): к закрытию errCh вся
+        цепочка Signal→PM→Executor→Result доиграна в run-горутине → висящих in-flight нет (AC-RACE.6)."
+      - "Статусы R4–R6 сохранены: err!=nil → Finish(Crashed)+MarkError; errCh закрыт (err==nil) →
+        Finish(Stopped)+MarkStopped; повторный сигнал/таймаут — принудительный выход (треб. 23)."
+    verification:
+      - "Код shutdown-цикла сохранён из t-20 с добавлением pm.Stop()/ex.Stop(); AC-ERR.6/AC-HAPPY.7."
+
+  - id: task-7.4
+    name: "e2e интеграционные тесты полного пути"
+    status: "deferred (gated на TEST_DATABASE_URL)"
+    changes:
+      - "Полный торговый путь (Signal→PM→Executor→OrderPlacer→Result→PM c персистом в finam_orders и
+        связкой order↔position), закрытие, восстановление без повторного OPEN, эскалация, partial
+        fill (AC-EDGE.9/13) требуют реальной PostgreSQL и гейта TEST_DATABASE_URL."
+    verification:
+      - "В этой сессии TEST_DATABASE_URL не задан (как и в phase-3: миграции 20260831000003 к
+        тестовой БД — на интеграционном прогоне). Прогон e2e — отдельно с заданным env; короткие
+        unit/race-тесты компонентов (PM/Executor/Engine/events/store) покрывают их поведение."
+
+# ---------------------- Покрытие требований ----------------------
+# Требование 24: последовательность запуска п.1–6 (bus→pm→Restore→ex→strategy→engine→WireFatal) ✅;
+#   п.7 (Start ДО Run) ✅; graceful shutdown с дрейном in-flight ✅. 23 (статусы, повторный сигнал/
+#   таймаут) ✅. 21/18 (SetFatalHandler PM из конструктора, WireFatal(ex) → errChan) ✅.
+# Критерии: AC-HAPPY.1/8 (запуск + статусы) ✅; AC-HAPPY.7 (graceful shutdown) ✅; AC-HAPPY.10
+#   (Start до Run — сигналы не теряются) ✅; AC-ERR.5 (эскалация в errChan) ✅; AC-ERR.6 (нет
+#   невалидных статусов) ✅; AC-RACE.6 (дрейн in-flight в stopped-пути) ✅.
+# Ограничения: синхронная шина (V-21); мутекс только на памяти (V-20); ctx первым; pkg/errors;
+#   zap; порядок Start до Run; комментарии русские, код англ.; gofmt чист ✅.
+# Смежные файлы (п.8): phase-8 (удаление engine/sink,restore,events,events.go и моков) — частично
+#   уже выполнено на phase-6 (task-6.1); остаток (order_placer_mock перенос под executor) — phase-8.
+
+# ---------------------- Замечания / вне скоупа ----------------------
+notes:
+  - "task-6.1 уже удалил engine/sink.go, restore.go, events.go, mock/, sinktest/,
+    restore_open_positions_test.go (треб. 17) — это опережает phase-8 (task-8.1/8.2); на phase-8
+    остаётся перенос order_management/mock/order_placer_mock.go под executor (task-8.3) и сверка."
+  - "e2e с реальной БД (task-7.4) отложен до наличия TEST_DATABASE_URL; компонентные unit/race-
+    тесты (PM/Executor/Engine/events/store) уже покрывают логику полного пути — это не замена
+    e2e, но снимает основную часть риска в отсутствие БД."
+  - "go build ./... падает только в pre-existing WIP-пакетах — cmd/trading_robot собран на целевой
+    архитектуре, разрыв, существовавший с phase-5, закрыт."
+
+next:
+  phase: phase-8
+  note: "Дождаться явного подтверждения пользователя перед переходом к phase-8 (перенос
+        order_management/mock/order_placer_mock.go под executor, сверка удаления устаревших
+        engine-файлов/моков; полный go build ./... зелёным по trading_robot)."

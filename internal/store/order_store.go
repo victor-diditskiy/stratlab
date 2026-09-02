@@ -79,6 +79,33 @@ func (s *OrderStore) GetOrderByID(ctx context.Context, orderID string) (*FinamOr
 	return o, nil
 }
 
+// GetOrdersByPositionID возвращает локальные заявки позиции (finam_orders.position_id = id),
+// упорядоченные по времени создания. Используется PositionManager при восстановлении draft в
+// корнер-кейсе «заявка размещена и сохранена, но MarkOpen не успел обновить статус/open_order_id»
+// (26a-viii): по локальной заявке позиция восстанавливается без обращения к брокеру.
+func (s *OrderStore) GetOrdersByPositionID(ctx context.Context, positionID string) ([]*FinamOrder, error) {
+	db := s.getDB(ctx)
+
+	rows, err := db.QueryContext(ctx,
+		`SELECT `+orderColumns+` FROM finam_orders WHERE position_id = $1 ORDER BY created_at ASC`,
+		positionID,
+	)
+	if err != nil {
+		return nil, errors.Wrapf(err, "failed to get orders by position_id %s", positionID)
+	}
+	defer rows.Close()
+
+	var out []*FinamOrder
+	for rows.Next() {
+		o, err := orderScan(rows)
+		if err != nil {
+			return nil, errors.Wrap(err, "failed to scan order")
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
+}
+
 // SetPositionID связывает ордер с позицией по биржевому order_id (R3.3).
 // Используется после создания позиции, чтобы открывающий/закрывающий ордер
 // ссылался на неё, — ордер может быть создан раньше самой позиции.

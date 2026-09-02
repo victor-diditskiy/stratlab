@@ -15,7 +15,7 @@ import (
 	clientmock "github.com/victor-diditskiy/finam-downloader/internal/finam/client/mock"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/provider"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
-	ommock "github.com/victor-diditskiy/finam-downloader/internal/trading_system/order_management/mock"
+	ommock "github.com/victor-diditskiy/finam-downloader/internal/trading_robot/order_management/mock"
 )
 
 const testSymbol = "SBER@MISX"

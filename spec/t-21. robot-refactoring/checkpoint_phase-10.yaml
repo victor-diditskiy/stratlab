@@ -1,0 +1,146 @@
+# Checkpoint — Phase 10 (Восстановление позиции через поиск заявки у брокера, comment)
+# Фаза: phase-10 (plan.yaml, задачи 10.1–10.6) · T-21 robot-refactoring · 2026-09-01
+# Роль: 05-task-execution.md. Выполнено. Останавливаюсь после фазы, жду подтверждения.
+
+phase:
+  id: phase-10
+  name: "Восстановление позиции через поиск заявки у брокера (comment, треб. 12g/25a/26a/26g)"
+  status: "выполнено"
+  requirements: "12g, 25a, 26a(i–vii), 26g, 14; AC-HAPPY.17, AC-EDGE.15..21, AC-ERR.3/7"
+  ac_coverage: ["AC-HAPPY.17", "AC-EDGE.15", "AC-EDGE.16", "AC-EDGE.17", "AC-EDGE.18", "AC-EDGE.19", "AC-EDGE.20", "AC-EDGE.21"]
+  validation: >-
+    internal/trading_robot/..., internal/store, cmd/trading_robot: go build — зелёная;
+    go test -race ./internal/trading_robot/... — ok без гонок; go vet/gofmt — чисто.
+    go build ./... падает ТОЛЬКО в untracked pre-existing WIP-пакетах (wlattner/fund_index/
+    trading_robot_deprecated/backtests/fund/trengin) — вне области изменений T-21.
+    Интеграционные тесты internal/store с гейтом TEST_DATABASE_URL пропускаются (env не задан) —
+    те же, что и на прошлых фазах.
+
+# ---------------------- Прогресс по задачам ----------------------
+tasks:
+  - id: task-10.1
+    name: "OrderPlacer.GetOrders + comment (Executor)"
+    status: "done"
+    changes:
+      - "internal/trading_robot/order_management/order_placer.go: интерфейс OrderPlacer расширен
+        PlaceOrderWithComment(ctx, side, symbol, size, comment) и GetOrders(ctx, accountId); метод
+        place/buildOrder вынесены; PlaceOrderWithComment ставит order.Comment = comment (12g) перед
+        place; GetOrders вызывает OrdersService.GetOrders. Сигнатура PlaceOrder(ctx, side, symbol,
+        size) НЕ меняется (вне-скоуповый filtered_trend_v1 не ломается)."
+      - "internal/trading_robot/executor/executor.go: узкий интерфейс orderPlacer → только
+        PlaceOrderWithComment; onExecutionRequest формирует comment = robotID:positionID:side из
+        ExecutionRequest (треб. 12g) и вызывает PlaceOrderWithComment. orderIDOf получил фолбэк на
+        ExecId при пустом OrderId (AC-EDGE: брокер может отдать только ExecId)."
+      - "internal/trading_robot/order_management/mock/order_placer_mock.go: добавлены mock-методы
+        PlaceOrderWithComment/GetOrders (mockgen-стиль)."
+      - "cmd/strategy_comparison_tests/filtered_trend_v1/main.go: recordingOrderPlacer дополнен
+        PlaceOrderWithComment (запись как PlaceOrder) и GetOrders-стабом — узкий скоуп-риппл вне
+        futures_simple (документирован в 12g)."
+    verification:
+      - "go build ./internal/trading_robot/... ./cmd/trading_robot/... ./cmd/strategy_comparison_tests/...
+        — зелёная."
+
+  - id: task-10.2
+    name: "PositionStore.MarkPending"
+    status: "done"
+    changes:
+      - "internal/store/finam_position.go: добавлен PositionStatusPending = \"pending\" (25a); doc
+        enum/Status-field обновлены на draft/pending/open/closed/failed. Миграция не требуется —
+        finam_positions.status VARCHAR(20) без CHECK."
+      - "internal/store/position_store.go: MarkPending(id, openOrderID) по образцу MarkFailed —
+        транзакционный переход draft→pending через transition(), атомарно с аудитом
+        position_events (AC-RACE.5), проставляет open_order_id. Идемпотентен для already-pending."
+      - "internal/trading_robot/position/manager.go: positionStore-интерфейс дополнен MarkPending."
+    verification:
+      - "go test ./internal/store/ -run TestPosition — ok (интеграционные с TEST_DATABASE_URL
+        пропускаются)."
+
+  - id: task-10.3
+    name: "PM: restore draft через брокерский comment"
+    status: "done"
+    changes:
+      - "internal/trading_robot/position/manager.go: NewManager дополнен localOrders localOrders
+        (GetOrdersByPositionID) + orders ordersReader + accountID; добавлены типы localOrders
+        (локальные заявки позиции) и ordersReader (GetOrders → []BrokerOrder) и DTO BrokerOrder{ID,
+        Comment, Status, TransactAt, AcceptAt}; добавлены поля pendingPos map[symbol]FinamPosition."
+      - "Store: OrderStore.GetOrdersByPositionID(position_id) — выборка локальных заявок позиции
+        (finam_orders, ORDER BY created_at) для корнер-кейса восстановления (26a-i/AC-EDGE.21)."
+      - "Restore переписан: (a) открытые позиции поднимаются в память как есть; (b) для каждого
+        draft СНАЧАЛА локальная пред-проверка tryRestoreFromLocalOrder (26a-i: заявка размещена и
+        сохранена в finam_orders по position_id, но MarkOpen не успел обновить статус — при
+        совпадении направления FinamOrder.Side == position.Side → MarkOpen+загрузка в m.open БЕЗ
+        обращения к брокеру, AC-EDGE.21); (c) draft без локальной открывающей заявки → GetOrders(account)
+        и классификация классификатором classifyOrder (FILLED/EXECUTED равнозначно 'исполнено',
+        МИНОР-3 — комментарий в коде) → restoreOpen / restorePending / restoreRollback."
+      - "restoreOpen (26a-iv): MarkOpen(id, orderID, openedAt); opened_at из TransactAt→AcceptAt→now;
+        загрузка в m.open. restorePending (26a-v): MarkPending(id, orderID); загрузка в m.pendingPos.
+        restoreRollback (26a-vi/vii): MarkFailed(id, restart_aborted). Сбой GetOrders → критическая
+        эскалация + return err (AC-EDGE.19/AC-ERR.3)."
+      - "GetPosition возвращает open ИЛИ восстановленную pending-позицию (не-nil, 26g); onOpenSignal
+        блокирует IntentOpen при pendingPos[symbol] (reason open_pending) — ТС не открывает вторую
+        заявку по восстановленному символу."
+    verification:
+      - "go test -race ./internal/trading_robot/position/ — ok (в т.ч. тесты восстановления и новые
+        Restore_LocalOrderToOpen/Restore_LocalOrderWrongDirection — AC-EDGE.21)."
+
+  - id: task-10.4
+    name: "Стратегия close только для open"
+    status: "done"
+    changes:
+      - "internal/trading_robot/strategies/futures/universal_classic/universal_classic.go: ветка
+        закрытия теперь требует position.Status == store.PositionStatusOpen (26g, треб. 14): по
+        pending и draft закрытие не генерируется. Doc-комментарий HandleCandle уточнён (position
+        != nil — open ИЛИ pending; закрытие — только для open)."
+    verification:
+      - "go test ./internal/trading_robot/strategies/futures/universal_classic/ — ok (новые тесты
+        NoCloseForPending/NoCloseForDraft)."
+
+  - id: task-10.5
+    name: "Интеграция main.go"
+    status: "done"
+    changes:
+      - "cmd/trading_robot/main.go: NewManager получает адаптер brokerOrderReader{placer:
+        orderPlacer} над OrderPlacer.GetOrders и accountID (V-17: позиция не зависит от grpc
+        контейнера ответа). brokerOrderReader.orders приведёт *orders.OrdersResponse → []BrokerOrder
+        (ID/Status/TransactAt/AcceptAt из OrderState, Comment из Order.Comment). tsToTime — helper."
+    verification:
+      - "go build ./cmd/trading_robot/ — зелёная."
+
+  - id: task-10.6
+    name: "Тесты доработки"
+    status: "done"
+    changes:
+      - "internal/trading_robot/position/manager_test.go: fakePositions дополнен MarkPending;
+        добавлен fakeOrders (ordersReader) и helper brokerOrder(robotID, positionID, orderID,
+        status); все NewManager-вызовы обновлены (+ordersReader, +accountID). Новые тесты:
+        Restore_BrokerFilledToOpen (FILLED→open, opened_at из TransactAt), Restore_BrokerActiveToPending
+        (NEW→pending, GetPosition не-nil, IntentOpen блокируется open_pending — 26g),
+        Restore_TerminalRollsBack (CANCELED→failed), Restore_NoBrokerOrderRollsBack (нет заявки→failed),
+        Restore_GetOrdersErrorCritical (сбой GetOrders→критическая остановка+err),
+        Restore_CommentMismatchRollsBack (заявка чужого робота не подтверждение)."
+      - "internal/trading_robot/strategies/futures/universal_classic/universal_classic_test.go: новые
+        тесты NoCloseForPending/NoCloseForDraft (26g)."
+      - "internal/trading_robot/executor/executor_test.go: fakePlacer переведён на
+        PlaceOrderWithComment (фиксация gotComment); тест ExecId-фолбэка исправлен приведённой
+        реализацией orderIDOf."
+      - "internal/trading_robot/bench/tradepath_bench_test.go: benchPositionStore+MarkPending,
+        benchOrdersReader, placer'ы на PlaceOrderWithComment, NewManager(+orders,+accountID) — bench
+        собирается."
+    verification:
+      - "go test -race ./internal/trading_robot/... — ok без гонок; go vet — чисто."
+
+# ---------------------- Замечания / вне скоупа ----------------------
+notes:
+  - "Интеграционные тесты PositionStore.MarkPending требуют TEST_DATABASE_URL (не задан) —
+    транзакционный переход draft→pending покрывается юнит-тестом на уровне менеджера (fake
+    MarkPending) и по контракту transition() (как MarkFailed)."
+  - "go build ./... по-прежнему падает ТОЛЬКО в untracked pre-existing WIP-пакетах (wlattner/
+    fund_index/trading_robot_deprecated/backtests/fund/trengin) — вне «Области изменений» T-21."
+  - "filtered_trend_v1 (исследовательский, вне скоупа) дополнен GetOrders-стабом и
+    PlaceOrderWithComment — узкий документационно подтверждённый скоуп-риппл (12g)."
+
+next:
+  phase: null
+  note: "Этап восстановления позиции через брокерский comment выполнен. Дождаться явного
+        подтверждения пользователя; при подтверждении — обновить stage_changelog.md и
+        fixes-and-updates.md статусом, при необходимости proposal/verification.md."

@@ -6,15 +6,28 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// FinamPosition — запись об открытой/закрытой позиции робота (R3)
+// Статусы позиции (единый enum, треб. 25a). Булев is_open удаляется: открытой считается
+// строго status = PositionStatusOpen. draft — НЕ открытая позиция (заявка на открытие
+// ещё не размещена/не исполнена); pending — позиция с активной неисполненной заявкой на
+// открытие (см. PositionStatusPending).
+const (
+	PositionStatusDraft   = "draft"   // создана до размещения открывающей заявки (AC-HAPPY.2)
+	PositionStatusPending = "pending" // активная неисполненная заявка на открытие (NEW/PARTIALLY_FILLED,
+	// 26a-iv/AC-EDGE.16): ТС знает об открытой заявке и не открывает новую позицию
+	PositionStatusOpen   = "open"   // открыта по ExecutionResult.success (MarkOpen)
+	PositionStatusClosed = "closed" // закрыта (ClosePosition)
+	PositionStatusFailed = "failed" // сбой исполнения / откат «зависшего» draft (AC-ERR.1, 26a)
+)
+
+// FinamPosition — запись о позиции робота (R3); статус выражается полем Status.
 type FinamPosition struct {
 	ID           string           // uuid
 	RobotID      string           // связь на робота
 	RunID        *string          // связь на запуск
 	Symbol       string           // тикер@борд
 	Side         string           // сторона открытия позиции (BUY/SELL из proto)
-	IsOpen       bool             // отличимость открытой позиции для восстановления (R3.4)
-	OpenedAt     time.Time        // время открытия
+	Status       string           // единый enum: draft/pending/open/closed/failed (треб. 25a)
+	OpenedAt     time.Time        // время открытия; на draft NULL, проставляется при open ([C])
 	ClosedAt     *time.Time       // время закрытия
 	OpenOrderID  *string          // биржевой id открывающего ордера
 	CloseOrderID *string          // биржевой id закрывающего ордера
@@ -25,4 +38,19 @@ type FinamPosition struct {
 	Exchange     string           // исполнительная площадка, по умолчанию "finam"
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
+}
+
+// PositionEvent — запись неизменяемого (append-only) журнала переходов позиции
+// (треб. 26b–26f, таблица position_events). Не источник истины — только audit-trail.
+type PositionEvent struct {
+	ID         string
+	PositionID string
+	RobotID    string
+	RunID      *string
+	Symbol     string
+	FromStatus string // для начального события создания может быть пустой
+	ToStatus   string
+	EventTime  time.Time
+	RequestID  *string
+	OrderID    *string
 }

@@ -1,0 +1,153 @@
+# Checkpoint — Phase 4 (Executor, единственный исполнитель заявок)
+# Фаза: phase-4 (plan.yaml, задачи 4.1–4.5) · T-21 robot-refactoring · 2026-08-31
+# Роль: 05-task-execution.md. Выполнено, ждёт подтверждения перед phase-5.
+
+phase:
+  id: phase-4
+  name: "Executor — единственный исполнитель заявок"
+  status: "выполнено (ожидает подтверждения)"
+  requirements: "12, 12a–12f, 21–23, 31; решение [G]"
+  ac_coverage:
+    - "AC-HAPPY.3"
+    - "AC-EDGE.5"
+    - "AC-EDGE.9"
+    - "AC-EDGE.10"
+    - "AC-RACE.1"
+    - "AC-RACE.3"
+    - "AC-RACE.7"
+    - "AC-ERR.1"
+    - "AC-ERR.7"
+    - "AC-ERR.8"
+  validation: >-
+    go build ./internal/trading_robot/executor/... ./internal/trading_robot/... ./internal/events/...
+    ./internal/store/... — зелёная; go vet — чисто; gofmt — чисто; go test -race
+    ./internal/trading_robot/executor/... — ok, без гонок (AC-RACE.3/7), покрытие 91.0% (цель 80%,
+    треб. 31); short-тесты events/position/engine/store/sinktest — ok, не регрессированы.
+
+# ---------------------- Прогресс по задачам ----------------------
+tasks:
+  - id: task-4.1
+    name: "Executor: подписка и исполнение"
+    status: "done"
+    changes:
+      - "internal/trading_robot/executor/executor.go: NewExecutor(bus, orderPlacer, orders, logger) —
+        конструктор регистрирует подписку на execution.request (треб. 12/12a). ПРИМЕЧАНИЕ
+        (отклонение на этапе исполнения T-21): добавлен третий зависимый orders (узкая
+        персистентность заявок OrderStore.CreateOrder) — ранний вариант (bus, orderPlacer, logger)
+        не позволял выполнить персист (12b/12f); инъекция store в конструктор — единый паттерн с
+        position.NewManager. Робочие атрибуты (RobotID/RunID/Exchange/PositionID) читаются из
+        события."
+      - "onExecutionRequest: (1) короткий Lock — дедуп по RequestID + started-гейт, (2) вне лока
+        PlaceOrder (таймаут OrderPlaceTimeout), (3) вне лока персист заявки, (4) публикация
+        ExecutionResult{success} (12d)."
+      - "Start()/Stop() — активация обработки подписки (V-13, треб. 24 step 7); до Start() запрос
+        игнорируется."
+    verification:
+      - "TestExecutor_StartGate_IgnoresBeforeStart (V-13)."
+
+  - id: task-4.2
+    name: "Идемпотентность исполнения по RequestID"
+    status: "done"
+    changes:
+      - "Внутренний seen-набор (map[uuid.UUID]struct{}) под mutex помечает RequestID обработанным
+        ДО PlaceOrder — повторная доставка (at-least-once, AC-RACE.1/12e) не вызывает повторный
+        PlaceOrder."
+      - "mark-seen и проверка — под коротким Lock до публикаций/сети (V-20)."
+    verification:
+      - "TestExecutor_DeduplicatesByRequestID: повторная Publish того же RequestID → один PlaceOrder,
+        одна запись."
+
+  - id: task-4.3
+    name: "Персистентность ордера в finam_orders"
+    status: "done"
+    changes:
+      - "После PlaceOrder Executor строит FinamOrder из Order/OrderState и ExecutionRequest и пишет
+        через OrderStore.CreateOrder с ОБЯЗАТЕЛЬНЫМ PositionID из ExecutionRequest.PositionID
+        (12b/12f, AC-HAPPY.3/4); RobotID/RunID — из события (12a)."
+      - "Связывание order↔position — при CreateOrder (атомарно); пост-хок SetPositionID не
+        выполняется (решение [G])."
+      - "Перенос времени TransactAt из OrderState; status/quantity/filled из Order/OrderState
+        (контракты AC-EDGE.3/5)."
+    verification:
+      - "TestExecutor_PlacesOrderAndPersists: position_id/RobotID/RunID/side/symbol/quantity/filled
+        корректны; TestExecutor_PersistUsesTransactAt; TestExecutor_SellSideAndExecIDFallback."
+
+  - id: task-4.4
+    name: "Эскалация и критичность сбоя персиста"
+    status: "done"
+    changes:
+      - "SetFatalHandler на Executor; сбой CreateOrder ПОСЛЕ размещения ордера — КРИТИЧЕН (AC-ERR.7,
+        по указанию пользователя изменена семантика с некритичности): немедленный стоп (CRITICAL +
+        fatalOnce), success-результат НЕ публикуется, публикуется failure (PM → draft→failed,
+        pending снимается)."
+      - "fatalOnce защищает onFatal от повторных вызовов; маркер critical сохранён (AC-ERR.8).
+        Пороговой ветки у Executor нет (порог — только в PM, AC-ERR.4); defaultFatalThreshold/
+        threshold-машинерия удалены из Executor."
+      - "Учёт OrderPlaceTimeout: контекст PlaceOrder ограничен config.OrderPlaceTimeout (и внутри
+        placer, и на уровне Executor)."
+    verification:
+      - "TestExecutor_CreateOrderFailureCritical: сбой персиста → onFatal сразу, success не
+        публикуется; TestExecutor_FatalOnceNotReactivated: fatalOnce — одна остановка."
+
+  - id: task-4.5
+    name: "Unit + race-тесты executor"
+    status: "done"
+    changes:
+      - "internal/trading_robot/executor/executor_test.go: фейки orderPlacer (fakePlacer) и orderStore
+        (fakeOrders), результат-коллектор на шине; кейсы Start-гейт, happy-path персиста, сбой
+        размещения (AC-ERR.1), дедуп (AC-RACE.1), КРИТИЧНОСТЬ сбоя персиста + fatalOnce (AC-ERR.7/8),
+        конкурентная доставка (AC-RACE.3/7), SELL/ExecId-фолбэк, Stop, nil-guard метрик."
+      - "go test -race ./internal/trading_robot/executor/... — зелёный, покрытие 91.0% (цель 80%)."
+    verification:
+      - "go test -race -count=1 -cover ./internal/trading_robot/executor/... — ok, 91.0%."
+
+# ---------------------- Покрытие требований ----------------------
+# Требования: 12 (исполнитель заявок) ✅; 12a (атрибуты из события; конструктор с orders —
+#   отклонение задокументировано) ✅; 12b (персист с position_id, владелец Executor; персист
+#   КРИТИЧЕН — success только при сохранённой заявке, по указанию пользователя) ✅;
+#   12c (двухфазность остаётся на PM; Executor позицию не создаёт/не переводит) ✅;
+#   12d (success = задача принята + заявка сохранена, не fill) ✅;
+#   12e (идемпотентность по RequestID) ✅;
+#   12f (PositionID обязателен, ставится при CreateOrder) ✅; 21–23 (SetFatalHandler + критичная
+#   эскалация + fatalOnce; started-гейт V-13) ✅; 31 (покрытие executor 80% — 91.0%) ✅.
+# Решения: [G] (связывание order↔position при CreateOrder из ExecutionRequest.PositionID) ✅;
+#   [H] (по указанию пользователя: сбой персиста ордера — КРИТИЧЕН, не пороговый).
+# Критерии приёмки: AC-HAPPY.3; AC-EDGE.5/9/10; AC-RACE.1/3/7; AC-ERR.1/7/8 — покрыты.
+# Ограничения: mutex только на памяти (V-20, треб. 31); PlaceOrder/SQL/Publish вне лока; timestamp
+#   UTC; pkg/errors; zap без секретов; подписка в конструкторе + активация через Start() (V-13,
+#   треб. 24). Executor позицию НЕ создаёт и статус не меняет.
+# Кодстайл: ctx первым параметром; errors.Wrap через pkg/errors; интерфейсы рядом с использованием;
+#   комментарии русские, код англ.; gofmt чист ✅.
+# Смежные файлы (п.8): потребители Executor (движок WireFatal, di, cmd/trading_robot main) — этап
+#   интеграции (phase-5/8, треб. 24); на этом этапе executor самодостаточен и не сломал смежные
+#   пакеты (events/position/store/engine — short-тесты зелёные).
+
+# ---------------------- Замечания / вне скоупа ----------------------
+notes:
+  - "Решение [H] (по указанию пользователя, смена семантики после реализации): сбой персиста
+    ордера CreateOrder ПОСЛЕ размещения — КРИТИЧЕН (AC-ERR.7): немедленный стоп + failure-результат
+    + success не публикуется. Ранняя пороговая (AC-ERR.4) семантика удалена из Executor (порог
+    остаётся только у PM); defaultFatalThreshold/threshold-машинерия убраны. Синхронно обновлены
+    requirements 12b/табл. логов, constraints (логирование critical), AC-ERR.4/7, plan task-4.4/4.5,
+    checkpoint. Обоснование: размещённый ордер без строки в finam_orders — рассинхронизация, при
+    которой торговлю продолжать нельзя (робот hard-stops для ручной сверки)."
+  - "Отклонение сигнатуры конструктора: треб. 12a/24 фиксировали NewExecutor(bus, orderPlacer,
+    logger), но персист ордера (12b) на стороне Executor требует инъекцию персистентности заявок.
+    Расширено до NewExecutor(bus, orderPlacer, orders, logger) (узкая orderStore: CreateOrder) —
+    единый DI-паттерн с position.NewManager. Требования 12a/24 и plan task-4.1 обновлены."
+  - "Идемпотентность — чисто in-memory seen по RequestID (без учёта персиста): сброса не нужно,
+    каждому новые события исполнения проходят как новые RequestID; защита от at-least-once дублей
+    на время жизни процесса (AC-RACE.1)."
+  - "Счётчики исполнения (ExecutionRequested/Succeeded/Failed; execution_failure_total — AC-ERR.1)
+    через metricsRecorder с no-op по умолчанию — провязка в monitoring/metrics.go на этапе метрик
+    (phase-7, треб. 30), как у PM."
+  - "phase-4 не трогает Strategy/Engine/Executor-потребителей (следующие фазы) — смежные пакеты не
+    затронуты, короткие тесты зелёные. go build ./... имеет pre-existing поломки в WIP-пакетах
+    (wlattner, fund_index, trading_robot_deprecated, trengin, backtests/fund) — не из этой фазы."
+
+next:
+  phase: phase-5
+  note: "Дождаться явного подтверждения пользователя перед переходом к phase-5 (стратегия
+        universal_classic через Bus: новая сигнатура конструктора и HandleCandle, публикация
+        единого StrategySignal с Intent, сторона закрытия по position.Side, обновление
+        futures_simple)."

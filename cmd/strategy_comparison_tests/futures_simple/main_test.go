@@ -6,59 +6,41 @@ import (
 	"time"
 
 	v1 "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1"
-	"github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/marketdata"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 
+	"github.com/victor-diditskiy/finam-downloader/internal/events"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 )
 
-func candleAt(dt time.Time, close float64) *store.PriceCandle {
-	return &store.PriceCandle{Ticker: "CNY", Datetime: dt, Close: close}
-}
-
-func TestCandlesProvider_ForLastDays_WarmupOnly(t *testing.T) {
-	glued := make([]*store.PriceCandle, 0, 10)
-	for i := 0; i < 10; i++ {
-		glued = append(glued, candleAt(time.Date(2026, 1, 1, 10, i, 0, 0, time.UTC), float64(i)+1))
-	}
-	p := &candlesProvider{glued: glued, warmup: 4} // longMA=3 → longMA+1=4
-
-	got, err := p.ForLastDays(context.Background(), "CNY", marketdata.TimeFrame_TIME_FRAME_M1, 5)
+// TestSignalRecorder_RecordsSignalFromBus проверяет, что signalRecorder ловит
+// StrategySignal с шины (треб. 24a: харнесс слушает strategy.signal) и пишет заявку
+// с интентом, стороной и моментом текущей свечи.
+func TestSignalRecorder_RecordsSignalFromBus(t *testing.T) {
+	bus := events.NewInMemoryBus(zap.NewNop())
+	rec := &signalRecorder{}
+	_, err := bus.Subscribe(events.TopicStrategySignal, rec.handle)
 	require.NoError(t, err)
-	require.Len(t, got, 4, "нужно вернуть только греющий горизонт longMA+1")
-	require.Equal(t, float64(1), got[0].Close)
-	require.Equal(t, float64(4), got[3].Close)
-}
 
-func TestCandlesProvider_ForLastDays_AllWhenShorter(t *testing.T) {
-	glued := []*store.PriceCandle{
-		candleAt(time.Now(), 1),
-		candleAt(time.Now(), 2),
-	}
-	p := &candlesProvider{glued: glued, warmup: 5}
-
-	got, err := p.ForLastDays(context.Background(), "CNY", marketdata.TimeFrame_TIME_FRAME_M1, 5)
-	require.NoError(t, err)
-	require.Len(t, got, 2)
-}
-
-func TestRecordingOrderPlacer_RecordsOrder(t *testing.T) {
-	m := &recordingOrderPlacer{}
 	at := time.Date(2026, 1, 15, 10, 5, 0, 0, time.UTC)
-	m.setNow(at)
+	rec.setNow(at)
 
-	order, state, err := m.PlaceOrder(context.Background(), v1.Side_SIDE_BUY, "CNY", 1)
+	err = bus.Publish(context.Background(), &events.StrategySignal{
+		Intent: events.IntentOpen,
+		Symbol: "CNY@RTSX",
+		Side:   v1.Side_SIDE_BUY,
+		Size:   1,
+	})
 	require.NoError(t, err)
-	require.Equal(t, execID, state.ExecId)
-	require.Equal(t, "CNY", order.Symbol)
-	require.Equal(t, v1.Side_SIDE_BUY, order.Side)
 
-	recs := m.takeRecords()
+	recs := rec.takeRecords()
 	require.Len(t, recs, 1)
 	require.Equal(t, 1, recs[0].N)
+	require.Equal(t, events.IntentOpen, recs[0].Intent)
 	require.Equal(t, execID, recs[0].ExecID)
-	require.Equal(t, at, recs[0].At)
+	require.Equal(t, "CNY@RTSX", recs[0].Symbol)
 	require.Equal(t, v1.Side_SIDE_BUY, recs[0].Side)
+	require.Equal(t, at, recs[0].At, "момент заявки берётся из текущей свечи (setNow)")
 }
 
 func TestBuildTrades_PairsOpenClose(t *testing.T) {

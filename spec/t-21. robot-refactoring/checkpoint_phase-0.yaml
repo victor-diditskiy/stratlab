@@ -1,0 +1,67 @@
+# Checkpoint — Phase 0 (перенос пакета в internal/trading_robot)
+# Фаза: phase-0 (plan.yaml) · T-21 robot-refactoring · 2026-08-31
+# Роль: 05-task-execution.md. Выполнено, ждёт подтверждения перед phase-1.
+
+phase:
+  id: phase-0
+  name: "Перенос пакета робота в internal/trading_robot"
+  status: "выполнено (ожидает подтверждения)"
+  requirements: "1–3, 38"
+  ac_coverage:
+    - "AC-EDGE.7"
+  validation: "go build ./internal/trading_robot/... ./internal/di/... ./cmd/trading_robot/... ./cmd/strategy_comparison_tests/futures_simple/... — зелёная; go vet роботных пакетов — чисто; gofmt — чисто; исследовательский стек логически не изменён."
+
+# ---------------------- Прогресс по задачам ----------------------
+tasks:
+  - id: task-0.1
+    name: "git mv файлов робота"
+    status: "done"
+    changes:
+      - "git mv engine, order_management, strategies/futures/universal_classic, helper из internal/trading_system в internal/trading_robot (R-переименования, история сохранена)."
+      - "git mv корневых robot_config.go, robot_service.go, run_manager.go (+ их тесты robot_config_test.go, robot_lifecycle_test.go) в internal/trading_robot."
+      - "Удалён мусорный каталог internal/trading_robot/engine/.claude (не-трекаемый артефакт сессии, подхваченный git mv)."
+    verification:
+      - "git status: 27 файлов перенесены как rename (R), без потери содержимого."
+      - "Исследовательский стек (backtests, statistic, deals, report, momentum, filtered_trend_v1, indicators) на месте, логически не изменён."
+
+  - id: task-0.2
+    name: "Фикс импортов после переноса"
+    status: "done"
+    changes:
+      - "internal/trading_robot/{robot_config,robot_service,run_manager}.go: package trading_system → trading_robot; FuturesSimpleConfig квалифицирован через import internal/trading_system (robot_config.go: struct поле, сигнатура и ParseConfigJSON)."
+      - "Перенесённые тесты robot_config_test.go/robot_lifecycle_test.go: package → trading_robot + import trading_system для FuturesSimpleConfig."
+      - "universal_classic.go/_test.go/_events_test.go: импорты helper/engine/order_management(+mock) → internal/trading_robot (имена пакетов не изменились), internal/trading_system и internal/trading_system/indicators сохранены для FuturesSimpleConfig/SMA."
+      - "engine/mock/position_event_emitter_mock.go и engine/sinktest/robot_event_sink_test.go: импорт engine → internal/trading_robot/engine."
+      - "Потребители: cmd/trading_robot/main.go (trading_system→trading_robot, LoadRobotConfig), internal/di/factory.go и container.go (trading_robot.NewRobotService/NewRunManager/getters), cmd/strategy_comparison_tests/futures_simple/main.go (engine+universal_classic пути), cmd/trading_robot_deprecated/main.go (order_management путь), internal/trading_system/strategies/filtered_trend_v1/{strategy,strategy_test}.go (order_management(+mock) пути — research, только импорт)."
+    verification:
+      - "go build ./internal/trading_robot/... ./internal/di/... ./cmd/trading_robot/... ./cmd/strategy_comparison_tests/futures_simple/... ./internal/trading_system/strategies/filtered_trend_v1/... — без ошибок."
+      - "go vet ./internal/trading_robot/... ./internal/trading_system/strategies/filtered_trend_v1/... — без замечаний."
+      - "gofmt -l по перенесённым/изменённым файлам — пусто (чисто)."
+      - "go test -short -race ./internal/trading_robot/... : ok для internal/trading_robot, engine, engine/sinktest, helper. FAIL только universal_classic (pre-existing TestUniversalClassic_ThreeConsecutiveDeals, см. ниже)."
+
+# ---------------------- Проверка по 05-task-execution ----------------------
+# Требования (requirements.md):
+#   1-3: перенос выполнен первой задачей (фаза 0), без изменения логики; импорты в
+#        cmd/trading_robot/main.go и internal/di/container.go обновлены. ✅
+#   38: робот в internal/trading_robot; бэктесты/статистика не затронуты (логически). ✅
+# Критерии приёмки (acceptance_criteria.md):
+#   AC-EDGE.7: исследовательский стек и прочие cmd/* не изменены логически.
+#        Исключение — механическая правка import order_management в filtered_trend_v1
+#        (необходимость из-за переноса пакета; логика не тронута). ✅
+# Ограничения (constraints.md):
+#   «Перенос — механический git mv без изменения логики» — соблюдено; правки только
+#        package/import/имена + gofmt. ✅
+# Кодстайл (core/code-style.md): ошибки wrap с контекстом, ctx первым — не менялось; gofmt чист. ✅
+# Смежные файлы (п.8): обновлены все потребители перенесённых путей (см. task-0.2). ✅
+
+# ---------------------- Замечания / вне скоупа ----------------------
+notes:
+  - "go build ./... репозитория НЕ зелёный и до фазы 0 (зафиксировано на baseline):"
+    - "cmd/app/feature_importance/wlattner (SaveFeatureImportance аргументы), cmd/app/trading_system/fund_index (unused import + нет FundIndexOutsidersTS), backtests/fund/index_outsiders (unused deals import), internal/trengin/filtered_trend_v1 (ForLastDays undefined), cmd/trading_robot_deprecated (RealtimePriceSubscriber). Все — WIP/исследовательские, вне скоупа Фазы 0."
+  - "Тесты filtered_trend_v1 (calculateMA panic; full-flow PlaceOrder) падают и до переноса — логические баги research-стратегии, не следствие импортов."
+  - "TestUniversalClassic_ThreeConsecutiveDeals падает; файлы universal_classic.go/_test.go были модифицированы пользователем/линтером до сессии (WIP), мой дифф — только импорты+gofmt, поведение идентично → pre-existing."
+  - "FuturesSimpleConfig остаётся в internal/trading_system и доступен роботному пакету через import (целевая архитектура этапа 1+ это сохранит)."
+
+next:
+  phase: phase-1
+  note: "Дождаться явного подтверждения пользователя перед переходом к phase-1 (шаг 5 / task_flow: привязка по очереди, по одной фазе)."

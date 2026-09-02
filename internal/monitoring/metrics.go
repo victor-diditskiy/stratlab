@@ -119,11 +119,11 @@ func (m *Metrics) Collect(ctx context.Context) error {
 	m.errorsTotal.Set(errorsTotal)
 
 	// Позиции
-	open, err := m.store.Positions.CountByIsOpen(ctx, true)
+	open, err := m.store.Positions.CountByStatus(ctx, store.PositionStatusOpen)
 	if err != nil {
 		return errors.Wrap(err, "failed to count open positions for metrics")
 	}
-	closed, err := m.store.Positions.CountByIsOpen(ctx, false)
+	closed, err := m.store.Positions.CountByStatus(ctx, store.PositionStatusClosed)
 	if err != nil {
 		return errors.Wrap(err, "failed to count closed positions for metrics")
 	}
@@ -136,4 +136,98 @@ func (m *Metrics) Collect(ctx context.Context) error {
 // Handler возвращает HTTP-хендлер /metrics (Prometheus text format).
 func (m *Metrics) Handler() http.Handler {
 	return promhttp.HandlerFor(m.reg, promhttp.HandlerOpts{})
+}
+
+// TradingRecorder — счётчики торгового пути (треб. 30). Реализует узкие metricsRecorder-интерфейсы
+// position.Manager и executor.Executor (единый объект для обеих провязок). По умолчанию на
+// компонентах стоит no-op; main/диалог внедряют этот рекордер через SetMetricsRecorder, чтобы
+// инкременты уходили в общий реестр /metrics (наряду с gauge'ами состояния роботов).
+type TradingRecorder struct {
+	signalsPublished *prometheus.CounterVec
+	signalsRejected  *prometheus.CounterVec
+	execRequests     *prometheus.CounterVec
+	execSuccess      *prometheus.CounterVec
+	execFailure      *prometheus.CounterVec
+	posRestoreDur    prometheus.Histogram
+	orderPlaceDur    prometheus.Histogram
+}
+
+// SignalPublished инкрементирует signals_published_total (PM: принят signal на обработку).
+func (r *TradingRecorder) SignalPublished(symbol string) {
+	r.signalsPublished.WithLabelValues(symbol).Inc()
+}
+
+// SignalRejected инкрементирует signals_rejected_total{reason} (PM: in_flight/duplicate_open/...).
+func (r *TradingRecorder) SignalRejected(symbol, reason string) {
+	r.signalsRejected.WithLabelValues(symbol, reason).Inc()
+}
+
+// ExecutionRequested инкрементирует execution_requests_total (Executor: принят запрос на исполнение).
+func (r *TradingRecorder) ExecutionRequested(symbol string) {
+	r.execRequests.WithLabelValues(symbol).Inc()
+}
+
+// ExecutionSucceeded инкрементирует execution_success_total (Executor: success-результат).
+func (r *TradingRecorder) ExecutionSucceeded(symbol string) {
+	r.execSuccess.WithLabelValues(symbol).Inc()
+}
+
+// ExecutionFailed инкрементирует execution_failure_total (Executor: failure-результат, AC-ERR.1).
+func (r *TradingRecorder) ExecutionFailed(symbol string) {
+	r.execFailure.WithLabelValues(symbol).Inc()
+}
+
+// PositionRestoreObserve записывает длительность восстановления позиций в position_restore_duration.
+func (r *TradingRecorder) PositionRestoreObserve(_ string, seconds float64) {
+	r.posRestoreDur.Observe(seconds)
+}
+
+// OrderPlaceObserve записывает латентность запроса к брокеру в order_place_duration (V-22).
+func (r *TradingRecorder) OrderPlaceObserve(_ string, seconds float64) {
+	r.orderPlaceDur.Observe(seconds)
+}
+
+// NewTradingRecorder создаёт и регистрирует метрики торгового пути (треб. 30) в общий реестр
+// /metrics. Гарантирует один объект на процесс: повторный вызов зарегистрирует дубли коллекторов
+// и упадёт — создаётся один раз в main и провазывается в PM/Executor.
+func (m *Metrics) NewTradingRecorder() *TradingRecorder {
+	r := &TradingRecorder{
+		signalsPublished: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "signals_published_total",
+			Help: "Number of strategy signals accepted by PositionManager",
+		}, []string{"symbol"}),
+		signalsRejected: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "signals_rejected_total",
+			Help: "Number of strategy signals rejected by PositionManager by reason",
+		}, []string{"symbol", "reason"}),
+		execRequests: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "execution_requests_total",
+			Help: "Number of execution requests received by Executor",
+		}, []string{"symbol"}),
+		execSuccess: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "execution_success_total",
+			Help: "Number of successful executions (order placed and persisted)",
+		}, []string{"symbol"}),
+		execFailure: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "execution_failure_total",
+			Help: "Number of failed executions (placement or persistence failure)",
+		}, []string{"symbol"}),
+		posRestoreDur: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Name:    "position_restore_duration_seconds",
+			Help:    "Duration of position restore on robot start",
+			Buckets: prometheus.DefBuckets,
+		}),
+		orderPlaceDur: prometheus.NewHistogram(prometheus.HistogramOpts{
+			Name:    "order_place_duration_seconds",
+			Help:    "Duration of broker order placement requests",
+			Buckets: prometheus.DefBuckets,
+		}),
+	}
+
+	m.reg.MustRegister(
+		r.signalsPublished, r.signalsRejected,
+		r.execRequests, r.execSuccess, r.execFailure,
+		r.posRestoreDur, r.orderPlaceDur,
+	)
+	return r
 }

@@ -38,13 +38,13 @@ config:
   date_from: "2025-11-01T00:00:00Z"
   date_to: "2026-08-01T00:00:00Z"
 
-  start_window_time: 984
-  end_window_time: 986
-  open_deal_time: 987
-  close_deal_time: 989
+  start_window_time: 630
+  end_window_time: 870
+  open_deal_time: 871
+  close_deal_time: 605
 
-  long_threshold: 0 # 0.4 %
-  short_threshold: 0 # 0.2 %
+  long_threshold: 0.004 # 0.4 %
+  short_threshold: -0.002 # 0.2 %
 
   close_before_weekend: true
   take_profit:

@@ -12,5 +12,6 @@ const (
 
 	// OrderPlaceTimeout — максимальное время на размещение ордера у брокера.
 	// Защищает стратегию от бесконечного зависания в ожидании ответа (AC-ERR).
-	OrderPlaceTimeout = 10 * time.Second
+	// 5s — единица измерения всего торгового пути (V-22, треб. 39).
+	OrderPlaceTimeout = 5 * time.Second
 )

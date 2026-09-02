@@ -1,0 +1,130 @@
+# Checkpoint — Phase 6 (Упрощение Engine: WireFatal, pm, dedupe)
+# Фаза: phase-6 (plan.yaml, задачи 6.1–6.5) · T-21 robot-refactoring · 2026-08-31
+# Роль: 05-task-execution.md. Выполнено, ждёт подтверждения перед phase-7.
+
+phase:
+  id: phase-6
+  name: "Упрощение Engine (WireFatal, pm, dedupe)"
+  status: "выполнено (ожидает подтверждения)"
+  requirements: "17–20, 21; решения [H] (position из PM), V-10"
+  ac_coverage:
+    - "AC-HAPPY.6"
+    - "AC-HAPPY.16"
+    - "AC-EDGE.4"
+    - "AC-ERR.2"
+    - "AC-ERR.5"
+  validation: >-
+    go build ./internal/trading_robot/engine/... ./internal/trading_robot/...
+    ./internal/events/... ./internal/store/... — зелёная (без sink/restore); go vet — чисто;
+    gofmt — чисто; go test -race ./internal/trading_robot/engine/... — ok, без гонок
+    (AC-RACE.7), покрытие 95.1% (цель 70%, треб. 31); short-тесты events/store — ok;
+    position/executor/universal_classic/futures_simple — ok, не регрессированы. go build ./...
+    имеет pre-existing поломки в WIP-пакетах и cmd/trading_robot/main.go (намеренно, до phase-7).
+
+# ---------------------- Прогресс по задачам ----------------------
+tasks:
+  - id: task-6.1
+    name: "Engine: pm в конструкторе, WireFatal(ex)"
+    status: "done"
+    changes:
+      - "internal/trading_robot/engine/engine.go: New(assetService, latestCandlesProvider, strategy,
+        positionManager, logger) (V-10, треб. 17/18). Узкие интерфейсы positionManager{GetPosition}
+        и fatalHandlerSetter{SetFatalHandler} — рядом с использованием (V-17)."
+      - "Синк/рестореры удалены (треб. 17): sink.go, restore.go, events.go
+        (PositionEventEmitter/OrderPlacedEvent…), mock/position_event_emitter_mock.go,
+        sinktest/, restore_open_positions_test.go, SetRobotEventSink/RestoreOpenPositions,
+        defaultSinkErrorThreshold, stdlib log (29a/29b) — engine пишет через zap."
+      - "Эскалация PM провязывается из конструктора (AC-ERR.5): в New, если positionManager
+        реализует SetFatalHandler, колбэк → e.escalate. WireFatal(ex) связывает Executor в errChan
+        (треб. 18/21, треб. 21/23)."
+    verification:
+      - "TestEngine_New (pm+logger провязаны); TestEngine_New_WiresPositionManagerFatal;
+        TestEngine_WireFatal (AC-ERR.5). go build ./internal/trading_robot/engine/... без sink/restore."
+
+  - id: task-6.2
+    name: "Dedupe обработки свечей минуты"
+    status: "done"
+    changes:
+      - "В run(): handledMinute (Truncate(time.Minute)) — HandleCandle не чаще раза в минуту
+        (треб. 19, AC-HAPPY.6): повторные fill-свечи той же минуты → dedupe-пропуск на debug
+        (AC-HAPPY.16). Лог «исторической свечи» переведён на debug. Агрегация fill-свечей в M1
+        OHLC — вне скоупа (AC-EDGE.7)."
+    verification:
+      - "TestEngine_Run_DedupeSameMinute_SingleDecision (вторая свеча минуты НЕ вызывает решение
+        и не дублируется в истории); TestEngine_Run_DedupeNextMinuteUntouched (следующая минута
+        снова обрабатывается)."
+
+  - id: task-6.3
+    name: "Позиция из PM в HandleCandle"
+    status: "done"
+    changes:
+      - "engine.Strategy.HandleCandle(ctx, history, latestCandle, position *store.FinamPosition)
+        (треб. 18, ребро engine→PM): универсальная сигнатура совпадает со стратегией
+        universal_classic (фаза 5). В run() позиция = e.positions.GetPosition(symbol) — nil для
+        draft/отсутствующей, снапшот — для открытой (AC-EDGE.4)."
+    verification:
+      - "TestEngine_Run_PositionFromManager: nil при отсутствии позиции, снапшот при открытой
+        (стратегия не повторяет open после рестарта)."
+
+  - id: task-6.4
+    name: "Эскалация стратегии (пороги + CRITICAL)"
+    status: "done"
+    changes:
+      - "Пороговая эскалация стратегии сохранена (AC-ERR.2, треб. 20): defaultStrategyErrorThreshold=5
+        последовательных ошибок HandleCandle → escalate→errChan. Лог эскалации из движка как error
+        с zap.Bool('critical', true) и текстом CRITICAL (маркер критичности не теряется)."
+      - "ctx.Done — штатная остановка (continue-путь без эскалации); solo-ошибки логируются и не
+        валят робота; успех сбрасывает счётчик."
+    verification:
+      - "TestEngine_Run_HandleCandleError (ниже порога — в errChan пусто);
+        TestEngine_Run_HandleCandleError_EscalatesAfterThreshold (порог → errChan);
+        TestEngine_Run_HandleCandleError_ResetsOnSuccess (успех сбрасывает серию)."
+
+  - id: task-6.5
+    name: "Unit-тесты engine"
+    status: "done"
+    changes:
+      - "engine_test.go переписан под новую сигнатуру (без эмиттера/sink/StoreEventSink): fakeStrategy
+        (4-арг HandleCandle + захват позиции), fakePosManager (GetPosition + SetFatalHandler + trigger),
+        fakeFatalSetter (аналог Executor для WireFatal). Кейсы: New, PM-эскалация из конструктора,
+        WireFatal, GetHistoryError/GetTimeError, поток свечей, dedupe 1/мин, позиция из PM, историческая
+        свеча, out-of-order, пороговая эскалация + сброс, context cancel, NoCandle, SendPrice edge
+        cases (nil/closed/cancelled), getHistory. Покрытие 95.1% (цель 70%, треб. 31)."
+    verification:
+      - "go test -race -count=1 -cover ./internal/trading_robot/engine/... — ok, 95.1%, без гонок."
+
+# ---------------------- Покрытие требований ----------------------
+# Требования: 17 (sink/restorer/SetRobotEventSink/RestoreOpenPositions удалены; engine.New с
+#   pm+logger; WireFatal; stdlib log удалён) ✅; 18 (позиция из PM в HandleCandle, ребро engine→PM;
+#   эскалация PM из конструктора, Executor через WireFatal) ✅; 19 (dedupe 1/мин, лог на debug,
+#   агрегация OHLC вне скоупа) ✅; 20 (пороговая эскалация стратегии с CRITICAL-маркером, ctx.Done —
+#   штатная остановка) ✅; 21 (SetFatalHandler провязан в errChan) ✅.
+# Решения: V-10 (узкие интерфейсы positionManager/fatalHandlerSetter, компаратор-канон) ✅;
+#   [H] (позиция принадлежит PM, передаётся в стратегию извне — gap_1) ✅.
+# Критерии приёмки: AC-HAPPY.6/16 (dedupe + уровень debug) ✅; AC-EDGE.4 (позиция!=nil после
+#   рестарта, без повторного open) ✅; AC-ERR.2 (порог стратегии → errChan) ✅; AC-ERR.5
+#   (эскалация PM из конструктора, ex через WireFatal) ✅.
+# Ограничения: мутекс только на памяти (V-20); ctx первым параметром; pkg/errors; zap без
+#   секретов; интерфейсы у использования (V-17); комментарии русские, код англ.; gofmt чист ✅.
+# Смежные файлы (п.8): cmd/trading_robot/main.go (стоит на удалённых NewStoreEventSink/
+#   RestoreOpenPositions/SetRobotEventSink и старой сигнатуре engine.New) — намеренно сломан до
+#   интеграции phase-7 (треб. 24). position/executor/universal_classic/futures_simple — не
+#   регрессированы (тесты зелёные).
+
+# ---------------------- Замечания / вне скоупа ----------------------
+notes:
+  - "Эскалация PM/Executor инициируется ВНЕ run-горутины (обработчик SetFatalHandler на шине):
+    errChan получает значение ошибки немедленно, но его закрытие происходит штатным выходом по
+    ctx.Done (crash-путь в main не ждёт закрытия, только stopped-путь ждёт закрытия — треб. 23)."
+  - "engine.Strategy теперь четырёхаргументная (с position) — это целевая сигнатура фазы 5/6;
+    futures_simple/universal_classic их уже используют; cmd/trading_robot обновится на phase-7."
+  - "dedupe обрабатываемой минуты ведётся на handledMinute; точные дубли даты не добавляются в
+    историю повторно; исторические свечи (Before brokerTime) полностью исключены из решений."
+  - "go build ./... имеет pre-existing поломки в WIP-пакетах (wlattner/fund_index/
+    trading_robot_deprecated/trengin/backtests/fund) — не из этой фазы."
+
+next:
+  phase: phase-7
+  note: "Дождаться явного подтверждения пользователя перед переходом к phase-7 (интеграция
+        cmd/trading_robot/main.go: последовательность запуска bus→pm→pm.Restore→executor→strategy→
+        engine→pm.Start()/ex.Start()→Run, WireFatal(ex), graceful shutdown с дрейном in-flight)."

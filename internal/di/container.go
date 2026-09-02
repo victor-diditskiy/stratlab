@@ -11,6 +11,7 @@ import (
 	finamclient "github.com/victor-diditskiy/finam-downloader/internal/finam/client"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/provider"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
 	tsreport "github.com/victor-diditskiy/finam-downloader/internal/trading_system/report"
 )
@@ -174,13 +175,13 @@ func (c *Container) Store() *store.Store {
 }
 
 // RobotService возвращает сервис жизненного цикла робота (t-20, R1).
-func (c *Container) RobotService() *trading_system.RobotService {
-	return c.MustResolve("robotService").(*trading_system.RobotService)
+func (c *Container) RobotService() *trading_robot.RobotService {
+	return c.MustResolve("robotService").(*trading_robot.RobotService)
 }
 
 // RunManager возвращает менеджер запусков робота (t-20, R2).
-func (c *Container) RunManager() *trading_system.RunManager {
-	return c.MustResolve("runManager").(*trading_system.RunManager)
+func (c *Container) RunManager() *trading_robot.RunManager {
+	return c.MustResolve("runManager").(*trading_robot.RunManager)
 }
 
 // RealtimePriceCandleProvider возвращает провайдер потоковых цен

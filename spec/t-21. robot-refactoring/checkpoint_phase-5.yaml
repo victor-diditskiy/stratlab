@@ -1,0 +1,136 @@
+# Checkpoint — Phase 5 (стратегия universal_classic через Bus)
+# Фаза: phase-5 (plan.yaml, задачи 5.1–5.5) · T-21 robot-refactoring · 2026-08-31
+# Роль: 06-strategy-bus.md. Выполнено, ждёт подтверждения перед phase-6.
+
+phase:
+  id: phase-5
+  name: "Стратегия FuturesUniversalClassic через Bus"
+  status: "выполнено (ожидает подтверждения)"
+  requirements: "13, 14, 15, 16, 24a; решение [H] (position в HandleCandle от двигателя/PM)"
+  ac_coverage:
+    - "AC-HAPPY.3"
+    - "AC-EDGE.8"
+    - "AC-EDGE.12"
+    - "AC-RACE.7"
+  validation: >-
+    go build ./internal/trading_robot/strategies/... ./internal/trading_robot/...
+    ./internal/events/... ./internal/store/... — зелёная; go vet — чисто; gofmt — чисто;
+    go test ./internal/trading_robot/strategies/futures/universal_classic/... — ok, покрытие
+    87.5% (цель 75%, треб. 31); go test -race ./internal/trading_robot/...
+    ./internal/events/... ./internal/store/... — без гонок (AC-RACE.7); short-тесты
+    events/position/engine/store/sinktest — не регрессированы; go build ./... имеет
+    pre-existing поломки в WIP-пакетах (wlattner/fund_index/trading_robot_deprecated/trengin/
+    backtests/fund).
+
+# ---------------------- Прогресс по задачам ----------------------
+tasks:
+  - id: task-5.1
+    name: "UniversalClassic: конструктор через шину"
+    status: "done"
+    changes:
+      - "internal/trading_robot/strategies/futures/universal_classic/universal_classic.go:
+        NewFuturesUniversalClassic(bus bus, config *FuturesSimpleConfig, logger *zap.Logger) —
+        стратегия больше НЕ инжектит OrderPlacer/MockAsset/engine; узкая bus{Publish}
+        (треб. 13/24a). Публикует единое событие StrategySignal с Intent open/close
+        (треб. 14/16)."
+      - "Удалена вся машинерия engine: emit/вызов OrderPlacer/restore/подписка на свечи —
+        стратегия пассивна, её дёргает движок через HandleCandle (gap_1)."
+      - "const name='FuturesUniversalClassic', size=1; логирование через zap (треб. 29a/29b)."
+    verification:
+      - "go build ./internal/trading_robot/strategies/... — ok, без ссылок на устаревший API."
+
+  - id: task-5.2
+    name: "HandleCandle с position от PM"
+    status: "done"
+    changes:
+      - "Сигнатура HandleCandle(ctx, history, latestCandle, position *store.FinamPosition):
+        стратегия получает позицию ИЗВНЕ (PM через движок, треб. 14, gap_1) и НЕ хранит её."
+      - "Открытие: нет позиции (position==nil) + koef за порогом → StrategySignal IntentOpen со
+        стороной getOpenSide (треб. 15); окна SMA сбрасываются после открытия."
+      - "Закрытие: position != nil на CloseDealTime → IntentClose стороной, обратной position.Side
+        (треб. 15, AC-EDGE.12); koef сбрасывается. nil-гварды: нет startWindowSMA → без koef; нет
+        позиции/неизвестная сторона → закрытие пропускается без ошибки."
+    verification:
+      - "universal_classic_test.go: SkipStartWindowCandle/SkipEndWindowCandle/SkipOpenDealTimeCandle/
+        SkipDealWhenKoefBetweenThresholds/OpenThenClose/NoReopenWhenPositionOpen/
+        CloseSellPositionUsesBuy/UnknownPositionSideSkipsClose."
+
+  - id: task-5.3
+    name: "Тесты стратегии через recordingBus"
+    status: "done"
+    changes:
+      - "universal_classic_test.go/universal_classic_events_test.go: recordingBus фейк шины вместо
+        OrderPlacer-мока; новые фейки candleAt/historyFromCloses/smaHist/openPos/lastSignalOf/
+        forwardAll; окна winStart=600/winEnd=630/winOpen=660/winClose=720; пороги Long=0.5,
+        Short=-0.5."
+      - "Удалён universal_classic_restore_test.go: concern восстановления покрыт параметром
+        position в HandleCandle (NoReopenWhenPositionOpen). Покрытие 87.5% (цель 75%, треб. 31)."
+    verification:
+      - "go test -cover ./internal/trading_robot/strategies/futures/universal_classic/... — 87.5%."
+
+  - id: task-5.4
+    name: "futures_simple через сигналы шины (24a)"
+    status: "done"
+    changes:
+      - "cmd/strategy_comparison_tests/futures_simple/main.go: вместо движка/OrderPlacer-мока —
+        подписка на strategy.signal (events.TopicStrategySignal) через signalRecorder
+        (треб. 24a: харнесс слушает шину). runBacktest строит events.NewInMemoryBus,
+        NewFuturesUniversalClassic(bus, config, nil), передаёт свечу+позицию в HandleCandle и
+        ведёт позицию сам (IntentOpen→open, IntentClose→nil). buildTrades/compareDealsToTrades/
+        writeTrades/dealsEqual без изменений."
+      - "main_test.go: удалены тесты удалённых харнесс-компонентов (TestCandlesProvider_*,
+        TestRecordingOrderPlacer_RecordsOrder); оставлены чистые функции (buildTrades/dealsEqual/
+        compareDealsToTrades); добавлен TestSignalRecorder_RecordsSignalFromBus."
+    verification:
+      - "go build ./cmd/strategy_comparison_tests/futures_simple/... и go test -count=1
+        ./cmd/strategy_comparison_tests/futures_simple/... — ok; go vet/gofmt — чисто (AC-EDGE.8)."
+
+  - id: task-5.5
+    name: "Документация phase-5"
+    status: "done"
+    changes:
+      - "requirements 13–16, 24a; constraints; acceptance_criteria AC-EDGE.8/12; plan phase-5
+        задачи; checkpoint_phase-5.yaml; stage_changelog — синхронизированы с bus-реализацией."
+    verification:
+      - "Сверка text-to-code по phase-5: концепция (стратегия публикует слабо-связанный сигнал,
+        позицию не хранит) реализована 1:1."
+
+# ---------------------- Покрытие требований ----------------------
+# Требования: 13 (конструктор через шину) ✅; 14 (позиция приходит в HandleCandle, gap_1;
+#   стратегия не владеет позицией) ✅; 15 (сторона закрытия обратна position.Side) ✅;
+#   16 (публикация одного события StrategySignal с Intent) ✅; 24a (futures_simple слушает
+#   strategy.signal вместо мока OrderPlacer) ✅; 29a/29b (zap без секретов) ✅;
+#   31 (покрытие стратегии 75% — 87.5%) ✅.
+# Решения: [H] (position передаётся извне, а не принадлежит стратегии — gap_1) ✅.
+# Критерии приёмки: AC-HAPPY.3 (исполнение через Executor остаётся на PM/Executor — стратегия
+#   лишь публикует сигнал); AC-EDGE.8 (futures_simple собирается и считается без движка);
+#   AC-EDGE.12 (сторона закрытия обратна открытию) — покрыты.
+# Ограничения: интерфейсы рядом с использованием (V-17, узкая bus); ctx первым параметром;
+#   pkg/errors; zap; комментарии русские, код англ.; gofmt чист ✅.
+# Смежные файлы (п.8): движок и диалоговые потребители стратегии (engine.Strategy/New,
+#   cmd/trading_robot main, futuresSimpleTS) — этап интеграции (phase-6/7, треб. 24). На этапе 5
+#   стратегия самодостаточна через HandleCandle, намеренно сохранённую сигнатуру с position
+#   параметром; cmd/trading_robot/main.go ожидаемо сломан до phase-7.
+
+# ---------------------- Замечания / вне скоупа ----------------------
+notes:
+  - "Стратегия НЕ владеет позицией (gap_1, треб. 14): позиция приходит в HandleCandle извне.
+    Владельцы позиции и исполнения — PM и Executor (фазы 3–4); стратегия публикует слабо-связанный
+    StrategySignal с Intent open/close и уникальным RequestID (A1, треб. 6)."
+  - "Сторона закрытия определяется строго по position.Side (треб. 15, AC-EDGE.12), а не по
+    сохранённой стороне открытия — стратегия вычисляет её через getOpponentSide(sideFromString)."
+  - "restore-тест удалён как избыточный: восстановление открытой позиции покрыто кейсом
+    NoReopenWhenPositionOpen (переданная open-позиция не даёт повторное открытие и корректно
+    закрывается)."
+  - "phase-5 расширяет chain сигнала: StrategySignal → PM → Executor → Result; харнесс (движок и
+    futures_simple) сейчас дублируют PM-логику ведения синтетической позиции (открыть/закрыть по
+    интенту) — упростится на интеграции (phase-7), когда handle позиции перейдёт к реальному PM."
+  - "cmd/trading_robot/main.go пока ссылается на старую сигнатуру HandleCandle/движок — намеренно
+    не трогается в phase-5 (интеграция phase-6/8, треб. 24); go build ./... имеет pre-existing
+    поломки в WIP-пакетах, не из этой фазы."
+
+next:
+  phase: phase-6
+  note: "Дождаться явного подтверждения пользователя перед переходом к phase-6 (рефакторинг Engine:
+        engine.New(..., pm, logger), WireFatal, удаление sink/restorer, позиция от PM в HandleCandle,
+        подключение Executor в цепочку)."

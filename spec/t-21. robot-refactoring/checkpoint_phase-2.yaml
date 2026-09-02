@@ -1,0 +1,134 @@
+# Checkpoint — Phase 2 (данные и аудит: enum-status позиции + position_events)
+# Фаза: phase-2 (plan.yaml, задачи 2.1–2.6) · T-21 robot-refactoring · 2026-08-31
+# Роль: 05-task-execution.md. Выполнено, ждёт подтверждения перед phase-3.
+
+phase:
+  id: phase-2
+  name: "Данные и аудит: enum-status позиции + position_events"
+  status: "выполнено (ожидает подтверждения)"
+  requirements: "25, 25a, 26, 26b–26f, 39 (V-22); решения [B], [C], [D], [F], A3"
+  ac_coverage:
+    - "AC-HAPPY.2"
+    - "AC-HAPPY.4"
+    - "AC-HAPPY.9"
+    - "AC-RACE.5"
+    - "AC-EDGE.10"
+    - "AC-ERR.1"
+  validation: "go build ./internal/store/... ./internal/trading_robot/... ./internal/monitoring/... ./internal/events/... и потребителей (di, cmd/trading_robot) — зелёные; go vet — чисто (кроме pre-existing report.go json tag); gofmt — чисто; go test -short затронутых пакетов — ok; integration-тесты написаны, скипаются без TEST_DATABASE_URL."
+
+# ---------------------- Прогресс по задачам ----------------------
+tasks:
+  - id: task-2.1
+    name: "Миграция enum status в finam_positions"
+    status: "done"
+    changes:
+      - "migrations/20260831000001_add_position_status.sql: ADD COLUMN status VARCHAR(20);
+        UPDATE is_open→status ('open'/'closed'); SET NOT NULL; index → (robot_id, status)
+        частичный WHERE status='open' (решение [B]); opened_at DROP NOT NULL (draft без
+        времени открытия, [C]); DROP COLUMN is_open. Down — обратное восстановление
+        is_open из status и индекса (robot_id, is_open)."
+    verification:
+      - "goose Up/Down зеркально-обратимы и идемпотентны (дрос/пересоздание через IF EXISTS/DROP)."
+      - "Индекс восстановления — по открытым (source of truth рестарта, треб. 26)."
+
+  - id: task-2.2
+    name: "Миграция таблицы position_events"
+    status: "done"
+    changes:
+      - "migrations/20260831000002_create_position_events.sql: append-only журнал —
+        position_id, robot_id, run_id, symbol, from_status→to_status, event_time (DEFAULT NOW()),
+        request_id (сквозная трассировка A1), order_id. Без UPDATE/DELETE-конвенции (треб. 26b–26f).
+        Индексы по position_id/robot_id/symbol для читаемых запросов истории."
+    verification:
+      - "finam_positions остаётся источником истины; position_events — audit-trail (26e)."
+
+  - id: task-2.3
+    name: "Поле status и методы двухфазного создания в PositionStore"
+    status: "done"
+    changes:
+      - "internal/store/finam_position.go: IsOpen bool → Status string; константы
+        PositionStatusDraft/Open/Closed/Failed; PositionEvent{D..., FromStatus, ToStatus, RequestID *str,
+        OrderID *str}."
+      - "internal/store/position_store.go: CreatePosition(status=..., возвращает id) создаёт
+        позицию + атомарно пишет начальное событие; GetOpenPositionsByRobot (status='open'),
+        GetDraftPositionsByRobot (status='draft'), CountByStatus (замена CountByIsOpen, [B]),
+        MarkOpen(id, openOrderID, openedAt), MarkFailed(id), ClosePosition(id, closeOrderID,...)."
+    verification:
+      - "go build ./internal/store/...; методы двухфазного создания присутствуют и компилируются (треб. 25a/26)."
+
+  - id: task-2.4
+    name: "Транзакционные методы unit-of-work (переход + аудит)"
+    status: "done"
+    changes:
+      - "position_store.go: общий helper transition → inTx (BeginTx/Commit+Rollback, WithTx):
+        чтение позиции → проверка допустимости → apply (UPDATE) → insertEvent в той же sql.Tx (решение
+        [F], треб. 26, AC-RACE.5). Сентинелы ErrPositionNotFound, ErrPositionInvalidTransition."
+      - "Идемпотентность (AC-EDGE.10): переход в уже достигнутый to-status — no-op без дубля аудита;
+        недопустимый переход (из closed/failed) — ErrPositionInvalidTransition (AC-ERR.1)."
+      - "draft→failed (откат «зависшего» draft, 26a/AC-ERR.1): MarkFailed (request_id/order_id не пишутся)."
+    verification:
+      - "Переход и аудит — в одной транзакции; applied через s.getDB(tctx) (tx-or-db из context.go)."
+
+  - id: task-2.5
+    name: "OrderPlaceTimeout 10s → 5s"
+    status: "done"
+    changes:
+      - "internal/config/timeout.go: OrderPlaceTimeout = 5 * time.Second (было 10s, V-22/треб. 39);
+        GracefulShutdownTimeout остаётся 5s."
+    verification:
+      - "OrderPlaceTimeout == 5 * time.Second."
+
+  - id: task-2.6
+    name: "Integration-тесты store против реальной БД"
+    status: "done"
+    changes:
+      - "internal/store/robot_infra_store_test.go: TestPositionStore_OpenCloseAndRecovery и
+        CloseKeepsNullOnRealPath переведены на Status-константы."
+      - "Добавлены: TestPositionStore_TwoPhaseDraftToOpenAndAudit (draft→GetDraft→MarkOpen→
+        GetOpen→Close + чтение аудита draft→open→closed + CountByStatus, AC-RACE.5/AC-EDGE.6);
+        TestPositionStore_TransitionsIdempotentAndInvalid (идемпотентность без дублей аудита,
+        AC-EDGE.10; переход из closed — ErrPositionInvalidTransition, AC-ERR.1);
+        TestPositionStore_MarkFailedFromDraft (draft→failed → не открывается)."
+      - "Потребители обновлены: engine/sink.go (Status вместо IsOpen), monitoring/metrics.go
+        (CountByStatus вместо CountByIsOpen), metrics_test.go/sinktest/restore_open_positions_test.go
+        (Status-литералы)."
+    verification:
+      - "go test -short ./internal/store/... ./internal/trading_robot/... ./internal/monitoring/...
+        ./internal/events/... — ok (интеграционные скипаются без TEST_DATABASE_URL)."
+
+# ---------------------- Проверка по 05-task-execution ----------------------
+# Требования: 25/25a (enum status, миграция is_open→status, opened_at на open а не draft) ✅;
+#   26 (двухфазное создание draft→open, unit-of-work перехода+аудита, source of truth = finam_positions) ✅;
+#   26b–26f (append-only position_events, состав записи, транзакционный писатель PM, читабельность
+#   истории, начальное состояние) ✅ (таблица+методы+тесты); 39 (OrderPlaceTimeout 5s, V-22) ✅.
+# Решения: [B] (индекс (robot_id,status), CountByIsOpen→CountByStatus/GetOpen) ✅; [C] (opened_at на open) ✅;
+#   [D] (простановка open_order_id на MarkOpen) ✅; [F] (переход+аудит в одной sql.Tx) ✅; A3 (позиции в store) ✅.
+# Критерии приёмки: AC-HAPPY.2 (двухфазное создание, PM владелец) ✅ (store-тесты);
+#   AC-HAPPY.4 (статусы/миграция) ✅; AC-HAPPY.9 (position_events) ✅; AC-RACE.5 (транзакционность) ✅ (unit-of-work);
+#   AC-EDGE.10 (идемпотентность повторной доставки) ✅; AC-ERR.1 (failed/недопустимые переходы) ✅.
+# Ограничения: enum status (draft/open/closed/failed), без is_open; timestamp UTC; pkg/errors;
+#   миграции goose с Up/Down; unit-of-work без лока поверх сети (V-20) ✅.
+# Кодстайл: ctx первым параметром; errors.Wrap через pkg/errors; gofmt чист; комментарии русские, код англ. ✅.
+# Смежные файлы (п.8): обновлены все потребители FinamPosition/CountByIsOpen (sink.go, metrics.go,
+#   тесты). Исследовательский стек internal/trading_system/backtests имеет свой IsOpened() —
+#   не относится к store.FinamPosition, не трогается.
+
+# ---------------------- Замечания / вне скоупа ----------------------
+notes:
+  - "integration-тесты store против TEST_DATABASE_URL написаны, но в этом окружении (нет
+    TEST_DATABASE_URL) скипаются — их прогон требует настроенной тестовой БД (go test без -short
+    + TEST_DATABASE_URL)."
+  - "Pre-existing (НЕ вызваны фазой 2): go test -short падает в
+    internal/trading_robot/strategies/futures/universal_classic (TestUniversalClassic_SkipDealWhenKoefBetweenThresholds,
+    TestUniversalClassic_ThreeConsecutiveDeals) — чистые стратегические тесты на мок-ордерах,
+    не зависят от store/БД/таймаута; стратегические файлы — перемещённый фаза-0 контент (без моих
+    content-правок). go vet: pre-existing замечание report.go 'avg_loss_bars' json tag."
+  - "CountByStatus введён как единый счётчик по статусу (используется metrics.go для open/closed);
+    не является возвратом булевого API. треб. 26e читаемость истории покрыта
+    GetPositionEventsByPositionID."
+
+next:
+  phase: phase-3
+  note: "Дождаться явного подтверждения пользователя перед переходом к phase-3 (PositionManager:
+        владелец позиций, draft→open/failed по ExecutionResult, in-flight гейт V-20, подписки
+        strategy.signal/execution.result на шине)."
