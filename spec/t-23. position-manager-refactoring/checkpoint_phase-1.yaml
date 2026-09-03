@@ -1,0 +1,43 @@
+# Checkpoint — Phase 1: События шины (RobotID/PositionID/Critical)
+Задача: T-23. position-manager-refactoring
+Дата: 2026-09-03
+Статус: ✅ ВЫПОЛНЕНО
+
+## Прогресс по задачам
+- task-1.1 (events/types.go) — ✅ сделано.
+- task-1.2 (обновление конструкторов StrategySignal, M1) — ✅ сделано.
+
+## Изменения в рамках задач
+
+### task-1.1 — internal/events/types.go
+- StrategySignal: добавлены поля `RobotID string` и `PositionID string` с док-комментарием
+  (робочие атрибуты, треб. 6/N5/A1/Q2/K5).
+- ExecutionResult: добавлено поле `Critical bool` (K1/K2, треб. 6/12) с комментарием о семантике
+  критического сбоя персиста размещённого ордера (ордер у брокера, но не в БД).
+- PositionID семантика: пустая строка = «не задан»; заполняется ТОЛЬКО на IntentClose (N5,
+  AC-EDGE.4); RobotID заполняет стратегия, фасады фильтруют по нему (Q5, AC-EDGE.11).
+
+### task-1.2 — обновление тестов/издателей (M1)
+- internal/events/bus_test.go: сигнал open получил `RobotID: "robot-a"`.
+- internal/trading_robot/bench/tradepath_bench_test.go: open-сигнал получил `RobotID: "bench-robot"`.
+- cmd/strategy_comparison_tests/futures_simple/main_test.go: open-сигнал получил `RobotID: "robot-a"`.
+- (Издатель universal_classic.publishSignal заполнит RobotID в task-7.2 — N1; сейчас поля новые,
+  литералы keyed → компиляция сохранена.)
+
+## Верификация соответствия
+- requirements.md треб. 6 (N1/N5, RobotID/PositionID), треб. 6 К1 и треб. 12 (Critical) — выполняется
+  на уровне контракта событий.
+- acceptance_criteria.md AC-HAPPY.1/2, AC-EDGE.4, AC-ERR.6 — покрываются наличием полей.
+- constraints.md «ОБЯЗАН: internal/events/types.go — добавить RobotID/PositionID в StrategySignal и
+  Critical в ExecutionResult» — выполнено.
+- code-style: комментарии на русском, struct + godoc, порядок полей сохранён, gofmt.
+
+## Проверка (команды)
+- go build ./internal/events/... ./internal/trading_robot/... ./cmd/trading_robot/... ./internal/monitoring/...
+  ./cmd/strategy_comparison_tests/... → OK (RELEVANT_BUILD_OK)
+- go test ./internal/events/... -count=1 → ok
+- go vet ./internal/events/... ./cmd/strategy_comparison_tests/... → чисто
+
+## Замечания
+- Пакеты вне scope (feature_importance/fund_index/trading_robot_deprecated/trengin) сломаны изначально,
+  к T-23 отношения не имеют — не правим.

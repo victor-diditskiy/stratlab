@@ -1,0 +1,62 @@
+# Checkpoint — Phase 3: Ядро PositionBook (факты, гейты, восстановление в канон)
+Задача: T-23. position-manager-refactoring
+Дата: 2026-09-03
+Статус: ✅ ВЫПОЛНЕНО
+
+## Прогресс по задачам
+- task-3.1 (book.go: PositionBook + bookSegment + интерфейс ядра) — ✅ сделано.
+- task-3.2 (book_recovery.go: восстановление в канон N3 + side-сверка N4) — ✅ сделано.
+- task-3.3 (book.go: обработка сигналов/результатов в каноне) — ✅ сделано (вместе с 3.1 в book.go).
+
+## Изменения в рамках задач
+
+### task-3.1/3.3 — internal/trading_robot/position/book.go (новый)
+- `PositionBook` — единое робот-агностичное ядро: реестр сегментов по robotID (Segment(robotID)),
+  общие зависимости (bus/positions/localOrders/orders/logger). Robot-agnostic: не знает про
+  started/эскалацию/метрики/подписки.
+- `bookSegment` — сегмент одного робота: канон `byPos[positionID]`, индекс `bySymbol[symbol]`,
+  `pending[symbol]` (in-flight), `pendingPos[symbol]` (26g), `doors` (задел), `segMu` per-сегмент.
+  runID/exchange — поля сегмента (SetRunID/SetExchange; рестарт → новый run, тот же сегмент, треб. 17).
+- Интерфейс сегмента БЕЗ robotID в аргументах (треб. 5/Q5): HandleStrategySignal, HandleExecutionResult,
+  GetPosition, RestorePositions. robotID — контекст сегмента.
+- `SignalOutcome` — итог для фасада (Rejected+Reason / Published), чтобы ядро НЕ выполняло
+  метрики/эскалацию (K1): фасад интерпретирует. Критические ошибки персиста/публикации — error.
+- Обработка: onOpenSignal (гейты pending/duplicate/open_pending → CreatePosition draft → связка →
+  Publish ExecutionRequest), onCloseSignal (гейты + **валидация PositionID N5/AC-EDGE.4** → Publish),
+  applyOpenResult (MarkOpen + канон byPos/bySymbol, delete pending), applyCloseResult (ClosePosition +
+  удаление из канона), findPending по requestID (AC-EDGE.2).
+- Лок-дисциплина V-20: segMu — короткая секция только памяти; SQL/Publish вне лока.
+
+### task-3.2 — internal/trading_robot/position/book_recovery.go (новый)
+- `parseOrderLabel` — разбирает метку robotID:positionID:side с ИЗВЛЕЧЕНИЕМ стороны (N4), в отличие
+  от устаревшего parseComment.
+- `RestorePositions(ctx, runID, accountID, symbol)` — открытые → канон (N3); draft: сначала локальная
+  заявка (tryRestoreFromLocalOrder, 26a-viii, side-сверка), затем брокерская сверка (GetOrders +
+  метка); **side-сверка метки с d.Side** (AC-EDGE.12): несовпадение → откат direction_mismatch.
+  Сбои персиста/GetOrders возвращаются error (фасад эскалирует, AC-ERR.2/5).
+- restoreOpen/restorePending/restoreRollback пишут в канон сегмента (addOpen → byPos/bySymbol),
+  а НЕ в старые open[symbol] (N3).
+
+### internal/trading_robot/position/book_test.go (новый) — 20 тестов
+Покрыты AC-HAPPY.1/2/4/5/7, AC-EDGE.1/2/3/4/7/8/10/12, AC-ERR.1/2/5, side-сверка (N4),
+взаимно независимые два робота на одном символе (AC-EDGE.1), восстановление в канон (N3),
+PositionID-валидация (N5), локальная заявка направления (AC-EDGE.10).
+
+## Верификация соответствия
+- requirements.md треб. 1–5, 13, 15, 17, 18; N3/N4/N5 — выполнено.
+- acceptance_criteria.md HAPPY.1/2/4/5/7, EDGE.1/2/3/4/7/8/10/12, ERR.1/2/5 — покрыты тестами книги.
+- constraints.md «ОБЯЗАН: book.go (+тест); восстановление в канон byPos/bySymbol (N3)» — выполнено.
+- code-style: gofmt, комментарии на русском, контекст, pkg/errors wrap.
+
+## Проверка (команды)
+- go build ./internal/trading_robot/... ./cmd/trading_robot/... → BUILD_OK
+- go vet ./internal/trading_robot/position/... → VET_OK
+- go test ./internal/trading_robot/position/... -count=1 → ok (все, включая старые manager-тесты)
+- go test -race ./internal/trading_robot/position/... -count=1 → ok
+
+## Замечания
+- Старый manager.go НЕ тронут (будет редуцирован в phase-7); book — новый самостоятельный компонент.
+  parseComment (без side) остаётся в manager.go до его удаления; book использует parseOrderLabel (с side).
+- Started-гейт и эскалация/метрики — фасада (phase 4): ядро не проверяет started и не эскалирует
+  (возвращает error/outcome). AC-EDGE.9 (stress конкурентности двух горутин) — будет на фасаде (phase 4);
+  здесь межсегментная независимость проверена тестом двух роботов + -race.

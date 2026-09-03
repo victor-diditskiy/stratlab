@@ -1,0 +1,56 @@
+# Checkpoint — Phase 6: Движок — New возвращает error, fail-fast (M6)
+Задача: T-23. position-manager-refactoring
+Дата: 2026-09-03
+Статус: ✅ ВЫПОЛНЕНО
+
+## Прогресс по задачам
+- task-6.1 (engine.go: сигнатура New (*engine, error) + fail-fast) — ✅ сделано.
+- task-6.2 (engine_test.go: актуализация под новую сигнатуру + fail-fast тест) — ✅ сделано.
+
+## Изменения в рамках задач
+
+### task-6.1 — internal/trading_robot/engine/engine.go
+- `engine.New` меняет сигнатуру на `(*engine, error)` и выполняет fail-fast: если positions НЕ реализует
+  fatalHandlerSetter (не фасад/PM) → `return nil, errors.New("positions must implement fatalHandlerSetter
+  (facade/pm)")` (M6/AC-ERR.3). Раньше слабый интерфейс молча не провязывал эскалацию — фатальные
+  ошибки позиции не останавливали бы робота.
+- `WireFatal(fs fatalHandlerSetter)` удалён (K1/AC-ERR.6): Executor не fatalHandlerSetter и сам не
+  эскалирует; у движка остаётся ровно один провяз — фасад/PM из конструктора (fh := positions.(...)).
+  grep WireFatal → только комментарии (метода нет).
+
+### internal/trading_robot/engine/engine_test.go
+- Фикстура newEngineFixture и TestEngine_New: New теперь возвращает error — обрабатывается (fixture —
+  panic, т.к. fakePosManager реализует fatalHandlerSetter).
+- Удалён TestEngine_WireFatal + тип fakeFatalSetter (WireFatal нет).
+- Добавлен TestEngine_New_FailFastNotFatalSetter (AC-ERR.3): New с plainPosManager (positionManager без
+  SetFatalHandler) → ошибка, движок nil.
+- Починены ранние падения (mock-несоответствие `SBER` vs `SBER@MISX`): фикстуры newEngine/
+  newEngineWithSecurities ожидают FindBy(TradeCode: GetTickerFromSymbol(testSymbol))=SBER, т.к.
+  engine.run вызывает getSecurity(ticker). Прямые getSecurity-тесты (вызов с testSymbol напрямую)
+  не тронуты — они закономерно ждут символа.
+
+### cmd/trading_robot/main.go
+- engine.New обрабатывает error → stdlog.Fatalf (fail-fast на старте). WireFatal(ex) уже убран в phase-5.
+
+## Верификация соответствия
+- requirements.md: треб. 31/M6 (engine.New → (*engine, error), fail-fast), треб. 12/6/K1 (эскалация —
+  у фасада; WireFatal удалён) — выполнено.
+- acceptance_criteria.md: AC-ERR.3 (движок не создаётся, если PM не реализует fatalHandlerSetter) —
+  покрыто TestEngine_New_FailFastNotFatalSetter.
+- constraints.md: «engine.New возвращает error при не-фасаде; WireFatal убран» — выполнено.
+
+## Проверка (команды)
+- go build ./cmd/trading_robot/... ./internal/trading_robot/... → BUILD_OK
+- go vet ./internal/trading_robot/engine/... → VET_OK
+- go test -race ./internal/trading_robot/engine/... -count=1 → ok
+- go test -race ./internal/trading_robot/... -count=1 → ok (все подпакеты)
+- grep WireFatal → только комментарии (метод удалён)
+
+## Замечания
+- Разобран предсуществующий беспорядок с символом (GetTickerFromSymbol на стр.133 engine.go): изменение
+  на ветке интерпретировано как намеренный рефактор (поиск security по тикеру, а не по полному символу).
+  Тесты актуализированы под него; обратное решение (вернуть getSecurity(symbol)) не применялось, т.к.
+  удалило бы чужую незакоммиченную правку.
+- phase-7 меняет композицию main.go на фасад: сейчас main всё ещё передаёт старый Manager как positions
+  и вызывает pm.Start() (процессный) — движок собирается и работает, т.к. Manager реализует
+  fatalHandlerSetter. Провязка на фасад — в phase-7.

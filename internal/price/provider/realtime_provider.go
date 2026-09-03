@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"github.com/victor-diditskiy/finam-downloader/internal/tools"
 	"log"
 	"regexp"
 	"strings"
@@ -94,7 +95,7 @@ func (p *RealtimePriceCandleProvider) Run(ctx context.Context, symbol string, ti
 		return fmt.Errorf("неверный формат символа: ожидается symbol@MIC, получено %s", symbol)
 	}
 
-	ticker := getTickerFromSymbol(symbol)
+	ticker := tools.GetTickerFromSymbol(symbol)
 	if ticker == "" {
 		return fmt.Errorf("cant get ticker from symbol %s", symbol)
 	}
@@ -308,16 +309,4 @@ func (p *RealtimePriceCandleProvider) IsRunning() bool {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	return p.running
-}
-
-func getTickerFromSymbol(symbol string) string {
-	// Регулярное выражение: захватывает все символы до первого символа @
-	matches := tickerFindRegexp.FindStringSubmatch(symbol)
-
-	if len(matches) > 1 {
-		ticker := matches[1]
-		return ticker
-	}
-
-	return ""
 }

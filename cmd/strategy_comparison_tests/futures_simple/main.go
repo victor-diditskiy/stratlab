@@ -88,7 +88,7 @@ func (m *signalRecorder) takeRecords() []orderRecord {
 
 // ============= Прогон на исторических данных =============
 
-func runBacktest(ctx context.Context, glued []*store.PriceCandle, config *trading_system.FuturesSimpleConfig, warmup int) []orderRecord {
+func runBacktest(ctx context.Context, glued []*store.PriceCandle, config *trading_system.FuturesSimpleConfig, warmup int, securities store.SecuritiesStoreInterface) []orderRecord {
 	encCfg := zapcore.EncoderConfig{
 		TimeKey:        "ts",
 		LevelKey:       "level",
@@ -110,7 +110,7 @@ func runBacktest(ctx context.Context, glued []*store.PriceCandle, config *tradin
 	// Nop-логгер: stdout занят выводом сделок/сравнения; стратегия и шина логируют на debug,
 	// для харнесса они не нужны.
 	bus := events.NewInMemoryBus(logger)
-	strategy := universal_classic.NewFuturesUniversalClassic(bus, config, logger)
+	strategy := universal_classic.NewFuturesUniversalClassic(bus, securities, config, "robot-1", "run-1", logger)
 
 	rec := &signalRecorder{}
 	_, _ = bus.Subscribe(events.TopicStrategySignal, rec.handle)
@@ -180,7 +180,7 @@ func main() {
 	}
 	log.Printf("Склеенных свечей получено: %d", len(glued))
 
-	records := runBacktest(ctx, glued, config, 30)
+	records := runBacktest(ctx, glued, config, 30, c.SecuritiesStore())
 	log.Printf("Всего заявок размещено: %d", len(records))
 
 	trades := buildTrades(records)

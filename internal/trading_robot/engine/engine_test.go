@@ -15,6 +15,7 @@ import (
 	clientmock "github.com/victor-diditskiy/finam-downloader/internal/finam/client/mock"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	mock_store "github.com/victor-diditskiy/finam-downloader/internal/store/mocks"
+	"github.com/victor-diditskiy/finam-downloader/internal/tools"
 )
 
 const testSymbol = "SBER@MISX"
@@ -170,27 +171,11 @@ func (p *fakePosManager) trigger(err error) {
 	}
 }
 
-// fakeFatalSetter — сущность с колбэком фатальной ошибки (аналог Executor для WireFatal).
-type fakeFatalSetter struct {
-	mu      sync.Mutex
-	handler func(error)
-}
+// plainPosManager — тривиальный positionManager БЕЗ SetFatalHandler: не является фасадом/PM,
+// для движка Не fails-fast (M6/AC-ERR.3): эскалацию провязать нельзя.
+type plainPosManager struct{}
 
-func (f *fakeFatalSetter) SetFatalHandler(fn func(error)) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.handler = fn
-}
-
-// trigger вызывает колбэк фатальной ошибки, установленный через WireFatal.
-func (f *fakeFatalSetter) trigger(err error) {
-	f.mu.Lock()
-	h := f.handler
-	f.mu.Unlock()
-	if h != nil {
-		h(err)
-	}
-}
+func (plainPosManager) GetPosition(_ string) *store.FinamPosition { return nil }
 
 type engineFixture struct {
 	e     *engine
@@ -210,8 +195,13 @@ func newEngineFixture(ctrl *gomock.Controller) *engineFixture {
 	pm := &fakePosManager{}
 	sec := mock_store.NewMockSecuritiesStoreInterface(ctrl)
 
+	// fakePosManager реализует fatalHandlerSetter → New не может вернуть ошибку (fail-fast проходит).
+	e, err := New(sec, svc, prov, strat, pm, zap.NewNop())
+	if err != nil {
+		panic(err)
+	}
 	return &engineFixture{
-		e:     New(sec, svc, prov, strat, pm, zap.NewNop()),
+		e:     e,
 		sec:   sec,
 		svc:   svc,
 		prov:  prov,
@@ -225,7 +215,7 @@ func newEngineFixture(ctrl *gomock.Controller) *engineFixture {
 func newEngine(ctrl *gomock.Controller) *engineFixture {
 	fx := newEngineFixture(ctrl)
 	fx.sec.EXPECT().
-		FindBy(gomock.Any(), store.SecurityFilter{TradeCode: testSymbol}).
+		FindBy(gomock.Any(), store.SecurityFilter{TradeCode: tools.GetTickerFromSymbol(testSymbol)}).
 		Return([]*store.Security{{TradeCode: testSymbol}}, nil).AnyTimes()
 	return fx
 }
@@ -235,7 +225,7 @@ func newEngine(ctrl *gomock.Controller) *engineFixture {
 func newEngineWithSecurities(ctrl *gomock.Controller, securities []*store.Security) *engineFixture {
 	fx := newEngineFixture(ctrl)
 	fx.sec.EXPECT().
-		FindBy(gomock.Any(), store.SecurityFilter{TradeCode: testSymbol}).
+		FindBy(gomock.Any(), store.SecurityFilter{TradeCode: tools.GetTickerFromSymbol(testSymbol)}).
 		Return(securities, nil).AnyTimes()
 	return fx
 }
@@ -329,7 +319,8 @@ func TestEngine_New(t *testing.T) {
 	pm := &fakePosManager{}
 	sec := mock_store.NewMockSecuritiesStoreInterface(ctrl)
 
-	e := New(sec, svc, prov, strat, pm, zap.NewNop())
+	e, err := New(sec, svc, prov, strat, pm, zap.NewNop())
+	require.NoError(t, err)
 
 	require.Equal(t, sec, e.securities, "SecurityStore провязывается в конструктор")
 	require.Equal(t, svc, e.assetService)
@@ -342,6 +333,23 @@ func TestEngine_New(t *testing.T) {
 	require.NotNil(t, e.errChan)
 	// Эскалация PM провязывается из конструктора (AC-ERR.5): движок установил колбэк.
 	require.NotNil(t, pm.handler, "PM должен получить колбэк фатальной ошибки от движка")
+}
+
+// TestEngine_New_FailFastNotFatalSetter покрывает M6/AC-ERR.3: New с positions, НЕ реализующим
+// fatalHandlerSetter (не фасад/PM), возвращает ошибку вместо молчаливого игнорирования.
+func TestEngine_New_FailFastNotFatalSetter(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	svc := clientmock.NewMockAssetService(ctrl)
+	prov := clientmock.NewMockLatestCandlesProvider(ctrl)
+	strat := &fakeStrategy{name: "fake"}
+	sec := mock_store.NewMockSecuritiesStoreInterface(ctrl)
+
+	// Простой positionManager без SetFatalHandler — эскалацию провязать нельзя (не фасад/PM).
+	e, err := New(sec, svc, prov, strat, plainPosManager{}, zap.NewNop())
+	require.Error(t, err, "positions без fatalHandlerSetter должен дать ошибку (fail-fast)")
+	require.Nil(t, e, "движок не создаётся при fail-fast")
 }
 
 // TestEngine_New_WiresPositionManagerFatal — эскалация PM из конструктора: вызов pm.trigger
@@ -362,30 +370,6 @@ func TestEngine_New_WiresPositionManagerFatal(t *testing.T) {
 	require.ErrorIs(t, err, sentinelErr, "фатальная ошибка PM уходит в errChan")
 	// Эскалация инициирована вне run-горутины (обработчик PM): errChan закрывает штатный
 	// выход по ctx.Done, поэтому останавливаем движок и дожидаемся закрытия канала.
-	cancel()
-	waitErrClose(t, errC)
-}
-
-// TestEngine_WireFatal — WireFatal связывает эскалацию исполнителя (Executor) в errChan (треб. 18,
-// AC-ERR.5): вызов ex.trigger останавливает движок.
-func TestEngine_WireFatal(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-
-	fx := newEngine(ctrl)
-	ex := &fakeFatalSetter{}
-	fx.e.WireFatal(ex)
-
-	_, cancel, errC := startWithEmptyHistory(t, fx, time.Time{})
-	defer cancel()
-
-	require.Eventually(t, func() bool { return ex.handler != nil }, time.Second, time.Millisecond)
-	// trigger в горутине: escalate ждёт читателя небуферизованного errChan.
-	go ex.trigger(sentinelErr)
-
-	err := readErr(t, errC)
-	require.ErrorIs(t, err, sentinelErr, "фатальная ошибка Executor уходит в errChan")
-	// Эскалация инициирована вне run-горутины (обработчик Executor): закрывает errChan по ctx.Done.
 	cancel()
 	waitErrClose(t, errC)
 }

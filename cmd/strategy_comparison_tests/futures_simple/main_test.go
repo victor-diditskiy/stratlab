@@ -26,10 +26,11 @@ func TestSignalRecorder_RecordsSignalFromBus(t *testing.T) {
 	rec.setNow(at)
 
 	err = bus.Publish(context.Background(), &events.StrategySignal{
-		Intent: events.IntentOpen,
-		Symbol: "CNY@RTSX",
-		Side:   v1.Side_SIDE_BUY,
-		Size:   1,
+		Intent:  events.IntentOpen,
+		Symbol:  "CNY@RTSX",
+		Side:    v1.Side_SIDE_BUY,
+		Size:    1,
+		RobotID: "robot-a",
 	})
 	require.NoError(t, err)
 

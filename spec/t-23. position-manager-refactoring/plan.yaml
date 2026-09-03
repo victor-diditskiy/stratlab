@@ -1,0 +1,416 @@
+plan:
+  name: "Общий PositionManager: PositionBook + per-robot фасады"
+  jira_id: "T-23"
+  service: "finam-downloader"
+  spec_dir: "spec/t-23. position-manager-refactoring"
+  phases:
+    - id: phase-1
+      name: "События шины: RobotID/PositionID/Critical (инфраструктура)"
+      description: >
+        Расширить контракт событий: StrategySignal получает обязательные RobotID и PositionID,
+        ExecutionResult — признак Critical. Это базовое изменение интерфейсов, от которого зависят
+        все дальнейшие фазы (M1/N1/N5/K1).
+      tasks:
+        - id: task-1.1
+          name: "Расширить события в events/types.go"
+          description: >
+            Добавить поля RobotID и PositionID в StrategySignal (см. треб. 6/N5: RobotID заполняет
+            стратегия, PositionID — только на IntentClose). Добавить поле Critical bool в
+            ExecutionResult (треб. 6/12, K1). Обновить док-комментарии.
+          artifact: "internal/events/types.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-EDGE.4"
+            - "AC-ERR.6"
+          validation: "go build ./...; поля присутствуют в структурах; стратегия на IntentClose заполняет PositionID, RobotID — всегда"
+        - id: task-1.2
+          name: "Обновить конструкторы StrategySignal в тестах/издателе (M1)"
+          description: >
+            Привести места создания StrategySignal к новым полям: events/bus_test.go,
+            bench/tradepath_bench_test.go, cmd/strategy_comparison_tests/futures_simple/main_test.go
+            (заполнить RobotID; PositionID при IntentClose). Убедиться, что имена полей в
+            редактируемых литералах явные.
+          artifact: "internal/events/bus_test.go"
+          depends_on:
+            - "task-1.1"
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.1"
+          validation: "go test ./internal/events/... ./cmd/strategy_comparison_tests/... ./bench/... — компилируется и зелёное"
+      checkpoint:
+        description: "События расширены, лист компилируется"
+        criteria:
+          - "go build ./... без ошибок"
+          - "go test ./internal/events/... зелёное (bus_test обновлён)"
+          - "RobotID/PositionID/Critical присутствуют в событиях"
+
+    - id: phase-2
+      name: "Метрики: robotID в SignalRejected (C2/M5/M2)"
+      description: >
+        Изменить интерфейс metricsRecorder: SignalRejected теперь принимает robotID как значение-лейбл.
+        Prometheus-лейблы НЕ расширяем (M2 отложено) — меняется только сигнатура интерфейса.
+      tasks:
+        - id: task-2.1
+          name: "Обновить metricsRecorder и TradingRecorder"
+          description: >
+            В internal/trading_robot/position/manager.go интерфейс metricsRecorder: SignalRejected(symbol,
+            reason) → SignalRejected(robotID, symbol, reason), обновить nopMetrics. В
+            internal/monitoring/metrics.go: TradingRecorder.SignalRejected(robotID, symbol, reason) —
+            лейблы prometheus оставить как есть (M2 отложено): robotID логируется/не влияет на вектор.
+          artifact: "internal/trading_robot/position/manager.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.8"
+          validation: "go build ./...; интерфейс metricsRecorder и TradingRecorder обновлены сигнатурно"
+        - id: task-2.2
+          name: "Обновить тесты/использования SignalRejected"
+          description: >
+            Обновить вызовы m.metrics.SignalRejected(...) в манеджер-логике (впоследствии переедут в
+            фасад) и monitoring/metrics_test.go: добавить robotID аргументом. Fake metricsRecorder в
+            тестах фасада проверяет robotID-лейбл (AC-HAPPY.8).
+          artifact: "internal/monitoring/metrics_test.go"
+          depends_on:
+            - "task-2.1"
+          skills_to_load:
+            - "core/testing"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.8"
+          validation: "go test ./internal/monitoring/... — зелёное"
+      checkpoint:
+        description: "Интерфейс метрик переведён на robotID-лейбл"
+        criteria:
+          - "go build ./... без ошибок"
+          - "SignalRejected сигнатура содержит robotID"
+          - "prometheus-лейблы не расширены (M2)"
+
+    - id: phase-3
+      name: "Ядро PositionBook (факты, гейты, восстановление в канон)"
+      description: >
+        Ядро-владелец фактов: PositionBook + bookSegment (сегменты по robotID),
+        byPos/bySymbol/pending/pendingPos/doors и segMu per-сегмент (треб. 1–5, 13, 15, 18; N3/N4).
+        Перенос логики обработки событий и восстановления из current Manager в канон книги сегмента.
+      tasks:
+        - id: task-3.1
+          name: "book.go: PositionBook + bookSegment + интерфейс ядра"
+          description: >
+            Создать PositionBook (робот-агностичное) с сегментами по robotID. bookSegment: канон
+            byPos map[positionID]*FinamPosition, индекс bySymbol []*FinamPosition, pending
+            map[symbol]pendingEntry, pendingPos, doors (robotID,symbol)→счётчик, segMu. Методы без
+            явного robotID в аргументах (фасад держит сегмент): HandleStrategySignal(ctx, sig),
+            HandleExecutionResult(ctx, res), GetPosition(symbol), RestorePositions(ctx, runID,
+            accountID, symbol). Инвариант v1 (≤1 открытой на (robotID,symbol)) + комментарий-задел
+            (doors/срез as задел, треб. 2).
+          artifact: "internal/trading_robot/position/book.go"
+          depends_on:
+            - "task-1.1"
+            - "task-2.1"
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading-strategy"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.4"
+            - "AC-EDGE.1"
+            - "AC-EDGE.3"
+            - "AC-EDGE.4"
+            - "AC-EDGE.9"
+          validation: "go build ./...; book_test зелёное (гейты pending/doors, bySymbol-выборка, инвариант v1)"
+        - id: task-3.2
+          name: "book_recovery.go: восстановление в канон (N3) + side-сверка (N4)"
+          description: >
+            Перенести в ядро логику восстановления «как факт» из Manager: parseComment — теперь
+            извлекает и сторону (side) из метки robotID:positionID:side (N4, AC-EDGE.12);
+            classifyOrder/brokerOutcome, tryRestoreFromLocalOrder, restoreOpen, restorePending,
+            restoreRollback. ВСЕ функции пишут в канон книги сегмента byPos[positionID] +
+            bySymbol[] (N3), а НЕ в старые symbol-ключевые карты. Side метки используется как
+            доп. сверка направления с d.Side (AC-EDGE.12); локальная заявка противоположной стороны
+            не считается открывающей (AC-EDGE.10).
+          artifact: "internal/trading_robot/position/book_recovery.go"
+          depends_on:
+            - "task-3.1"
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+            - "domain/trading-strategy"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.4"
+            - "AC-HAPPY.5"
+            - "AC-EDGE.7"
+            - "AC-EDGE.8"
+            - "AC-EDGE.10"
+            - "AC-EDGE.12"
+          validation: "book_test зелёное: восстановление open/draft→open/paused/draft→failed и side-сверка"
+        - id: task-3.3
+          name: "book.go: обработка сигналов/результатов в каноне книги"
+          description: >
+            onOpenSignal/onCloseSignal/applyOpenResult/applyCloseResult/findPending в ядре: создание
+            draft→ExecutionRequest, применение ExecutionResult (draft→open / open→closed) в канон
+            byPos/bySymbol, снятие pending, валидация PositionID на close (N5, AC-EDGE.4), гейт
+            pending/doors (AC-EDGE.3). SQL/Publish ВНЕ segMu (V-20). Escalate-решения возвращать
+            наружу (ядро не эскалирует само — за фасадом).
+          artifact: "internal/trading_robot/position/book.go"
+          depends_on:
+            - "task-3.2"
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading-strategy"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.7"
+            - "AC-EDGE.2"
+            - "AC-ERR.1"
+            - "AC-ERR.4"
+            - "AC-ERR.5"
+          validation: "book_test зелёное: полные цепочки open/close, order S1→e1→S2→e2, игнор чужого requestID"
+      checkpoint:
+        description: "Ядро PositionBook владеет фактами и восстановлением в канон сегмента"
+        criteria:
+          - "go test ./internal/trading_robot/position/... (book_test) зелёное"
+          - "восстановление пишет в byPos/bySymbol, а не в open[symbol] (N3)"
+          - "side метки сверяется с d.Side (N4/AC-EDGE.12)"
+          - "гейты pending/doors и валидация PositionID на close работают (AC-EDGE.3/4)"
+
+    - id: phase-4
+      name: "Фасад RobotPositionFacade (жизненный цикл, подписки, эскалация)"
+      description: >
+        Per-робот фасад: владеет активностью robotID/runID/exchange/accountID, started/Start/Stop,
+        onFatal/escalate/fatalOnce/consecutiveF, metrics, подписки+Unsubscribe, GetPosition/Restore
+        делегируют своему сегменту книги. Реализует positionManager + fatalHandlerSetter движка.
+      tasks:
+        - id: task-4.1
+          name: "facade.go: RobotPositionFacade + жизненный цикл"
+          description: >
+            Создать RobotPositionFacade: конструктор с robotID/runID/exchange/accountID/segment.
+            started/Start/Stop (V-13, C3: GetPosition работает и после Stop — AC-EDGE.5),
+            onFatal/escalate/fatalOnce/consecutiveF (эскалация per-робот, AC-ERR.1/5), metrics с
+            robotID-лейблом (AC-HAPPY.8). GetPosition(symbol)→book.GetPosition сегмента;
+            Restore(ctx,symbol) оборачивает book.RestorePositions (метрика длительности, критичность
+            per-робот). SetFatalHandler/SetMetricsRecorder. accountID — константа процесса (B5,
+            комментарий). compile-time: var _ positionManager / var _ fatalHandlerSetter.
+          artifact: "internal/trading_robot/position/facade.go"
+          depends_on:
+            - "task-3.1"
+            - "task-2.1"
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading-strategy"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.3"
+            - "AC-HAPPY.6"
+            - "AC-HAPPY.8"
+            - "AC-EDGE.5"
+            - "AC-ERR.1"
+          validation: "go build ./...; compile-time интерфейсные утверждения; facade_test зелёное (started-гейт, GetPosition после Stop, escalate)"
+        - id: task-4.2
+          name: "facade.go: подписки на шину + роутинг по robotID (Q5) + Unsubscribe (B2)"
+          description: >
+            Фасад регистрирует подписки на strategy.signal и execution.result: для StrategySignal
+            фильтрует по sig.RobotID == f.robotID (AC-EDGE.11: пустой/чужой RobotID игнорируется
+            всеми фасадами, лог-warn), для ExecutionResult — проверяет принадлежность requestID
+            своему pending (AC-EDGE.2). Unsubscribe при Stop/рестарте (B2, отложенный тест — T-24;
+            дисциплина в коде). Игнор критичности из результата → escalate (K1, AC-ERR.6).
+          artifact: "internal/trading_robot/position/facade.go"
+          depends_on:
+            - "task-4.1"
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading-strategy"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-EDGE.1"
+            - "AC-EDGE.2"
+            - "AC-EDGE.11"
+            - "AC-ERR.6"
+          validation: "facade_test зелёное: два фасада на одной шине, чужой robotID/requestID игнорируются, критичность→escalate"
+      checkpoint:
+        description: "Фасад владеет активностью робота, маршрутизирует события к своему сегменту"
+        criteria:
+          - "go test ./internal/trading_robot/position/... зелёное (book+facade)"
+          - "compile-time: facade == positionManager + fatalHandlerSetter (AC-HAPPY.3)"
+          - "эскалация per-робот: критическая ошибка A не задевает B (AC-ERR.1/5/6)"
+          - "Unsubscribe при Stop (B2) реализован комментарием+кодом"
+
+    - id: phase-5
+      name: "Общий Executor: вынос эскалации + признак Critical (K1)"
+      description: >
+        Executor — общий на процесс (A2): убрать onFatal/fatalOnce/SetFatalHandler/escalate; при
+        КРИТИЧЕСКОМ сбое персиста размещённого ордера публиковать
+        ExecutionResult{Success:false, Critical:true} (AC-ERR.6). started/метрики — процессные (M4).
+      tasks:
+        - id: task-5.1
+          name: "executor.go: убрать эскалацию, добавить Critical в результат"
+          description: >
+            Удалить onFatal/fatalOnce/SetFatalHandler/escalate из Executor (K1). В onExecutionRequest:
+            при успешном размещении ордера, но сбое персиста finam_orders — публиковать
+            ExecutionResult{Success:false, Critical:true} (ордер у брокера, не в БД, AC-ERR.7/6); при
+            обычном сбое размещения (заявка НЕ ушла брокеру) — Success:false, Critical:false → draft
+            →failed. Обновить executor_test на новое поведение (убрать проверки SetFatalHandler).
+          artifact: "internal/trading_robot/executor/executor.go"
+          depends_on:
+            - "task-1.1"
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading-strategy"
+          context_budget: medium
+          ac_coverage:
+            - "AC-ERR.4"
+            - "AC-ERR.6"
+          validation: "go build ./...; удалены onFatal/fatalOnce/SetFatalHandler/escalate; executor_test зелёное (Critical-признак в результате)"
+        - id: task-5.2
+          name: "executor.go: пометить процессную семантику started/метрик (M4)"
+          description: >
+            Оставить started/UseStart/Stop и метрики как процессные с комментарием (M4: per-робот
+            семантика общего Executor — будущий задел, поведение в T-23 не менять).
+          artifact: "internal/trading_robot/executor/executor.go"
+          depends_on:
+            - "task-5.1"
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage: []
+          validation: "комментарий присутствует; go test ./internal/trading_robot/executor/... зелёное"
+      checkpoint:
+        description: "Executor не эскалирует сам, признак критичности в результате"
+        criteria:
+          - "go test ./internal/trading_robot/executor/... зелёное"
+          - "onFatal/fatalOnce/SetFatalHandler/escalate удалены (grep пуст в executor.go)"
+          - "критический сбой персиста → ExecutionResult{Success:false, Critical:true}"
+
+    - id: phase-6
+      name: "Движок: New возвращает error, fail-fast (M6)"
+      description: >
+        engine.New меняет сигнатуру на (*engine, error) и выполняет fail-fast при нереализованном
+        positions.(fatalHandlerSetter) вместо молчаливого игнорирования (M6/AC-ERR.3). WireFatal
+        для Executor убирается.
+      tasks:
+        - id: task-6.1
+          name: "engine.go: сигнатура New (*engine, error) + fail-fast"
+          description: >
+            Изменить engine.New: if fh, ok := positions.(fatalHandlerSetter); ok {...} else { return
+            nil, errors.New("positions must implement fatalHandlerSetter") }. Сигнатура → (*engine,
+            error). WireFatal(ex) из движка удаляется (K1/AC-ERR.6): Executor не fatalHandlerSetter;
+            эскалация фасада провязывается в конструкторе (фасад == fatalHandlerSetter).
+          artifact: "internal/trading_robot/engine/engine.go"
+          depends_on:
+            - "task-4.1"
+            - "task-5.1"
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading-strategy"
+          context_budget: medium
+          ac_coverage:
+            - "AC-ERR.3"
+          validation: "go build ./...; engine_test обновлён (New теперь возвращает error, WireFatal-тест убран); fail-fast тест зелёное"
+        - id: task-6.2
+          name: "engine_test.go: актуализировать под новую сигнатуру"
+          description: >
+            Обновить engine_test: fakePosManager остаётся fatalHandlerSetter; вызовы New учитывают
+            error-возврат; удалить/переписать TestEngine_WireFatal (WireFatal убран); добавить тест
+            fail-fast — New с не-фасадом (без fatalHandlerSetter) возвращает ошибку (AC-ERR.3).
+          artifact: "internal/trading_robot/engine/engine_test.go"
+          depends_on:
+            - "task-6.1"
+          skills_to_load:
+            - "core/testing"
+            - "domain/trading-strategy"
+          context_budget: medium
+          ac_coverage:
+            - "AC-ERR.3"
+          validation: "go test ./internal/trading_robot/engine/... зелёное"
+      checkpoint:
+        description: "Движок fail-fast при нереализованном интерфейсе позиции"
+        criteria:
+          - "go test ./internal/trading_robot/engine/... зелёное"
+          - "engine.New возвращает error при не-фасаде (AC-ERR.3)"
+          - "WireFatal удалён; эскалация фасада — через конструктор"
+
+    - id: phase-7
+      name: "Композиция main: общий PositionBook/Executor, per-робот фасад/стратегия"
+      description: >
+        Связать всё: один PositionBook и общий Executor на процесс, per-робот фасад+движок+стратегия
+        (M3 — движок получает фасад), N1 (robotID/runID в конструктор стратегии), B2/C4 комментарии.
+      tasks:
+        - id: task-7.1
+          name: "main.go: композиция PositionBook + фасад + движок + общий Executor"
+          description: >
+            Заменить pm := position.NewManager(...) на: один PositionBook; фасад RobotPositionFacade
+            (свои подписки на шину); eng := engine.New(..., strategy, facade, logger) (M3 — движку
+            фасад, ядро движку не видно); общий Executor без WireFatal (убрать eng.WireFatal(ex), K1);
+            ex.Start()/фасад.Start() до engine.Run (V-13); Restore через фасад до engine.Run.
+            brokerOrderReader остаётся в main. Комментарии-заделы: B1 (один робот хардкодом),
+            C4 (дублирующий символ не валидируем), B2 (Unsubscribe поля), M4 (процессный Executor).
+          artifact: "cmd/trading_robot/main.go"
+          depends_on:
+            - "task-4.2"
+            - "task-5.2"
+            - "task-6.1"
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading-strategy"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.3"
+            - "AC-HAPPY.6"
+          validation: "go build ./...; main компилируется с фасадом и общим Executor; go vet ./... чисто"
+        - id: task-7.2
+          name: "N1: robotID/runID в конструктор стратегии, PositionID на close"
+          description: >
+            universal_classic: NewFuturesUniversalClassic получает robotID/runID (из EnsureRunning/run),
+            объектная переменная; publishSignal заполняет Signal.RobotID; на IntentClose — Signal.
+            PositionID из снапшота GetPosition (N5, через HandleCandle(position); при отсутствии
+            позиции nil). Логика HandleCandle не меняется.
+          artifact: "internal/trading_robot/strategies/futures/universal_classic/universal_classic.go"
+          depends_on:
+            - "task-7.1"
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading-strategy"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.2"
+            - "AC-EDGE.4"
+          validation: "go build ./...; publishSignal заполняет RobotID/PositionID; тесты стратегии зелёные"
+        - id: task-7.3
+          name: "Убрать устаревшие manager_test/manager-конструкторы (переход на book+facade)"
+          description: >
+            manager.go редуцируется до новых book.go/facade.go (логка расщеплена). manager_test.go,
+            проверявший старый symbol-ключевой менеджер, заменить/дедуплицировать покрытием
+            book_test/facade_test; удалить неактуальные тесты. Убедиться, что нигде не осталось
+            использования position.NewManager/старых карт open[symbol].
+          artifact: "internal/trading_robot/position/manager_test.go"
+          depends_on:
+            - "task-7.1"
+            - "task-4.2"
+          skills_to_load:
+            - "core/testing"
+            - "domain/trading-strategy"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.2"
+          validation: "go test ./internal/trading_robot/... ./cmd/... — всё зелёное, нет использования NewManager/старых карт"
+      checkpoint:
+        description: "main собирает общий PositionBook/Executor и per-робот фасад+движок+стратегию"
+        criteria:
+          - "go build ./... && go vet ./... без ошибок"
+          - "go test ./internal/trading_robot/... ./cmd/strategy_comparison_tests/... -count=1 зелёное"
+          - "движку передаётся фасад (M3), ядро движку не видно"
+          - "robotID/runID в конструктор стратегии (N1); PositionID на close"
+          - "WireFatal(ex) из main убран; комментарии B1/B2/C4/M4 на месте"

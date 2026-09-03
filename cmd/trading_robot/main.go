@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	stdlog "log"
 	"net/http"
 	"os"
@@ -72,6 +73,14 @@ func main() {
 	}
 	defer logger.Sync()
 
+	raw, err := json.MarshalIndent(rc, "", "\t")
+	if err != nil {
+		stdlog.Fatalf("❌ Ошибка маршалинга конфига: %v", err)
+	}
+
+	logger.Info("Robot config:")
+	logger.Info(string(raw))
+
 	// 3. Саморегистрация робота (find-or-create, status running) (R1, AC-HAPPY.1/2/3).
 	robot, err := c.RobotService().EnsureRunning(ctx, rc)
 	if err != nil {
@@ -104,18 +113,22 @@ func main() {
 	accountID := os.Getenv("FINAM_ACCOUNT_ID")
 	orderPlacer := order_management.NewOrderPlacer(c.FinamClient(), accountID)
 
-	// 5.1. PositionManager — владелец позиции (треб. 8, 12c): подписки на strategy.signal и
-	// execution.result регистрируются в конструкторе, активация — через Start() (V-13).
-	// Восстановление draft на старте требует: (а) чтения ЛОКАЛЬНЫХ заявок позиции (26a-viii,
-	// c.Store().Orders.GetOrdersByPositionID — корнер-кейс «MarkOpen не успел») и (б) чтения
-	// брокерских заявок (26a-i, адаптер над orderPlacer.GetOrders → DTO-срез) + accountID (V-17).
-	pm := position.NewManager(bus, c.Store().Positions, c.Store().Orders,
-		brokerOrderReader{placer: orderPlacer},
-		robot.ID, run.ID, robot.Exchange, accountID, logger)
+	// 5.1. Позиционная книга + per-робот фасад (T-23, треб. 1–7): ОДИН PositionBook на процесс,
+	// общий Executor тоже один на процесс (M4). Фасад держит свой сегмент книги (Q5), подписки
+	// регистрирует в Start(), активация обработки — после Start() (V-13). Восстановление draft
+	// использует: (а) локальные заявки позиции (26a-viii, c.Store().Orders.GetOrdersByPositionID —
+	// корнер-кейс «MarkOpen не успел») и (б) брокерские заявки (26a-i, brokerOrderReader → DTO-срез,
+	// V-17). B1: список роботов — задел; сейчас один робот (hardcode) на процесс. C4: дублирующий
+	// символ между роботами не валидируем (треб. 22).
+	book := position.NewPositionBook(bus, c.Store().Positions, c.Store().Orders,
+		brokerOrderReader{placer: orderPlacer}, logger)
+	facade := position.NewRobotPositionFacade(book, robot.ID, accountID, logger)
+	facade.SetRunID(run.ID)
+	facade.SetExchange(robot.Exchange)
 
 	// 5.2. Восстановление открытых позиций + откат «зависших» draft до старта торговли
-	// (правило 26a, AC-EDGE.4/6). Эскалация PM провязывается движком из конструктора (AC-ERR.5).
-	if err := pm.Restore(ctx, rc.Symbol); err != nil {
+	// (правило 26a, AC-EDGE.4/6). Эскалация фасада в errChan провязывается движком (AC-ERR.5).
+	if err := facade.Restore(ctx, rc.Symbol); err != nil {
 		msg := err.Error()
 		_ = c.RobotService().MarkError(ctx, robot.ID, msg)
 		_ = c.RunManager().Finish(ctx, run.ID, store.RobotRunCrashed, nil, &msg, time.Now().UTC())
@@ -123,28 +136,38 @@ func main() {
 	}
 
 	// 5.3. Executor — единственный исполнитель заявок (треб. 12): персист ордера критичен (AC-ERR.7).
-	ex := executor.NewExecutor(bus, orderPlacer, c.Store().Orders, logger)
+	ex, err := executor.NewExecutor(bus, orderPlacer, c.Store().Orders, logger)
+	if err != nil {
+		stdlog.Fatalf("❌ Не удалось создать/подписать Executor: %v", err)
+	}
 
 	// 5.4. Стратегия: публикует слабо-связанный сигнал на шину, позицию не хранит (треб. 13–16).
-	strategy := universal_classic.NewFuturesUniversalClassic(bus, rc.Config, logger)
+	// robotID/runID (N1, треб. 6/12) прокидываются из EnsureRunning/run — заполняют атрибуцию сигналов.
+	strategy := universal_classic.NewFuturesUniversalClassic(bus, c.SecuritiesStore(), rc.Config, robot.ID, run.ID, logger)
 
 	// 5.5. Метрики торгового пути (треб. 30): единый рекордер регистрируется в общий реестр /metrics
-	// и провазывается в PM (signals_*, position_restore_duration) и Executor (execution_*, order_place_duration).
+	// и провазывается в фасад (signals_*, position_restore_duration) и Executor (execution_*, order_place_duration).
 	metricsM := monitoring.NewMetrics(c.Store())
 	rec := metricsM.NewTradingRecorder()
-	pm.SetMetricsRecorder(rec)
+	facade.SetMetricsRecorder(rec)
 	ex.SetMetricsRecorder(rec)
 
-	// 5.6. Движок: получает pm (позиция из PM в HandleCandle, треб. 18) и logger; эскалация PM
-	// провязывается движком из конструктора (AC-ERR.5), Executor — через WireFatal(ex) (AC-ERR.5).
-	eng := engine.New(c.FinamClient().NewAssetServiceClient(), c.LatestCandlesProvider(), strategy, pm, logger)
-	eng.WireFatal(ex)
-	errCh := eng.Run(ctx, rc.Symbol)
+	// 5.6. Движок: получает ФАСАД (M3, треб. 18) — ядро PositionBook движку не видно, как и требовалось.
+	// Эскалация фасада провязывается движком из конструктора (AC-ERR.5). Executor сам не эскалирует
+	// (K1): при критическом сбое персиста публикует ExecutionResult{Critical:true}, остановку робота
+	// выполняет фасад per-робот по этому признаку (AC-ERR.6).
+	eng, err := engine.New(c.SecuritiesStore(), c.FinamClient().NewAssetServiceClient(), c.LatestCandlesProvider(), strategy, facade, logger)
+	if err != nil {
+		stdlog.Fatalf("❌ Не удалось создать движок (позиция не реализует fatalHandlerSetter): %v", err)
+	}
 
 	// 5.7. Активация подписок ДО engine.Run/SendPrice (V-13, треб. 24 п.7): первый StrategySignal
-	// не теряется (AC-HAPPY.10, AC-RACE.6) — движок начинает публиковать только после Start().
-	pm.Start()
+	// не теряется (AC-HAPPY.10, AC-RACE.6). Запуск фасада регистрирует подписки и может вернуть ошибку.
+	if err := facade.Start(); err != nil {
+		stdlog.Fatalf("❌ Не удалось активировать фасад позиций: %v", err)
+	}
 	ex.Start()
+	errCh := eng.Run(ctx, rc.Symbol)
 
 	realTime := c.RealtimePriceCandleProvider()
 	if err := realTime.Run(ctx, rc.Symbol, timeframe); err != nil {
@@ -202,8 +225,9 @@ func main() {
 				if reason == "" {
 					reason = "engine stopped"
 				}
-				// Graceful drain (AC-RACE.6): деактивируем обработку событий PM/Executor.
-				pm.Stop()
+				// Graceful drain (AC-RACE.6): деактивируем обработку событий фасада/Executor.
+				// facade.Stop() также отписывает фасад от шины (B2), чтобы не осталось второй доставки.
+				facade.Stop()
 				ex.Stop()
 				_ = c.RunManager().Finish(ctx, run.ID, store.RobotRunStopped, &reason, nil, time.Now().UTC())
 				_ = c.RobotService().MarkStopped(ctx, robot.ID)

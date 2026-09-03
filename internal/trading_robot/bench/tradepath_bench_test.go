@@ -30,13 +30,32 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/position"
 )
 
-// benchPositionStore — in-memory фейк positionStore (PM): только необходимые методы, без I/O.
-type benchPositionStore struct{}
+// benchPositionStore — in-memory фейк positionStore (PM): держит созданные позиции в памяти, чтобы
+// read-back после MarkOpen (GetPositionByID, T-23) вернул позицию и путь был честным happy-path.
+// Замер идемпотентного персиста (CreateOrder возвращает true) без реального I/O.
+type benchPositionStore struct {
+	pos map[string]*store.FinamPosition // id -> позиция (Access в той же горутине буса — без мьютекса)
+}
 
-func (benchPositionStore) CreatePosition(ctx context.Context, p *store.FinamPosition) error {
+func newBenchPositionStore() *benchPositionStore {
+	return &benchPositionStore{pos: map[string]*store.FinamPosition{}}
+}
+
+func (s *benchPositionStore) CreatePosition(ctx context.Context, p *store.FinamPosition) error {
+	if s.pos == nil {
+		s.pos = map[string]*store.FinamPosition{}
+	}
+	p.ID = "bench-pos"
+	c := *p
+	s.pos[p.ID] = &c
 	return nil
 }
-func (benchPositionStore) MarkOpen(ctx context.Context, id, openOrderID string, openedAt time.Time) error {
+func (s *benchPositionStore) MarkOpen(ctx context.Context, id, openOrderID string, openedAt time.Time) error {
+	if p, ok := s.pos[id]; ok {
+		p.Status = store.PositionStatusOpen
+		p.OpenOrderID = &openOrderID
+		p.OpenedAt = openedAt
+	}
 	return nil
 }
 func (benchPositionStore) MarkPending(ctx context.Context, id, openOrderID string) error { return nil }
@@ -48,6 +67,13 @@ func (benchPositionStore) GetOpenPositionsByRobot(ctx context.Context, robotID s
 	return nil, nil
 }
 func (benchPositionStore) GetDraftPositionsByRobot(ctx context.Context, robotID string) ([]*store.FinamPosition, error) {
+	return nil, nil
+}
+func (s *benchPositionStore) GetPositionByID(ctx context.Context, id string) (*store.FinamPosition, error) {
+	if p, ok := s.pos[id]; ok {
+		c := *p
+		return &c, nil
+	}
 	return nil, nil
 }
 
@@ -88,15 +114,25 @@ func (p sleepPlacer) PlaceOrderWithComment(_ context.Context, side v1.Side, symb
 	return &orders.Order{}, &orders.OrderState{OrderId: "bench-order", Status: orders.OrderStatus_ORDER_STATUS_FILLED}, nil
 }
 
-// harness связывает PM + Executor на одной синхронной шине (как в cmd/trading_robot).
-func harness(tb testing.TB, placer executorOrderPlacer) (*events.InMemoryBus, *position.Manager, *executor.Executor) {
+// harness связывает PositionBook+RobotPositionFacade и Executor на одной синхронной шине
+// (как в cmd/trading_robot): фасад держит сегмент робота "bench-robot", на который публикуются
+// сигналы в runOpenPath (RobotID совпадает — иначе Q5-фильтр фасада игнорировал бы их).
+func harness(tb testing.TB, placer executorOrderPlacer) (*events.InMemoryBus, *position.RobotPositionFacade, *executor.Executor) {
 	tb.Helper()
 	bus := events.NewInMemoryBus(zap.NewNop())
-	pm := position.NewManager(bus, benchPositionStore{}, benchLocalOrders{}, benchOrdersReader{}, "robot", "run", "finam", "", zap.NewNop())
-	ex := executor.NewExecutor(bus, placer, benchOrderStore{}, zap.NewNop())
-	pm.Start()
+	book := position.NewPositionBook(bus, newBenchPositionStore(), benchLocalOrders{}, benchOrdersReader{}, zap.NewNop())
+	facade := position.NewRobotPositionFacade(book, "bench-robot", "", zap.NewNop())
+	facade.SetRunID("run")
+	facade.SetExchange("finam")
+	ex, err := executor.NewExecutor(bus, placer, benchOrderStore{}, zap.NewNop())
+	if err != nil {
+		tb.Fatalf("NewExecutor: %v", err)
+	}
+	if err := facade.Start(); err != nil {
+		tb.Fatalf("facade.Start: %v", err)
+	}
 	ex.Start()
-	return bus, pm, ex
+	return bus, facade, ex
 }
 
 // executorOrderPlacer — узкий интерфейс placer'а, совместимый с Executor'ом (12g).
@@ -127,6 +163,7 @@ func runOpenPath(b *testing.B, bus *events.InMemoryBus) {
 			Side:      v1.Side_SIDE_BUY,
 			Size:      1,
 			RequestID: uuid.New(),
+			RobotID:   "bench-robot",
 		}
 		start := time.Now()
 		if err := bus.Publish(ctx, sig); err != nil {

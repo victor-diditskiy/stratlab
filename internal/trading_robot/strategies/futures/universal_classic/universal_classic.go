@@ -45,6 +45,8 @@ type FuturesUniversalClassic struct {
 	bus        bus
 	securities securitiesStore
 	config     *trading_system.FuturesSimpleConfig
+	robotID    string // N1/треб. 6: атрибуция сигналов роботу (Q5) — заполняет StrategySignal.RobotID
+	runID      string // N1/треб. 6/12: идентификатор запуска (трассировка в логах сигналов)
 	logger     *zap.Logger
 
 	// state — только вычислительное состояние (окна SMA и koef). Позицию стратегия НЕ хранит:
@@ -64,8 +66,9 @@ type state struct {
 
 // NewFuturesUniversalClassic создаёт стратегию поверх шины событий (треб. 13). securities
 // используется для блокировки открытия в последний день обращения (может быть nil — проверка
-// пропускается). logger необязателен.
-func NewFuturesUniversalClassic(bus bus, securities securitiesStore, config *trading_system.FuturesSimpleConfig, logger *zap.Logger) *FuturesUniversalClassic {
+// пропускается). robotID/runID (N1, треб. 6/12) — атрибуция сигналов роботу из EnsureRunning/run;
+// robotID заполняется в StrategySignal.RobotID (Q5), runID — трассировка. logger необязателен.
+func NewFuturesUniversalClassic(bus bus, securities securitiesStore, config *trading_system.FuturesSimpleConfig, robotID, runID string, logger *zap.Logger) *FuturesUniversalClassic {
 	if logger == nil {
 		logger = zap.NewNop()
 	}
@@ -73,6 +76,8 @@ func NewFuturesUniversalClassic(bus bus, securities securitiesStore, config *tra
 		bus:        bus,
 		securities: securities,
 		config:     config,
+		robotID:    robotID,
+		runID:      runID,
 		logger:     logger,
 		state:      &state{},
 	}
@@ -168,7 +173,7 @@ func (f *FuturesUniversalClassic) HandleCandle(
 			return nil
 		}
 
-		if err := f.publishSignal(ctx, events.IntentOpen, symbol, openSide); err != nil {
+		if err := f.publishSignal(ctx, events.IntentOpen, symbol, openSide, nil); err != nil {
 			return err
 		}
 		// Как в исходной логике: после открытия окна SMA сбрасываются (коэффициент отыгран).
@@ -194,7 +199,7 @@ func (f *FuturesUniversalClassic) HandleCandle(
 			return nil
 		}
 
-		if err := f.publishSignal(ctx, events.IntentClose, symbol, closeSide); err != nil {
+		if err := f.publishSignal(ctx, events.IntentClose, symbol, closeSide, position); err != nil {
 			return err
 		}
 		f.state.koef = nil // как в исходной логике: после закрытия коэффициент сбрасывается
@@ -249,7 +254,9 @@ func (f *FuturesUniversalClassic) isLastDayOfAppeal(tradeCode string, candleDate
 }
 
 // publishSignal публикует StrategySignal с уникальным RequestID (A1, треб. 6) и логирует.
-func (f *FuturesUniversalClassic) publishSignal(ctx context.Context, intent events.Intent, symbol string, side v1.Side) error {
+// RobotID заполняется всегда (N1/Q5); PositionID — ТОЛЬКО на IntentClose, из снапшота позиции
+// (N5/AC-EDGE.4): ядро сегмента валидирует его против актуальной открытой позиции робота.
+func (f *FuturesUniversalClassic) publishSignal(ctx context.Context, intent events.Intent, symbol string, side v1.Side, position *store.FinamPosition) error {
 	reqID := uuid.New()
 	sig := &events.StrategySignal{
 		Intent:    intent,
@@ -257,15 +264,22 @@ func (f *FuturesUniversalClassic) publishSignal(ctx context.Context, intent even
 		Side:      side,
 		Size:      size,
 		RequestID: reqID,
+		RobotID:   f.robotID,
+	}
+	if intent == events.IntentClose && position != nil {
+		sig.PositionID = position.ID
 	}
 	if err := f.bus.Publish(ctx, sig); err != nil {
 		return errors.Wrapf(err, "failed to publish signal intent=%d symbol=%s side=%d", intent, symbol, side)
 	}
 	f.logger.Info("signal published",
 		zap.String("request_id", reqID.String()),
+		zap.String("robot_id", f.robotID),
+		zap.String("run_id", f.runID),
 		zap.Int("intent", int(intent)),
 		zap.String("symbol", symbol),
 		zap.String("side", sideString(side)),
+		zap.String("position_id", sig.PositionID),
 		zap.Int("size", size))
 	return nil
 }

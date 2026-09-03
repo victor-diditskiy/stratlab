@@ -1,0 +1,48 @@
+# Checkpoint — Phase 2: Метрики (robotID в SignalRejected, C2/M5/M2)
+Задача: T-23. position-manager-refactoring
+Дата: 2026-09-03
+Статус: ✅ ВЫПОЛНЕНО
+
+## Прогресс по задачам
+- task-2.1 (интерфейс metricsRecorder + TradingRecorder) — ✅ сделано.
+- task-2.2 (обновление вызовов и тестов) — ✅ сделано.
+
+## Изменения в рамках задач
+
+### task-2.1 — internal/trading_robot/position/manager.go, internal/monitoring/metrics.go
+- Интерфейс `metricsRecorder` в position/manager.go: `SignalRejected(symbol, reason string)` →
+  `SignalRejected(robotID, symbol, reason string)` (C2, треб. 11/30; M5). Док-комментарий: robotID
+  как значение-лейбл, отдельный рекордер на робота не создаём.
+- `nopMetrics.SignalRejected(string, string, string)` — обновлена сигнатура.
+- `TradingRecorder.SignalRejected` в monitoring/metrics.go — сигнатура `(_, symbol, reason)`:
+  robotID игнорируется (знак `_`), prometheus-лейблы signals_rejected_total НЕ расширены (M2
+  отложено); комментарий об этом добавлен.
+
+### task-2.2 — внутренние вызовы + тест
+- position/manager.go: 6 вызовов `m.metrics.SignalRejected(...)` обновлены — robotID первым
+  аргументом из `m.robotID` (включая 2 вхождения "in_flight").
+- internal/monitoring/metrics_test.go: `r.SignalRejected("CRU6@RTSX", "in_flight")` →
+  `r.SignalRejected("robot-a", "CRU6@RTSX", "in_flight")`; проверка вектора
+  signals_rejected_total{reason,symbol} не менялась (лейблы не расширены).
+- Иных реализаций/использований SignalRejected в тестах нет (grep по *_test.go подтвердил).
+
+## Верификация соответствия
+- requirements.md треб. 11 (C2: robotID в интерфейс metricsRecorder сразу в T-23), треб. 30 (M5:
+  robotID как значение-лейбл, рекордер один), треб. 33/M2 (лейблы prometheus НЕ расширять) —
+  выполнено.
+- acceptance_criteria.md AC-HAPPY.8 (фасад отклоняет сигнал → SignalRejected(robotID, symbol,
+  reason) на общем TradingRecorder) — контракт интерфейса готов; вызов от фасада будет в phase-4.
+- constraints.md «ОБЯЗАН: интерфейс metricsRecorder (robotID в SignalRejected)» и «НЕ ДОЛЖЕН:
+  расширять prometheus-лейблы (M2 отложено)» — выполнено.
+- code-style: gofmt применён, комментарии на русском, параметр robotID помечен `_` как не-лейбл.
+
+## Проверка (команды)
+- go build ./internal/events/... ./internal/trading_robot/... ./cmd/trading_robot/...
+  ./internal/monitoring/... ./cmd/strategy_comparison_tests/... → BUILD_OK
+- go test ./internal/monitoring/... -count=1 → ok
+- go test ./internal/trading_robot/position/... -count=1 → ok
+- gofmt -w применён к изменённым файлам.
+
+## Замечания
+- Вызовы от фасада (real implementation) добавятся в phase-4 (facade.go); здесь зафиксирован контракт
+  интерфейса и обновлены существующие использования.

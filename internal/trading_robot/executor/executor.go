@@ -7,10 +7,11 @@
 // создании заявки, без пост-хок SetPositionID, реш. [G]) и публикует ExecutionResult.
 //
 // Semantics результата: success публикуется ТОЛЬКО если заявка и размещена, и УСПЕШНО сохранена
-// в finam_orders. Сбой персиста ордера — КРИТИЧЕН (AC-ERR.7): Executor немедленно останавливает
-// робота (escalate + CRITICAL + fatalOnce) и публикует failure-результат (PM переводит draft→failed,
-// pending снимается), не оставляя «зависшего» in-flight. Это принципиально: размещённый у брокера
-// ордер без строки в БД — рассинхронизация, при которой роботу нельзя продолжать торговлю.
+// в finam_orders. Сбой персиста ордера — КРИТИЧЕН (AC-ERR.6/7): размещённый у брокера ордер без
+// строки в БД — рассинхронизация, при которой роботу нельзя продолжать торговлю. Executor сам
+// НЕ останавливает робота (K1): он публикует ExecutionResult{Success:false, Critical:true}, а
+// остановку выполняет PM/фасад per-робот по этому признаку (AC-ERR.6), переводя draft→failed и
+// снимая pending.
 //
 // Идемпотентность исполнения (AC-RACE.1, треб. 12e): дедупликация по RequestID чисто на стороне
 // Executor — один RequestID → ровно один PlaceOrder у брокера, при at-least-once доставке
@@ -79,7 +80,11 @@ func (nopMetrics) ExecutionSucceeded(string)         {}
 func (nopMetrics) ExecutionFailed(string)            {}
 func (nopMetrics) OrderPlaceObserve(string, float64) {}
 
-// Executor — единственный исполнитель заявок (треб. 12).
+// Executor — единственный исполнитель заявок (треб. 12). ОБЩИЙ на процесс (A2): started/Start/Stop и
+// метрики — процессные (M4, треб. 35); per-роботная семантика общего Executor — будущий задел (T-24),
+// поведение в T-23 не меняется. Эскалацию Executor НЕ выполняет (K1): при критическом сбое персиста
+// размещённого ордера он публикует ExecutionResult{Success:false, Critical:true}, а остановку робота
+// делает фасад per-робот по этому признаку (AC-ERR.6).
 type Executor struct {
 	bus     bus
 	placer  orderPlacer
@@ -90,9 +95,6 @@ type Executor struct {
 	mu      sync.Mutex
 	started bool
 	seen    map[uuid.UUID]struct{} // RequestID -> уже обработан (идемпотентность AC-RACE.1)
-
-	onFatal   func(error)
-	fatalOnce sync.Once
 }
 
 // NewExecutor создаёт Executor и регистрирует подписку на execution.request (треб. 12a/24;
@@ -100,11 +102,8 @@ type Executor struct {
 // в отличие от требования 12a/24 (вариант без store), Executor принимает orderStore — без неё
 // НЕВОЗМОЖЕН персист ордера (треб. 12b/AC-HAPPY.3): строка заявки пишется из ExecutionRequest
 // с обязательным PositionID (12f). Инъекция store в конструктор — единый паттерн с
-// position.NewManager(bus, positions, ...). logger необязателен.
-func NewExecutor(bus bus, placer orderPlacer, orders orderStore, logger *zap.Logger) *Executor {
-	if logger == nil {
-		logger = zap.NewNop()
-	}
+// position.NewPositionBook(bus, positions, localOrders, orders, ...). logger необязателен.
+func NewExecutor(bus bus, placer orderPlacer, orders orderStore, logger *zap.Logger) (*Executor, error) {
 	e := &Executor{
 		bus:     bus,
 		placer:  placer,
@@ -113,16 +112,13 @@ func NewExecutor(bus bus, placer orderPlacer, orders orderStore, logger *zap.Log
 		metrics: nopMetrics{},
 		seen:    map[uuid.UUID]struct{}{},
 	}
-	_, _ = bus.Subscribe(events.TopicExecutionRequest, e.handleExecutionRequest)
-	return e
-}
-
-// SetFatalHandler задаёт колбэк фатальной ошибки (треб. 21, AC-ERR.7/8). Вызывается один раз
-// через fatalOnce при КРИТИЧЕСКОМ сбое персистентности размещённого ордера — немедленно.
-func (e *Executor) SetFatalHandler(fn func(error)) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.onFatal = fn
+	// Ошибка подписки не подавляется: робот, стартующий без обработчика Executor'а, молча не
+	// размещал бы ордера. Subscribe возвращает ошибку при пустом топике/нил-хендлере — тут
+	// структурно недостижимо, но контрактный сбой обязан всплыть наружу, а не уснуть.
+	if _, err := bus.Subscribe(events.TopicExecutionRequest, e.handleExecutionRequest); err != nil {
+		return nil, errors.Wrap(err, "failed to subscribe executor to execution.request")
+	}
+	return e, nil
 }
 
 // SetMetricsRecorder заменяет счётчик исполнения (по умолчанию no-op). Планируется к провязке
@@ -212,16 +208,22 @@ func (e *Executor) onExecutionRequest(ctx context.Context, req *events.Execution
 	// (ордер без записи в finam_orders) недопустимо — немедленный стоп + failure-результат.
 	if err := e.persistOrder(ctx, req, order, state); err != nil {
 		metrics.ExecutionFailed(req.Symbol)
-		e.escalate(errors.Wrapf(err, "CRITICAL failed to persist placed order for symbol %s", req.Symbol))
+		// K1/AC-ERR.6: ордер размещён у брокера, но заявка НЕ сохранена — КРИТИЧЕСКИЙ сбой
+		// (рассинхронизация: ордер без записи в finam_orders). Executor сам не останавливает робота —
+		// публикует ExecutionResult{Success:false, Critical:true}, остановку делает фасад per-робот
+		// по этому признаку (эскалация убрана из общего Executor, K1).
+		e.logger.Error("CRITICAL order placed but not persisted",
+			zap.String("request_id", req.RequestID.String()), zap.String("symbol", req.Symbol), zap.Error(err))
 		_ = e.bus.Publish(ctx, &events.ExecutionResult{
 			RequestID: req.RequestID,
 			Success:   false,
+			Critical:  true,
 			Reason:    fmt.Sprintf("order placed but not persisted: %v", err),
 		})
 		return
 	}
 
-	// (4) Публикация результата исполнения (12d: success = задача принята + заявка сохранена).
+	// (4)н Публикация результата исполения (12d: success = задача принята + заявка сохранена).
 	metrics.ExecutionSucceeded(req.Symbol)
 	e.logger.Info("order placed",
 		zap.String("request_id", req.RequestID.String()),
@@ -256,22 +258,6 @@ func (e *Executor) persistOrder(ctx context.Context, req *events.ExecutionReques
 		return errors.Wrapf(err, "failed to persist order %s", o.OrderID)
 	}
 	return nil
-}
-
-// escalate обрабатывает КРИТИЧЕСКУЮ ошибку персистентности размещённого ордера: логирует её с
-// маркером critical (AC-ERR.8) и немедленно вызывает onFatal один раз (fatalOnce) — робот
-// останавливается, не дожидаясь порога (AC-ERR.7). Критичность обоснована: ордер размещён у
-// брокера, но в БД не зафиксирован — продолжение торговли с рассинхронизированным состоянием
-// недопустимо.
-func (e *Executor) escalate(err error) {
-	e.logger.Error("CRITICAL executor persistence error",
-		append([]zap.Field{zap.Error(err)}, zap.Bool("critical", true))...)
-	e.mu.Lock()
-	fn := e.onFatal
-	e.mu.Unlock()
-	if fn != nil {
-		e.fatalOnce.Do(func() { fn(err) })
-	}
 }
 
 func (e *Executor) isStarted() bool {

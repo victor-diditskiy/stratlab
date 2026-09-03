@@ -1,0 +1,68 @@
+# Checkpoint — Phase 5: Общий Executor — вынос эскалации + признак Critical (K1)
+Задача: T-23. position-manager-refactoring
+Дата: 2026-09-03
+Статус: ✅ ВЫПОЛНЕНО (в scope фазы)
+
+## Прогресс по задачам
+- task-5.1 (executor.go: убрать эскалацию, добавить Critical в результат) — ✅ сделано.
+- task-5.2 (executor.go: пометить процессную семантику started/метрик, M4) — ✅ сделано (комментарий
+  в шапке struct Executor).
+
+## Изменения в рамках задач
+
+### task-5.1 — internal/trading_robot/executor/executor.go
+- Удалены `onFatal`/`fatalOnce` поля struct, метод `SetFatalHandler`, метод `escalate` (K1: эскалация
+  убрана из общего Executor). `grep onFatal/fatalOnce/SetFatalHandler/escalate/WireFatal` в executor.go
+  — пуст (критерий чекпойнта).
+- Ветка сбоя персиста размещённого ордера (ордер у брокера, заявка НЕ сохранена): вместо вызова
+  `escalate` + failure-результата теперь публикуется
+  `ExecutionResult{Success:false, Critical:true, Reason:...}` (AC-ERR.6). Остановку робота выполняет
+  фасад per-робот по признаку Critical (K1/K2) — Executor сам не останавливает.
+- Шапка файла: обновлён док-комментарий semantics результата (убран «escalate + CRITICAL + fatalOnce»,
+  добавлено про Critical-признак → остановку делает PM/фасад).
+- Обычный сбой размещения (заявка НЕ ушла брокеру) — остаётся `Success:false` без Critical (draft→
+  failed, AC-ERR.1); существующий тест TestExecutor_PublishesFailureOnPlaceOrderError не менялся.
+
+### task-5.2 — internal/trading_robot/executor/executor.go
+- В шапку struct Executor добавлен комментарий M4/треб. 35: started/Start/Stop и метрики — процессные
+  на процесс (A2), per-роботная семантика общего Executor — будущий задел (T-24), поведение в T-23
+  не меняется.
+
+### Связанный файл (правило 8 task_flow): cmd/trading_robot/main.go
+- Убран `eng.WireFatal(ex)` (Executor больше не эскалирует, K1) с комментарием: критическую остановку
+  делает PM/фасад per-робот по ExecutionResult.Critical (AC-ERR.6); полная композиция фасада — phase-7.
+
+### internal/trading_robot/executor/executor_test.go — обновлено
+- TestExecutor_CreateOrderFailureCritical: убран SetFatalHandler/fatalCalls; теперь проверяет
+  `Success:false && Critical:true` в результате (K1/AC-ERR.6).
+- TestExecutor_FatalOnceNotReactivated → TestExecutor_CreateOrderFailureEveryRequestIsCritical:
+  критичность на уровне результата (каждый requestID даёт свой Critical), а не одна остановка на
+  Executor (fatalOnce убран) — фасад эскалирует по владельцу requestID.
+
+## Верификация соответствия
+- requirements.md: треб. 12 (Executor), треб. 6/K1 (эскалация в фасаде, признак Critical), треб. 35/M4
+  (процессные метрики) — выполнено.
+- acceptance_criteria.md: AC-ERR.1 (draft→failed при обычном сбое), AC-ERR.6 (критический результат →
+  остановка владельца) — покрыто тестами executor + фасада (позишн).
+- constraints.md: «УБРАНА эскалация из Executor; WireFatal(ex) убран» — выполнено (main.go),
+  интерфейс fatalHandlerSetter движка пока не тронут (phase-6).
+
+## Проверка (команды)
+- go build ./cmd/trading_robot/... ./internal/trading_robot/... → BUILD_OK
+- go vet ./internal/trading_robot/executor/... → VET_OK
+- go test -race ./internal/trading_robot/executor/... -count=1 → ok
+- go test -race ./internal/trading_robot/position/... -count=1 → ok (фаза 4 не сломана)
+- grep onFatal/fatalOnce/SetFatalHandler/escalate/WireFatal в executor.go → пусто
+
+## Замечания
+- Доработка после создания чекпойнта (запрос пользователя «возврат ошибки»): подавление ошибок Subscribe
+  убрано — `NewExecutor` возвращает `(*Executor, error)`, `RobotPositionFacade.Start()`/`ensureSubscribed()`
+  возвращают error (частичная подписка откатывается через s1.Unsubscribe). Обновлены вызывающие:
+  main.go (Fatalf), executor_test (newTestExecutor/коллектор — panic в фикстуре), bench
+  (NewExecutor + benchPositionStore.GetPositionByID), facade_test (require.NoError на Start).
+  Ошибки `Publish(execution.result)` осознанно не поднимаются вверх (синхронная шина V-21 уже применила
+  сайд-эффекты; ре-подъём дал бы ложную эскалацию фасада) — см. обсуждение.
+- Предсуществующее незакоммиченное изменение engine.go (символ `SBER@MISX`→`SBER` через
+  GetTickerFromSymbol на стр.133) ломает engine_test.go (mock-ожидания). Подтверждено: падение
+  воспроизводится и БЕЗ изменений фазы 5 (stash-проверка). Это вне scope фазы 5; затрагивает
+  движок и будет закрыто в phase-6 (переход engine.New → (*engine, error) и пересмотр engine_test).

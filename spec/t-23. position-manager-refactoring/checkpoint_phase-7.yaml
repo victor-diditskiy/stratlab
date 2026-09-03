@@ -1,0 +1,79 @@
+# Checkpoint — Phase 7: Композиция main (PositionBook + фасад + общий Executor), N1, редукция manager
+Задача: T-23. position-manager-refactoring
+Дата: 2026-09-03
+Статус: ✅ ВЫПОЛНЕНО
+
+## Прогресс по задачам
+- task-7.1 (main.go: композиция PositionBook + фасад + движок + общий Executor) — ✅ сделано.
+- task-7.2 (N1: robotID/runID в конструктор стратегии, PositionID на close) — ✅ сделано.
+- task-7.3 (убрать устаревшие manager_test/manager-конструкторы, переход на book+facade) — ✅ сделано.
+
+## Изменения в рамках задач
+
+### task-7.1 — cmd/trading_robot/main.go
+- `pm := position.NewManager(...)` заменён на: один `PositionBook` (book), per-робот `RobotPositionFacade`
+  (facade, свои подписки на шину), `engine.New(..., strategy, facade, logger)` — движок получает ФАСАД,
+  ядро движку не видно (M3, треб. 18).
+- Общий Executor на процесс (M4) без `WireFatal` — `eng.WireFatal(ex)` убран (K1).
+- Порядок V-13: `facade.Start()` (в т.ч. подписки) + `ex.Start()` ДО `engine.Run` (AC-HAPPY.10).
+- `facade.Restore(ctx, rc.Symbol)` до engine.Run (AC-ERR.2).
+- `brokerOrderReader` остаётся на композитном корне (V-17).
+- Комментарии-заделы на месте: B1 (один робот хардкодом), C4 (дублирующий символ не валидируем),
+  B2 (Unsubscribe фасада), M4 (процессный Executor).
+- Шатдаун: `facade.Stop()` (B2 — отписка) + `ex.Stop()` после graceful drain (AC-RACE.6).
+
+### task-7.2 — universal_classic (N1)
+- `NewFuturesUniversalClassic(bus, securities, config, robotID, runID, logger)` — robotID/runID в
+  конструктор (из EnsureRunning/run); объектные поля.
+- `publishSignal(..., position)` заполняет `Signal.RobotID` всегда, `Signal.PositionID` — ТОЛЬКО на
+  IntentClose, из снапшота позиции HandleCandle (N5, AC-EDGE.4). Логика HandleCandle не меняется.
+- Обновлены вызовы: cmd/trading_robot, futures_simple сравнение, тесты стратегии (новые robot-1/run-1);
+  добавлен TestUniversalClassic_SignalAttributionN1.
+
+### task-7.3 — редукция manager.go → book/facade/shared
+- `internal/trading_robot/position/manager.go` УДАЛЁН (бывший symbol-ключевой PositionManager).
+- Общие декларации вынесены в новый `shared.go`: `positionStore`, `localOrders`, `ordersReader`,
+  `BrokerOrder`, `bus`, `pendingEntry`, `metricsRecorder`+`nopMetrics`, `defaultFatalThreshold`,
+  `brokerOutcome`+`classifyOrder`, `sideString`, `reasonOrDef` — используются book.go/facade.go/
+  book_recovery.go.
+- `manager_test.go` УДАЛЁН (старые тесты symbol-ключевого менеджера). Общие фейки переехали в новый
+  `helpers_test.go` (fakePositions, fakeOrders, fakeLocalOrders, brokerOrder, openSignal, closeSignal,
+  createDraft, testSymbol) — остались общими для book_test/facade_test.
+- `bench/tradepath_bench_test.go`: `position.NewManager` → `NewPositionBook`+`NewRobotPositionFacade`
+  ("bench-robot"); `benchPositionStore` стал хранить созданные позиции, чтобы read-back после MarkOpen
+  (GetPositionByID) дал честный happy-path.
+- Старый `parseComment` удалён (book_recovery использует `parseOrderLabel`).
+- Комментарий в executor.go:105 (`position.NewManager(...)`) → `position.NewPositionBook(...)`.
+
+## Критерии checkpoint (plan.yaml:410–417)
+- go build ./... && go vet ./... — ⚠️ полный репо НЕ собирается, но ТОЛЬКО из-за предсуществующих
+  поломок вне T-23 (cmd/app/feature_importance, cmd/app/trading_system/fund_index, cmd/trading_robot_deprecated
+  — см. Замечания). Все пакеты trading_robot + cmd/trading_robot + cmd/strategy_comparison_tests собираются.
+- go test ./internal/trading_robot/... ./cmd/strategy_comparison_tests/... -count=1 — ✅ зелёное
+  (запущено с -race для ./internal/trading_robot/...).
+- движку передаётся фасад (M3), ядро движку не видно — ✅ (engine.New(..., strategy, facade, logger)).
+- robotID/runID в конструктор стратегии (N1); PositionID на close — ✅.
+- WireFatal(ex) из main убран; комментарии B1/B2/C4/M4 на месте — ✅.
+
+## Верификация соответствия
+- requirements.md: треб. 6/12 (N1 robotID/runID, PositionID), треб. 18/M3 (движку фасад), треб. 17 (B2
+  Unsubscribe), треб. 2/4/15 (канон byPos/bySymbol, инвариант v1) — выполнено.
+- acceptance_criteria.md: AC-HAPPY.10 (первый сигнал не теряется), AC-ERR.2 (Restore до Run),
+  AC-EDGE.4 (PositionID валидация), AC-RACE.6 (graceful drain) — покрыто.
+- constraints.md: «нигде не осталось NewManager/старых карт open[symbol]» — ✅
+  (grep NewManager → NONE, manager.go удалён).
+
+## Проверка (команды)
+- go vet ./internal/trading_robot/... → VET_OK
+- go test -race ./internal/trading_robot/... -count=1 → ok (все подпакеты)
+- go test ./cmd/strategy_comparison_tests/futures_simple/... -count=1 → ok
+- go build ./cmd/trading_robot/... ./cmd/strategy_comparison_tests/... ./internal/trading_robot/... → BUILD_OK
+- grep NewManager → NONE (non-deprecated)
+- ls position/: book.go book_recovery.go facade.go shared.go + тесты (manager.go/manager_test.go удалены)
+
+## Замечания
+- После фазы 7 все задачи T-23 (файл manager.go) выполнены; оставшиеся артефакты фазы (checkpoint) закрыты.
+- Полный сбор репо падает на трёх предсуществующих cmd-пакетах вне T-23: feature_importance (сигнатура
+  SaveFeatureImportance), fund_index (FundIndexOutsidersTS отсутствует), trading_robot_deprecated
+  (FilteredTrendV1 без SendPrice). Они НЕ зависят от internal/trading_robot/position; фиксируются вне
+  скоупа этой задачи.

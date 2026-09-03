@@ -35,7 +35,7 @@ func TestPublish_DeliversToSubscribedTopic(t *testing.T) {
 	_, err := bus.Subscribe(TopicStrategySignal, recordingHandler(&mu, &got))
 	require.NoError(t, err)
 
-	sig := &StrategySignal{Intent: IntentOpen, Symbol: "CRU6@RTSX"}
+	sig := &StrategySignal{Intent: IntentOpen, Symbol: "CRU6@RTSX", RobotID: "robot-a"}
 	require.NoError(t, bus.Publish(context.Background(), sig))
 
 	mu.Lock()

@@ -102,7 +102,7 @@ func TestTradingRecorder_EmitsMetrics(t *testing.T) {
 
 	r.SignalPublished("CRU6@RTSX")
 	r.SignalPublished("CRU6@RTSX")
-	r.SignalRejected("CRU6@RTSX", "in_flight")
+	r.SignalRejected("robot-a", "CRU6@RTSX", "in_flight")
 	r.ExecutionRequested("CRU6@RTSX")
 	r.ExecutionSucceeded("CRU6@RTSX")
 	r.ExecutionFailed("CRU6@RTSX")

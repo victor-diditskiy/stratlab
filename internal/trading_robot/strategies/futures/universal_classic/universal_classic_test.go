@@ -57,8 +57,8 @@ func testCfg() *trading_system.FuturesSimpleConfig {
 func newUniversalClassic(bt *recordingBus) (*FuturesUniversalClassic, *trading_system.FuturesSimpleConfig) {
 	cfg := testCfg()
 	// nil-сеcurities: проверка LastDayOfAppeal пропускается (fail-open) — существующие
-	// сценарии открытия/закрытия не зависят от SecurityStore.
-	return NewFuturesUniversalClassic(bt, nil, cfg, nil), cfg
+	// сценарии открытия/закрытия не зависят от SecurityStore. robotID/runID — N1 (атрибуция).
+	return NewFuturesUniversalClassic(bt, nil, cfg, "robot-1", "run-1", nil), cfg
 }
 
 // fakeSecurities — фейк SecurityStore: возвращает заранее заданный результат по TradeCode,
@@ -270,6 +270,35 @@ func TestUniversalClassic_OpenThenClose(t *testing.T) {
 	require.Nil(t, s.state.koef, "после закрытия koef сбрасывается")
 }
 
+// TestUniversalClassic_SignalAttributionN1 — N1/Q5 + N5: StrategySignal несёт RobotID всегда,
+// PositionID — ТОЛЬКО на IntentClose (id открытой позиции из снапшота); на IntentOpen PositionID пуст.
+func TestUniversalClassic_SignalAttributionN1(t *testing.T) {
+	bt := &recordingBus{}
+	s, _ := newUniversalClassic(bt) // robotID="robot-1" (N1)
+
+	startHist := smaHist(100)
+	bullish := smaHist(150) // endSMA=150 → koef=0.5 → BUY
+	ctx := context.Background()
+
+	require.NoError(t, s.HandleCandle(ctx, startHist, candleAt(0, winStart, 100), nil, false))
+	require.NoError(t, s.HandleCandle(ctx, bullish, candleAt(0, winEnd, 100), nil, false))
+
+	// Открытие: RobotID заполнен, PositionID пуст (N5: только на close).
+	require.NoError(t, s.HandleCandle(ctx, bullish, candleAt(0, winOpen, 100), nil, false))
+	openSig, ok := lastSignalOf(bt, events.IntentOpen)
+	require.True(t, ok)
+	require.Equal(t, "robot-1", openSig.RobotID, "открывающий сигнал атрибутирован роботу (N1/Q5)")
+	require.Equal(t, "", openSig.PositionID, "на IntentOpen PositionID не заполняется (N5)")
+
+	// Закрытие позиции с известным ID: RobotID + PositionID == position.ID (AC-EDGE.4).
+	pos := &store.FinamPosition{ID: "pos-77", Side: "BUY", Status: store.PositionStatusOpen}
+	require.NoError(t, s.HandleCandle(ctx, bullish, candleAt(0, winClose, 100), pos, false))
+	closeSig, ok := lastSignalOf(bt, events.IntentClose)
+	require.True(t, ok)
+	require.Equal(t, "robot-1", closeSig.RobotID, "закрывающий сигнал атрибутирован роботу (N1/Q5)")
+	require.Equal(t, "pos-77", closeSig.PositionID, "close несёт id открытой позиции (N5/AC-EDGE.4)")
+}
+
 // ---------- Сценарий: не открываем повторно, если позиция уже открыта ----------
 
 func TestUniversalClassic_NoReopenWhenPositionOpen(t *testing.T) {
@@ -376,7 +405,7 @@ func TestUniversalClassic_NoOpenOnLastDayOfAppeal(t *testing.T) {
 	bt := &recordingBus{}
 	// LastDayOfAppeal == дата свечи candleAt (2026-01-05).
 	lastDay := time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
-	s := NewFuturesUniversalClassic(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityWithLastDay(lastDay)}}}, testCfg(), nil)
+	s := NewFuturesUniversalClassic(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityWithLastDay(lastDay)}}}, testCfg(), "robot-1", "run-1", nil)
 
 	startHist := smaHist(100)
 	bullish := smaHist(150) // koef = 0.5 → сторона BUY, открытие готово к публикации
@@ -394,7 +423,7 @@ func TestUniversalClassic_OpenBeforeLastDayOfAppeal(t *testing.T) {
 	bt := &recordingBus{}
 	// LastDayOfAppeal на другой день — открытие разрешено.
 	lastDay := time.Date(2026, 1, 7, 0, 0, 0, 0, time.UTC)
-	s := NewFuturesUniversalClassic(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityWithLastDay(lastDay)}}}, testCfg(), nil)
+	s := NewFuturesUniversalClassic(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityWithLastDay(lastDay)}}}, testCfg(), "robot-1", "run-1", nil)
 
 	startHist := smaHist(100)
 	bullish := smaHist(150)
@@ -414,7 +443,7 @@ func TestUniversalClassic_OpenBeforeLastDayOfAppeal(t *testing.T) {
 // TestUniversalClassic_NoLastDayOfAppealOpens — LastDayOfAppeal не заполнен → открытие разрешено.
 func TestUniversalClassic_NoLastDayOfAppealOpens(t *testing.T) {
 	bt := &recordingBus{}
-	s := NewFuturesUniversalClassic(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityNoLastDay()}}}, testCfg(), nil)
+	s := NewFuturesUniversalClassic(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityNoLastDay()}}}, testCfg(), "robot-1", "run-1", nil)
 
 	startHist := smaHist(100)
 	bullish := smaHist(150)
@@ -434,7 +463,7 @@ func TestUniversalClassic_NoLastDayOfAppealOpens(t *testing.T) {
 func TestUniversalClassic_SecurityCachedOnce(t *testing.T) {
 	bt := &recordingBus{}
 	fake := &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityNoLastDay()}}}
-	s := NewFuturesUniversalClassic(bt, fake, testCfg(), nil)
+	s := NewFuturesUniversalClassic(bt, fake, testCfg(), "robot-1", "run-1", nil)
 
 	startHist := smaHist(100)
 	bullish := smaHist(150)
@@ -453,7 +482,7 @@ func TestUniversalClassic_SecurityCachedOnce(t *testing.T) {
 func TestUniversalClassic_SecurityNotFound(t *testing.T) {
 	bt := &recordingBus{}
 	// В наборе нет testTicker → FindBy возвращает пустой слайс.
-	s := NewFuturesUniversalClassic(bt, &fakeSecurities{set: map[string][]*store.Security{}}, testCfg(), nil)
+	s := NewFuturesUniversalClassic(bt, &fakeSecurities{set: map[string][]*store.Security{}}, testCfg(), "robot-1", "run-1", nil)
 	ctx := context.Background()
 
 	err := s.HandleCandle(ctx, smaHist(100), candleAt(0, winStart, 100), nil, false)
@@ -466,7 +495,7 @@ func TestUniversalClassic_SecurityNotFound(t *testing.T) {
 // TestUniversalClassic_MultipleSecuritiesFound — более одного security по TradeCode → ошибка.
 func TestUniversalClassic_MultipleSecuritiesFound(t *testing.T) {
 	bt := &recordingBus{}
-	s := NewFuturesUniversalClassic(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityNoLastDay(), securityNoLastDay()}}}, testCfg(), nil)
+	s := NewFuturesUniversalClassic(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityNoLastDay(), securityNoLastDay()}}}, testCfg(), "robot-1", "run-1", nil)
 	ctx := context.Background()
 
 	err := s.HandleCandle(ctx, smaHist(100), candleAt(0, winStart, 100), nil, false)
@@ -479,7 +508,7 @@ func TestUniversalClassic_MultipleSecuritiesFound(t *testing.T) {
 // TestUniversalClassic_SecurityStoreError — ошибка SecurityStore при FindBy → ошибка.
 func TestUniversalClassic_SecurityStoreError(t *testing.T) {
 	bt := &recordingBus{}
-	s := NewFuturesUniversalClassic(bt, &fakeSecurities{err: errors.New("db down")}, testCfg(), nil)
+	s := NewFuturesUniversalClassic(bt, &fakeSecurities{err: errors.New("db down")}, testCfg(), "robot-1", "run-1", nil)
 	ctx := context.Background()
 
 	err := s.HandleCandle(ctx, smaHist(100), candleAt(0, winStart, 100), nil, false)

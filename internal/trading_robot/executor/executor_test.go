@@ -111,14 +111,19 @@ func newTestExecutor(placer *fakePlacer, ord *fakeOrders) (*Executor, *events.In
 	bus := events.NewInMemoryBus(logger)
 
 	coll := &resultCollector{}
-	_, _ = bus.Subscribe(events.TopicExecutionResult, func(_ context.Context, ev events.Event) error {
+	if _, err := bus.Subscribe(events.TopicExecutionResult, func(_ context.Context, ev events.Event) error {
 		if r, ok := ev.(*events.ExecutionResult); ok {
 			coll.add(r)
 		}
 		return nil
-	})
+	}); err != nil {
+		panic(err) // подписка коллектора на свежую шину не может упасть
+	}
 
-	e := NewExecutor(bus, placer, ord, logger)
+	e, err := NewExecutor(bus, placer, ord, logger)
+	if err != nil {
+		panic(err) // тестовая фикстура: подписка на свежую шину не может упасть
+	}
 	return e, bus, coll
 }
 
@@ -245,51 +250,49 @@ func TestExecutor_DeduplicatesByRequestID(t *testing.T) {
 	assert.Len(t, ord.records(), 1)
 }
 
-// TestExecutor_CreateOrderFailureCritical покрывает AC-ERR.7 (критичность персиста ордера):
-// при сбое CreateOrder немедленно вызывается onFatal (стоп робота), success-результат НЕ
-// публикуется (заявка не сохранена), публикуется failure-результат (PM переводит draft→failed).
+// TestExecutor_CreateOrderFailureCritical покрывает K1/AC-ERR.6 (критичность персиста ордера):
+// при сбое CreateOrder Executor публикует ExecutionResult{Success:false, Critical:true} (ордер у
+// брокера, заявка НЕ сохранена); эскалацию/остановку робота делает фасад per-робот по признаку
+// Critical, а не сам Executor (onFatal/escalate убраны, K1). success-результат не публикуется.
 func TestExecutor_CreateOrderFailureCritical(t *testing.T) {
 	placer := &fakePlacer{order: buyOrder(1), state: filledState("o1", 2)}
 	ord := &fakeOrders{fail: errors.New("db down")}
-	var fatalCalls int
 	e, bus, results := newTestExecutor(placer, ord)
-	e.SetFatalHandler(func(error) { fatalCalls++ })
 	e.Start()
 
 	require.NoError(t, bus.Publish(context.Background(), executionRequest(uuid.New())))
 
-	// Ордер у брокера размещён, но заявка не сохранена → робот останавливается сразу.
+	// Ордер у брокера размещён, но заявка не сохранена → критический failure-результат.
 	assert.Equal(t, 1, placer.callCount())
-	assert.Equal(t, 1, fatalCalls, "сбой персиста ордера критичен: onFatal немедленно")
 
-	// Ровно один результат — failure (success не публикуется).
+	// Ровно один результат — критический failure (success не публикуется).
 	assert.Equal(t, 1, results.count())
 	res := results.last()
 	require.NotNil(t, res)
 	assert.False(t, res.Success, "заявка не сохранена — success-результат не публикуется")
+	assert.True(t, res.Critical, "ордер у брокера без записи в БД — результат помечен критичным (K1)")
 	assert.Contains(t, res.Reason, "db down")
 }
 
-// TestExecutor_FatalOnceNotReactivated покрывает AC-ERR.8/fatalOnce: повторный критический сбой
-// персиста вызывает onFatal ровно один раз; success-результат так и не публикуется.
-func TestExecutor_FatalOnceNotReactivated(t *testing.T) {
+// TestExecutor_CreateOrderFailureEveryRequestIsCritical покрывает K1: каждый запрос с боем персиста
+// даёт СВОЙ критический результат (Success:false, Critical:true). Вместо старой fatalOnce (одна
+// остановка на весь Executor) критичность теперь на уровне результата: фасад эскалирует по владельцу
+// requestID; у Executor нет состояния «уже остановлен».
+func TestExecutor_CreateOrderFailureEveryRequestIsCritical(t *testing.T) {
 	placer := &fakePlacer{order: buyOrder(1), state: filledState("o1", 2)}
 	ord := &fakeOrders{fail: errors.New("db down")}
-	var fatalCalls int
 	e, bus, results := newTestExecutor(placer, ord)
-	e.SetFatalHandler(func(error) { fatalCalls++ })
 	e.Start()
 
-	// Два независимых запроса с боем персиста.
 	for i := 0; i < 2; i++ {
 		require.NoError(t, bus.Publish(context.Background(), executionRequest(uuid.New())))
 	}
-	assert.Equal(t, 1, fatalCalls, "fatalOnce — onFatal вызывается только один раз")
 
-	// Два failure-результата, ни одного success.
+	// Два критических failure-результата, ни одного success.
 	assert.Equal(t, 2, results.count())
 	require.NotNil(t, results.last())
 	assert.False(t, results.last().Success)
+	assert.True(t, results.last().Critical)
 }
 
 // TestExecutor_ConcurrentDelivery_NoRace покрывает AC-RACE.3/7: конкурентная доставка

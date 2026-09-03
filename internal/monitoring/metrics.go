@@ -158,7 +158,11 @@ func (r *TradingRecorder) SignalPublished(symbol string) {
 }
 
 // SignalRejected инкрементирует signals_rejected_total{reason} (PM: in_flight/duplicate_open/...).
-func (r *TradingRecorder) SignalRejected(symbol, reason string) {
+//
+// robotID — значение-лейбл из интерфейса metricsRecorder (M5/C2); в T-23 НЕ добавляется в
+// prometheus-вектор сигнала (M2 отложено): расширение лейблов signals_rejected_total до
+// robotID+symbol будет позже, сейчас robotID игнорируется (что отмечено знаком _).
+func (r *TradingRecorder) SignalRejected(_ /*robotID*/, symbol, reason string) {
 	r.signalsRejected.WithLabelValues(symbol, reason).Inc()
 }
 

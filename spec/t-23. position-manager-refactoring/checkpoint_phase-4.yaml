@@ -1,0 +1,63 @@
+# Checkpoint — Phase 4: Фасад RobotPositionFacade (жизненный цикл, подписки, эскалация)
+Задача: T-23. position-manager-refactoring
+Дата: 2026-09-03
+Статус: ✅ ВЫПОЛНЕНО
+
+## Прогресс по задачам
+- task-4.1 (facade.go: RobotPositionFacade + жизненный цикл) — ✅ сделано.
+- task-4.2 (facade.go: подписки на шину, роутинг по атрибуции, Unsubscribe B2) — ✅ сделано.
+- task-4.3 (facade_test.go: жизненный цикл/эскалация/metrics/подписки) — ✅ сделано (9 тестов).
+
+## Изменения в рамках задач
+
+### task-4.1/4.2 — internal/trading_robot/position/facade.go (новый)
+- `RobotPositionFacade` — per-робот фасад активности вокруг сегмента PositionBook (треб. 7):
+  robotID/runID/exchange/accountID, started/Start/Stop (V-13, C3/AC-EDGE.5 — GetPosition работает
+  и после Stop), onFatal/escalate/fatalOnce/consecutiveF (эскалация per-робот, AC-ERR.1/5),
+  metrics с robotID-лейблом (AC-HAPPY.8/M5/C2), Restore (треб. 10, AC-HAPPY.4).
+- Ядро книг (facts) фасад НЕ ведёт — держит свой сегмент book.Segment(robotID) и зовёт его напрямую
+  (HandleStrategySignal/HandleExecutionResult/GetPosition/RestorePositions). Интерфейс сегмента без
+  robotID (треб. 5/Q5). Реализует positionManager + fatalHandlerSetter движка (треб. 9, N2/M6).
+- Подписки (Q5/B2): ensureSubscribed регистрирует strategy.signal + execution.result, unsubscribe
+  снимает их при Stop. Роутинг «своих» событий к СВОЕМУ сегменту:
+  - signal — фильтр по sig.RobotID == f.robotID (K5/AC-EDGE.11: чужой/пустой игнорируется ВСЕМИ);
+  - result — атрибуция по requestID через seg.hasPending (Q5/K2/AC-EDGE.2: чужой не обрабатывается
+    и НЕ эскалируется).
+- К1/AC-ERR.6: критический ExecutionResult (Success=false && Critical — ордер у брокера, но не в БД)
+  эскалирует ТОЛЬКО владельца requestID (per-робот) — это закрывает дефект, когда критический
+  результат по общей шине остановил бы ВСЕХ роботов.
+- escalate: критическая — сразу (fatalOnce гарантирует ровно одну остановку), некритичные — по
+  порогу defaultFatalThreshold (AC-ERR.3/4). Per-робот: робот A останавливается сам, B не затронут.
+
+### internal/trading_robot/position/book.go (правка)
+- Добавлен `hasPending(requestID uuid.UUID) bool` на bookSegment — атрибуция ExecutionResult к
+  сегменту-владельцу (Q5/K2). Короткая секция segMu, без сети/БД.
+
+### internal/trading_robot/position/facade_test.go (новый) — 9 тестов
+TestFacade_OpenHappyPath (AC-HAPPY.1/3 полная цепочка через шину), StartedGate (AC-HAPPY.6),
+GetPositionAfterStop (AC-EDGE.5), MetricsRobotID (AC-HAPPY.8 robotID-лейбл),
+TwoRobotsIndependence (AC-EDGE.1/11 — независимые позиции, чужой сигнал игнорируется),
+ForeignResultIgnored (AC-EDGE.2/K2 — чужой requestID не эскалирует даже Critical),
+CriticalEscalationPerRobot (K1/AC-ERR.6 — критический результат останавливает ТОЛЬКО владельца),
+RestoreThroughFacade (треб. 10/AC-HAPPY.4 — восстановление + метрика длительности).
+
+## Верификация соответствия
+- requirements.md треб. 7–11, 16, 17 (рестарт/сегмент переживает — объектный контракт), 9 (функции
+  движка), 6 (атрибуция RobotID/requestID); K1 (эскалация в фасаде, Critical-результат), K2
+  (AC-ERR.6 per-робот), K5 (AC-EDGE.11), N2/M6 (интерфейсы движка), B2 (Unsubscribe), C3
+  (GetPosition после Stop).
+- acceptance_criteria.md HAPPY.1/3/4/6/8, EDGE.1/2/5/11, ERR.1/3/4/5/6 — покрыты тестами фасада.
+- constraints.md «ОБЯЗАН: facade.go (+тест); атрибуция событий; per-robot эскалация» — выполнено.
+
+## Проверка (команды)
+- gofmt + go vet ./internal/trading_robot/position/... → VET_OK
+- go build ./internal/trading_robot/... ./cmd/trading_robot/... → BUILD_OK
+- go test -race ./internal/trading_robot/position/... -count=1 → ok
+- go test ./internal/trading_robot/... -count=1 → ok (все подпакеты, включая executor/engine)
+
+## Замечания
+- Эскалация полностью живёт в фасаде (K1): ядро лишь возвращает error/outcome. Старый manager.go
+  НЕ тронут (редуцируется в phase-7).
+- Сегмент переживает рестарт (треб. 17): фасад обновляет runID через SetRunID перед новым
+  Restore/Run; активные другие роботы во время рестарта — задел T-24 (объектный контракт).
+- Orchestration рестарта одного робота при живых других — ОТЛОЖЕНО в T-24 (треб. 25), не в scope.

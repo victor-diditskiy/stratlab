@@ -48,6 +48,12 @@ func (b *EventBase) SetTimestamp(t time.Time) { b.ts = t }
 
 // StrategySignal — намерение стратегии открыть/закрыть позицию (треб. 6, A1).
 // Публикуется стратегией на топик TopicStrategySignal; подписчик — PositionManager.
+//
+// RobotID заполняет стратегия (robotID из БД, A1/Q2) — фасад/ядро фильтруют по нему свои события
+// (Q5): пустой/чужой RobotID игнорируется всеми фасадами (AC-EDGE.11, K5).
+// PositionID заполняется ТОЛЬКО на IntentClose (N5): id открытой позиции из снапшота GetPosition.
+// Ядро сегмента валидирует его против актуальной открытой позиции робота (AC-EDGE.4); на открытии
+// PositionID не передаётся (пустая строка = не задан).
 type StrategySignal struct {
 	EventBase
 	Intent     Intent
@@ -58,6 +64,8 @@ type StrategySignal struct {
 	Confidence float64
 	Reason     string
 	RequestID  uuid.UUID
+	RobotID    string
+	PositionID string
 }
 
 // Topic возвращает топик сигнала стратегии.
@@ -91,11 +99,17 @@ func (r *ExecutionRequest) Topic() string { return TopicExecutionRequest }
 // ExecutionResult — результат размещения ордера (треб. 12, 12d, 12e).
 // Публикуется Executor на топик TopicExecutionResult; подписчик — PositionManager.
 // Success = «ордер размещён/принят», а не гарантия fill (FilledQuantity может быть 0/partial).
+//
+// Critical — признак КРИТИЧЕСКОГО сбоя (K1/K2, треб. 6/12): Executor ставит true, когда ордер
+// у брокера, но его НЕ удалось сохранить в finam_orders (продолжение торговли с рассинхронизацией
+// недопустимо, AC-ERR.6). При обычном сбое размещения (заявка НЕ ушла брокеру) Critical == false →
+// draft→failed без остановки. Фасад при Success == false && Critical эскалирует робота per-робот.
 type ExecutionResult struct {
 	EventBase
 	RequestID      uuid.UUID
 	OrderID        string
 	Success        bool
+	Critical       bool
 	FilledQuantity int64
 	Reason         string
 }

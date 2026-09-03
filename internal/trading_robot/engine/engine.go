@@ -8,6 +8,7 @@ package engine
 import (
 	"context"
 	stderrors "errors"
+	"github.com/victor-diditskiy/finam-downloader/internal/tools"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -74,9 +75,13 @@ type engine struct {
 }
 
 // New создаёт движок. positionManager обязателен (движок подтягивает позицию для
-// HandleCandle, треб. 18); logger необязателен (no-op по умолчанию). Эскалация
-// positionManager (PM) провязывается в errChan из конструктора (треб. 18/21, AC-ERR.5);
-// эскалация Executor — через WireFatal (треб. 18).
+// HandleCandle, треб. 18); Эскалация positionManager
+// (фасад PM) провязывается в errChan из конструктора (треб. 18/21, AC-ERR.5).
+//
+// M6/fail-fast (AC-ERR.3): positions ОБЯЗАН реализовывать fatalHandlerSetter (фасад/PM). Если нет —
+// движок возвращает ошибку, а не игнорирует молча: фатальные ошибки позиции (критическая или по
+// порогу) иначе не останавливали бы робота. WireFatal удалён (K1): Executor больше не эскалирует сам,
+// эскалация — у фасада (единственного fatalHandlerSetter), поэтому движку достаточно одного провяза.
 func New(
 	securities securitiesStore,
 	assetService finamclient.AssetService,
@@ -84,9 +89,10 @@ func New(
 	strategy Strategy,
 	positions positionManager,
 	logger *zap.Logger,
-) *engine {
-	if logger == nil {
-		logger = zap.NewNop()
+) (*engine, error) {
+	fh, ok := positions.(fatalHandlerSetter)
+	if !ok {
+		return nil, errors.New("positions must implement fatalHandlerSetter (facade/pm)")
 	}
 	e := &engine{
 		securities:            securities,
@@ -101,18 +107,10 @@ func New(
 		strategyErrThreshold: defaultStrategyErrorThreshold,
 	}
 
-	// Эскалация PM — из конструктора (AC-ERR.5): критическая ошибка позиции или
-	// превышение порога не-критичных сбоев PM останавливают движок напрямую.
-	if fh, ok := positions.(fatalHandlerSetter); ok {
-		fh.SetFatalHandler(func(err error) { e.escalate(err) })
-	}
-	return e
-}
-
-// WireFatal связывает эскалацию ФАТАЛЬНОГО колбэка (например, Executor, треб. 18) в errChan
-// движка: любая фатальная ошибка исполнителя → остановка робота (AC-ERR.5/7).
-func (e *engine) WireFatal(fs fatalHandlerSetter) {
-	fs.SetFatalHandler(func(err error) { e.escalate(err) })
+	// Эскалация PM/фасада — из конструктора (AC-ERR.5): критическая ошибка позиции или
+	// превышение порога не-критичных сбоев останавливают движок напрямую.
+	fh.SetFatalHandler(func(err error) { e.escalate(err) })
+	return e, nil
 }
 
 // Run запускает движок с конкретной стратегией.
@@ -132,7 +130,8 @@ func (e *engine) run(ctx context.Context, symbol string) {
 	}()
 	defer close(e.errChan)
 
-	security, err := e.getSecurity(ctx, symbol)
+	ticker := tools.GetTickerFromSymbol(symbol)
+	security, err := e.getSecurity(ctx, ticker)
 	if err != nil {
 		e.errChan <- errors.Wrapf(err, "failed to get security by trade code %s", symbol)
 		return
