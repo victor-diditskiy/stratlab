@@ -78,8 +78,8 @@ func main() {
 		stdlog.Fatalf("❌ Ошибка маршалинга конфига: %v", err)
 	}
 
-	logger.Info("Robot config:")
-	logger.Info(string(raw))
+	println("Robot config:")
+	println(string(raw))
 
 	// 3. Саморегистрация робота (find-or-create, status running) (R1, AC-HAPPY.1/2/3).
 	robot, err := c.RobotService().EnsureRunning(ctx, rc)
@@ -106,28 +106,40 @@ func main() {
 	}
 	logger.Info("запуск создан", zap.String("run_id", run.ID))
 
-	// 5. Последовательность запуска на новой архитектуре (треб. 24 п.1–7, V-13).
-	// Шина событий — единый канал Signal→PM→Executor→Result (треб. 4, V-21).
-	bus := events.NewInMemoryBus(logger)
+	// 5. Последовательность запуска на новой архитектуре (треб. 24 п.1–7, T-22).
+	// Асинхронная in-memory шина торгового пути (T-22, треб. 1/8/13): каждый робот имеет СВОЙ воркер и
+	// очередь; сигнал движка публикуется без барьера (движок не ждёт результата), а размещение/персист/
+	// применение результата исполняет ВОРКЕР РОБОТА inline (сегмент → Executor → apply, треб. 4/9/23).
+	// Close(ctx,timeout) перед Finish дренирует воркеров (доигрывает in-flight) — см. блок 7, треб. 12/п.2.
+	asyncBus := events.NewAsyncBus(ctx, logger)
 
 	accountID := os.Getenv("FINAM_ACCOUNT_ID")
 	orderPlacer := order_management.NewOrderPlacer(c.FinamClient(), accountID)
 
-	// 5.1. Позиционная книга + per-робот фасад (T-23, треб. 1–7): ОДИН PositionBook на процесс,
-	// общий Executor тоже один на процесс (M4). Фасад держит свой сегмент книги (Q5), подписки
-	// регистрирует в Start(), активация обработки — после Start() (V-13). Восстановление draft
-	// использует: (а) локальные заявки позиции (26a-viii, c.Store().Orders.GetOrdersByPositionID —
-	// корнер-кейс «MarkOpen не успел») и (б) брокерские заявки (26a-i, brokerOrderReader → DTO-срез,
-	// V-17). B1: список роботов — задел; сейчас один робот (hardcode) на процесс. C4: дублирующий
-	// символ между роботами не валидируем (треб. 22).
-	book := position.NewPositionBook(bus, c.Store().Positions, c.Store().Orders,
+	// 5.1. Executor — единственный исполнитель заявок (треб. 12): вызывается ВОРКЕРОМ робота inline (T-22),
+	// а не подпиской на шину. Персист ордера критичен (AC-ERR.7): success только если заявка и принята,
+	// и сохранена; при сбое персиста размещённого ордера возвращает Critical → воркер/фасад эскалирует.
+	ex, err := executor.NewExecutor(orderPlacer, c.Store().Orders, logger)
+	if err != nil {
+		stdlog.Fatalf("❌ Не удалось создать Executor: %v", err)
+	}
+
+	// 5.2. Позиционная книга + per-робот фасад (T-23, треб. 1–7): ОДИН PositionBook на процесс, общий
+	// Executor тоже один на процесс (M4). Фасад ВЛАДЕЕТ воркером робота (asyncBus): Start регистрирует
+	// robotID в Router chain-хендлером, Stop — UnregisterRobot (AC-EDGE.12). Регистрация воркера — в
+	// Start(), активация — после Start() (V-13). Восстановление draft использует: (а) локальные заявки
+	// позиции (26a-viii, c.Store().Orders.GetOrdersByPositionID — корнер-кейс «MarkOpen не успел») и
+	// (б) брокерские заявки (26a-i, brokerOrderReader → DTO-срез, V-17). B1: список роботов — задел;
+	// сейчас один робот (hardcode) на процесс. C4: дублирующий символ между роботами не валидируем (треб. 22).
+	book := position.NewPositionBook(c.Store().Positions, c.Store().Orders,
 		brokerOrderReader{placer: orderPlacer}, logger)
-	facade := position.NewRobotPositionFacade(book, robot.ID, accountID, logger)
+	facade := position.NewRobotPositionFacade(book, asyncBus, ex, robot.ID, accountID, logger)
 	facade.SetRunID(run.ID)
 	facade.SetExchange(robot.Exchange)
 
-	// 5.2. Восстановление открытых позиций + откат «зависших» draft до старта торговли
-	// (правило 26a, AC-EDGE.4/6). Эскалация фасада в errChan провязывается движком (AC-ERR.5).
+	// 5.3. Восстановление открытых позиций + откат «зависших» draft до старта торговли
+	// (правило 26a, AC-EDGE.4/6), порядок Restore→Start (AC-EDGE.12). Эскалация фасада в errChan
+	// провязывается движком (AC-ERR.5).
 	if err := facade.Restore(ctx, rc.Symbol); err != nil {
 		msg := err.Error()
 		_ = c.RobotService().MarkError(ctx, robot.ID, msg)
@@ -135,45 +147,52 @@ func main() {
 		stdlog.Fatalf("❌ Восстановление позиций не удалось: %v", err)
 	}
 
-	// 5.3. Executor — единственный исполнитель заявок (треб. 12): персист ордера критичен (AC-ERR.7).
-	ex, err := executor.NewExecutor(bus, orderPlacer, c.Store().Orders, logger)
-	if err != nil {
-		stdlog.Fatalf("❌ Не удалось создать/подписать Executor: %v", err)
-	}
-
 	// 5.4. Стратегия: публикует слабо-связанный сигнал на шину, позицию не хранит (треб. 13–16).
 	// robotID/runID (N1, треб. 6/12) прокидываются из EnsureRunning/run — заполняют атрибуцию сигналов.
-	strategy := universal_classic.NewFuturesUniversalClassic(bus, c.SecuritiesStore(), rc.Config, robot.ID, run.ID, logger)
+	// Публикация асинхронна (AsyncBus): движок не ждёт применения (без барьера, T-22/треб. 13).
+	strategy := universal_classic.NewFuturesUniversalClassic(asyncBus, c.SecuritiesStore(), c.FinamClient().NewAssetServiceClient(), rc.Config, robot.ID, run.ID, logger)
 
 	// 5.5. Метрики торгового пути (треб. 30): единый рекордер регистрируется в общий реестр /metrics
-	// и провазывается в фасад (signals_*, position_restore_duration) и Executor (execution_*, order_place_duration).
+	// и провазывается в фасад (signals_*, position_restore_duration), Executor (execution_*, order_place_duration)
+	// и async-слой шины (async_robot_*, phase-3/AC-HAPPY.13 — robotID как лейбл).
 	metricsM := monitoring.NewMetrics(c.Store())
 	rec := metricsM.NewTradingRecorder()
 	facade.SetMetricsRecorder(rec)
 	ex.SetMetricsRecorder(rec)
+	asyncBus.SetAsyncMetrics(rec)
 
 	// 5.6. Движок: получает ФАСАД (M3, треб. 18) — ядро PositionBook движку не видно, как и требовалось.
+	// Движок — per-робот, но не знает robotID в конструкторе (только symbol в Run), поэтому ему
+	// подставляется производный логгер с robot_id/run_id (Единый журнал, П4): все его записи атрибутированы.
 	// Эскалация фасада провязывается движком из конструктора (AC-ERR.5). Executor сам не эскалирует
 	// (K1): при критическом сбое персиста публикует ExecutionResult{Critical:true}, остановку робота
 	// выполняет фасад per-робот по этому признаку (AC-ERR.6).
-	eng, err := engine.New(c.SecuritiesStore(), c.FinamClient().NewAssetServiceClient(), c.LatestCandlesProvider(), strategy, facade, logger)
+	engineLogger := logger.With(zap.String("robot_id", robot.ID), zap.String("run_id", run.ID))
+	eng, err := engine.New(c.SecuritiesStore(), c.FinamClient().NewAssetServiceClient(), c.LatestCandlesProvider(), strategy, facade, engineLogger)
 	if err != nil {
 		stdlog.Fatalf("❌ Не удалось создать движок (позиция не реализует fatalHandlerSetter): %v", err)
 	}
 
-	// 5.7. Активация подписок ДО engine.Run/SendPrice (V-13, треб. 24 п.7): первый StrategySignal
-	// не теряется (AC-HAPPY.10, AC-RACE.6). Запуск фасада регистрирует подписки и может вернуть ошибку.
+	// 5.7. Активация воркера робота ДО engine.Run/SendPrice (V-13, треб. 24 п.7): первый StrategySignal
+	// не теряется (AC-HAPPY.10, AC-RACE.6). facade.Start регистрирует robotID в AsyncBus (создаёт воркера
+	// робота) и может вернуть ошибку. Executor отдельного Start не имеет — вызывается воркером inline (T-22).
 	if err := facade.Start(); err != nil {
 		stdlog.Fatalf("❌ Не удалось активировать фасад позиций: %v", err)
 	}
-	ex.Start()
 	errCh := eng.Run(ctx, rc.Symbol)
 
 	realTime := c.RealtimePriceCandleProvider()
-	if err := realTime.Run(ctx, rc.Symbol, timeframe); err != nil {
+	// Колбэк потери потока — параметр Run (t-25, решение B по находке №1): при исчерпании попыток
+	// переподключения поток цен окончательно потерян — робот без цен работать не может, поэтому штатно
+	// останавливаем робота через cancel() (эскалация на уровне робота, тот же механизм, что и по сигналу):
+	// движок дорабатывает текущую свечу, errCh закрывается, main завершает запуск.
+	if err := realTime.Run(ctx, rc.Symbol, timeframe, func() {
+		logger.Info("поток цен потерян (исчерпаны попытки переподключения), останавливаем робота")
+		cancel()
+	}); err != nil {
 		stdlog.Fatalf("failed to run provider %+v", err)
 	}
-	if err := realTime.Subscribe(eng); err != nil {
+	if err := realTime.Subscribe(eng, rc.Symbol); err != nil {
 		stdlog.Fatalf("failed to subscribe %+v", err)
 	}
 
@@ -225,10 +244,16 @@ func main() {
 				if reason == "" {
 					reason = "engine stopped"
 				}
-				// Graceful drain (AC-RACE.6): деактивируем обработку событий фасада/Executor.
-				// facade.Stop() также отписывает фасад от шины (B2), чтобы не осталось второй доставки.
+				// Graceful drain (T-22, треб. 12/п.2): движок больше НЕ гарантирует, что async-воркер
+				// робота доиграл in-flight цепочку (сигнал публикуется без барьера). Поэтому ДО
+				// RunManager.Finish/MarkStopped выполняем asyncBus.Close(ctx, timeout) — стоп приёма новых
+				// сигналов и drain всех воркеров (доигрывание in-flight, AC-HAPPY.12). Затем facade.Stop
+				// (UnregisterRobot — уже no-op после Close) финализирует. По timeout — восстановимый выход
+				// (AC-ERR.6): незавершённые in-flight остаются в предсказуемом виде для Restore при рестарте.
+				if err := asyncBus.Close(ctx, config.GracefulShutdownTimeout); err != nil {
+					logger.Warn("async bus drain timeout при завершении, in-flight останется для Restore", zap.Error(err))
+				}
 				facade.Stop()
-				ex.Stop()
 				_ = c.RunManager().Finish(ctx, run.ID, store.RobotRunStopped, &reason, nil, time.Now().UTC())
 				_ = c.RobotService().MarkStopped(ctx, robot.ID)
 				return

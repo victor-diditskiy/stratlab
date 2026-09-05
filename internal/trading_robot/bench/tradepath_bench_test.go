@@ -114,25 +114,26 @@ func (p sleepPlacer) PlaceOrderWithComment(_ context.Context, side v1.Side, symb
 	return &orders.Order{}, &orders.OrderState{OrderId: "bench-order", Status: orders.OrderStatus_ORDER_STATUS_FILLED}, nil
 }
 
-// harness связывает PositionBook+RobotPositionFacade и Executor на одной синхронной шине
-// (как в cmd/trading_robot): фасад держит сегмент робота "bench-robot", на который публикуются
-// сигналы в runOpenPath (RobotID совпадает — иначе Q5-фильтр фасада игнорировал бы их).
-func harness(tb testing.TB, placer executorOrderPlacer) (*events.InMemoryBus, *position.RobotPositionFacade, *executor.Executor) {
+// harness связывает PositionBook+RobotPositionFacade и Executor на AsyncBus (T-22, как в cmd/trading_robot):
+// фасад владеет воркером робота "bench-robot"; сигналы публикуются в runOpenPath (RobotID совпадает).
+// Воркер исполняет цепочку inline (Signal→drafter→Executor→apply) в своей горутине; AsyncBus закрывается
+// в Cleanup (drain воркеров).
+func harness(tb testing.TB, placer executorOrderPlacer) (*events.AsyncBus, *position.RobotPositionFacade) {
 	tb.Helper()
-	bus := events.NewInMemoryBus(zap.NewNop())
-	book := position.NewPositionBook(bus, newBenchPositionStore(), benchLocalOrders{}, benchOrdersReader{}, zap.NewNop())
-	facade := position.NewRobotPositionFacade(book, "bench-robot", "", zap.NewNop())
-	facade.SetRunID("run")
-	facade.SetExchange("finam")
-	ex, err := executor.NewExecutor(bus, placer, benchOrderStore{}, zap.NewNop())
+	asyncBus := events.NewAsyncBus(context.Background(), zap.NewNop())
+	tb.Cleanup(func() { _ = asyncBus.Close(context.Background(), 5*time.Second) })
+	book := position.NewPositionBook(newBenchPositionStore(), benchLocalOrders{}, benchOrdersReader{}, zap.NewNop())
+	ex, err := executor.NewExecutor(placer, benchOrderStore{}, zap.NewNop())
 	if err != nil {
 		tb.Fatalf("NewExecutor: %v", err)
 	}
+	facade := position.NewRobotPositionFacade(book, asyncBus, ex, "bench-robot", "", zap.NewNop())
+	facade.SetRunID("run")
+	facade.SetExchange("finam")
 	if err := facade.Start(); err != nil {
 		tb.Fatalf("facade.Start: %v", err)
 	}
-	ex.Start()
-	return bus, facade, ex
+	return asyncBus, facade
 }
 
 // executorOrderPlacer — узкий интерфейс placer'а, совместимый с Executor'ом (12g).
@@ -150,8 +151,10 @@ func p95Ms(d []time.Duration) float64 {
 }
 
 // runOpenPath прогоняет b.N полных открытий (уникальный symbol + RequestID на итерацию, чтобы
-// обойти гейт open/symbol в PM) и отчитывает p95 в мс.
-func runOpenPath(b *testing.B, bus *events.InMemoryBus) {
+// обойти гейт open/symbol в PM) и отчитывает p95 в мс. В T-22 публикация асинхронна: замеряем
+// накладные Publish→enqueue (издатель не блокируется воркером), а не полную обработку — воркер
+// исполняет цепочку в своей горутине.
+func runOpenPath(b *testing.B, bus *events.AsyncBus) {
 	b.Helper()
 	ctx := context.Background()
 	b.ResetTimer()
@@ -175,15 +178,18 @@ func runOpenPath(b *testing.B, bus *events.InMemoryBus) {
 	b.ReportMetric(p95Ms(d), "p95_ms/op")
 }
 
-// BenchmarkFullTradingPath — накладные шины-и-PM/Executor без брокера (критерий 39: p95 < 1ms).
+// BenchmarkFullTradingPath — накладные async-Publish (T-22) без брокера (фейк-placer мгновенный):
+// Publish роутит сигнал в очередь робота и не блокирует издателя; полную цепочку воркер исполняет
+// асинхронно (критерий 39: p95 < 1ms на накладные публикации).
 func BenchmarkFullTradingPath(b *testing.B) {
-	bus, _, _ := harness(b, stubPlacer{})
+	bus, _ := harness(b, stubPlacer{})
 	runOpenPath(b, bus)
 }
 
-// BenchmarkTradingPathWithBroker — путь целиком с брокерской задержкой (~5ms); документирует,
-// что измерение не искажается замером order_place_duration и доминируется брокером.
+// BenchmarkTradingPathWithBroker — тот же async-Publish, но с брокерской задержкой (~5ms) у placer'а:
+// латентность брокера ложится на воркер робота и перекрывается следующими сигналами (очередь);
+// замер публикации не искажается брокером.
 func BenchmarkTradingPathWithBroker(b *testing.B) {
-	bus, _, _ := harness(b, sleepPlacer{d: 5 * time.Millisecond})
+	bus, _ := harness(b, sleepPlacer{d: 5 * time.Millisecond})
 	runOpenPath(b, bus)
 }

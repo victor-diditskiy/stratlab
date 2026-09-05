@@ -1,0 +1,44 @@
+phase: phase-4
+name: "Интеграционные тесты и regression-проверка"
+status: done
+date: 2026-09-03
+
+progress_overview: >
+  Интеграционные тесты торгового пути робота на async-воркере (real AsyncBus + фасад + Executor inline +
+  фейки store) + regression (position.updated no-op, независимость роботов). Интеграция с реальной БД —
+  по репо-конвенции за TEST_DATABASE_URL (skipped без неё); здесь путь протестирован на фейках, покрывая
+  те же требования.
+
+tasks:
+  task-4.1:
+    name: "Интеграционные тесты open/close через воркер + сбои + shutdown"
+    status: done
+    ac_coverage: [AC-HAPPY.6, AC-HAPPY.7, AC-HAPPY.12, AC-ERR.1, AC-ERR.2, AC-ERR.3, AC-ERR.6, AC-ERR.7]
+    changes:
+      - "internal/trading_robot/position/async_worker_integration_test.go (полный путь в воркере, фейки store, Close в Cleanup):"
+      - "  open→close через воркер, порядок S1→e1→S2→e2 (TestAsyncWorker_OpenCloseThroughWorker, AC-HAPPY.6/7)"
+      - "  отказ размещения → draft→failed, робот жив (TestAsyncWorker_PlacementRejectDraftsFailed, AC-ERR.1)"
+      - "  сбой CreatePosition → критическая эскалация (TestAsyncWorker_CreateDraftFailureEscalates, AC-ERR.2)"
+      - "  критический персист размещённого ордера → эскалация/стоп (TestAsyncWorker_CriticalPersistEscalatesAndStops, AC-ERR.3/7)"
+      - "  graceful shutdown: Close дренирует in-flight до возврата (TestAsyncWorker_GracefulShutdownDrainsInFlight, AC-HAPPY.12/AC-ERR.6)"
+      - "реальный PostgreSQL — по репо-конвенции за TEST_DATABASE_URL (skipped в sandbox)"
+  task-4.2:
+    name: "Независимость роботов и regression (position.updated no-op)"
+    status: done
+    ac_coverage: [AC-HAPPY.14, AC-EDGE.9]
+    changes:
+      - "regression: Publish(position.updated / любого не-StrategySignal) для зарегистрированного робота — no-op, воркер не вызывается (TestAsyncBus_NonStrategySignal_NoOp_Regression, треб. 1/A2)"
+      - "Close дренирует все накопленные сигналы до возврата; Publish после Close — ошибка (TestAsyncBus_Close_DrainsWorkerChain, AC-HAPPY.12)"
+      - "независимость роботов при конкурентном исполнении — TestFacade_ConcurrentTwoRobots (≤1 открытая на (robotID,symbol)) и TestAsyncBus_Routing_IsolatedPerRobot (phase-2)"
+
+validation:
+  - "go test -race -count=1 ./internal/trading_robot/position/ -run TestAsyncWorker -v — 5 PASS"
+  - "go test ./internal/events/ -run 'NonStrategySignal|Close_Drains' -v — PASS"
+  - "go test -race -count=1 ./internal/events/... ./internal/monitoring/... ./internal/trading_robot/... — PASS"
+  - "go build ./cmd/trading_robot ./internal/events/... ./internal/monitoring/... ./internal/trading_robot/... — OK; go vet/gofmt — чисто"
+
+checkpoint:
+  description: "Полный проход async-пути в интеграции и независимость роботов"
+  criteria:
+    - "open/close через воркер с персистом проходят; сбои обрабатываются (AC-ERR.1/2/3) — DONE"
+    - "graceful shutdown дренирует in-flight (AC-HAPPY.12); два робота на одном символе не создают гонок; position.updated no-op — DONE"

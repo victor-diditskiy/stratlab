@@ -1,26 +1,24 @@
 // Package executor — Executor, единственный исполнитель заявок робота (T-21, треб. 12/12a–12f,
 // 21–23, 31; AC-HAPPY.3, AC-EDGE.5/9/10, AC-RACE.1/3/7, AC-ERR.1/7/8).
 //
-// Executor подписан на execution.request: получает ExecutionRequest от PositionManager,
-// размещает ордер у брокера через OrderPlacer, персистит строку заявки в finam_orders
-// (с обязательным position_id из ExecutionRequest.PositionID — связывание order↔position на
-// создании заявки, без пост-хок SetPositionID, реш. [G]) и публикует ExecutionResult.
+// Executor вызывается ВОРКЕРОМ РОБОТА inline (T-22): получает готовый ExecutionRequest от сегмента,
+// размещает ордер у брокера через OrderPlacer, персистит строку заявки в finam_orders (с обязательным
+// position_id из ExecutionRequest.PositionID — связывание order↔position на создании заявки, без
+// пост-хок SetPositionID, реш. [G]) и возвращает ExecutionResult как value-object (НЕ публикует).
 //
-// Semantics результата: success публикуется ТОЛЬКО если заявка и размещена, и УСПЕШНО сохранена
+// Semantics результата: success возвращается ТОЛЬКО если заявка и размещена, и УСПЕШНО сохранена
 // в finam_orders. Сбой персиста ордера — КРИТИЧЕН (AC-ERR.6/7): размещённый у брокера ордер без
 // строки в БД — рассинхронизация, при которой роботу нельзя продолжать торговлю. Executor сам
-// НЕ останавливает робота (K1): он публикует ExecutionResult{Success:false, Critical:true}, а
-// остановку выполняет PM/фасад per-робот по этому признаку (AC-ERR.6), переводя draft→failed и
-// снимая pending.
+// НЕ останавливает робота (K1): он возвращает ExecutionResult{Success:false, Critical:true}, а
+// остановку выполняет воркер/фасад per-робот по этому признаку (AC-ERR.6/7, треб. 23).
 //
 // Идемпотентность исполнения (AC-RACE.1, треб. 12e): дедупликация по RequestID чисто на стороне
 // Executor — один RequestID → ровно один PlaceOrder у брокера, при at-least-once доставке
 // повторная обработка того же запроса не создаёт двойной ордер.
 //
-// Механика блокировок (V-20, треб. 31): sync.Mutex закрывает только память (idempotency-набор,
-// started) и никогда не удерживается поверх медленных вызовов (PlaceOrder, SQL, Publish с
-// синхронной доставкой) — иначе в синхронной цепочке Signal→PM→Executor→Result повторный Lock()
-// даёт самодедлок. PlaceOrder/SQL/Publish — вне лока.
+// Механика блокировок (V-20, треб. 31): sync.Mutex закрывает только память (idempotency-набор) и
+// никогда не удерживается поверх медленных вызовов (PlaceOrder, SQL) — иначе в цепочке воркера
+// повторный Lock() даёт самодедлок. PlaceOrder/SQL — вне лока.
 package executor
 
 import (
@@ -57,12 +55,6 @@ type orderStore interface {
 	CreateOrder(ctx context.Context, o *store.FinamOrder) (bool, error)
 }
 
-// bus — шина событий (реализуется *events.InMemoryBus).
-type bus interface {
-	Publish(ctx context.Context, ev events.Event) error
-	Subscribe(topic string, h events.Handler) (events.Subscription, error)
-}
-
 // metricsRecorder — счётчики исполнения (новая поверхность, треб. 30, phase-7). По умолчанию no-op
 // (провязка в monitoring/metrics.go — на этапе метрик; счётчик execution_failure_total — AC-ERR.1).
 type metricsRecorder interface {
@@ -80,45 +72,35 @@ func (nopMetrics) ExecutionSucceeded(string)         {}
 func (nopMetrics) ExecutionFailed(string)            {}
 func (nopMetrics) OrderPlaceObserve(string, float64) {}
 
-// Executor — единственный исполнитель заявок (треб. 12). ОБЩИЙ на процесс (A2): started/Start/Stop и
-// метрики — процессные (M4, треб. 35); per-роботная семантика общего Executor — будущий задел (T-24),
-// поведение в T-23 не меняется. Эскалацию Executor НЕ выполняет (K1): при критическом сбое персиста
-// размещённого ордера он публикует ExecutionResult{Success:false, Critical:true}, а остановку робота
-// делает фасад per-робот по этому признаку (AC-ERR.6).
+// Executor — единственный исполнитель заявок (треб. 12). ОБЩИЙ на процесс (A2): метрики — процессные
+// (M4, треб. 35); per-роботная семантика общего Executor — будущий задел (T-24), поведение в T-23 не
+// меняется. В T-22 Executor перестал быть подписчиком execution.request и вызывается ВОРКЕРОМ РОБОТА
+// INLINE (Place): на входе — готовый ExecutionRequest от сегмента, на выходе — исход размещения
+// (ExecutionResult как value-object, НЕ публикуется). Эскалацию Executor НЕ выполняет (K1): при
+// критическом сбое персиста размещённого ордера возвращает ExecutionResult{Success:false, Critical:true},
+// а остановку робота делает воркер/фасад per-робот по этому признаку (AC-ERR.6/7, треб. 23).
 type Executor struct {
-	bus     bus
 	placer  orderPlacer
 	orders  orderStore
 	logger  *zap.Logger
 	metrics metricsRecorder
 
-	mu      sync.Mutex
-	started bool
-	seen    map[uuid.UUID]struct{} // RequestID -> уже обработан (идемпотентность AC-RACE.1)
+	mu   sync.Mutex
+	seen map[uuid.UUID]struct{} // RequestID -> уже обработан (идемпотентность AC-RACE.1)
 }
 
-// NewExecutor создаёт Executor и регистрирует подписку на execution.request (треб. 12a/24;
-// активация обработки — через Start(), V-13). Примечание (реш. на этапе исполнения T-21):
-// в отличие от требования 12a/24 (вариант без store), Executor принимает orderStore — без неё
-// НЕВОЗМОЖЕН персист ордера (треб. 12b/AC-HAPPY.3): строка заявки пишется из ExecutionRequest
-// с обязательным PositionID (12f). Инъекция store в конструктор — единый паттерн с
-// position.NewPositionBook(bus, positions, localOrders, orders, ...). logger необязателен.
-func NewExecutor(bus bus, placer orderPlacer, orders orderStore, logger *zap.Logger) (*Executor, error) {
-	e := &Executor{
-		bus:     bus,
+// NewExecutor создаёт Executor. Примечание (реш. на этапе исполнения T-21): в отличие от требования
+// 12a/24 (вариант без store), Executor принимает orderStore — без неё НЕВОЗМОЖЕН персист ордера
+// (треб. 12b/AC-HAPPY.3): строка заявки пишется из ExecutionRequest с обязательным PositionID (12f).
+// logger необязателен. Подписки на шину НЕТ — Executor вызывается воркером робота inline (T-22).
+func NewExecutor(placer orderPlacer, orders orderStore, logger *zap.Logger) (*Executor, error) {
+	return &Executor{
 		placer:  placer,
 		orders:  orders,
 		logger:  logger,
 		metrics: nopMetrics{},
 		seen:    map[uuid.UUID]struct{}{},
-	}
-	// Ошибка подписки не подавляется: робот, стартующий без обработчика Executor'а, молча не
-	// размещал бы ордера. Subscribe возвращает ошибку при пустом топике/нил-хендлере — тут
-	// структурно недостижимо, но контрактный сбой обязан всплыть наружу, а не уснуть.
-	if _, err := bus.Subscribe(events.TopicExecutionRequest, e.handleExecutionRequest); err != nil {
-		return nil, errors.Wrap(err, "failed to subscribe executor to execution.request")
-	}
-	return e, nil
+	}, nil
 }
 
 // SetMetricsRecorder заменяет счётчик исполнения (по умолчанию no-op). Планируется к провязке
@@ -132,45 +114,25 @@ func (e *Executor) SetMetricsRecorder(r metricsRecorder) {
 	e.metrics = r
 }
 
-// Start активирует обработку подписанных событий (V-13, треб. 24 step 7).
-func (e *Executor) Start() {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.started = true
-}
-
-// Stop деактивирует обработку событий (graceful shutdown, треб. 23/24; AC-RACE.6).
-func (e *Executor) Stop() {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.started = false
-}
-
-// handleExecutionRequest — вход подписки execution.request (треб. 12/12e).
-func (e *Executor) handleExecutionRequest(ctx context.Context, ev events.Event) error {
-	req, ok := ev.(*events.ExecutionRequest)
-	if !ok {
-		return nil
-	}
-	e.onExecutionRequest(ctx, req)
-	return nil
-}
-
-// onExecutionRequest размещает ордер, персистит заявку и публикует ExecutionResult (V-20).
-// Идемпотентность по RequestID (AC-RACE.1): помечаем запрос обработанным до PlaceOrder, чтобы
-// повторная доставка (at-least-once) не создала двойной ордер. PlaceOrder/SQL/Publish — вне лока.
-func (e *Executor) onExecutionRequest(ctx context.Context, req *events.ExecutionRequest) {
-	if !e.isStarted() {
-		return
-	}
-
-	// (1) Короткий Lock — дедуп и счётчик ДО публикаций/сети (AC-RACE.1).
+// Place размещает ордер inline (вызывается воркером робота в его горутине), персистит заявку и
+// возвращает готовый исход размещения (ExecutionResult value-object, НЕ публикуется — цепочка в
+// одной горутине, VАРИАНТ A/Q6). Идемпотентность по RequestID (AC-RACE.1): помечаем запрос
+// обработанным до PlaceOrder, чтобы повторная доставка (at-least-once) не создала двойной ордер;
+// дубль → (nil, nil) — воркеру обрабатывать нечего (результат уже применён). PlaceOrder/SQL — вне лока.
+//
+// Исход в res: Success — принято + заявка сохранена; отклонение (не ушло брокеру, AC-ERR.1) —
+// Success:false, Critical:false; КРИТИЧЕСКИЙ сбой персиста размещённого ордера (AC-ERR.3/7) —
+// Success:false, Critical:true → воркер/фасад эскалирует робота. Функция сама error не возвращает:
+// все исходы (в т.ч. отказ брокера) — детерминированные бизнес-исходы, а не ошибки цепочки.
+func (e *Executor) Place(ctx context.Context, req *events.ExecutionRequest) (*events.ExecutionResult, error) {
+	// (1) Короткий Lock — дедуп и счётчик ДО сети (AC-RACE.1).
 	e.mu.Lock()
 	if _, dup := e.seen[req.RequestID]; dup {
 		e.mu.Unlock()
 		e.logger.Debug("duplicate execution request ignored",
+			zap.String("robot_id", req.RobotID), zap.String("run_id", req.RunID),
 			zap.String("request_id", req.RequestID.String()), zap.String("symbol", req.Symbol))
-		return
+		return nil, nil
 	}
 	e.seen[req.RequestID] = struct{}{}
 	metrics := e.metrics
@@ -189,57 +151,57 @@ func (e *Executor) onExecutionRequest(ctx context.Context, req *events.Execution
 	cancel()
 	metrics.OrderPlaceObserve(req.Symbol, time.Since(placeStart).Seconds())
 	if err != nil {
-		// AC-ERR.1: сбой размещения → result{success:false}; PM переведёт draft→failed.
+		// AC-ERR.1: сбой размещения → result{success:false}; воркер применит draft→failed.
 		metrics.ExecutionFailed(req.Symbol)
 		e.logger.Warn("order placement failed",
+			zap.String("robot_id", req.RobotID), zap.String("run_id", req.RunID),
 			zap.String("request_id", req.RequestID.String()), zap.String("symbol", req.Symbol),
 			zap.String("side", sideString(req.Side)), zap.Int("size", req.Size), zap.Error(err))
-		_ = e.bus.Publish(ctx, &events.ExecutionResult{
+		return &events.ExecutionResult{
 			RequestID: req.RequestID,
 			Success:   false,
 			Reason:    err.Error(),
-		})
-		return
+		}, nil
 	}
 
 	// (3) Вне лока — персист заявки (12b/12f): position_id из ExecutionRequest — атомарно с заявкой.
-	// Персист КРИТИЧЕН (AC-ERR.7): success публикуется только если строка заявки сохранена. Ордер
+	// Персист КРИТИЧЕН (AC-ERR.7): success возвращается только если строка заявки сохранена. Ордер
 	// уже размещён у брокера, но при сбое сохранения продолжение торговли с рассинхронизацией
-	// (ордер без записи в finam_orders) недопустимо — немедленный стоп + failure-результат.
+	// (ордер без записи в finam_orders) недопустимо — немедленный Critical-исход.
 	if err := e.persistOrder(ctx, req, order, state); err != nil {
 		metrics.ExecutionFailed(req.Symbol)
-		// K1/AC-ERR.6: ордер размещён у брокера, но заявка НЕ сохранена — КРИТИЧЕСКИЙ сбой
+		// K1/AC-ERR.6/7: ордер размещён у брокера, но заявка НЕ сохранена — КРИТИЧЕСКИЙ сбой
 		// (рассинхронизация: ордер без записи в finam_orders). Executor сам не останавливает робота —
-		// публикует ExecutionResult{Success:false, Critical:true}, остановку делает фасад per-робот
-		// по этому признаку (эскалация убрана из общего Executor, K1).
+		// возвращает Success:false, Critical:true, а воркер/фасад эскалирует робота per-робот.
 		e.logger.Error("CRITICAL order placed but not persisted",
+			zap.String("robot_id", req.RobotID), zap.String("run_id", req.RunID),
 			zap.String("request_id", req.RequestID.String()), zap.String("symbol", req.Symbol), zap.Error(err))
-		_ = e.bus.Publish(ctx, &events.ExecutionResult{
+		return &events.ExecutionResult{
 			RequestID: req.RequestID,
 			Success:   false,
 			Critical:  true,
 			Reason:    fmt.Sprintf("order placed but not persisted: %v", err),
-		})
-		return
+		}, nil
 	}
 
-	// (4)н Публикация результата исполения (12d: success = задача принята + заявка сохранена).
+	// (4) Исход успеха (12d: success = задача принята + заявка сохранена).
 	metrics.ExecutionSucceeded(req.Symbol)
 	e.logger.Info("order placed",
+		zap.String("robot_id", req.RobotID), zap.String("run_id", req.RunID),
 		zap.String("request_id", req.RequestID.String()),
 		zap.String("order_id", orderIDOf(state)),
 		zap.String("symbol", req.Symbol), zap.String("side", sideString(req.Side)),
 		zap.Int("size", req.Size), zap.String("position_id", req.PositionID))
-	_ = e.bus.Publish(ctx, &events.ExecutionResult{
+	return &events.ExecutionResult{
 		RequestID:      req.RequestID,
 		OrderID:        orderIDOf(state),
 		Success:        true,
 		FilledQuantity: gdecToInt64(state.ExecutedQuantity),
-	})
+	}, nil
 }
 
 // persistOrder сохраняет заявку в finam_orders по данным Order/OrderState и ExecutionRequest.
-// Возвращает ошибку при сбое CreateOrder (критично — см. onExecutionRequest/AC-ERR.7).
+// Возвращает ошибку при сбое CreateOrder (критично — см. Place/AC-ERR.7).
 func (e *Executor) persistOrder(ctx context.Context, req *events.ExecutionRequest, order *orders.Order, state *orders.OrderState) error {
 	status := ordersStatusString(state)
 	o := &store.FinamOrder{
@@ -258,12 +220,6 @@ func (e *Executor) persistOrder(ctx context.Context, req *events.ExecutionReques
 		return errors.Wrapf(err, "failed to persist order %s", o.OrderID)
 	}
 	return nil
-}
-
-func (e *Executor) isStarted() bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.started
 }
 
 // orderIDOf возвращает биржевой id ордера из состояния (ключ идемпотентности finam_orders.order_id).

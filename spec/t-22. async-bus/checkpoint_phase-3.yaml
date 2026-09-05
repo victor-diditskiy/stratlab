@@ -1,0 +1,32 @@
+phase: phase-3
+name: "Метрики async-слоя (роботы/очереди/воркеры) с robotID-лейблом"
+status: done
+date: 2026-09-03
+
+progress_overview: >
+  Async-метрики слоя доставки добавлены в общий /metrics с robotID как значением-лейблом: глубина
+  FIFO-очереди робота (gauge), in-flight, HOLD (chain-gate), применённые сигналы (counter) и латентность
+  обработки воркера (histogram). Drop-счётчиков нет (дропы отменены, треб. 13/15); порог/эскалация по
+  размеру очереди не вводятся.
+
+tasks:
+  task-3.1:
+    name: "Метрики AsyncBus/воркера с robotID-лейблом в /metrics"
+    status: done
+    ac_coverage: [AC-HAPPY.13]
+    changes:
+      - "internal/events/async_bus.go: узкий интерфейс asyncMetrics (no-op по умолчанию) + SetAsyncMetrics (до RegisterRobot, робот наследует счётчик на создании воркера)"
+      - "enqueue() пишет глубину очереди робота как gauge; run() — in-flight/HOLD=1 на время обработки, снимает после, считает applied counter и латентность воркера"
+      - "internal/monitoring/metrics.go: TradingRecorder реализует asyncMetrics → async_robot_queue_depth{robot}, async_robot_in_flight{robot}, async_robot_hold{robot}, async_robot_applied_total{robot}, async_robot_worker_duration_seconds{robot}; регистрация коллекторов в NewTradingRecorder"
+      - "cmd/trading_robot/main.go: asyncBus.SetAsyncMetrics(rec) в 5.5 (до RegisterRobot в 5.7)"
+      - "unit-тест экспонирования с robotID-лейблом (TestTradingRecorder_AsyncMetrics_RobotIDLabel)"
+
+validation:
+  - "go test -run TestTradingRecorder_AsyncMetrics_RobotIDLabel ./internal/monitoring/ -v — PASS (лейблы robot)"
+  - "go test -race ./internal/events/... ./internal/monitoring/... ./internal/trading_robot/... — PASS"
+  - "go build ./cmd/trading_robot ./internal/events/... ./internal/monitoring/... — OK; go vet/gofmt — чисто"
+
+checkpoint:
+  description: "Метрики async-слоя в /metrics с robotID-лейблом"
+  criteria:
+    - "глубина, латентность, in-flight, HOLD, применённые экспонируются; drop-счётчиков нет — DONE (async_robot_* с лейблом robot)"

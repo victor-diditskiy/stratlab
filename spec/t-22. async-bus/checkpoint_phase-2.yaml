@@ -1,0 +1,85 @@
+phase: phase-2
+name: "Асинхронная перестройка торгового пути робота (сегмент + executor + воркер + фасад + движок + main)"
+status: done
+date: 2026-09-03
+
+progress_overview: >
+  По решению заказчика все связанные задачи сведены в ОДНУ phase-2 и реализованы как атомарная перестройка:
+  торговый путь робота теперь исполняется ВОРКЕРОМ робота в его горутине (сегмент → Executor inline →
+  применение результата). Убраны публичные хопы execution.request/execution.result; Executor перестал быть
+  подписчиком шины; фасад владеет очередью+воркером (AsyncBus) и эскалирует per-робот. Факты книги
+  (pending/byPos/bySymbol/doors под segMu) не менялись.
+
+tasks:
+  task-2.1:
+    name: "Сегмент отдаёт request/draft воркеру (без Publish execution.request)"
+    status: done
+    ac_coverage: [AC-HAPPY.3, AC-HAPPY.7, AC-EDGE.3, AC-EDGE.4, AC-ERR.2]
+    changes:
+      - "HandleStrategySignal/onOpenSignal/onCloseSignal возвращают (*ExecutionRequest, SignalOutcome, error) — готовый request воркеру, без публикации"
+      - "гейты pending/duplicate_open/open_pending и валидация PositionID (N5) сохранены; CreatePosition(draft) как есть (AC-ERR.2)"
+      - "PositionBook лишён шины: NewPositionBook(positions, localOrders, orders, logger); applyOpenResult/applyCloseResult остаются логикой перехода"
+      - "из shared.go удалён ставший мёртвым bus-интерфейс"
+  task-2.2:
+    name: "Executor inline (не подписчик execution.request): возврат исхода с Critical"
+    status: done
+    ac_coverage: [AC-HAPPY.8, AC-EDGE.8, AC-ERR.1, AC-ERR.3, AC-ERR.7]
+    changes:
+      - "Executor перестал подписываться на execution.request: публичный Place(ctx, req) вызывается воркером inline"
+      - "seen-идемпотентность по RequestID (AC-RACE.1/HAPPY.8) сохранена; дубль → (nil, nil)"
+      - "персист заявки finam_orders и метка robotID:positionID:side (12g) сохранены"
+      - "исход возвращается value-object: success / отказ размещения (Success:false, недо-критич., AC-ERR.1) / критический персист размещённого ордера (Success:false, Critical:true, AC-ERR.3/7); публикации ExecutionResult нет"
+  task-2.3:
+    name: "Worker-цепочка исполнения в одной горутине (сегмент→executor→apply)"
+    status: done
+    ac_coverage: [AC-HAPPY.3, AC-HAPPY.4, AC-HAPPY.5, AC-HAPPY.6, AC-ERR.5, AC-ERR.8]
+    changes:
+      - "вся цепочка в воркере робота (facade.onStrategySignal): сигнал → сегмент (гейт+draft/request) → Executor inline → применение результата"
+      - "порядок S1→e1→S2→e2 гарантируется горутиной; PlaceOrder блокирует только свой воркер (AC-HAPPY.4)"
+      - "ошибка на любом этапе (сегмент/executor/apply) → handler вернул error → AsyncBus эскалирует критически (AC-ERR.8/треб.23)"
+      - "бизнес-исходы (in_flight/duplicate_open/no_position, AC-ERR.1) — НЕ ошибка: применяются и возвращаются nil (робот жив)"
+  task-2.4:
+    name: "Фасад владеет воркером/очередью + эскалация per-робот"
+    status: done
+    ac_coverage: [AC-HAPPY.11, AC-EDGE.5, AC-EDGE.12, AC-ERR.4, AC-ERR.5, AC-ERR.7]
+    changes:
+      - "NewRobotPositionFacade(book, workerBus, orderExecutor, robotID, accountID, logger): Start регистрирует robotID в AsyncBus (chain-хендлер + onFatal критической эскалации), Stop — UnregisterRobot"
+      - "GetPosition работает и после Stop (AC-EDGE.5); порядок Restore→Start при рестарте (AC-EDGE.12)"
+      - "критический исход от Executor (Success:false && Critical) → ошибка цепочки → эскалация ТОЛЬКО своего робота (AC-ERR.6/7, треб. 23); ошибка цепочки вообще — критическая (AC-ERR.8)"
+  task-2.5:
+    name: "Движок/стратегия: публикация signal в AsyncBus (без барьера) + decision-freshness"
+    status: done
+    ac_coverage: [AC-HAPPY.1, AC-EDGE.10, AC-EDGE.11]
+    changes:
+      - "стратегия получает asyncBus и публикует StrategySignal без барьера (движок не ждёт применения результата)"
+      - "decision-freshness — доменное правило стратегии (закрытие только при position != nil && Open; инвалидный close на nil-снапшоте не эмитится); поведение сохранено, изменения не требовались"
+  task-2.6:
+    name: "main.go: композиция async-шины + Close(drain) до RunManager.Finish"
+    status: done
+    ac_coverage: [AC-HAPPY.12, AC-ERR.6, AC-EDGE.12]
+    changes:
+      - "asyncBus := events.NewAsyncBus(ctx, logger); Executor создаётся до фасада (общий на процесс, A2); фасад получает asyncBus+exec"
+      - "стратегия публикует в asyncBus (асинхронно, без барьера)"
+      - "на graceful shutdown — asyncBus.Close(ctx, GracefulShutdownTimeout) (стоп приёма + drain воркеров, доигрывание in-flight) ДО RunManager.Finish/MarkStopped; по timeout — восстановимый выход (AC-ERR.6, остаётся для Restore)"
+      - "порядок Restore→Start сохранён (AC-EDGE.12); ex.Start/ex.Stop убраны (Executor вызывается inline)"
+
+validation:
+  - "go test ./internal/trading_robot/... ./internal/events/ — PASS"
+  - "go test -race ./internal/trading_robot/... ./internal/events/ — PASS"
+  - "go build ./cmd/trading_robot/... ./internal/events/... ./internal/trading_robot/... — OK"
+  - "go vet ./internal/trading_robot/... ./cmd/trading_robot/... — OK"
+  - "gofmt — все файлы отформатированы"
+  - "per-робот эскалация проверяется тестами TestFacade_CriticalEscalationPerRobot / TestFacade_ChainErrorEscalatesPerRobot"
+  - "inline-размещение проверяют переписанные testExecutor_Place*; дедуп — TestExecutor_DeduplicatesByRequestID; Critical — TestExecutor_CreateOrderFailureCritical"
+
+checkpoint:
+  description: "Робот торгует на async-воркере end-to-end (без публичных хопов execution.request/result)"
+  criteria:
+    - "сегмент отдаёт request/draft; Executor вызывается inline; результат применяется в воркере — DONE (task-2.1..2.3)"
+    - "фасад владеет воркером; Critical и ошибка цепочки эскалируют только своего робота (треб. 23/AC-ERR.8) — DONE (task-2.4)"
+    - "движок публикует в AsyncBus без барьера; main выполняет Close(drain) до RunManager.Finish — DONE (task-2.5/2.6)"
+  note: >
+    Главное следствие атомарности: публикация ExecutionResult в отдельный топик убрана полностью — результат
+    размещения остаётся value-object внутри одной горутины воркера робота. Это устраняет межгорутовый хоп
+    и делает цепочку строго последовательной (S1→e1→S2→e2), что согласовано с chain-gate AsyncBus (HOLD,
+    треб. 9) и решает требование «порядок и отсутствие двойной доставки» регулярно (не полагаясь на шину).

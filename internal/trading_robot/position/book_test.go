@@ -16,10 +16,10 @@ import (
 )
 
 // newTestBook собирает книгу с сегментом робота robot-1 и фейками store/localOrders/orders.
+// В T-22 книга не держит шину (T-22: сегмент отдаёт request воркеру, а не публикует).
 func newTestBook() (*bookSegment, *fakePositions) {
-	bus := events.NewInMemoryBus(zap.NewNop())
 	positions := newFakePositions()
-	book := NewPositionBook(bus, positions, newFakeLocalOrders(), newFakeOrders(), zap.NewNop())
+	book := NewPositionBook(positions, newFakeLocalOrders(), newFakeOrders(), zap.NewNop())
 	seg := book.Segment("robot-1")
 	seg.SetRunID("run-1")
 	return seg, positions
@@ -27,8 +27,7 @@ func newTestBook() (*bookSegment, *fakePositions) {
 
 // newTestBookFull собирает книгу с конкретными фейками (для restore-тестов).
 func newTestBookFull(positions *fakePositions, lo *fakeLocalOrders, fo *fakeOrders) *bookSegment {
-	bus := events.NewInMemoryBus(zap.NewNop())
-	book := NewPositionBook(bus, positions, lo, fo, zap.NewNop())
+	book := NewPositionBook(positions, lo, fo, zap.NewNop())
 	seg := book.Segment("robot-1")
 	seg.SetRunID("run-1")
 	return seg
@@ -55,7 +54,7 @@ func TestBook_OpenHappyPath(t *testing.T) {
 	ctx := context.Background()
 
 	reqID := uuid.New()
-	oc, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, reqID))
+	_, oc, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, reqID))
 	require.NoError(t, err)
 	require.True(t, oc.Published)
 
@@ -80,7 +79,7 @@ func TestBook_CloseHappyPath(t *testing.T) {
 	ctx := context.Background()
 
 	reqOpen := uuid.New()
-	_, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, reqOpen))
+	_, _, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, reqOpen))
 	require.NoError(t, err)
 	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{
 		RequestID: reqOpen, OrderID: "o-1", Success: true,
@@ -89,7 +88,7 @@ func TestBook_CloseHappyPath(t *testing.T) {
 	require.NotNil(t, open)
 
 	reqClose := uuid.New()
-	oc, err := seg.HandleStrategySignal(ctx, closeSig(reqClose, open.ID))
+	_, oc, err := seg.HandleStrategySignal(ctx, closeSig(reqClose, open.ID))
 	require.NoError(t, err)
 	require.True(t, oc.Published)
 	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{
@@ -107,7 +106,7 @@ func TestBook_CloseResultFailed(t *testing.T) {
 
 	// Открыть позицию (draft → open).
 	reqOpen := uuid.New()
-	_, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, reqOpen))
+	_, _, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, reqOpen))
 	require.NoError(t, err)
 	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{RequestID: reqOpen, OrderID: "o-1", Success: true}))
 	open := seg.GetPosition(testSymbol)
@@ -115,7 +114,7 @@ func TestBook_CloseResultFailed(t *testing.T) {
 
 	// Закрытие: сигнал опубликован, результат — отказ исполнения (Success=false).
 	reqClose := uuid.New()
-	oc, err := seg.HandleStrategySignal(ctx, closeSig(reqClose, open.ID))
+	_, oc, err := seg.HandleStrategySignal(ctx, closeSig(reqClose, open.ID))
 	require.NoError(t, err)
 	require.True(t, oc.Published)
 	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{
@@ -129,7 +128,7 @@ func TestBook_CloseResultFailed(t *testing.T) {
 	require.Len(t, stored, 1, "позиция осталась open в БД")
 
 	// Pending после отказа снят: повторное закрытие не отклоняется как in_flight.
-	oc2, err := seg.HandleStrategySignal(ctx, closeSig(uuid.New(), stored[0].ID))
+	_, oc2, err := seg.HandleStrategySignal(ctx, closeSig(uuid.New(), stored[0].ID))
 	require.NoError(t, err)
 	require.True(t, oc2.Published, "после отказа pending снят → повторное закрытие валидно")
 }
@@ -141,7 +140,7 @@ func TestBook_IntraRobotOrder(t *testing.T) {
 	ctx := context.Background()
 
 	reqOpen, reqClose := uuid.New(), uuid.New()
-	_, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, reqOpen))
+	_, _, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, reqOpen))
 	require.NoError(t, err)
 	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{
 		RequestID: reqOpen, OrderID: "o-1", Success: true,
@@ -149,7 +148,7 @@ func TestBook_IntraRobotOrder(t *testing.T) {
 
 	open := seg.GetPosition(testSymbol)
 	require.NotNil(t, open, "после e1 открытие видно → закрытие S2 валидно")
-	oc, err := seg.HandleStrategySignal(ctx, closeSig(reqClose, open.ID))
+	_, oc, err := seg.HandleStrategySignal(ctx, closeSig(reqClose, open.ID))
 	require.NoError(t, err)
 	require.True(t, oc.Published, "закрытие не отклоняется как no_position")
 }
@@ -159,9 +158,8 @@ func TestBook_IntraRobotOrder(t *testing.T) {
 // TestBook_TwoRobotsSameSymbol — два сегмента на одной книге торгуют один символ независимо
 // (AC-EDGE.1): межроботного конфликта нет.
 func TestBook_TwoRobotsSameSymbol(t *testing.T) {
-	bus := events.NewInMemoryBus(zap.NewNop())
 	positions := newFakePositions()
-	book := NewPositionBook(bus, positions, newFakeLocalOrders(), newFakeOrders(), zap.NewNop())
+	book := NewPositionBook(positions, newFakeLocalOrders(), newFakeOrders(), zap.NewNop())
 	segA := book.Segment("robot-a")
 	segA.SetRunID("run-a")
 	segB := book.Segment("robot-b")
@@ -169,10 +167,10 @@ func TestBook_TwoRobotsSameSymbol(t *testing.T) {
 	ctx := context.Background()
 
 	ra, rb := uuid.New(), uuid.New()
-	_, err := segA.HandleStrategySignal(ctx, openSignal(testSymbol, ra))
+	_, _, err := segA.HandleStrategySignal(ctx, openSignal(testSymbol, ra))
 	require.NoError(t, err)
 	require.NoError(t, segA.HandleExecutionResult(ctx, &events.ExecutionResult{RequestID: ra, OrderID: "oa", Success: true}))
-	_, err = segB.HandleStrategySignal(ctx, openSignal(testSymbol, rb))
+	_, _, err = segB.HandleStrategySignal(ctx, openSignal(testSymbol, rb))
 	require.NoError(t, err)
 	require.NoError(t, segB.HandleExecutionResult(ctx, &events.ExecutionResult{RequestID: rb, OrderID: "ob", Success: true}))
 
@@ -188,11 +186,11 @@ func TestBook_RejectDuplicateOpen(t *testing.T) {
 	ctx := context.Background()
 
 	reqOpen := uuid.New()
-	_, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, reqOpen))
+	_, _, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, reqOpen))
 	require.NoError(t, err)
 	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{RequestID: reqOpen, OrderID: "o-1", Success: true}))
 
-	oc, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, uuid.New()))
+	_, oc, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, uuid.New()))
 	require.NoError(t, err)
 	require.True(t, oc.Rejected)
 	require.Equal(t, "duplicate_open", oc.Reason)
@@ -204,10 +202,10 @@ func TestBook_RejectInFlight(t *testing.T) {
 	ctx := context.Background()
 
 	req1 := uuid.New()
-	_, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, req1))
+	_, _, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, req1))
 	require.NoError(t, err) // результат не применяем → pending остаётся in-flight
 
-	oc, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, uuid.New()))
+	_, oc, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, uuid.New()))
 	require.NoError(t, err)
 	require.True(t, oc.Rejected)
 	require.Equal(t, "in_flight", oc.Reason)
@@ -220,20 +218,20 @@ func TestBook_CloseRejectNoPositionAndMismatch(t *testing.T) {
 	ctx := context.Background()
 
 	reqOpen := uuid.New()
-	_, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, reqOpen))
+	_, _, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, reqOpen))
 	require.NoError(t, err)
 	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{RequestID: reqOpen, OrderID: "o-1", Success: true}))
 	open := seg.GetPosition(testSymbol)
 	require.NotNil(t, open)
 
 	// отсутствует PositionID
-	oc, err := seg.HandleStrategySignal(ctx, closeSig(uuid.New(), ""))
+	_, oc, err := seg.HandleStrategySignal(ctx, closeSig(uuid.New(), ""))
 	require.NoError(t, err)
 	require.True(t, oc.Rejected)
 	require.Equal(t, "no_position", oc.Reason)
 
 	// не совпадает PositionID
-	oc, err = seg.HandleStrategySignal(ctx, closeSig(uuid.New(), "pos-other"))
+	_, oc, err = seg.HandleStrategySignal(ctx, closeSig(uuid.New(), "pos-other"))
 	require.NoError(t, err)
 	require.True(t, oc.Rejected)
 	require.Equal(t, "no_position", oc.Reason)
@@ -244,7 +242,7 @@ func TestBook_CloseRejectNoPositionAndMismatch(t *testing.T) {
 // TestBook_CloseRejectNoOpenPosition — закрытие без открытой позиции (AC-EDGE.4-ish).
 func TestBook_CloseRejectNoOpenPosition(t *testing.T) {
 	seg, _ := newTestBook()
-	oc, err := seg.HandleStrategySignal(context.Background(), closeSig(uuid.New(), "whatever"))
+	_, oc, err := seg.HandleStrategySignal(context.Background(), closeSig(uuid.New(), "whatever"))
 	require.NoError(t, err)
 	require.True(t, oc.Rejected)
 	require.Equal(t, "no_position", oc.Reason)
@@ -305,7 +303,7 @@ func TestBook_RestoreDraft_BrokerActiveToPending(t *testing.T) {
 	// GetPosition видит восстановленную pending-позицию (блокирует открытие).
 	require.NotNil(t, seg.GetPosition(testSymbol))
 
-	oc, err := seg.HandleStrategySignal(context.Background(), openSignal(testSymbol, uuid.New()))
+	_, oc, err := seg.HandleStrategySignal(context.Background(), openSignal(testSymbol, uuid.New()))
 	require.NoError(t, err)
 	require.True(t, oc.Rejected)
 	require.Equal(t, "open_pending", oc.Reason)
@@ -392,7 +390,7 @@ func TestBook_Restore_DirectionMismatchRollsBack(t *testing.T) {
 func TestBook_CreateDraftErrorReturnsError(t *testing.T) {
 	seg, positions := newTestBook()
 	positions.failCreate = errors.New("db down")
-	_, err := seg.HandleStrategySignal(context.Background(), openSignal(testSymbol, uuid.New()))
+	_, _, err := seg.HandleStrategySignal(context.Background(), openSignal(testSymbol, uuid.New()))
 	require.Error(t, err)
 	require.Nil(t, seg.GetPosition(testSymbol))
 }
@@ -402,7 +400,7 @@ func TestBook_MarkOpenErrorReturnsError(t *testing.T) {
 	seg, positions := newTestBook()
 	ctx := context.Background()
 	reqID := uuid.New()
-	_, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, reqID))
+	_, _, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, reqID))
 	require.NoError(t, err)
 	positions.failMarkOpen = errors.New("db down")
 	require.Error(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{RequestID: reqID, OrderID: "o", Success: true}))
@@ -424,7 +422,7 @@ func TestBook_GetOrdersErrorReturnsError(t *testing.T) {
 // TestBook_UnknownIntentRejected — неизвестное намерение отклоняется детерминированно (см. треб. 6).
 func TestBook_UnknownIntentRejected(t *testing.T) {
 	seg, _ := newTestBook()
-	oc, err := seg.HandleStrategySignal(context.Background(), &events.StrategySignal{
+	_, oc, err := seg.HandleStrategySignal(context.Background(), &events.StrategySignal{
 		Intent: events.Intent(99), Symbol: testSymbol,
 	})
 	require.NoError(t, err)

@@ -1,15 +1,18 @@
 // facade.go — RobotPositionFacade: per-робот фасад владения позицией (T-23, треб. 7–11, 16–17;
-// AC-HAPPY.3/6/8, AC-EDGE.1/2/5/11, AC-ERR.1/5/6).
+// T-22, треб. 23; AC-HAPPY.3/6/8, AC-EDGE.1/2/5/11/12, AC-ERR.1/3/5/6/7/8).
 //
 // Владеет АКТИВНОСТЬЮ робота вокруг фактов ядра PositionBook:
 //   - жизненный цикл: robotID, runID (новый при рестарте), exchange, accountID, started/Start/Stop;
-//   - эскалация: onFatal/escalate/fatalOnce/consecutiveF (остановка ТОЛЬКО своего робота);
-//   - метрики с robotID-лейблом (M5/C2) на общем TradingRecorder;
-//   - подписки на общую шину + роутинг «своих» событий к СВОЕМУ сегменту книги (Q5) + Unsubscribe (B2).
+//   - воркер робота: фасад ВЛАДЕЕТ очередью+воркером (T-22) — Start регистрирует robotID в AsyncBus
+//     chain-хендлером (вся цепочка в одной горутине: сегмент → Executor inline → применение результата),
+//     Stop отменяет регистрацию (UnregisterRobot, AC-EDGE.12);
+//   - эскалация: onFatal/escalate/fatalOnce/consecutiveF (остановка ТОЛЬКО своего робота); ошибка цепочки
+//     воркера — КРИТИЧЕСКАЯ (треб. 23/AC-ERR.8), передаётся в onFatal AsyncBus per-робот;
+//   - метрики с robotID-лейблом (M5/C2) на общем TradingRecorder.
 //
-// Ядро книг (facts) фасад не ведёт — он держит свой сегмент book.Segment(robotID) и зовёт его
-// напрямую (HandleStrategySignal/HandleExecutionResult/GetPosition/RestorePositions). Интерфейс
-// сегмента без robotID (треб. 5). Фасад НЕ эскалирует за других роботов и не пишет чужие метрики.
+// Ядро книг (facts) фасад не ведёт — он держит свой сегмент book.Segment(robotID) и зовёт его напрямую
+// (HandleStrategySignal/HandleExecutionResult/GetPosition/RestorePositions). Интерфейс сегмента без
+// robotID (треб. 5). Фасад НЕ эскалирует за других роботов и не пишет чужие метрики.
 //
 // Реализует positionManager + fatalHandlerSetter движка (проверяется на этапе композиции engine.New,
 // AC-ERR.3/M6): GetPosition(symbol) и SetFatalHandler(func(error)).
@@ -27,10 +30,27 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 )
 
+// workerBus — очередь+воркер робота (реализуется *events.AsyncBus). Фасад владеет воркером/очередью
+// СВОЕГО робота (T-22, треб. 23): Start регистрирует robotID с chain-хендлером, Stop — отменяет
+// (UnregisterRobot, AC-EDGE.12). onFatal передаётся в RegisterRobot для критической эскалации per-робот.
+type workerBus interface {
+	RegisterRobot(robotID string, h events.SignalHandler, onFatal ...events.FatalHandler) error
+	UnregisterRobot(robotID string)
+}
+
+// orderExecutor — исполнитель заявок, вызываемый воркером INLINE (реализуется *executor.Executor,
+// T-22/треб. 12). Place размещает ордер, персистит заявку и возвращает ExecutionResult как
+// value-object (в т.ч. Critical при сбое персиста размещённого ордера — AC-ERR.7), без публикации.
+type orderExecutor interface {
+	Place(ctx context.Context, req *events.ExecutionRequest) (*events.ExecutionResult, error)
+}
+
 // RobotPositionFacade — per-робот фасад активности вокруг сегмента PositionBook (треб. 7).
 type RobotPositionFacade struct {
 	book      *PositionBook
 	seg       *bookSegment
+	workerBus workerBus     // очередь+воркер робота (T-22)
+	exec      orderExecutor // общий исполнитель заявок, вызывается воркером inline (T-22/A2)
 	robotID   string
 	runID     string
 	exchange  string
@@ -43,20 +63,25 @@ type RobotPositionFacade struct {
 	consecutiveF int
 	metrics      metricsRecorder
 
-	subsMu sync.Mutex
-	subs   []events.Subscription // подписки фасада (Unsubscribe — B2)
-
 	logger *zap.Logger
 }
 
-// NewRobotPositionFacade создаёт фасад робота поверх общего PositionBook: держит свой сегмент
-// robotID и разделяемые зависимости книги. Подписки на шину регистрируются в Start()
-// (ensureSubscribed), активация обработки — после Start() (V-13). logger необязателен.
-func NewRobotPositionFacade(book *PositionBook, robotID, accountID string, logger *zap.Logger) *RobotPositionFacade {
+// NewRobotPositionFacade создаёт фасад робота поверх общего PositionBook: держит свой сегмент robotID,
+// общие зависимости книги, очередь+воркера (workerBus) и общего исполнителя заявок (exec). Регистрация
+// воркера — в Start() (треб. 24 step 7); GetPosition работает и до/после Start. logger необязателен.
+func NewRobotPositionFacade(book *PositionBook, workerBus workerBus, exec orderExecutor, robotID, accountID string, logger *zap.Logger) *RobotPositionFacade {
 	seg := book.Segment(robotID)
+	if logger == nil {
+		logger = zap.NewNop()
+	}
+	// Единый журнал (П4): per-робот производный логгер — robot_id на всех записях фасада,
+	// в т.ч. на критической эскалации escalate (иначе «чей робот упал» теряется).
+	logger = logger.With(zap.String("robot_id", robotID))
 	return &RobotPositionFacade{
 		book:      book,
 		seg:       seg,
+		workerBus: workerBus,
+		exec:      exec,
 		robotID:   robotID,
 		runID:     seg.runID,
 		exchange:  seg.exchange,
@@ -83,12 +108,15 @@ func (f *RobotPositionFacade) SetExchange(exchange string) {
 	f.seg.SetExchange(exchange)
 }
 
-// Start активирует обработку подписанных событий (V-13, треб. 24 step 7) и регистрирует подписки,
-// если их ещё нет (первый Start — до engine.Run, чтобы не терять первый сигнал, AC-HAPPY.10).
-// Возвращает ошибку, если подписку на шину не удалось зарегистрировать (робот без обработчиков
-// не активируется — ошибка не подавляется).
+// Start активирует обработку сигналов робота (треб. 24 step 7): регистрирует robotID в AsyncBus
+// chain-хендлером (создаёт очередь+воркера робота). Вызывается ДО engine.Run, чтобы не терять первый
+// сигнал (AC-HAPPY.10). Возвращает ошибку, если воркер не удалось зарегистрировать (робот без
+// обработчика не активируется — ошибка не подавляется).
 func (f *RobotPositionFacade) Start() error {
-	if err := f.ensureSubscribed(); err != nil {
+	if err := f.workerBus.RegisterRobot(f.robotID, f.onStrategySignal, func(err error) {
+		// onFatal воркера: ошибка цепочки КРИТИЧЕСКАЯ (треб. 23/AC-ERR.8) — эскалация per-робот.
+		f.escalate(true, err)
+	}); err != nil {
 		return err
 	}
 	f.lcMu.Lock()
@@ -97,14 +125,16 @@ func (f *RobotPositionFacade) Start() error {
 	return nil
 }
 
-// Stop деактивирует обработку и ОТПИСЫВАЕТСЯ от шины (B2/треб. 17): при остановке/рестарте робота
-// старый фасад не должен оставлять второй обработчик (иначе двойная доставка сигналов/результатов).
-// getPosition продолжает работать и после Stop (C3, AC-EDGE.5) — гейт по started тут нет.
+// Stop останавливает воркера робота (треб. 17/AC-EDGE.12): текущий in-flight доигрывается, удержанные/
+// очередные сигналы отбрасываются, робот удаляется из роутера (повторные сигналы игнорируются).
+// getPosition продолжает работать и после Stop (C3, AC-EDGE.5) — гейта по started тут нет.
 func (f *RobotPositionFacade) Stop() {
 	f.lcMu.Lock()
 	f.started = false
 	f.lcMu.Unlock()
-	f.unsubscribe()
+	if f.workerBus != nil {
+		f.workerBus.UnregisterRobot(f.robotID)
+	}
 }
 
 // isStarted возвращает, активирован ли фасад (V-13).
@@ -121,7 +151,9 @@ func (f *RobotPositionFacade) GetPosition(symbol string) *store.FinamPosition {
 }
 
 // SetFatalHandler задаёт колбэк фатальной ошибки (часть fatalHandlerSetter движка, N2/треб. 9):
-// делегирует собственному onFatal/escalate. Вызывается один раз движком (M6/AC-ERR.3).
+// делегирует собственному onFatal/escalate. Вызывается один раз движком (M6/AC-ERR.3). Воркер робота
+// передаёт в escalate(true, err) — колбэк читает f.onFatal ЛЕНИВО, поэтому порядок (SetFatalHandler
+// до/после Start) не важен.
 func (f *RobotPositionFacade) SetFatalHandler(fn func(error)) {
 	f.lcMu.Lock()
 	f.onFatal = fn
@@ -156,18 +188,18 @@ func (f *RobotPositionFacade) Restore(ctx context.Context, symbol string) error 
 	return nil
 }
 
-// handleStrategySignal — подписка strategy.signal (Q5). Фильтрует по sig.RobotID == f.robotID:
-// сигнал чужого/пустого робота игнорируется ВСЕМИ фасадами (K5, AC-EDGE.11), лог-warn «потерянное
-// решение». Свой — в сегмент; по outcome считает метрики, на ошибке эскалирует (AC-ERR.1/5).
-func (f *RobotPositionFacade) handleStrategySignal(ctx context.Context, ev events.Event) error {
-	if !f.isStarted() {
-		return nil
-	}
-	sig, ok := ev.(*events.StrategySignal)
-	if !ok {
-		return nil
-	}
-	// Q5/K5: атрибуция по robotID. Пустой/чужой RobotID (баг N1/чужой сигнал) — никто не реагирует.
+// onStrategySignal — chain-хендлер воркера робота (T-22, треб. 9). Исполняет ВСЮ цепочку в одной
+// горутине воркера: сигнал → сегмент (гейт+draft/request) → Executor inline (размещение+персист) →
+// применение результата. Возврат == ack in-flight, по которому chain-gate диспатчит следующий сигнал
+// символа (AC-HAPPY.9/EDGE.6); PlaceOrder блокирует только свой воркер (AC-HAPPY.4).
+//
+// Возвращает error ТОЛЬКО при настоящем сбое цепочки (AC-ERR.8): воркер AsyncBus эскалирует его
+// критически per-робот (треб. 23) и прекращает обработку робота. Детерминированные бизнес-исходы
+// (in_flight/duplicate_open/no_position, отказ брокера AC-ERR.1) — НЕ ошибки: они применяются внутри
+// (draft→failed) и возвращаются как nil (робот жив).
+func (f *RobotPositionFacade) onStrategySignal(ctx context.Context, sig *events.StrategySignal) error {
+	// Q5/K5: атрибуция по robotID. AsyncBus уже роутит по RobotID, но чужой/пустой фильтр остаётся
+	// (защита от бага N1/двойной регистрации): сигнал не своего робота никто не обрабатывает.
 	if sig.RobotID == "" || sig.RobotID != f.robotID {
 		f.logger.Warn("strategy signal for another/unknown robot ignored",
 			zap.String("got_robot", sig.RobotID), zap.String("my_robot", f.robotID),
@@ -175,47 +207,45 @@ func (f *RobotPositionFacade) handleStrategySignal(ctx context.Context, ev event
 		return nil
 	}
 
-	oc, err := f.seg.HandleStrategySignal(ctx, sig)
+	// (1) Сегмент: гейты pending/duplicate_open/open_pending + валидация PositionID (N5), создание
+	// draft-позиции (треб. 10/12c), возврат готового ExecutionRequest. Критический сбой персиста
+	// draft (AC-ERR.2) — ошибка цепочки → эскалация.
+	request, outcome, err := f.seg.HandleStrategySignal(ctx, sig)
 	if err != nil {
-		f.escalate(true, err)
-		return nil
+		return err
 	}
-	if oc.Rejected {
-		f.recordSignalRejected(oc.Symbol, oc.Reason)
-	} else if oc.Published {
-		f.recordSignalPublished(oc.Symbol)
+	if outcome.Rejected {
+		f.recordSignalRejected(outcome.Symbol, outcome.Reason)
+		return nil // детерминированный бизнес-исход — НЕ ошибка цепочки
 	}
-	return nil
-}
+	if outcome.Published {
+		f.recordSignalPublished(outcome.Symbol)
+	}
 
-// handleExecutionResult — подписка execution.result (Q5). Корреляцию по requestID выполняет сам
-// сегмент (чужой неизвестен → игнорируется, AC-EDGE.2). K1/AC-ERR.6: фасад проверяет признак
-// критичности результата (Success == false && Critical — ордер у брокера, но не в БД) и
-// эскалирует ТОЛЬКО своего робота (per-робот). Ошибки персиста перехода (AC-ERR.4/5) — тоже сюда.
-func (f *RobotPositionFacade) handleExecutionResult(ctx context.Context, ev events.Event) error {
-	if !f.isStarted() {
+	// (2) Размещение inline (воркер → Executor, треб. 4/12/A): исход — value-object, публикации нет.
+	// Ошибкой Place сама не бывает (все исходы — детерминированные, в т.ч. отказ брокера AC-ERR.1).
+	result, err := f.exec.Place(ctx, request)
+	if err != nil {
+		return err
+	}
+	if result == nil {
+		// Дубль RequestID (AC-RACE.1): результат уже применён ранее (Executor-дедуп) — обрабатывать нечего.
 		return nil
 	}
-	res, ok := ev.(*events.ExecutionResult)
-	if !ok {
-		return nil
+
+	// (3) K1/AC-ERR.6/7: критический сбой персиста размещённого ордера (Success:false && Critical —
+	// ордер у брокера, но НЕ в БД = рассинхронизация). Ошибка цепочки per-робот: эскалируется критически
+	// и останавливает ТОЛЬКО этого робота (AC-ERR.6, треб. 23).
+	if !result.Success && result.Critical {
+		f.logger.Error("CRITICAL placed order not persisted",
+			zap.String("request_id", result.RequestID.String()), zap.String("symbol", sig.Symbol))
+		return errors.Errorf("placed order not persisted, request_id=%s", result.RequestID.String())
 	}
-	// Q5/K2: атрибуция по requestID — результат чужого сегмента этот фасад не обрабатывает и НЕ
-	// эскалирует (шина доставляет результат всем фасадам; эскалация per-робот — только владельцу).
-	if !f.seg.hasPending(res.RequestID) {
-		f.logger.Debug("execution result for another robot ignored",
-			zap.String("my_robot", f.robotID), zap.String("request_id", res.RequestID.String()))
-		return nil
-	}
-	// K1/K2/AC-ERR.6: критический сбой персиста размещённого ордера (Success==false && Critical —
-	// ордер у брокера, но не в БД) → эскалация per-робот, только владелец requestID останавливается.
-	if !res.Success && res.Critical {
-		f.logger.Error("CRITICAL execution result: placed order not persisted",
-			zap.String("robot_id", f.robotID), zap.String("request_id", res.RequestID.String()))
-		f.escalate(true, errors.Errorf("placed order not persisted, request_id=%s", res.RequestID.String()))
-	}
-	if err := f.seg.HandleExecutionResult(ctx, res); err != nil {
-		f.escalate(true, err)
+
+	// (4) Применение результата в сегменте (open→MarkOpen / close→ClosePosition). Критический сбой
+	// персиста перехода (AC-ERR.4/5) — ошибка цепочки → эскалация.
+	if err := f.seg.HandleExecutionResult(ctx, result); err != nil {
+		return err
 	}
 	return nil
 }
@@ -234,40 +264,6 @@ func (f *RobotPositionFacade) recordSignalPublished(symbol string) {
 	rec := f.metrics
 	f.lcMu.Unlock()
 	rec.SignalPublished(symbol)
-}
-
-// ensureSubscribed регистрирует подписки фасада, если их ещё нет (первый Start или после Stop+Start).
-// Ошибка подписки не подавляется: фасад без обработчиков не должен тихо «работать» вхолостую.
-// При сбое второй подписки первая отписывается, чтобы не осталось частичного обработчика.
-func (f *RobotPositionFacade) ensureSubscribed() error {
-	f.subsMu.Lock()
-	defer f.subsMu.Unlock()
-	if len(f.subs) > 0 {
-		return nil
-	}
-	s1, err := f.book.bus.Subscribe(events.TopicStrategySignal, f.handleStrategySignal)
-	if err != nil {
-		return errors.Wrap(err, "failed to subscribe facade to strategy.signal")
-	}
-	s2, err := f.book.bus.Subscribe(events.TopicExecutionResult, f.handleExecutionResult)
-	if err != nil {
-		s1.Unsubscribe()
-		return errors.Wrap(err, "failed to subscribe facade to execution.result")
-	}
-	f.subs = append(f.subs, s1, s2)
-	return nil
-}
-
-// unsubscribe отменяет подписки фасада (B2/треб. 17): при остановке/рестарте робота, чтобы не
-// осталось второго обработчика → двойная доставка сигналов/результатов.
-func (f *RobotPositionFacade) unsubscribe() {
-	f.subsMu.Lock()
-	subs := f.subs
-	f.subs = nil
-	f.subsMu.Unlock()
-	for _, s := range subs {
-		s.Unsubscribe()
-	}
 }
 
 // escalate обрабатывает фатальную ошибку per-робот: критическая — сразу (AC-ERR.3); некритичные —

@@ -79,52 +79,13 @@ func (f *fakeOrders) records() []*store.FinamOrder {
 	return out
 }
 
-// resultCollector — потокобезопасный сборщик ExecutionResult, опубликованных Executor'ом.
-type resultCollector struct {
-	mu sync.Mutex
-	rs []*events.ExecutionResult
-}
-
-func (c *resultCollector) add(r *events.ExecutionResult) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.rs = append(c.rs, r)
-}
-
-func (c *resultCollector) last() *events.ExecutionResult {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if len(c.rs) == 0 {
-		return nil
-	}
-	return c.rs[len(c.rs)-1]
-}
-
-func (c *resultCollector) count() int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return len(c.rs)
-}
-
-func newTestExecutor(placer *fakePlacer, ord *fakeOrders) (*Executor, *events.InMemoryBus, *resultCollector) {
-	logger := zap.NewNop()
-	bus := events.NewInMemoryBus(logger)
-
-	coll := &resultCollector{}
-	if _, err := bus.Subscribe(events.TopicExecutionResult, func(_ context.Context, ev events.Event) error {
-		if r, ok := ev.(*events.ExecutionResult); ok {
-			coll.add(r)
-		}
-		return nil
-	}); err != nil {
-		panic(err) // подписка коллектора на свежую шину не может упасть
-	}
-
-	e, err := NewExecutor(bus, placer, ord, logger)
+// newTestExecutor создаёт Executor inline (T-22: Place), без шины/подписок/Start-гейта.
+func newTestExecutor(placer *fakePlacer, ord *fakeOrders) *Executor {
+	e, err := NewExecutor(placer, ord, zap.NewNop())
 	if err != nil {
-		panic(err) // тестовая фикстура: подписка на свежую шину не может упасть
+		panic(err) // тестовая фикстура: NewExecutor не может упасть
 	}
-	return e, bus, coll
+	return e
 }
 
 func buyOrder(qty int64) *orders.Order {
@@ -153,41 +114,24 @@ func executionRequest(id uuid.UUID) *events.ExecutionRequest {
 	}
 }
 
-// TestExecutor_StartGate_IgnoresBeforeStart проверяет активацию подписки через Start (V-13, треб. 24):
-// до Start() запрос игнорируется, PlaceOrder не вызывается; после Start — исполняется.
-func TestExecutor_StartGate_IgnoresBeforeStart(t *testing.T) {
-	placer := &fakePlacer{order: buyOrder(1), state: filledState("o1", 2)}
-	ord := &fakeOrders{}
-	e, bus, results := newTestExecutor(placer, ord)
-
-	// До Start() — запрос отбрасывается (подписка зарегистрирована, но не активна).
-	require.NoError(t, bus.Publish(context.Background(), executionRequest(uuid.New())))
-	assert.Equal(t, 0, placer.callCount())
-	assert.Empty(t, ord.records())
-
-	e.Start()
-	require.NoError(t, bus.Publish(context.Background(), executionRequest(uuid.New())))
-	assert.Equal(t, 1, placer.callCount())
-	assert.NotNil(t, results.last())
-	assert.True(t, results.last().Success)
-}
-
 // TestExecutor_PlacesOrderAndPersists покрывает AC-HAPPY.3/12b/12f: ордер размещён, заявка
-// персистится с position_id/RobotID/RunID из ExecutionRequest, публикуется успешный результат.
+// персистится с position_id/RobotID/RunID из ExecutionRequest, возвращается успешный результат.
 func TestExecutor_PlacesOrderAndPersists(t *testing.T) {
 	placer := &fakePlacer{order: buyOrder(1), state: filledState("o1", 2)}
 	ord := &fakeOrders{}
-	e, bus, results := newTestExecutor(placer, ord)
-	e.Start()
+	e := newTestExecutor(placer, ord)
 
 	req := executionRequest(uuid.New())
-	require.NoError(t, bus.Publish(context.Background(), req))
+	res, err := e.Place(context.Background(), req)
+	require.NoError(t, err)
 
 	// Ровно один вызов брокера с параметрами запроса.
 	assert.Equal(t, 1, placer.callCount())
 	assert.Equal(t, v1.Side_SIDE_BUY, placer.gotSide)
 	assert.Equal(t, "CRU6@RTSX", placer.gotSymbol)
 	assert.Equal(t, 1, placer.gotSize)
+	// Метка comment = robotID:positionID:side (треб. 12g, восстановление 26a).
+	assert.Equal(t, "robot-1:pos-1:BUY", placer.gotComment)
 
 	// Заявка персистится один раз, с обязательным position_id из ExecutionRequest (AC-HAPPY.4, 12f).
 	rec := ord.records()
@@ -207,7 +151,6 @@ func TestExecutor_PlacesOrderAndPersists(t *testing.T) {
 	assert.Equal(t, orders.OrderStatus_ORDER_STATUS_FILLED.String(), *rec[0].Status)
 
 	// Результат: success=true, orderID и filled из OrderState (12d).
-	res := results.last()
 	require.NotNil(t, res)
 	assert.True(t, res.Success)
 	assert.Equal(t, "o1", res.OrderID)
@@ -215,93 +158,92 @@ func TestExecutor_PlacesOrderAndPersists(t *testing.T) {
 	assert.Equal(t, int64(2), res.FilledQuantity)
 }
 
-// TestExecutor_PublishesFailureOnPlaceOrderError покрывает AC-ERR.1: сбой размещения → result
-// success=false, персист заявки НЕ выполняется.
-func TestExecutor_PublishesFailureOnPlaceOrderError(t *testing.T) {
+// TestExecutor_PlaceFailureOnPlaceOrderError покрывает AC-ERR.1: сбой размещения → result
+// Success:false (не критично), персист заявки НЕ выполняется. Воркер применит draft→failed.
+func TestExecutor_PlaceFailureOnPlaceOrderError(t *testing.T) {
 	placer := &fakePlacer{err: errors.New("broker down")}
 	ord := &fakeOrders{}
-	e, bus, results := newTestExecutor(placer, ord)
-	e.Start()
+	e := newTestExecutor(placer, ord)
 
-	req := executionRequest(uuid.New())
-	require.NoError(t, bus.Publish(context.Background(), req))
+	res, err := e.Place(context.Background(), executionRequest(uuid.New()))
+	require.NoError(t, err)
 
 	assert.Equal(t, 1, placer.callCount())
 	assert.Empty(t, ord.records(), "при сбое размещения заявка не персистится")
-	res := results.last()
 	require.NotNil(t, res)
 	assert.False(t, res.Success)
+	assert.False(t, res.Critical, "отказ брокера — некритичный бизнес-исход (AC-ERR.1)")
 	assert.Equal(t, "broker down", res.Reason)
 }
 
 // TestExecutor_DeduplicatesByRequestID покрывает AC-RACE.1/12e: повторная доставка того же
-// RequestID не вызывает повторный PlaceOrder.
+// RequestID не вызывает повторный PlaceOrder — второй Place возвращает (nil, nil) (результат
+// уже применён ранее, воркеру обрабатывать нечего).
 func TestExecutor_DeduplicatesByRequestID(t *testing.T) {
 	placer := &fakePlacer{order: buyOrder(1), state: filledState("o1", 2)}
 	ord := &fakeOrders{}
-	e, bus, _ := newTestExecutor(placer, ord)
-	e.Start()
+	e := newTestExecutor(placer, ord)
 
 	req := executionRequest(uuid.New())
-	require.NoError(t, bus.Publish(context.Background(), req))
-	require.NoError(t, bus.Publish(context.Background(), req)) // at-least-once повтор
+	res1, err := e.Place(context.Background(), req)
+	require.NoError(t, err)
+	require.NotNil(t, res1)
+
+	res2, err := e.Place(context.Background(), req) // at-least-once повтор
+	require.NoError(t, err)
+	require.Nil(t, res2, "дубль RequestID — результат уже применён, воркеру обрабатывать нечего")
 
 	assert.Equal(t, 1, placer.callCount(), "повторная доставка не создаёт второй ордер")
 	assert.Len(t, ord.records(), 1)
 }
 
-// TestExecutor_CreateOrderFailureCritical покрывает K1/AC-ERR.6 (критичность персиста ордера):
-// при сбое CreateOrder Executor публикует ExecutionResult{Success:false, Critical:true} (ордер у
-// брокера, заявка НЕ сохранена); эскалацию/остановку робота делает фасад per-робот по признаку
-// Critical, а не сам Executor (onFatal/escalate убраны, K1). success-результат не публикуется.
+// TestExecutor_CreateOrderFailureCritical покрывает K1/AC-ERR.6/7 (критичность персиста ордера):
+// при сбое CreateOrder Place возвращает ExecutionResult{Success:false, Critical:true} (ордер у
+// брокера, заявка НЕ сохранена); эскалацию/остановку робота делает воркер/фасад per-робот по
+// признаку Critical, а не сам Executor (K1). success-результат не возвращается.
 func TestExecutor_CreateOrderFailureCritical(t *testing.T) {
 	placer := &fakePlacer{order: buyOrder(1), state: filledState("o1", 2)}
 	ord := &fakeOrders{fail: errors.New("db down")}
-	e, bus, results := newTestExecutor(placer, ord)
-	e.Start()
+	e := newTestExecutor(placer, ord)
 
-	require.NoError(t, bus.Publish(context.Background(), executionRequest(uuid.New())))
+	res, err := e.Place(context.Background(), executionRequest(uuid.New()))
+	require.NoError(t, err)
 
 	// Ордер у брокера размещён, но заявка не сохранена → критический failure-результат.
 	assert.Equal(t, 1, placer.callCount())
-
-	// Ровно один результат — критический failure (success не публикуется).
-	assert.Equal(t, 1, results.count())
-	res := results.last()
 	require.NotNil(t, res)
-	assert.False(t, res.Success, "заявка не сохранена — success-результат не публикуется")
+	assert.False(t, res.Success, "заявка не сохранена — success-результат не возвращается")
 	assert.True(t, res.Critical, "ордер у брокера без записи в БД — результат помечен критичным (K1)")
 	assert.Contains(t, res.Reason, "db down")
 }
 
 // TestExecutor_CreateOrderFailureEveryRequestIsCritical покрывает K1: каждый запрос с боем персиста
-// даёт СВОЙ критический результат (Success:false, Critical:true). Вместо старой fatalOnce (одна
-// остановка на весь Executor) критичность теперь на уровне результата: фасад эскалирует по владельцу
-// requestID; у Executor нет состояния «уже остановлен».
+// даёт СВОЙ критический результат (Success:false, Critical:true). Критичность — на уровне результата:
+// воркер/фасад эскалирует робота по владельцу requestID; у Executor нет состояния «уже остановлен».
 func TestExecutor_CreateOrderFailureEveryRequestIsCritical(t *testing.T) {
 	placer := &fakePlacer{order: buyOrder(1), state: filledState("o1", 2)}
 	ord := &fakeOrders{fail: errors.New("db down")}
-	e, bus, results := newTestExecutor(placer, ord)
-	e.Start()
+	e := newTestExecutor(placer, ord)
 
 	for i := 0; i < 2; i++ {
-		require.NoError(t, bus.Publish(context.Background(), executionRequest(uuid.New())))
+		res, err := e.Place(context.Background(), executionRequest(uuid.New()))
+		require.NoError(t, err)
+		require.NotNil(t, res)
+		assert.False(t, res.Success)
+		assert.True(t, res.Critical)
 	}
 
-	// Два критических failure-результата, ни одного success.
-	assert.Equal(t, 2, results.count())
-	require.NotNil(t, results.last())
-	assert.False(t, results.last().Success)
-	assert.True(t, results.last().Critical)
+	// Два вызова брокера, ни одного успешного результата.
+	assert.Equal(t, 2, placer.callCount())
+	assert.Len(t, ord.records(), 0)
 }
 
-// TestExecutor_ConcurrentDelivery_NoRace покрывает AC-RACE.3/7: конкурентная доставка
-// ExecutionRequest не приводит к гонкам и к двойному размещению (go test -race).
+// TestExecutor_ConcurrentDelivery_NoRace покрывает AC-RACE.3/7: конкурентный inline-вызов Place
+// не приводит к гонкам и к двойному размещению (go test -race).
 func TestExecutor_ConcurrentDelivery_NoRace(t *testing.T) {
 	placer := &fakePlacer{order: buyOrder(1), state: filledState("o1", 2)}
 	ord := &fakeOrders{}
-	e, bus, _ := newTestExecutor(placer, ord)
-	e.Start()
+	e := newTestExecutor(placer, ord)
 
 	const workers = 8
 	var wg sync.WaitGroup
@@ -310,7 +252,7 @@ func TestExecutor_ConcurrentDelivery_NoRace(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := 0; i < 50; i++ {
-				_ = bus.Publish(context.Background(), executionRequest(uuid.New()))
+				_, _ = e.Place(context.Background(), executionRequest(uuid.New()))
 			}
 		}()
 	}
@@ -330,10 +272,10 @@ func TestExecutor_PersistUsesTransactAt(t *testing.T) {
 		TransactAt:       timestamppb.New(ts),
 	}}
 	ord := &fakeOrders{}
-	e, bus, _ := newTestExecutor(placer, ord)
-	e.Start()
+	e := newTestExecutor(placer, ord)
 
-	require.NoError(t, bus.Publish(context.Background(), executionRequest(uuid.New())))
+	_, err := e.Place(context.Background(), executionRequest(uuid.New()))
+	require.NoError(t, err)
 	rec := ord.records()
 	require.Len(t, rec, 1)
 	require.NotNil(t, rec[0].TransactAt)
@@ -351,16 +293,15 @@ func TestExecutor_SellSideAndExecIDFallback(t *testing.T) {
 	state.ExecId = "exec-9" // OrderId пуст → id берётся из ExecId
 	placer := &fakePlacer{order: &orders.Order{Side: v1.Side_SIDE_SELL, Quantity: &decimalpb.Decimal{Value: "2"}}, state: state}
 	ord := &fakeOrders{}
-	e, bus, results := newTestExecutor(placer, ord)
-	e.Start()
+	e := newTestExecutor(placer, ord)
 
 	req := executionRequest(uuid.New())
 	req.Side = v1.Side_SIDE_SELL
 	req.Size = 2
-	require.NoError(t, bus.Publish(context.Background(), req))
+	res, err := e.Place(context.Background(), req)
+	require.NoError(t, err)
 
 	assert.Equal(t, v1.Side_SIDE_SELL, placer.gotSide)
-	res := results.last()
 	require.NotNil(t, res)
 	assert.True(t, res.Success)
 	assert.Equal(t, "exec-9", res.OrderID) // фолбэк на ExecId
@@ -373,24 +314,9 @@ func TestExecutor_SellSideAndExecIDFallback(t *testing.T) {
 	assert.Equal(t, int64(3), rec[0].FilledQuantity)
 }
 
-// TestExecutor_Stop_DeactivatesHandling покрывает V-13/AC-RACE.6: после Stop() запрос не
-// исполняется (PlaceOrder не вызывается, результат не публикуется).
-func TestExecutor_Stop_DeactivatesHandling(t *testing.T) {
-	placer := &fakePlacer{order: buyOrder(1), state: filledState("o1", 2)}
-	ord := &fakeOrders{}
-	e, bus, _ := newTestExecutor(placer, ord)
-
-	e.Start()
-	e.Stop() // деактивация до публикации
-	require.NoError(t, bus.Publish(context.Background(), executionRequest(uuid.New())))
-
-	assert.Equal(t, 0, placer.callCount())
-	assert.Empty(t, ord.records())
-}
-
 // TestExecutor_SetMetricsRecorder_NilGuard проверяет, что nil-аргумент не заменяет счётчик.
 func TestExecutor_SetMetricsRecorder_NilGuard(t *testing.T) {
-	e, _, _ := newTestExecutor(&fakePlacer{}, &fakeOrders{})
+	e := newTestExecutor(&fakePlacer{}, &fakeOrders{})
 	e.SetMetricsRecorder(nil) // не должен упасть и не должен занулить metrics
 	e.SetMetricsRecorder(nopMetrics{})
 }

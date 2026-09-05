@@ -49,7 +49,6 @@ type PositionBook struct {
 	mu       sync.Mutex // защищает segments (короткая секция)
 	segments map[string]*bookSegment
 
-	bus         bus
 	positions   positionStore
 	localOrders localOrders
 	orders      ordersReader
@@ -58,10 +57,10 @@ type PositionBook struct {
 
 // NewPositionBook создаёт позиционную книгу с общими (процессными) зависимостями. Один на процесс.
 // localOrders — *store.OrderStore (локальные заявки позиции, корнер-кейс 26a-viii); orders —
-// адаптер над OrderPlacer.GetOrders (V-17); logger необязателен.
-func NewPositionBook(bus bus, positions positionStore, localOrders localOrders, orders ordersReader, logger *zap.Logger) *PositionBook {
+// адаптер над OrderPlacer.GetOrders (V-17); logger необязателен. Шины нет: ядро книги не публикует
+// (T-22) — размещением и применением результата занимается воркер робота (фасад).
+func NewPositionBook(positions positionStore, localOrders localOrders, orders ordersReader, logger *zap.Logger) *PositionBook {
 	return &PositionBook{
-		bus:         bus,
 		positions:   positions,
 		localOrders: localOrders,
 		orders:      orders,
@@ -152,42 +151,49 @@ func (s *bookSegment) GetPosition(symbol string) *store.FinamPosition {
 	return nil
 }
 
-// HandleStrategySignal обрабатывает намерение стратегии (вызывает фасад из своей подписки после
-// started-гейта фасада). Результат (SignalOutcome + error) интерпретирует фасад (метрики/эскалация).
-func (s *bookSegment) HandleStrategySignal(ctx context.Context, sig *events.StrategySignal) (SignalOutcome, error) {
+// HandleStrategySignal обрабатывает намерение стратегии (вызывает воркер робота из одиночной
+// горутины, T-22). Результат — ГОТОВЫЙ ExecutionRequest (если сигнал принят в исполнение) +
+// SignalOutcome (метрики фасада) + error (критический сбой персиста draft → эскалация, AC-ERR.8).
+// В отличие от V-21, сегмент НЕ публикует execution.request: размещением занимается воркер (зовёт
+// Executor inline), сегмент лишь готовит request/draft (треб. 4/Q6).
+func (s *bookSegment) HandleStrategySignal(ctx context.Context, sig *events.StrategySignal) (*events.ExecutionRequest, SignalOutcome, error) {
 	switch sig.Intent {
 	case events.IntentOpen:
 		return s.onOpenSignal(ctx, sig)
 	case events.IntentClose:
 		return s.onCloseSignal(ctx, sig)
 	default:
-		return SignalOutcome{Rejected: true, Reason: "unknown_intent", Symbol: sig.Symbol}, nil
+		return nil, SignalOutcome{Rejected: true, Reason: "unknown_intent", Symbol: sig.Symbol}, nil
 	}
 }
 
 // onOpenSignal — открытие (V-20, треб. 10/12c): (1) короткий Lock — гейты + pending; (2) вне лока
-// CreatePosition(draft); (3) короткий Lock — связка positionID; (4) вне лока Publish(execution.request).
-// Возвращает error при критическом сбое персиста/публикации (фасад эскалирует, AC-ERR.1).
-func (s *bookSegment) onOpenSignal(ctx context.Context, sig *events.StrategySignal) (SignalOutcome, error) {
+// CreatePosition(draft); (3) короткий Lock — связка positionID; (4) возврат готового ExecutionRequest
+// воркеру (НЕ публикуется — размещение исполняет воркер через Executor inline, треб. 4/Q6).
+// Возвращает error при критическом сбое персиста draft (воркер эскалирует, AC-ERR.2/AC-ERR.8).
+func (s *bookSegment) onOpenSignal(ctx context.Context, sig *events.StrategySignal) (*events.ExecutionRequest, SignalOutcome, error) {
 	symbol := sig.Symbol
 
-	// (1) Короткий Lock: гейты + постановка pending ДО публикаций (AC-RACE.8).
+	// (1) Короткий Lock: гейты + постановка pending ДО возврата request (AC-RACE.8).
 	s.segMu.Lock()
 	if _, inFlight := s.pending[symbol]; inFlight {
 		s.segMu.Unlock()
-		s.book.logger.Debug("open signal rejected: in-flight", zap.String("symbol", symbol))
-		return SignalOutcome{Rejected: true, Reason: "in_flight", Symbol: symbol}, nil
+		s.book.logger.Debug("open signal rejected: in-flight",
+			zap.String("robot_id", s.robotID), zap.String("symbol", symbol))
+		return nil, SignalOutcome{Rejected: true, Reason: "in_flight", Symbol: symbol}, nil
 	}
 	if s.openOfLocked(symbol) != nil {
 		s.segMu.Unlock()
-		s.book.logger.Debug("open signal rejected: already open", zap.String("symbol", symbol))
-		return SignalOutcome{Rejected: true, Reason: "duplicate_open", Symbol: symbol}, nil
+		s.book.logger.Debug("open signal rejected: already open",
+			zap.String("robot_id", s.robotID), zap.String("symbol", symbol))
+		return nil, SignalOutcome{Rejected: true, Reason: "duplicate_open", Symbol: symbol}, nil
 	}
 	// 26g: восстановленная pending-позиция блокирует новое открытие.
 	if _, pending := s.pendingPos[symbol]; pending {
 		s.segMu.Unlock()
-		s.book.logger.Debug("open signal rejected: pending open order", zap.String("symbol", symbol))
-		return SignalOutcome{Rejected: true, Reason: "open_pending", Symbol: symbol}, nil
+		s.book.logger.Debug("open signal rejected: pending open order",
+			zap.String("robot_id", s.robotID), zap.String("symbol", symbol))
+		return nil, SignalOutcome{Rejected: true, Reason: "open_pending", Symbol: symbol}, nil
 	}
 	s.pending[symbol] = pendingEntry{requestID: sig.RequestID, intent: events.IntentOpen, side: sig.Side}
 	s.segMu.Unlock()
@@ -202,11 +208,11 @@ func (s *bookSegment) onOpenSignal(ctx context.Context, sig *events.StrategySign
 		Exchange: s.exchange,
 	}
 	if err := s.book.positions.CreatePosition(ctx, draft); err != nil {
-		// Снять pending и вернуть критическую ошибку (слой данных отказал, AC-ERR.1).
+		// Снять pending и вернуть критическую ошибку (слой данных отказал, AC-ERR.2).
 		s.segMu.Lock()
 		delete(s.pending, symbol)
 		s.segMu.Unlock()
-		return SignalOutcome{Symbol: symbol}, errors.Wrapf(err, "failed to create draft position for symbol %s", symbol)
+		return nil, SignalOutcome{Symbol: symbol}, errors.Wrapf(err, "failed to create draft position for symbol %s", symbol)
 	}
 	s.book.logger.Info("position creating",
 		zap.String("robot_id", s.robotID), zap.String("run_id", s.runID),
@@ -222,8 +228,8 @@ func (s *bookSegment) onOpenSignal(ctx context.Context, sig *events.StrategySign
 	}
 	s.segMu.Unlock()
 
-	// (4) Вне лока — публикация запроса исполнения (синхронно дойдёт до Executor). RequestID из
-	// сигнала (A1); PositionID = draft.ID связывает ордер с позицией при CreateOrder (12b).
+	// (4) Возврат готового request воркеру. RequestID из сигнала (A1); PositionID = draft.ID
+	// связывает ордер с позицией при CreateOrder (12b). Размещение выполнит воркер через Executor.
 	req := &events.ExecutionRequest{
 		RequestID:  sig.RequestID,
 		PositionID: draft.ID,
@@ -234,42 +240,43 @@ func (s *bookSegment) onOpenSignal(ctx context.Context, sig *events.StrategySign
 		Side:       sig.Side,
 		Size:       sig.Size,
 	}
-	if err := s.book.bus.Publish(ctx, req); err != nil {
-		return SignalOutcome{Symbol: symbol}, errors.Wrapf(err, "failed to publish execution request for symbol %s", symbol)
-	}
-	return SignalOutcome{Published: true, Symbol: symbol}, nil
+	return req, SignalOutcome{Published: true, Symbol: symbol}, nil
 }
 
-// onCloseSignal — закрытие (треб. 10/12c): не создаёт новый draft; ставит pending и публикует
-// закрывающий ExecutionRequest. Валидирует PositionID сигнала против текущей открытой позиции
-// (N5, AC-EDGE.4): при отсутствии/несовпадении — детерминированный reject вместо тихого действия.
-func (s *bookSegment) onCloseSignal(ctx context.Context, sig *events.StrategySignal) (SignalOutcome, error) {
+// onCloseSignal — закрытие (треб. 10/12c): не создаёт новый draft; ставит pending и возвращает
+// закрывающий ExecutionRequest воркеру (размещение — Executor inline). Валидирует PositionID сигнала
+// против текущей открытой позиции (N5, AC-EDGE.4): при отсутствии/несовпадении — детерминированный
+// reject вместо тихого действия.
+func (s *bookSegment) onCloseSignal(ctx context.Context, sig *events.StrategySignal) (*events.ExecutionRequest, SignalOutcome, error) {
 	symbol := sig.Symbol
 
 	// (1) Короткий Lock: гейты + pending + валидация PositionID (N5).
 	s.segMu.Lock()
 	if _, inFlight := s.pending[symbol]; inFlight {
 		s.segMu.Unlock()
-		s.book.logger.Debug("close signal rejected: in-flight", zap.String("symbol", symbol))
-		return SignalOutcome{Rejected: true, Reason: "in_flight", Symbol: symbol}, nil
+		s.book.logger.Debug("close signal rejected: in-flight",
+			zap.String("robot_id", s.robotID), zap.String("symbol", symbol))
+		return nil, SignalOutcome{Rejected: true, Reason: "in_flight", Symbol: symbol}, nil
 	}
 	openPos := s.openOfLocked(symbol)
 	if openPos == nil {
 		s.segMu.Unlock()
-		s.book.logger.Warn("close signal rejected: no open position", zap.String("symbol", symbol))
-		return SignalOutcome{Rejected: true, Reason: "no_position", Symbol: symbol}, nil
+		s.book.logger.Warn("close signal rejected: no open position",
+			zap.String("robot_id", s.robotID), zap.String("symbol", symbol))
+		return nil, SignalOutcome{Rejected: true, Reason: "no_position", Symbol: symbol}, nil
 	}
 	// N5/AC-EDGE.4: PositionID сигнала обязан совпасть с текущей открытой позицией робота.
 	if sig.PositionID == "" || sig.PositionID != openPos.ID {
 		s.segMu.Unlock()
 		s.book.logger.Warn("close signal rejected: position id mismatch",
-			zap.String("symbol", symbol), zap.String("got", sig.PositionID), zap.String("want", openPos.ID))
-		return SignalOutcome{Rejected: true, Reason: "no_position", Symbol: symbol}, nil
+			zap.String("robot_id", s.robotID), zap.String("symbol", symbol),
+			zap.String("got", sig.PositionID), zap.String("want", openPos.ID))
+		return nil, SignalOutcome{Rejected: true, Reason: "no_position", Symbol: symbol}, nil
 	}
 	s.pending[symbol] = pendingEntry{requestID: sig.RequestID, positionID: openPos.ID, intent: events.IntentClose}
 	s.segMu.Unlock()
 
-	// (4/2) Вне лока — публикация закрывающего запроса (SQL для close нет: обновление при результате).
+	// (2) Возврат закрывающего request воркеру (SQL для close нет: обновление при результате).
 	req := &events.ExecutionRequest{
 		RequestID:  sig.RequestID,
 		PositionID: openPos.ID,
@@ -280,10 +287,7 @@ func (s *bookSegment) onCloseSignal(ctx context.Context, sig *events.StrategySig
 		Side:       sig.Side,
 		Size:       sig.Size,
 	}
-	if err := s.book.bus.Publish(ctx, req); err != nil {
-		return SignalOutcome{Symbol: symbol}, errors.Wrapf(err, "failed to publish execution request (close) for symbol %s", symbol)
-	}
-	return SignalOutcome{Published: true, Symbol: symbol}, nil
+	return req, SignalOutcome{Published: true, Symbol: symbol}, nil
 }
 
 // hasPending сообщает, есть ли в этом сегменте in-flight pending с данным requestID. Используется
@@ -305,7 +309,7 @@ func (s *bookSegment) HandleExecutionResult(ctx context.Context, res *events.Exe
 	s.segMu.Unlock()
 	if !found {
 		s.book.logger.Debug("execution result for unknown request id ignored",
-			zap.String("request_id", res.RequestID.String()))
+			zap.String("robot_id", s.robotID), zap.String("request_id", res.RequestID.String()))
 		return nil
 	}
 	switch pe.intent {

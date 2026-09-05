@@ -150,6 +150,13 @@ type TradingRecorder struct {
 	execFailure      *prometheus.CounterVec
 	posRestoreDur    prometheus.Histogram
 	orderPlaceDur    prometheus.Histogram
+
+	// async-слой (phase-3, AC-HAPPY.13): robotID как значение-лейбл.
+	asyncQueueDepth *prometheus.GaugeVec     // async_robot_queue_depth{robot}
+	asyncInFlight   *prometheus.GaugeVec     // async_robot_in_flight{robot}
+	asyncHold       *prometheus.GaugeVec     // async_robot_hold{robot}
+	asyncApplied    *prometheus.CounterVec   // async_robot_applied_total{robot}
+	asyncWorkerDur  *prometheus.HistogramVec // async_robot_worker_duration_seconds{robot}
 }
 
 // SignalPublished инкрементирует signals_published_total (PM: принят signal на обработку).
@@ -191,6 +198,32 @@ func (r *TradingRecorder) OrderPlaceObserve(_ string, seconds float64) {
 	r.orderPlaceDur.Observe(seconds)
 }
 
+// RobotQueueDepth — глубина FIFO-очереди робота (async_robot_queue_depth{robot}). Gauge (не counter):
+// дропов нет, показываем текущее накопление ожидающих сигналов (AC-HAPPY.13, треб. 30).
+func (r *TradingRecorder) RobotQueueDepth(robotID string, n int) {
+	r.asyncQueueDepth.WithLabelValues(robotID).Set(float64(n))
+}
+
+// RobotInFlight — 1, пока воркер робота исполняет in-flight сигнал (0 — иначе).
+func (r *TradingRecorder) RobotInFlight(robotID string, n int) {
+	r.asyncInFlight.WithLabelValues(robotID).Set(float64(n))
+}
+
+// RobotHold — 1, пока chain-gate удерживает сигнал (HOLD, следующий не диспатчится до ack).
+func (r *TradingRecorder) RobotHold(robotID string, n int) {
+	r.asyncHold.WithLabelValues(robotID).Set(float64(n))
+}
+
+// RobotApplied — counter применённых сигналов робота (полный ack обработчика).
+func (r *TradingRecorder) RobotApplied(robotID string) {
+	r.asyncApplied.WithLabelValues(robotID).Inc()
+}
+
+// RobotWorkerObserve — латентность обработки одного сигнала воркером робота.
+func (r *TradingRecorder) RobotWorkerObserve(robotID string, seconds float64) {
+	r.asyncWorkerDur.WithLabelValues(robotID).Observe(seconds)
+}
+
 // NewTradingRecorder создаёт и регистрирует метрики торгового пути (треб. 30) в общий реестр
 // /metrics. Гарантирует один объект на процесс: повторный вызов зарегистрирует дубли коллекторов
 // и упадёт — создаётся один раз в main и провазывается в PM/Executor.
@@ -226,12 +259,35 @@ func (m *Metrics) NewTradingRecorder() *TradingRecorder {
 			Help:    "Duration of broker order placement requests",
 			Buckets: prometheus.DefBuckets,
 		}),
+		asyncQueueDepth: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "async_robot_queue_depth",
+			Help: "Current number of signals waiting for a robot worker",
+		}, []string{"robot"}),
+		asyncInFlight: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "async_robot_in_flight",
+			Help: "1 if robot worker is processing a signal, 0 otherwise",
+		}, []string{"robot"}),
+		asyncHold: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "async_robot_hold",
+			Help: "1 if robot chain-gate holds the next signal until ack (HOLD)",
+		}, []string{"robot"}),
+		asyncApplied: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "async_robot_applied_total",
+			Help: "Number of signals fully applied by robot worker",
+		}, []string{"robot"}),
+		asyncWorkerDur: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name:    "async_robot_worker_duration_seconds",
+			Help:    "Duration of processing one signal by robot worker",
+			Buckets: prometheus.DefBuckets,
+		}, []string{"robot"}),
 	}
 
 	m.reg.MustRegister(
 		r.signalsPublished, r.signalsRejected,
 		r.execRequests, r.execSuccess, r.execFailure,
 		r.posRestoreDur, r.orderPlaceDur,
+		r.asyncQueueDepth, r.asyncInFlight, r.asyncHold,
+		r.asyncApplied, r.asyncWorkerDur,
 	)
 	return r
 }

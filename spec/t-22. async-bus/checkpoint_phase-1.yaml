@@ -1,0 +1,73 @@
+phase: phase-1
+name: "Async-слой: роутер, очередь на робота, воркер, chain-gate, Close/drain"
+status: done
+date: 2026-09-03
+
+progress_overview: >
+  Создан async-ядро доставки (internal/events/async_bus.go + async_bus_test.go). Контракты Publish/Topic
+  и события types.go не менялись. Файл не встроен в движок/фасад (это фазы 4-6) — компиляция остальных
+  пакетов не затронута.
+
+tasks:
+  task-1.1:
+    name: "AsyncBus + Router по RobotID + ротация роботов"
+    status: done
+    ac_coverage: [AC-HAPPY.1, AC-HAPPY.2, AC-EDGE.1, AC-EDGE.2]
+    changes:
+      - "AsyncBus.Publish(sig) роутит по sig.RobotID в очередь робота, не блокируя издателя (buffered notify + растёт FIFO)"
+      - "RegisterRobot/UnregisterRobot с ротацией robotID в отдельной карте (multirobots с самого начала, B1)"
+      - "игнор пустого/чужого/неизвестного/неактивного RobotID (AC-EDGE.1/2, K5)"
+      - "Publish-этих типов (не StrategySignal) — no-op (треб. 1)"
+  task-1.2:
+    name: "Воркер робота и жизненный цикл Start/Stop"
+    status: done
+    ac_coverage: [AC-HAPPY.11]
+    changes:
+      - "RegisterRobot создаёт очередь+воркера-горутину и регистрирует robotID; повторная регистрация отклоняется"
+      - "UnregisterRobot останавливает воркера (текущий in-flight доигрывается, очередь отбрасывается), синхронно ждёт done"
+      - "повторный Register после Stop — без двойной доставки (тест)"
+      - "валидация аргументов RegisterRobot"
+  task-1.3:
+    name: "Chain-gate (HOLD) с накоплением без потерь"
+    status: done
+    ac_coverage: [AC-HAPPY.9, AC-HAPPY.10, AC-EDGE.6, AC-EDGE.7]
+    changes:
+      - "последовательный воркер: сигнал обрабатывается до полного ack обработчика (HOLD, треб. 9) перед следующим"
+      - "FIFO-очередь накапливает, издатель не блокируется, дропов нет (треб. 13); гейт сохранён явно как задел под pgqueue (треб. 21)"
+      - "тест порядка S1->e1->S2->e2 и тест накопления 40 сигналов без потерь"
+  task-1.4:
+    name: "Close(ctx, timeout): стоп приёма + drain всех воркеров"
+    status: done
+    ac_coverage: [AC-HAPPY.12, AC-ERR.6]
+    changes:
+      - "Close: запрещает постановку новых сигналов (Publish после Close — ошибка), drain всех очередей, ожидание воркеров"
+      - "таймаут через context.WithTimeout; при превышении — ошибка drain timeout, идемпотентность повторного Close"
+      - "воркер завязан на корневой контекст шины (NewAsyncBus(ctx, logger)): run() зовёт handler с этим ctx"
+      - "при успешном drain корневой ctx освобождается ПОСЛЕ завершения воркеров; при таймауте — отменяется,"
+        "чтобы in-flight увидел ctx.Done() и прервался, а не тёк горутиной (graceful shutdown без утечки)"
+  task-1.5:
+    name: "Критическая эскалация ошибки цепочки (доп. решение заказчика)"
+    status: done
+    ac_coverage: [AC-ERR.8]
+    changes:
+      - "RegisterRobot принимает опц. onFatal (FatalHandler); фасад-владелец обязан передавать его"
+      - "при ошибке обработчика воркер эскалирует владельцу (onFatal, per-робот) и прекращает обработку сигналов робота"
+      - "log-and-continue запрещён: async-ошибка = потеря in-flight состояния до pgqueue"
+      - "бизнес-исходы (AC-ERR.1/in_flight/duplicate_open/no_position) ошибками не являются"
+
+validation:
+  - "go test ./internal/events/ -run AsyncBus -v — 13 тестов PASS"
+  - "go test -race ./internal/events/ -run AsyncBus — PASS"
+  - "go build ./internal/events/ && go vet ./internal/events/ — OK"
+  - "gofmt — файлы отформатированы"
+
+checkpoint:
+  description: "Async-ядро работает: роутинг, Start/Stop, chain-gate, Close/drain"
+  criteria:
+    - "роутер направляет signal в очередь робота по RobotID, игнорит чужой/пустой/неизвестный — DONE (AC-EDGE.1/2)"
+    - "S(n) при in-flight удерживается и обрабатывается после ack; сигналы не теряются — DONE (AC-HAPPY.9/10, AC-EDGE.6/7)"
+    - "Close(ctx,timeout) дренирует всех воркеров и умеет завершаться по timeout — DONE (AC-HAPPY.12, AC-ERR.6)"
+  note: >
+    Очередь реализована как растущий FIFO-срез (не строго bounded), т.к. дропы отменены (треб. 13,
+    Доработка-2 п.4): bounded+non-blocking означает потерю сигналов при переполнении, что запрещено.
+    При темпе движка ≤1 сигнал/свечу (треб. 13) накопление ограничено сверху реальным темпом.

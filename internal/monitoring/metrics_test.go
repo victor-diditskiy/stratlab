@@ -140,3 +140,25 @@ func setupEmptyStore(t *testing.T) *store.Store {
 	_, _ = db.Exec("DELETE FROM robots")
 	return st
 }
+
+// TestTradingRecorder_AsyncMetrics_RobotIDLabel (task-3.1, AC-HAPPY.13): async-метрики слоя доставки
+// экспонируются в /metrics с robotID как значением-лейблом; drop-счётчиков нет (глубина — gauge).
+// Не требует БД: заполняем рекордер через narrow-интерфейс async-шины и проверяем тело /metrics.
+func TestTradingRecorder_AsyncMetrics_RobotIDLabel(t *testing.T) {
+	m := NewMetrics(nil)
+	rec := m.NewTradingRecorder()
+
+	// Имитация сигналов async-шины (интерфейс events.asyncMetrics): глубина/лаг/HOLD/применённые.
+	rec.RobotQueueDepth("robot-a", 3)
+	rec.RobotInFlight("robot-a", 1)
+	rec.RobotHold("robot-a", 1)
+	rec.RobotApplied("robot-a")
+	rec.RobotWorkerObserve("robot-a", 0.01)
+
+	body := getBody(t, m.Handler())
+	assert.Contains(t, body, `async_robot_queue_depth{robot="robot-a"} 3`)
+	assert.Contains(t, body, `async_robot_in_flight{robot="robot-a"} 1`)
+	assert.Contains(t, body, `async_robot_hold{robot="robot-a"} 1`)
+	assert.Contains(t, body, `async_robot_applied_total{robot="robot-a"} 1`)
+	assert.Contains(t, body, `async_robot_worker_duration_seconds_count{robot="robot-a"} 1`)
+}

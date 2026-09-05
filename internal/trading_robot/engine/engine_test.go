@@ -16,11 +16,19 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	mock_store "github.com/victor-diditskiy/finam-downloader/internal/store/mocks"
 	"github.com/victor-diditskiy/finam-downloader/internal/tools"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/position"
 )
 
 const testSymbol = "SBER@MISX"
 
 var sentinelErr = errors.New("boom")
+
+// Compile-time интерфейсные утверждения (AC-HAPPY.3/N2, constraints «Компоненты»): per-робот фасад
+// OBЕЗАН реализовывать оба интерфейса движка — positionManager (GetPosition) и fatalHandlerSetter
+// (SetFatalHandler). Статическая гарантия поверх runtime fail-fast в New (M6/AC-ERR.3): фасад без
+// этих методов не скомпилируется, а не упадёт только при старте робота.
+var _ positionManager = (*position.RobotPositionFacade)(nil)
+var _ fatalHandlerSetter = (*position.RobotPositionFacade)(nil)
 
 // ---------- Хелперы ----------
 

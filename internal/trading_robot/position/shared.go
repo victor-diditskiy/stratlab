@@ -62,12 +62,6 @@ type BrokerOrder struct {
 	AcceptAt   time.Time          // метка принятия заявки (fallback opened_at)
 }
 
-// bus — шина событий (реализуется *events.InMemoryBus).
-type bus interface {
-	Publish(ctx context.Context, ev events.Event) error
-	Subscribe(topic string, h events.Handler) (events.Subscription, error)
-}
-
 // pendingEntry — запись in-flight гейта pending[symbol] (решение [D], треб. 10).
 // Хранит корреляцию по RequestID (A1) и id созданного draft-позиции; intent различает открытие
 // (после успеха — MarkOpen) от закрытия (после успеха — ClosePosition существующей позиции).
