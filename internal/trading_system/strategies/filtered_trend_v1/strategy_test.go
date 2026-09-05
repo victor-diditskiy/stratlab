@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	clientmock "github.com/victor-diditskiy/finam-downloader/internal/finam/client/mock"
-	"github.com/victor-diditskiy/finam-downloader/internal/price/provider"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	ommock "github.com/victor-diditskiy/finam-downloader/internal/trading_robot/order_management/mock"
 )
@@ -331,24 +330,24 @@ func TestFilteredTrendV1_PlaceOrder(t *testing.T) {
 	})
 }
 
-// ---------- OnBar / GetPriceChannel ----------
+// ---------- SendPrice / GetPriceChannel ----------
 
-func TestFilteredTrendV1_OnBar_GetPriceChannel(t *testing.T) {
+func TestFilteredTrendV1_SendPrice_GetPriceChannel(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 	s, _ := newFilteredTrend(ctrl, 2, 3)
-	s.priceCh = make(chan provider.BarEvent, 1)
+	s.priceCh = make(chan *store.PriceCandle, 1)
 
-	ev := provider.BarEvent{Ticker: testSymbol, Candle: candleAt(time.Now(), 5)}
-	s.OnBar(context.Background(), ev)
+	price := candleAt(time.Now(), 5)
+	s.SendPrice(context.Background(), price)
 
 	ch := s.GetPriceChannel()
 	require.NotNil(t, ch)
 	select {
 	case got := <-ch:
-		require.Equal(t, ev, got)
+		require.Equal(t, price, got)
 	case <-time.After(time.Second):
-		t.Fatal("событие не доставлено в канал")
+		t.Fatal("свеча не доставлена в канал")
 	}
 }
 
@@ -392,7 +391,7 @@ func TestFilteredTrendV1_Run_ChannelClosed(t *testing.T) {
 		ForLastDays(gomock.Any(), testSymbol, marketdata.TimeFrame_TIME_FRAME_M1, int64(5)).
 		Return([]*store.PriceCandle{}, nil)
 
-	ch := make(chan provider.BarEvent)
+	ch := make(chan *store.PriceCandle)
 	close(ch)
 	s.priceMu.Lock()
 	s.priceCh = ch
@@ -431,39 +430,6 @@ func TestFilteredTrendV1_Run_ContextCancelled(t *testing.T) {
 	}
 }
 
-func TestFilteredTrendV1_Run_SkipsErrorEvents(t *testing.T) {
-	ctrl := gomock.NewController(t)
-	defer ctrl.Finish()
-	s, lcp, _ := newRunFilteredTrend(ctrl, 2, 3)
-
-	lcp.EXPECT().
-		ForLastDays(gomock.Any(), testSymbol, marketdata.TimeFrame_TIME_FRAME_M1, int64(5)).
-		Return([]*store.PriceCandle{}, nil)
-
-	// Ошибка в событии НЕ должна приводить к падению Run или к заявкам
-	ch := make(chan provider.BarEvent, 2)
-	s.priceMu.Lock()
-	s.priceCh = ch
-	s.priceMu.Unlock()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- s.Run(ctx) }()
-
-	ch <- provider.BarEvent{Ticker: testSymbol, Error: errors.New("stream hiccup")}
-	// Даём Run обработать событие с ошибкой
-	time.Sleep(50 * time.Millisecond)
-	cancel()
-
-	select {
-	case err := <-done:
-		require.ErrorIs(t, err, context.Canceled)
-	case <-time.After(2 * time.Second):
-		t.Fatal("Run не завершился")
-	}
-	// заявок быть не должно — иначе gomock упадёт на Finish
-}
-
 func TestFilteredTrendV1_Run_FullFlow_BullishCrossOpenLong(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
@@ -491,7 +457,7 @@ func TestFilteredTrendV1_Run_FullFlow_BullishCrossOpenLong(t *testing.T) {
 			return okOrderResult()
 		})
 
-	ch := make(chan provider.BarEvent, 4)
+	ch := make(chan *store.PriceCandle, 4)
 	s.priceMu.Lock()
 	s.priceCh = ch
 	s.priceMu.Unlock()
@@ -501,9 +467,9 @@ func TestFilteredTrendV1_Run_FullFlow_BullishCrossOpenLong(t *testing.T) {
 	go func() { done <- s.Run(ctx) }()
 
 	// Свеча 1: первый бар — фиксируем медвежью базу, сделки нет
-	ch <- provider.BarEvent{Ticker: testSymbol, Candle: candleAt(base.Add(6*time.Minute), 5)}
+	ch <- candleAt(base.Add(6*time.Minute), 5)
 	// Свеча 2: бычий перелом → открытие лонга (BUY)
-	ch <- provider.BarEvent{Ticker: testSymbol, Candle: candleAt(base.Add(7*time.Minute), 20)}
+	ch <- candleAt(base.Add(7*time.Minute), 20)
 
 	select {
 	case <-buySignal:

@@ -13,7 +13,6 @@ import (
 	"github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/marketdata"
 	"github.com/pkg/errors"
 	finamclient "github.com/victor-diditskiy/finam-downloader/internal/finam/client"
-	"github.com/victor-diditskiy/finam-downloader/internal/price/provider"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 )
 
@@ -35,7 +34,7 @@ type FilteredTrendV1 struct {
 	symbol string
 
 	// Для RealtimePriceSubscriber
-	priceCh chan provider.BarEvent
+	priceCh chan *store.PriceCandle
 	priceMu sync.RWMutex
 
 	// Торговое состояние
@@ -62,21 +61,21 @@ func NewFilteredTrendV1(
 		longMA:  longMA,
 
 		symbol:  symbol,
-		priceCh: make(chan provider.BarEvent),
+		priceCh: make(chan *store.PriceCandle),
 	}
 }
 
 // ============= RealtimePriceSubscriber =============
 
-// OnBar — вызывается провайдером при получении новой свечи
-func (s *FilteredTrendV1) OnBar(ctx context.Context, event provider.BarEvent) {
-	// Если есть канал — отправляем событие через него
+// SendPrice — вызывается провайдером при получении новой свечи
+func (s *FilteredTrendV1) SendPrice(ctx context.Context, price *store.PriceCandle) {
+	// Если есть канал — отправляем свечу через него
 	s.priceMu.RLock()
 	ch := s.priceCh
 	s.priceMu.RUnlock()
 
 	select {
-	case ch <- event:
+	case ch <- price:
 		// Отправлено
 		//default:
 		// Канал переполнен — логируем
@@ -85,7 +84,7 @@ func (s *FilteredTrendV1) OnBar(ctx context.Context, event provider.BarEvent) {
 }
 
 // GetPriceChannel — возвращает канал для чтения
-func (s *FilteredTrendV1) GetPriceChannel() <-chan provider.BarEvent {
+func (s *FilteredTrendV1) GetPriceChannel() <-chan *store.PriceCandle {
 	s.priceMu.RLock()
 	defer s.priceMu.RUnlock()
 	return s.priceCh
@@ -141,17 +140,11 @@ func (s *FilteredTrendV1) Run(ctx context.Context) error {
 			log.Printf("[FilteredTrendV1] ⏹️ Остановка стратегии для %s", s.symbol)
 			return ctx.Err()
 
-		case event, ok := <-ch:
+		case candle, ok := <-ch:
 			if !ok {
 				log.Printf("[FilteredTrendV1] ⚠️ Канал цен закрыт для %s", s.symbol)
 				return nil
 			}
-			if event.Error != nil {
-				log.Printf("[FilteredTrendV1] ❌ Ошибка получения цены: %v", event.Error)
-				continue
-			}
-
-			candle := event.Candle
 
 			if prevPrice == nil {
 				locCandle := *candle
@@ -167,7 +160,7 @@ func (s *FilteredTrendV1) Run(ctx context.Context) error {
 				}
 			}
 
-			//log.Printf("[FilteredTrendV1] %+v", *event.Candle)
+			//log.Printf("[FilteredTrendV1] %+v", *candle)
 			// Добавляем в историю
 			s.historyMu.Lock()
 			s.historyMu.Unlock()
