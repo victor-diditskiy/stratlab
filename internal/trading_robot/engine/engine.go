@@ -163,6 +163,10 @@ func (e *engine) run(ctx context.Context, symbol string) {
 				return
 			}
 
+			if hasPriceInHistory(priceHistory, price) {
+				continue
+			}
+
 			// История пополняется только новыми минутами (dedupe точных дублей свечи).
 			if prevPrice == nil {
 				locCandle := *price
@@ -343,9 +347,13 @@ func (e *engine) SendPrice(ctx context.Context, priceCandle *store.PriceCandle) 
 
 // getHistory возвращает локальную историю свечей для греющего горизонта движка.
 func (e *engine) getHistory(ctx context.Context, symbol string) (*PriceHistory, error) {
-	localShortHistory, err := e.latestCandlesProvider.ForLastDays(ctx, symbol, marketdata.TimeFrame_TIME_FRAME_M1, 5)
+	tm := time.Now()
+	from := tm.Add(-48 * time.Hour)
+	to := tm.Add(-3 * time.Hour)
+
+	localShortHistory, err := e.latestCandlesProvider.ForPreviousPeriod(ctx, symbol, marketdata.TimeFrame_TIME_FRAME_M1, from, to)
 	if err != nil {
-		return nil, errors.Wrap(err, "failed to fetch latest candles from provider")
+		return nil, errors.Wrap(err, "failed to fetch latest candles for period from provider")
 	}
 
 	e.historyMu.Lock()

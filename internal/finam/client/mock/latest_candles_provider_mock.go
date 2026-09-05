@@ -7,6 +7,7 @@ package mock
 import (
 	context "context"
 	reflect "reflect"
+	time "time"
 
 	marketdata "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/marketdata"
 	gomock "github.com/golang/mock/gomock"
@@ -49,4 +50,19 @@ func (m *MockLatestCandlesProvider) ForLastDays(ctx context.Context, symbol stri
 func (mr *MockLatestCandlesProviderMockRecorder) ForLastDays(ctx, symbol, timeframe, days interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ForLastDays", reflect.TypeOf((*MockLatestCandlesProvider)(nil).ForLastDays), ctx, symbol, timeframe, days)
+}
+
+// ForPreviousPeriod mocks base method.
+func (m *MockLatestCandlesProvider) ForPreviousPeriod(ctx context.Context, symbol string, timeframe marketdata.TimeFrame, from, to time.Time) ([]*store.PriceCandle, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ForPreviousPeriod", ctx, symbol, timeframe, from, to)
+	ret0, _ := ret[0].([]*store.PriceCandle)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ForPreviousPeriod indicates an expected call of ForPreviousPeriod.
+func (mr *MockLatestCandlesProviderMockRecorder) ForPreviousPeriod(ctx, symbol, timeframe, from, to interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ForPreviousPeriod", reflect.TypeOf((*MockLatestCandlesProvider)(nil).ForPreviousPeriod), ctx, symbol, timeframe, from, to)
 }
