@@ -8,3 +8,27 @@ vendor/
 logs/
 *.pprof
 matador
+
+# ---- Build artifacts / local binaries ----
+/main
+/trading_robot
+/trading_robot_deprecated
+/futures_simple
+/filtered_trend_v1
+
+# ---- Local data / scratch ----
+/instrument_list.json
+/trades.txt
+/db/
+
+# ---- Tooling-local state ----
+/.codegraph/
+/frontend/.vite/
+/.claude/worktrees/
+/.claude/settings.local.json
+
+# ---- Scratch analysis docs ----
+/1_3D_Grid_Analysis.md
+/2_Hyperparameter_Space_Analysis.md
+/antimomentum.md
+/trend-check.md
