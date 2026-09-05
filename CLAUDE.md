@@ -39,6 +39,10 @@
 | Finam API                 | .claude/skills/domain/finam.md |
 | MOEX API                  | .claude/skills/domain/moex.md |
 | Momentum стратегия        | .claude/skills/domain/momentum.md |
+| Стратегия робота (T-20/21) | .claude/skills/domain/trading-strategy.md |
+| Исполнитель заявок (T-22)  | .claude/skills/domain/trading-executor.md |
+| Книга позиций (T-22/23)    | .claude/skills/domain/trading-position.md |
+| Async-доставка (T-22)      | .claude/skills/domain/async-bus.md |
 
 ## Контекст: экономия
 Читай только skills нужные для текущей задачи.
