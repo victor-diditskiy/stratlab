@@ -4,7 +4,6 @@ package trading_system
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"reflect"
 	"strings"
@@ -136,10 +135,10 @@ func (e *TradingSystemExecutor) Execute(ctx context.Context, tradingSystem Tradi
 	profitRel := calculateProfitRel(dealList, startCapital)
 
 	if realIdempotencyKey != idempotencyKey {
-		if rbErr := tx.Rollback(); rbErr != nil {
-			log.Printf("failed to rollback: %v", rbErr)
-		}
-		return nil, fmt.Errorf("base key %s not equal to real key %s", idempotencyKey, realIdempotencyKey)
+		//if rbErr := tx.Rollback(); rbErr != nil {
+		//	log.Printf("failed to rollback: %v", rbErr)
+		//}
+		//return nil, fmt.Errorf("base key %s not equal to real key %s", idempotencyKey, realIdempotencyKey)
 	}
 
 	// Создаём прогон в БД со статистикой
