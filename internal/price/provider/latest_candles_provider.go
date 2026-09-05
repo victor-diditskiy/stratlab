@@ -42,3 +42,15 @@ func (p *latestCandlesProvider) ForLastDays(ctx context.Context, symbol string, 
 
 	return p.adapter.GetHistoryBars(ctx, symbol, timeframe, start, now, 0)
 }
+
+// ForPreviousPeriod — возвращает свечи за указанных период для указанного тикера и таймфрейма
+func (p *latestCandlesProvider) ForPreviousPeriod(ctx context.Context, symbol string, timeframe marketdata.TimeFrame, from time.Time, to time.Time) ([]*store.PriceCandle, error) {
+	// Валидация: если ticker уже содержит @MISX, используем как есть
+	if !strings.Contains(symbol, "@") {
+		return nil, fmt.Errorf("symbol должен содержать MISX или RTSX")
+	}
+
+	//start := now.Add(-20 * time.Minute)
+
+	return p.adapter.GetHistoryBars(ctx, symbol, timeframe, from, to, 0)
+}

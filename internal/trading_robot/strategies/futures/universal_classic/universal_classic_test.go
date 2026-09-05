@@ -5,10 +5,13 @@ import (
 	"testing"
 	"time"
 
+	assets "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/assets"
 	v1 "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1"
 	"github.com/google/uuid"
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/genproto/googleapis/type/interval"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
@@ -20,11 +23,37 @@ const testTicker = "SiH6"
 
 // Временные окна стратегии — минуты от 00:00.
 const (
-	winStart = 600 // 10:00 — StartWindow
-	winEnd   = 630 // 10:30 — EndWindow
-	winOpen  = 660 // 11:00 — OpenDealTime
-	winClose = 720 // 12:00 — CloseDealTime
+	winStart      = 600  // 10:00 — StartWindow
+	winEnd        = 630  // 10:30 — EndWindow
+	winOpen       = 660  // 11:00 — OpenDealTime
+	winClose      = 720  // 12:00 — CloseDealTime
+	winEarlyClose = 1350 // 22:30 — досрочное закрытие перед неторговым днём
 )
+
+// session строит сессию расписания заданного типа с интервалом [start, end).
+func session(typ string, start, end time.Time) *assets.ScheduleResponse_Sessions {
+	return &assets.ScheduleResponse_Sessions{
+		Type: typ,
+		Interval: &interval.Interval{
+			StartTime: timestamppb.New(start),
+			EndTime:   timestamppb.New(end),
+		},
+	}
+}
+
+// stubSchedule — фейк scheduleProvider, возвращающий заранее заданное расписание/ошибку.
+type stubSchedule struct {
+	resp *assets.ScheduleResponse
+	err  error
+}
+
+func (s *stubSchedule) GetSchedule(_ context.Context, _ string) (*assets.ScheduleResponse, error) {
+	return s.resp, s.err
+}
+
+// dummySched — default-расписание для тестов, где раннее закрытие не задействовано
+// (config.CloseBeforeNonTradingDayTime == 0 → GetSchedule не вызывается).
+var dummySched = &stubSchedule{}
 
 var testSymbol = testTicker + "@RTSX"
 
@@ -57,8 +86,9 @@ func testCfg() *trading_system.FuturesSimpleConfig {
 func newUniversalClassic(bt *recordingBus) (*FuturesUniversalClassic, *trading_system.FuturesSimpleConfig) {
 	cfg := testCfg()
 	// nil-сеcurities: проверка LastDayOfAppeal пропускается (fail-open) — существующие
-	// сценарии открытия/закрытия не зависят от SecurityStore. robotID/runID — N1 (атрибуция).
-	return NewFuturesUniversalClassic(bt, nil, cfg, "robot-1", "run-1", nil), cfg
+	// сценарии открытия/закрытия не зависят от SecurityStore. dummySched — раннее закрытие
+	// не задействовано (config.CloseBeforeNonTradingDayTime == 0). robotID/runID — N1 (атрибуция).
+	return NewFuturesUniversalClassic(bt, nil, dummySched, cfg, "robot-1", "run-1", nil), cfg
 }
 
 // fakeSecurities — фейк SecurityStore: возвращает заранее заданный результат по TradeCode,
@@ -405,7 +435,7 @@ func TestUniversalClassic_NoOpenOnLastDayOfAppeal(t *testing.T) {
 	bt := &recordingBus{}
 	// LastDayOfAppeal == дата свечи candleAt (2026-01-05).
 	lastDay := time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
-	s := NewFuturesUniversalClassic(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityWithLastDay(lastDay)}}}, testCfg(), "robot-1", "run-1", nil)
+	s := NewFuturesUniversalClassic(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityWithLastDay(lastDay)}}}, dummySched, testCfg(), "robot-1", "run-1", nil)
 
 	startHist := smaHist(100)
 	bullish := smaHist(150) // koef = 0.5 → сторона BUY, открытие готово к публикации
@@ -423,7 +453,7 @@ func TestUniversalClassic_OpenBeforeLastDayOfAppeal(t *testing.T) {
 	bt := &recordingBus{}
 	// LastDayOfAppeal на другой день — открытие разрешено.
 	lastDay := time.Date(2026, 1, 7, 0, 0, 0, 0, time.UTC)
-	s := NewFuturesUniversalClassic(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityWithLastDay(lastDay)}}}, testCfg(), "robot-1", "run-1", nil)
+	s := NewFuturesUniversalClassic(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityWithLastDay(lastDay)}}}, dummySched, testCfg(), "robot-1", "run-1", nil)
 
 	startHist := smaHist(100)
 	bullish := smaHist(150)
@@ -443,7 +473,7 @@ func TestUniversalClassic_OpenBeforeLastDayOfAppeal(t *testing.T) {
 // TestUniversalClassic_NoLastDayOfAppealOpens — LastDayOfAppeal не заполнен → открытие разрешено.
 func TestUniversalClassic_NoLastDayOfAppealOpens(t *testing.T) {
 	bt := &recordingBus{}
-	s := NewFuturesUniversalClassic(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityNoLastDay()}}}, testCfg(), "robot-1", "run-1", nil)
+	s := NewFuturesUniversalClassic(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityNoLastDay()}}}, dummySched, testCfg(), "robot-1", "run-1", nil)
 
 	startHist := smaHist(100)
 	bullish := smaHist(150)
@@ -463,7 +493,7 @@ func TestUniversalClassic_NoLastDayOfAppealOpens(t *testing.T) {
 func TestUniversalClassic_SecurityCachedOnce(t *testing.T) {
 	bt := &recordingBus{}
 	fake := &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityNoLastDay()}}}
-	s := NewFuturesUniversalClassic(bt, fake, testCfg(), "robot-1", "run-1", nil)
+	s := NewFuturesUniversalClassic(bt, fake, dummySched, testCfg(), "robot-1", "run-1", nil)
 
 	startHist := smaHist(100)
 	bullish := smaHist(150)
@@ -482,7 +512,7 @@ func TestUniversalClassic_SecurityCachedOnce(t *testing.T) {
 func TestUniversalClassic_SecurityNotFound(t *testing.T) {
 	bt := &recordingBus{}
 	// В наборе нет testTicker → FindBy возвращает пустой слайс.
-	s := NewFuturesUniversalClassic(bt, &fakeSecurities{set: map[string][]*store.Security{}}, testCfg(), "robot-1", "run-1", nil)
+	s := NewFuturesUniversalClassic(bt, &fakeSecurities{set: map[string][]*store.Security{}}, dummySched, testCfg(), "robot-1", "run-1", nil)
 	ctx := context.Background()
 
 	err := s.HandleCandle(ctx, smaHist(100), candleAt(0, winStart, 100), nil, false)
@@ -495,7 +525,7 @@ func TestUniversalClassic_SecurityNotFound(t *testing.T) {
 // TestUniversalClassic_MultipleSecuritiesFound — более одного security по TradeCode → ошибка.
 func TestUniversalClassic_MultipleSecuritiesFound(t *testing.T) {
 	bt := &recordingBus{}
-	s := NewFuturesUniversalClassic(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityNoLastDay(), securityNoLastDay()}}}, testCfg(), "robot-1", "run-1", nil)
+	s := NewFuturesUniversalClassic(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityNoLastDay(), securityNoLastDay()}}}, dummySched, testCfg(), "robot-1", "run-1", nil)
 	ctx := context.Background()
 
 	err := s.HandleCandle(ctx, smaHist(100), candleAt(0, winStart, 100), nil, false)
@@ -508,7 +538,7 @@ func TestUniversalClassic_MultipleSecuritiesFound(t *testing.T) {
 // TestUniversalClassic_SecurityStoreError — ошибка SecurityStore при FindBy → ошибка.
 func TestUniversalClassic_SecurityStoreError(t *testing.T) {
 	bt := &recordingBus{}
-	s := NewFuturesUniversalClassic(bt, &fakeSecurities{err: errors.New("db down")}, testCfg(), "robot-1", "run-1", nil)
+	s := NewFuturesUniversalClassic(bt, &fakeSecurities{err: errors.New("db down")}, dummySched, testCfg(), "robot-1", "run-1", nil)
 	ctx := context.Background()
 
 	err := s.HandleCandle(ctx, smaHist(100), candleAt(0, winStart, 100), nil, false)
@@ -516,4 +546,90 @@ func TestUniversalClassic_SecurityStoreError(t *testing.T) {
 	require.Contains(t, err.Error(), "db down")
 	opens, _ := forwardAll(bt)
 	require.Zero(t, opens)
+}
+
+// ---------- Сценарий: раннее закрытие перед неторговым днём (по расписанию finam) ----------
+
+func testCfgEarlyClose() *trading_system.FuturesSimpleConfig {
+	cfg := testCfg()
+	cfg.CloseBeforeNonTradingDayTime = winEarlyClose
+	return cfg
+}
+
+// TestUniversalClassic_EarlyCloseWhenNoTradingTomorrow — на 22:30 с открытой позицией
+// и отсутствием торгов по расписанию на следующий день публикуется досрочное закрытие.
+func TestUniversalClassic_EarlyCloseWhenNoTradingTomorrow(t *testing.T) {
+	bt := &recordingBus{}
+	// Сессия типа CLOSED на следующий день → торгов завтра нет (CLOSED игнорируется).
+	nextDay := time.Date(2026, 1, 6, 0, 0, 0, 0, time.UTC)
+	s := NewFuturesUniversalClassic(bt, nil, &stubSchedule{resp: &assets.ScheduleResponse{
+		Sessions: []*assets.ScheduleResponse_Sessions{session("CLOSED", nextDay, nextDay.Add(24*time.Hour))},
+	}}, testCfgEarlyClose(), "robot-1", "run-1", nil)
+
+	hist := historyFromCloses(100, 100, 100, 100, 100, 100)
+	ctx := context.Background()
+
+	require.NoError(t, s.HandleCandle(ctx, hist, candleAt(0, winEarlyClose, 100), openPos("BUY"), false))
+
+	closeSig, ok := lastSignalOf(bt, events.IntentClose)
+	require.True(t, ok, "при отсутствии торгов завтра срабатывает раннее закрытие в 22:30")
+	require.Equal(t, v1.Side_SIDE_SELL, closeSig.Side, "сторона закрытия обратна открытию")
+	require.Equal(t, testSymbol, closeSig.Symbol)
+	require.Nil(t, s.state.koef, "после раннего закрытия koef сбрасывается")
+}
+
+// TestUniversalClassic_NoEarlyCloseWhenTradingTomorrow — если завтра торги есть,
+// раннее закрытие в 22:30 НЕ публикуется (позиция остаётся до CloseDealTime).
+func TestUniversalClassic_NoEarlyCloseWhenTradingTomorrow(t *testing.T) {
+	bt := &recordingBus{}
+	nextDay := time.Date(2026, 1, 6, 0, 0, 0, 0, time.UTC)
+	s := NewFuturesUniversalClassic(bt, nil, &stubSchedule{resp: &assets.ScheduleResponse{
+		Sessions: []*assets.ScheduleResponse_Sessions{session("OPEN", nextDay, nextDay.Add(24*time.Hour))},
+	}}, testCfgEarlyClose(), "robot-1", "run-1", nil)
+
+	hist := historyFromCloses(100, 100, 100, 100, 100, 100)
+	ctx := context.Background()
+
+	require.NoError(t, s.HandleCandle(ctx, hist, candleAt(0, winEarlyClose, 100), openPos("BUY"), false))
+
+	_, ok := lastSignalOf(bt, events.IntentClose)
+	require.False(t, ok, "если завтра торги есть, раннее закрытие в 22:30 не публикуется")
+}
+
+// TestUniversalClassic_EarlyCloseDisabled — config.CloseBeforeNonTradingDayTime == 0
+// → раннее закрытие выключено (GetSchedule даже не запрашивается).
+func TestUniversalClassic_EarlyCloseDisabled(t *testing.T) {
+	bt := &recordingBus{}
+	s := NewFuturesUniversalClassic(bt, nil, dummySched, testCfg(), "robot-1", "run-1", nil)
+
+	hist := historyFromCloses(100, 100, 100, 100, 100, 100)
+	ctx := context.Background()
+
+	// 22:30 с открытой позицией, но фича выключена (CloseBeforeNonTradingDayTime == 0).
+	require.NoError(t, s.HandleCandle(ctx, hist, candleAt(0, winEarlyClose, 100), openPos("BUY"), false))
+
+	_, ok := lastSignalOf(bt, events.IntentClose)
+	require.False(t, ok, "при выключенной фиче раннее закрытие не публикуется")
+}
+
+// TestUniversalClassic_ClosedSessionDoesNotCount — сессия Type == "CLOSED" не считается
+// торговлей завтра, даже если её интервал покрывает следующий день (в отличие от OPEN).
+func TestUniversalClassic_ClosedSessionDoesNotCount(t *testing.T) {
+	nextDay := time.Date(2026, 1, 6, 0, 0, 0, 0, time.UTC)
+	iv := session("OPEN", nextDay, nextDay.Add(24*time.Hour))
+	dayOf := time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
+
+	closed := &FuturesUniversalClassic{assets: &stubSchedule{resp: &assets.ScheduleResponse{
+		Sessions: []*assets.ScheduleResponse_Sessions{{Type: "CLOSED", Interval: iv.Interval}},
+	}}}
+	got, err := closed.hasTradingTomorrow(context.Background(), testSymbol, dayOf)
+	require.NoError(t, err)
+	require.False(t, got, "CLOSED-сессия не считается торговлей завтра")
+
+	open := &FuturesUniversalClassic{assets: &stubSchedule{resp: &assets.ScheduleResponse{
+		Sessions: []*assets.ScheduleResponse_Sessions{{Type: "OPEN", Interval: iv.Interval}},
+	}}}
+	got, err = open.hasTradingTomorrow(context.Background(), testSymbol, dayOf)
+	require.NoError(t, err)
+	require.True(t, got, "OPEN-сессия считается торговлей завтра")
 }

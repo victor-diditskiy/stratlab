@@ -56,8 +56,12 @@ func (s *TestSubscriber) GetBars() []*store.PriceCandle {
 // ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
 // ============================================================
 
-func createTestCandle(open, high, low, close float64, volume int64) *store.PriceCandle {
+// createTestCandle формирует тестовую свечу с ТИКЕРОМ (иначе защитная сверка
+// candle.Ticker == stream.ticker в dispatchBar отбросила бы её как «чужую»).
+// Тикер нормализуется из symbol так же, как в продакшн-адapter.newPriceCandle.
+func createTestCandle(symbol string, open, high, low, close float64, volume int64) *store.PriceCandle {
 	return &store.PriceCandle{
+		Ticker:    normalizeTicker(symbol),
 		Open:      open,
 		High:      high,
 		Low:       low,

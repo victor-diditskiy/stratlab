@@ -404,8 +404,11 @@ type FuturesSimpleConfig struct {
 	ThresholdAlivePeriod int     `yaml:"threshold_alive_period" json:"threshold_alive_period" scenario:"name=threshold_alive_period,type=float64"` // период жизни порога
 
 	CloseBeforeWeekend bool     `yaml:"close_before_weekend" json:"close_before_weekend" scenario:"name=close_before_weekend,type=bool"`
-	TakeProfit         *float64 `yaml:"take_profit" json:"take_profit,omitempty" scenario:"name=take_profit,type=float64"` //
-	StopLoss           *float64 `yaml:"stop_loss" json:"stop_loss,omitempty" scenario:"name=stop_loss,type=float64"`       //
+	// Досрочное закрытие перед неторговым днём: если на следующий календарный день торгов нет,
+	// закрываем сделку в это время (минуты от 00:00, напр. 1350 = 22:30). 0 — фича выключена.
+	CloseBeforeNonTradingDayTime int `yaml:"close_before_non_trading_day_time" json:"close_before_non_trading_day_time" scenario:"name=close_before_non_trading_day_time,type=int"`
+	TakeProfit                   *float64 `yaml:"take_profit" json:"take_profit,omitempty" scenario:"name=take_profit,type=float64"` //
+	StopLoss                     *float64 `yaml:"stop_loss" json:"stop_loss,omitempty" scenario:"name=stop_loss,type=float64"`       //
 }
 
 func (c *FuturesSimpleConfig) Clone() *FuturesSimpleConfig {
@@ -426,9 +429,10 @@ func (c *FuturesSimpleConfig) Clone() *FuturesSimpleConfig {
 		CloseDealTime:         c.CloseDealTime,
 		LongThreshold:         c.LongThreshold,
 		ShortThreshold:        c.ShortThreshold,
-		CloseBeforeWeekend:    c.CloseBeforeWeekend,
-		TakeProfit:            c.TakeProfit,
-		StopLoss:              c.StopLoss,
+		CloseBeforeWeekend:        c.CloseBeforeWeekend,
+		CloseBeforeNonTradingDayTime: c.CloseBeforeNonTradingDayTime,
+		TakeProfit:                  c.TakeProfit,
+		StopLoss:                    c.StopLoss,
 	}
 }
 

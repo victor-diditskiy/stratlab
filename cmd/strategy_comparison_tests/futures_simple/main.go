@@ -10,8 +10,11 @@ import (
 	"sync"
 	"time"
 
+	assets "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/assets"
 	v1 "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1"
 	"go.uber.org/zap"
+	"google.golang.org/genproto/googleapis/type/interval"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/di"
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
@@ -86,6 +89,25 @@ func (m *signalRecorder) takeRecords() []orderRecord {
 	return recs
 }
 
+// ============= Stub расписания для харнесса =============
+
+// alwaysTradingSched — реализация universal_classic.scheduleProvider для прогона на истории:
+// считает, что торги есть в любой следующий день (сессия OPEN покрывает произвольное будущее),
+// чтобы раннее закрытие перед неторговым днём не вмешивалось в бектест (нет реального gRPC).
+type alwaysTradingSched struct{}
+
+func (alwaysTradingSched) GetSchedule(_ context.Context, _ string) (*assets.ScheduleResponse, error) {
+	return &assets.ScheduleResponse{
+		Sessions: []*assets.ScheduleResponse_Sessions{{
+			Type: "OPEN",
+			Interval: &interval.Interval{
+				StartTime: timestamppb.New(time.Unix(0, 0)),
+				EndTime:   timestamppb.New(time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)),
+			},
+		}},
+	}, nil
+}
+
 // ============= Прогон на исторических данных =============
 
 func runBacktest(ctx context.Context, glued []*store.PriceCandle, config *trading_system.FuturesSimpleConfig, warmup int, securities store.SecuritiesStoreInterface) []orderRecord {
@@ -110,7 +132,7 @@ func runBacktest(ctx context.Context, glued []*store.PriceCandle, config *tradin
 	// Nop-логгер: stdout занят выводом сделок/сравнения; стратегия и шина логируют на debug,
 	// для харнесса они не нужны.
 	bus := events.NewInMemoryBus(logger)
-	strategy := universal_classic.NewFuturesUniversalClassic(bus, securities, config, "robot-1", "run-1", logger)
+	strategy := universal_classic.NewFuturesUniversalClassic(bus, securities, alwaysTradingSched{}, config, "robot-1", "run-1", logger)
 
 	rec := &signalRecorder{}
 	_, _ = bus.Subscribe(events.TopicStrategySignal, rec.handle)

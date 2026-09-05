@@ -16,7 +16,6 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/di"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/cache"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/gluer"
-	"github.com/victor-diditskiy/finam-downloader/internal/price/provider"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/futures/trends"
@@ -33,7 +32,7 @@ const tradesFile = "trades.txt"
 
 // candlesProvider реализует strategy.LatestCandlesProvider.
 // ForLastDays отдаёт только первые longMA+1 склеенных свечей от начала периода
-// (греющий горизонт), все последующие подаются в стратегию через OnBar.
+// (греющий горизонт), все последующие подаются в стратегию через SendPrice.
 type candlesProvider struct {
 	glued  []*store.PriceCandle
 	warmup int // longMA + 1
@@ -136,10 +135,10 @@ func runBacktest(ctx context.Context, glued []*store.PriceCandle, instrumentType
 	// Подаём склеенные свечи (все, кроме греющего горизонта longMA+1) как «живые» бары.
 	for _, candle := range glued[warmup:] {
 		placer.setNow(candle.Datetime)
-		s.OnBar(runCtx, provider.BarEvent{Ticker: candle.Ticker, Candle: candle})
+		s.SendPrice(runCtx, candle)
 	}
 
-	// Останавливаем Run. Since OnBar блокируется до приёма бара Run'ом, к этому моменту
+	// Останавливаем Run. Since SendPrice блокируется до приёма бара Run'ом, к этому моменту
 	// последний бар уже получен; ожидаем завершения обработки через done.
 	cancel()
 	<-done

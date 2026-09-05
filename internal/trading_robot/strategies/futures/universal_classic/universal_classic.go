@@ -11,6 +11,7 @@ import (
 	"time"
 
 	v1 "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1"
+	assets "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/assets"
 	"github.com/google/uuid"
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
@@ -29,7 +30,8 @@ const name = "FuturesUniversalClassic"
 // size — объём заявки (1 контракт), фиксированный для стратегии.
 const size = 1
 
-// bus — узкая шина публикации событий (реализуется *events.InMemoryBus).
+// bus — узкая шина публикации событий (реализуется *events.AsyncBus в живом роботе, T-22;
+// *events.InMemoryBus — в бектесте/сравнении стратегий).
 type bus interface {
 	Publish(ctx context.Context, ev events.Event) error
 }
@@ -40,10 +42,18 @@ type securitiesStore interface {
 	FindBy(ctx context.Context, filter store.SecurityFilter) ([]*store.Security, error)
 }
 
+// scheduleProvider — источник торгового расписания (метод AssetsService/Schedule).
+// Стратегия зависит только от этого интерфейса, поэтому реализацию можно подменять:
+// в проде — адаптер над finam-клиентом, в бектестах/тестах — stub с фиксированным расписанием.
+type scheduleProvider interface {
+	GetSchedule(ctx context.Context, symbol string) (*assets.ScheduleResponse, error)
+}
+
 // FuturesUniversalClassic — стратегия классического фьючерсного входа по SMA-коэффициенту.
 type FuturesUniversalClassic struct {
 	bus        bus
 	securities securitiesStore
+	assets     scheduleProvider // торговое расписание (раннее закрытие перед неторговым днём)
 	config     *trading_system.FuturesSimpleConfig
 	robotID    string // N1/треб. 6: атрибуция сигналов роботу (Q5) — заполняет StrategySignal.RobotID
 	runID      string // N1/треб. 6/12: идентификатор запуска (трассировка в логах сигналов)
@@ -66,15 +76,21 @@ type state struct {
 
 // NewFuturesUniversalClassic создаёт стратегию поверх шины событий (треб. 13). securities
 // используется для блокировки открытия в последний день обращения (может быть nil — проверка
-// пропускается). robotID/runID (N1, треб. 6/12) — атрибуция сигналов роботу из EnsureRunning/run;
+// пропускается). assets — источник торгового расписания (метод AssetsService/Schedule); зависимость
+// ОБЯЗАТЕЛЬНА: нужен для раннего закрытия перед неторговым днём, nil = ошибка сборки стратегии.
+// robotID/runID (N1, треб. 6/12) — атрибуция сигналов роботу из EnsureRunning/run;
 // robotID заполняется в StrategySignal.RobotID (Q5), runID — трассировка. logger необязателен.
-func NewFuturesUniversalClassic(bus bus, securities securitiesStore, config *trading_system.FuturesSimpleConfig, robotID, runID string, logger *zap.Logger) *FuturesUniversalClassic {
+func NewFuturesUniversalClassic(bus bus, securities securitiesStore, assets scheduleProvider, config *trading_system.FuturesSimpleConfig, robotID, runID string, logger *zap.Logger) *FuturesUniversalClassic {
 	if logger == nil {
 		logger = zap.NewNop()
 	}
+	// Единый журнал (П4): per-робот производный логгер — все записи стратегии несут robot_id/run_id
+	// без добавления полей к каждому вызову. Символ добавляется per-запись (из обрабатываемой свечи).
+	logger = logger.With(zap.String("robot_id", robotID), zap.String("run_id", runID))
 	return &FuturesUniversalClassic{
 		bus:        bus,
 		securities: securities,
+		assets:     assets,
 		config:     config,
 		robotID:    robotID,
 		runID:      runID,
@@ -182,30 +198,71 @@ func (f *FuturesUniversalClassic) HandleCandle(
 		return nil
 	}
 
+	// Раннее закрытие перед неторговым днём: если на следующий календарный день торгов по
+	// инструменту нет, не держим открытую позицию до CloseDealTime, а закрываем заранее
+	// (в CloseBeforeNonTradingDayTime, напр. 22:30) — не тащим позицию вриск на неторговый день.
+	if f.config.CloseBeforeNonTradingDayTime > 0 &&
+		position != nil && position.Status == store.PositionStatusOpen &&
+		curTimeInMinutes == f.config.CloseBeforeNonTradingDayTime {
+
+		tradingTomorrow, err := f.hasTradingTomorrow(ctx, symbol, latestCandle.Datetime)
+		if err != nil {
+			return err
+		}
+		if !tradingTomorrow {
+			f.logger.Info("early close before non-trading day",
+				zap.String("symbol", symbol), zap.Int("time_min", curTimeInMinutes))
+			closed, err := f.closeOpenPosition(ctx, symbol, position, cachedCandle)
+			if err != nil {
+				return err
+			}
+			if closed {
+				return nil
+			}
+		}
+	}
+
 	// Закрытие сделки: есть ОТКРЫТАЯ позиция (status = open, 26g) на CloseDealTime. По pending
 	// (активная неисполненная заявка) и draft закрытие не генерируется — нет фактического исполнения.
 	if position != nil && position.Status == store.PositionStatusOpen && curTimeInMinutes == f.config.CloseDealTime {
-		if cachedCandle {
-			f.logger.Warn("closing skipped: got cached candle",
-				zap.String("symbol", symbol), zap.Int("time_min", curTimeInMinutes),
-				zap.Float64("koef", *f.state.koef))
-			return nil
-		}
-
-		closeSide := f.closeSide(position)
-		if closeSide == v1.Side_SIDE_UNSPECIFIED {
-			f.logger.Error("close skipped: unknown position side",
-				zap.String("symbol", symbol), zap.String("pos_side", position.Side))
-			return nil
-		}
-
-		if err := f.publishSignal(ctx, events.IntentClose, symbol, closeSide, position); err != nil {
+		closed, err := f.closeOpenPosition(ctx, symbol, position, cachedCandle)
+		if err != nil {
 			return err
 		}
-		f.state.koef = nil // как в исходной логике: после закрытия коэффициент сбрасывается
+		_ = closed
 	}
 
 	return nil
+}
+
+// closeOpenPosition публикует IntentClose для ОТКРЫТОЙ позиции — общий close-путь для штатного
+// закрытия на CloseDealTime и раннего закрытия перед неторговым днём. Возвращает true, если
+// сигнал закрытия реально размещён (и state.koef сброшен). На cachedCandle (переигранная свеча)
+// закрытие пропускается — нет нового исполнения, возвращает false.
+func (f *FuturesUniversalClassic) closeOpenPosition(ctx context.Context, symbol string, position *store.FinamPosition, cachedCandle bool) (bool, error) {
+	if cachedCandle {
+		koef := float64(0)
+		if f.state.koef != nil {
+			koef = *f.state.koef
+		}
+		f.logger.Warn("closing skipped: got cached candle",
+			zap.String("symbol", symbol), zap.String("pos_side", position.Side),
+			zap.Float64("koef", koef))
+		return false, nil
+	}
+
+	closeSide := f.closeSide(position)
+	if closeSide == v1.Side_SIDE_UNSPECIFIED {
+		f.logger.Error("close skipped: unknown position side",
+			zap.String("symbol", symbol), zap.String("pos_side", position.Side))
+		return false, nil
+	}
+
+	if err := f.publishSignal(ctx, events.IntentClose, symbol, closeSide, position); err != nil {
+		return false, err
+	}
+	f.state.koef = nil // как в исходной логике: после закрытия коэффициент сбрасывается
+	return true, nil
 }
 
 func (f *FuturesUniversalClassic) setSecurityBy(ctx context.Context, ticker string) error {
@@ -253,6 +310,40 @@ func (f *FuturesUniversalClassic) isLastDayOfAppeal(tradeCode string, candleDate
 	return false, nil
 }
 
+// hasTradingTomorrow возвращает true, если по расписанию finam (AssetsService/Schedule) на
+// следующий календарный день после candleTime есть хотя бы одна активная торговая сессия,
+// покрывающая этот день. Сессии с Type == "CLOSED" (торги закрыты) игнорируются. Символ
+// передаётся в том же виде, что и при подписке/размещении (с @RTSX и т.п.).
+func (f *FuturesUniversalClassic) hasTradingTomorrow(ctx context.Context, symbol string, candleTime time.Time) (bool, error) {
+	resp, err := f.assets.GetSchedule(ctx, symbol)
+	if err != nil {
+		return false, errors.Wrapf(err, "failed to get schedule for symbol %s", symbol)
+	}
+
+	nextDayStart := time.Date(candleTime.Year(), candleTime.Month(), candleTime.Day(), 0, 0, 0, 0, candleTime.Location()).AddDate(0, 0, 1)
+	nextDayEnd := nextDayStart.AddDate(0, 0, 1)
+
+	for _, s := range resp.GetSessions() {
+		if s == nil || s.GetType() == "CLOSED" {
+			continue
+		}
+		iv := s.GetInterval()
+		if iv == nil {
+			continue
+		}
+		if iv.GetStartTime() == nil {
+			continue
+		}
+		st := iv.GetStartTime().AsTime()
+		// сессия попадает на «завтра», если её старт раньше конца завтрашнего дня и
+		// (интервал открыт ИЛИ её конец позже начала завтрашнего дня)
+		if st.Before(nextDayEnd) && (iv.GetEndTime() == nil || iv.GetEndTime().AsTime().After(nextDayStart)) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // publishSignal публикует StrategySignal с уникальным RequestID (A1, треб. 6) и логирует.
 // RobotID заполняется всегда (N1/Q5); PositionID — ТОЛЬКО на IntentClose, из снапшота позиции
 // (N5/AC-EDGE.4): ядро сегмента валидирует его против актуальной открытой позиции робота.
@@ -274,8 +365,6 @@ func (f *FuturesUniversalClassic) publishSignal(ctx context.Context, intent even
 	}
 	f.logger.Info("signal published",
 		zap.String("request_id", reqID.String()),
-		zap.String("robot_id", f.robotID),
-		zap.String("run_id", f.runID),
 		zap.Int("intent", int(intent)),
 		zap.String("symbol", symbol),
 		zap.String("side", sideString(side)),

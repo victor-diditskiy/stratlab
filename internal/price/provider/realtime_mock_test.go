@@ -36,16 +36,16 @@ func (m *MockRealtimePriceSubscriber) EXPECT() *MockRealtimePriceSubscriberMockR
 	return m.recorder
 }
 
-// OnBar mocks base method.
-func (m *MockRealtimePriceSubscriber) OnBar(ctx context.Context, event BarEvent) {
+// SendPrice mocks base method.
+func (m *MockRealtimePriceSubscriber) SendPrice(ctx context.Context, price *store.PriceCandle) {
 	m.ctrl.T.Helper()
-	m.ctrl.Call(m, "SendPrice", ctx, event)
+	m.ctrl.Call(m, "SendPrice", ctx, price)
 }
 
-// OnBar indicates an expected call of OnBar.
-func (mr *MockRealtimePriceSubscriberMockRecorder) OnBar(ctx, event interface{}) *gomock.Call {
+// SendPrice indicates an expected call of SendPrice.
+func (mr *MockRealtimePriceSubscriberMockRecorder) SendPrice(ctx, price interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SendPrice", reflect.TypeOf((*MockRealtimePriceSubscriber)(nil).OnBar), ctx, event)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SendPrice", reflect.TypeOf((*MockRealtimePriceSubscriber)(nil).SendPrice), ctx, price)
 }
 
 // MockBarStreamer is a mock of BarStreamer interface.
