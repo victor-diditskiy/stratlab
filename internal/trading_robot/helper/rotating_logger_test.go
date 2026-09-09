@@ -1,6 +1,8 @@
 package helper
 
 import (
+	"bufio"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -9,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )
 
@@ -83,4 +86,57 @@ func TestNewRobotLogger_MultipleMessages(t *testing.T) {
 		}
 	}
 	assert.Equal(t, n+1, lines, "каждое сообщение пишется ровно один раз (без задвоения)")
+}
+
+// TestNewRobotLogger_FieldOrder проверяет фиксированный порядок полей лог-записи (orderedCore):
+// ts, level, robot_id, run_id, request_id, остальные поля, caller, message.
+// robot_id/request_id добавляются в тесте ПОСЛЕ run_id/symbol — проверяет и приоритет, и With-поля.
+func TestNewRobotLogger_FieldOrder(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "robot.log")
+
+	logger, err := NewRobotLogger(LogConfig{FilePath: file, Level: zapcore.InfoLevel})
+	require.NoError(t, err)
+
+	logger = logger.With(
+		zap.String("run_id", "run-42"),
+		zap.String("symbol", "SBER"),
+	)
+	logger.Info("hello-order",
+		zap.String("request_id", "req-7"),
+		zap.String("robot_id", "robot-1"),
+		zap.String("side", "buy"),
+	)
+	_ = logger.Sync()
+
+	f, err := os.Open(file)
+	require.NoError(t, err)
+	defer func() { _ = f.Close() }()
+
+	sc := bufio.NewScanner(f)
+	require.True(t, sc.Scan(), "лог-файл должен содержать запись")
+	line := sc.Text()
+
+	// Порядок ключей — по порядку появления в JSON.
+	dec := json.NewDecoder(strings.NewReader(line))
+	tok, err := dec.Token()
+	require.NoError(t, err)
+	require.Equal(t, json.Delim('{'), tok, "запись должна быть JSON-объектом")
+
+	var keys []string
+	for dec.More() {
+		keyTok, err := dec.Token()
+		require.NoError(t, err)
+		key := keyTok.(string)
+		keys = append(keys, key)
+		// пропускаем значение
+		_, err = dec.Token()
+		require.NoError(t, err)
+	}
+	assert.Equal(t, []string{
+		"ts", "level",
+		"robot_id", "run_id", "request_id",
+		"symbol", "side",
+		"caller", "message",
+	}, keys, "порядок полей должен быть: ts, level, robot_id, run_id, request_id, остальные, caller, message")
 }

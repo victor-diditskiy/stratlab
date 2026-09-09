@@ -33,6 +33,7 @@
 | Всегда                    | .claude/skills/core/code-style.md |
 | Всегда                    | .claude/skills/core/skeleton.md |
 | Тесты                     | .claude/skills/core/testing.md |
+| Логгер (zap, порядок полей) | .claude/skills/core/logger.md |
 | CI/деплой                 | .claude/skills/core/build-infra.md |
 | Анализ и исполнение задач | .claude/skills/core/task-analysis.md |
 | Хранение данных           | .claude/skills/domain/store.md |

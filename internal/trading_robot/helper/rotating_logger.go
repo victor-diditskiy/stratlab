@@ -31,21 +31,9 @@ func DefaultLogConfig(robotName string) LogConfig {
 }
 
 // NewRobotLogger создаёт zap.Logger с мультивыводом (stdout + файл) и ротацией файла.
-// Формат — структурированный JSON; per-robot использует отдельный lumberjack.Logger (R5.1/5.2).
+// Формат — структурированный JSON с фиксированным порядком полей (orderedCore):
+// ts, level, robot_id, run_id, request_id, остальные поля, caller, message.
 func NewRobotLogger(cfg LogConfig) (*zap.Logger, error) {
-	encCfg := zapcore.EncoderConfig{
-		TimeKey:        "ts",
-		LevelKey:       "level",
-		MessageKey:     "message",
-		CallerKey:      "caller",
-		StacktraceKey:  "stacktrace",
-		EncodeTime:     zapcore.ISO8601TimeEncoder,
-		EncodeLevel:    zapcore.LowercaseLevelEncoder,
-		EncodeDuration: zapcore.SecondsDurationEncoder,
-		EncodeCaller:   zapcore.ShortCallerEncoder,
-	}
-	encoder := zapcore.NewJSONEncoder(encCfg)
-
 	// Ротация файла через lumberjack (размер/бэкапы/возраст/сжатие)
 	lj := &lumberjack.Logger{
 		Filename:   cfg.FilePath,
@@ -58,7 +46,7 @@ func NewRobotLogger(cfg LogConfig) (*zap.Logger, error) {
 	// Мультивывод: stdout + файл — без задвоения/потери (zap пишет одну запись в оба через MultiWriteSyncer)
 	sync := zapcore.NewMultiWriteSyncer(zapcore.AddSync(os.Stdout), zapcore.AddSync(lj))
 
-	core := zapcore.NewCore(encoder, sync, cfg.Level)
+	core := NewOrderedCore(sync, cfg.Level)
 	logger := zap.New(core, zap.AddCaller())
 	return logger, nil
 }
