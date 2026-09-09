@@ -183,6 +183,22 @@ func firstFatalHandler(hs []FatalHandler) FatalHandler {
 	return nil
 }
 
+// safeSignal оборачивает SignalHandler, превращая панику в error (Задача 5, п.2 — per-robot crash
+// barrier). Паника в chain (стратегия→PM→book→executor) обошла бы каналы ошибок (onFatal/errChan) и уронила
+// процесс. Обёртка приводит её к обычному err: воркер попадает в штатную ветку «ошибка цепочки = CRITICAL»
+// (onFatal → facade.escalate(true) → движок → errChan → ReasonCrash), воркер останавливается, очередь не
+// продолжается (состояние цепи после паники может быть битым).
+func safeSignal(h SignalHandler) SignalHandler {
+	return func(ctx context.Context, sig *StrategySignal) (err error) {
+		defer func() {
+			if rec := recover(); rec != nil {
+				err = errors.Errorf("signal handler panic (robot %s): %v", sig.RobotID, rec)
+			}
+		}()
+		return h(ctx, sig)
+	}
+}
+
 // UnregisterRobot останавливает воркера робота и удаляет робота из роутера (соответствует фасаду Stop):
 // текущий in-flight доигрывается, удержанные/очередные сигналы отбрасываются (AC-EDGE.12). Повторные
 // сигналы для робота после этого игнорируются (неизвестный/неактивный, AC-EDGE.2). Синхронна — ждёт
@@ -267,7 +283,7 @@ func (r *robotQueue) run() {
 		r.metrics.RobotInFlight(r.robotID, 1)
 		r.metrics.RobotHold(r.robotID, 1)
 		start := time.Now()
-		err := r.handler(r.ctx, sig)
+		err := safeSignal(r.handler)(r.ctx, sig) // паника chain → error (Задача 5, п.2)
 		r.metrics.RobotWorkerObserve(r.robotID, time.Since(start).Seconds())
 		r.metrics.RobotHold(r.robotID, 0)
 		r.metrics.RobotApplied(r.robotID)

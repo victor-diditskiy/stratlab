@@ -511,3 +511,46 @@ func TestAsyncBus_QueueDepthGauge_TracksDequeueAndDrain(t *testing.T) {
 	assert.Contains(t, depths, 0, "gauge должен отражать опустошение очереди (0)")
 	assert.Equal(t, 0, depths[len(depths)-1], "последнее значение gauge после drain — 0")
 }
+
+// Задача 5, п.2 (per-robot crash barrier): ПАНИКА обработчика (вместо error) преобразуется safeSignal в
+// error и эскалируется как КРИТИЧЕСКАЯ ошибка цепочки (onFatal → escalate(true)) + воркер остановлен,
+// очередь не продолжается. Без barrier паника обошла бы onFatal и уронила процесс.
+func TestAsyncBus_ChainPanic_EscalatesCritical_AndStopsWorker(t *testing.T) {
+	bus := newTestAsyncBus(t)
+	var mu sync.Mutex
+	var calls []string
+	var fatalErr error
+	require.NoError(t, bus.RegisterRobot("robot-a",
+		func(_ context.Context, s *StrategySignal) error {
+			mu.Lock()
+			calls = append(calls, s.Symbol)
+			mu.Unlock()
+			if s.Symbol == "BAD" {
+				panic("chain boom")
+			}
+			return nil
+		},
+		func(err error) {
+			mu.Lock()
+			fatalErr = err
+			mu.Unlock()
+		},
+	))
+
+	require.NoError(t, bus.Publish(context.Background(), sig("robot-a", "BAD")))
+	require.NoError(t, bus.Publish(context.Background(), sig("robot-a", "GOOD")))
+
+	require.Eventually(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return fatalErr != nil
+	}, time.Second, time.Millisecond, "паника цепочки должна дойти до onFatal (критическая эскалация)")
+
+	// после паники воркер прекращает обработку — сигнал GOOD не обрабатывается.
+	time.Sleep(30 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Error(t, fatalErr, "onFatal получает error (паника преобразована safeSignal)")
+	assert.Contains(t, fatalErr.Error(), "panic")
+	assert.Equal(t, []string{"BAD"}, calls, "воркер остановлен после паники: следующие сигналы не обрабатываются")
+}

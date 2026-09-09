@@ -62,8 +62,8 @@ func TestMetricsHandler_ExposesRobotMetrics(t *testing.T) {
 	// Запуск и позиции
 	robot, err := st.Robots.GetByName(ctx, "metrics-a")
 	require.NoError(t, err)
-	run := &store.RobotRun{RobotID: robot.ID, Status: store.RobotRunStarted, StartedAt: time.Now().UTC()}
-	require.NoError(t, st.Runs.CreateRun(ctx, run))
+	_, err = st.Runs.AcquireRun(ctx, robot.ID, "", 0, time.Now().UTC())
+	require.NoError(t, err)
 	pos := &store.FinamPosition{RobotID: robot.ID, Symbol: "CRU6@RTSX", Side: "BUY", Status: store.PositionStatusOpen, OpenedAt: time.Now().UTC()}
 	require.NoError(t, st.Positions.CreatePosition(ctx, pos))
 
@@ -108,6 +108,8 @@ func TestTradingRecorder_EmitsMetrics(t *testing.T) {
 	r.ExecutionFailed("CRU6@RTSX")
 	r.PositionRestoreObserve("CRU6@RTSX", 0.05)
 	r.OrderPlaceObserve("CRU6@RTSX", 0.11)
+	r.RobotErrored("robot-a")
+	r.RobotErrored("robot-a")
 
 	body := getBody(t, m.Handler())
 	assert.Contains(t, body, `signals_published_total{symbol="CRU6@RTSX"} 2`)
@@ -117,6 +119,8 @@ func TestTradingRecorder_EmitsMetrics(t *testing.T) {
 	assert.Contains(t, body, `execution_failure_total{symbol="CRU6@RTSX"} 1`)
 	assert.Contains(t, body, "position_restore_duration_seconds_count")
 	assert.Contains(t, body, "order_place_duration_seconds_count")
+	// Задача 3: метрика контрол-плейна переходов в errored (robot-лейбл).
+	assert.Contains(t, body, `trading_robot_errored_total{robot="robot-a"} 2`)
 }
 
 // setupEmptyStore возвращает store без роботов (чек-понтер на пустую тест-БД).

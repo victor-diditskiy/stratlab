@@ -157,6 +157,9 @@ type TradingRecorder struct {
 	asyncHold       *prometheus.GaugeVec     // async_robot_hold{robot}
 	asyncApplied    *prometheus.CounterVec   // async_robot_applied_total{robot}
 	asyncWorkerDur  *prometheus.HistogramVec // async_robot_worker_duration_seconds{robot}
+
+	// control-plane (Задача 3): переход робота в errored (исчерпан backoff-лимит авто-рестарта).
+	robotErrored *prometheus.CounterVec // trading_robot_errored_total{robot}
 }
 
 // SignalPublished инкрементирует signals_published_total (PM: принят signal на обработку).
@@ -224,6 +227,12 @@ func (r *TradingRecorder) RobotWorkerObserve(robotID string, seconds float64) {
 	r.asyncWorkerDur.WithLabelValues(robotID).Observe(seconds)
 }
 
+// RobotErrored — инкремент счётчика перехода робота в errored (исчерпан backoff-лимит авто-рестарта,
+// AC-HAPPY.10; Задача 3). Control-plane: вызывается из ErroredHook супервизора.
+func (r *TradingRecorder) RobotErrored(robotID string) {
+	r.robotErrored.WithLabelValues(robotID).Inc()
+}
+
 // NewTradingRecorder создаёт и регистрирует метрики торгового пути (треб. 30) в общий реестр
 // /metrics. Гарантирует один объект на процесс: повторный вызов зарегистрирует дубли коллекторов
 // и упадёт — создаётся один раз в main и провазывается в PM/Executor.
@@ -280,6 +289,11 @@ func (m *Metrics) NewTradingRecorder() *TradingRecorder {
 			Help:    "Duration of processing one signal by robot worker",
 			Buckets: prometheus.DefBuckets,
 		}, []string{"robot"}),
+		// control-plane (Задача 3): префикс trading_* — forward-compatible с Задачей 6 (унификация метрик).
+		robotErrored: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "trading_robot_errored_total",
+			Help: "Number of times a robot reached the auto-restart backoff limit and parked in error (errored)",
+		}, []string{"robot"}),
 	}
 
 	m.reg.MustRegister(
@@ -288,6 +302,7 @@ func (m *Metrics) NewTradingRecorder() *TradingRecorder {
 		r.posRestoreDur, r.orderPlaceDur,
 		r.asyncQueueDepth, r.asyncInFlight, r.asyncHold,
 		r.asyncApplied, r.asyncWorkerDur,
+		r.robotErrored,
 	)
 	return r
 }
