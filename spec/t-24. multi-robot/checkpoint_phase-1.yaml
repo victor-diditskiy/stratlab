@@ -1,0 +1,89 @@
+# Checkpoint — Phase 1: Интерфейсы и контракты ядра (инфраструктура)
+Задача: T-24. multi-robot (Вариант C)
+Дата: 2026-09-06
+Статус: ✅ ВЫПОЛНЕНО
+
+## Прогресс по задачам
+- task-1.1 (engine/bizstop.go) — ✅ сделано (тип перемещён в пакет engine — см. ниже).
+- task-1.2 (config/supervisor.go) — ✅ сделано.
+- task-1.3 (engine/engine.go) — ✅ сделано.
+- task-1.4 (supervisor/backoff.go) — ✅ сделано.
+- task-1.5 (supervisor/strategy_factory.go) — ✅ сделано.
+
+## Изменения в рамках задач
+
+### task-1.1 — internal/trading_robot/engine/bizstop.go (+bizstop_test.go)
+- Тип `BizStop` (единственный вид — последний день обращения `last_day`, без поля `Kind`), errors.As-совместим,
+  pkg/errors Unwrap поддерживается.
+- **Перемещение в пакет engine** (не supervisor): его генерирует движок, а supervisor импортирует engine
+  (для `Engine`) — иначе цикл импортов. Синхронизировано в constraints.md («Область изменений»: bizstop.go
+  создаётся в `internal/trading_robot/engine/`).
+- Тесты: errors.As, errors.As через errors.Wrap (pkg/errors), НЕ-совпадение обычной ошибки.
+
+### task-1.2 — internal/config/supervisor.go (+supervisor_test.go)
+- `SupervisorConfig` (interval_reconcile, restart_backoff_step/max/limit) с дефолтами (2s/1s/5m/5),
+  `Validate()` (NaN/отрицательные/max<step → ошибка старта), `ApplyYAML` (число=секунды, строка=duration,
+  отсутствующие поля сохраняют дефолты). Блок `health:` НЕ здесь (t-26).
+- Тесты: дефолты, полный YAML, partial, invalid-validate, invalid-duration.
+
+### task-1.3 — internal/trading_robot/engine/engine.go (+test)
+- `Engine` интерфейс расширен: `Run`+`SendPrice(ctx,*store.PriceCandle)` (реализует RealtimePriceSubscriber,
+  Runner подписывает движок интерфейсно, R2.9/AC-HAPPY.4)+`HealthSnapshot()`. `New` возвращает `(Engine, error)`.
+- `HealthSnapshot` (Symbol/Running/LastProcessedAt/Decisions) + атомарные поля (`symbol` atomic.Value,
+  `running`/`lastProcessedUnix`/`decisions`); заполняются в точке решения. Хелс-задел для t-26 (R6.28/AC-HAPPY.12);
+  наблюдаемость поверх — t-26.
+- last_day возвращает **типизированный `BizStop`** в errCh (НЕ пустое закрытие, НЕ краш) — оба return
+  (с/без позиции) заменены на `e.escalate(&BizStop{...}); return`.
+- recover-граница `run()`: `defer e.recoverRun()` объявлен ПОСЛЕДНИМ (исполняется первым, до `close(errChan)`),
+  паника → escalate в краш робота (не всплывает на процесс), локальные мутексы сняты. Счётчик
+  `robot_panic_total` — t-26 (инкремент не добавляется).
+- Новые тесты: HealthSnapshot до/во время/после Run; TestEngine_RecoverOnRun_Panic (паника стратегии → краш
+  в errCh, НЕ BizStop, цикл завершён). compile-time `var _ Engine = (*engine)(nil)`.
+- Существующие last_day-тесты актуализированы под новый контракт (BizStop вместо чистого close + waitErrClose).
+
+### Исправление предсуществующего тест-брейка (побочно, вне T-24)
+- Коммит `fabdd99` перевёл `getHistory` на `ForPreviousPeriod`, но тесты движка продолжали мокать `ForLastDays`
+  → весь пакет `engine` падал (confirmed на чистом HEAD). Механически заменено 9 `ForLastDays(...int64(5))`
+  на `ForPreviousPeriod(..., gomock.Any(), gomock.Any())`. Не относится к T-24, но блокировало валидацию
+  task-1.3; о пакетах вне scope (feature_importance/fund_index/trengin и др.) не трогали (сломаны изначально).
+
+### task-1.4 — internal/trading_robot/supervisor/backoff.go (+backoff_test.go)
+- `RestartBackoff` in-memory: экспоненциальный рост step→max, счётчик последовательных crash-рестартов,
+  `Next()` (delay,allow), исчерпание `limit` → `allow=false` (error без авто-рестарта), `Reset()` при
+  успешном старте/штатном стопе. Состояние не персистится (сброс при рестарте процесса).
+- Тесты: рост, исчерпание лимита, limit=0, Reset, гонка (-race).
+
+### task-1.5 — internal/trading_robot/supervisor/strategy_factory.go (+strategy_factory_test.go)
+- Задел-фабрика: `StrategyType`, единственный тип `StrategyFuturesUniversalClassic`, `strategyFactory`
+  (map), `Create` (неизвестный тип → ошибка/краш старта, не паника), `Register` (dup → ошибка), `Types()`.
+  Реальная проводка конструктора (bus/провайдер/ассеты) — Задача 5 (deferred-ошибка до тех пор). Контракт
+  `engine.Strategy.HandleCandle` не меняется (constraints «Не трогать»).
+
+## Верификация соответствия
+- requirements.md: R5.22 (BizStop last_day), R6.28 (хелс-снимок — задел интерфейса), R5.23/24 (паника A
+  recover+defer unlock, R5.25 точки восстановления), R7.31/32 (supervisor-конфиг; health: — t-26) — выполнено.
+- acceptance_criteria.md: AC-HAPPY.4/12, AC-EDGE.8, AC-ERR.2/3, AC-HAPPY.9/10/18, AC-ERR.8, AC-HAPPY.1 —
+  покрываются.
+- constraints.md: bizstop в пакете engine (примечание), Engine интерфейс +SendPrice+HealthSnapshot,
+  backoff (R7.31), strategy_factory задел (R2.5/R1.4) — выполнено. Метрики/хелсчеки (t-26) НЕ добавлялись;
+  только обратная совместимость `/metrics` (R6.26) и задел хелс-снимка.
+- code-style: комментарии на русском, godoc, gofmt, go vet чист.
+
+## Проверка (команды)
+- go test ./internal/trading_robot/engine/ ./internal/trading_robot/supervisor/ ./internal/config/ -count=1 → ok
+- go test -race ./internal/trading_robot/engine/ ./internal/trading_robot/supervisor/ -count=1 → ok
+- go vet ./internal/trading_robot/supervisor/ ./internal/trading_robot/engine/ ./internal/config/ → чисто
+- go build ./internal/trading_robot/... ./cmd/trading_robot/ ./internal/config/ ./internal/di/ → OK
+
+## Критерии checkpoint (из plan.yaml)
+- [x] `go build ./...` — релевантные пакеты проходят (полный `./...` падает только на несвязанных WIP-директориях:
+  feature_importance, fund_index, trading_robot_deprecated, trengin — сломаны изначально, вне T-24).
+- [x] unit-тесты BizStop/backoff/config/фабрики зелёные.
+- [x] BizStop единственный (last_day), без Kind, `prices_closed` ветка отсутствует (удалена на этапе
+  документации; самозакрытие канала в собственном defer — не бизнес-стоп).
+
+## Замечания
+- Фаза 1 — инфраструктура/контракты; Runner (фаза 3) и Supervisor (фаза 4) начнут использовать фабрику
+  и backoff на своих этапах.
+- Точный контракт коллекторов/хелсчеков (`trading_robots_*`, `supervisor_*`, `robot_panic_total`,
+  `price_stream_*`, HealthRegistry, `/healthz`/`/readyz`/`/health/robots`, M2) — t-26 (в t-24 не реализуются).

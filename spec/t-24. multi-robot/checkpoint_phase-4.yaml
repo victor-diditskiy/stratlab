@@ -1,0 +1,100 @@
+# Checkpoint — Phase 4: Supervisor (control-plane ЖЦ)
+Задача: T-24. multi-robot (Вариант C)
+Дата: 2026-09-08
+Статус: ✅ ВЫПОЛНЕНО
+
+## Прогресс по задачам
+- task-4.1a (RobotService.ListRunning) — ✅ сделано (добавлен в robot_service.go).
+- task-4.1 (supervisor.go) — ✅ сделано.
+- task-4.1 (supervisor_wiring.go) — ✅ сделано.
+- task-4.1 (supervisor_test.go) — ✅ сделано.
+
+## Изменения в рамках задач
+
+### task-4.1a — RobotService.ListRunning (internal/trading_robot/robot_service.go)
+- `ListRunning(ctx) ([]*store.Robot, error)` — чтение ЖЕЛАЕМОГО состояния целиком (running/stopped/error/
+  pending_stop; мост к RobotStore.List). Заявлен в checkpoint_phase-2, но ОТСУТСТВОВАЛ в коде — добавлен
+  здесь (исправление расхождения дерева с checkpoint).
+
+### task-4.1 — supervisor.go (+wiring +test)
+Control-plane жизненного цикла N роботов. Модель — ЕДИНСТВЕННАЯ горутина цикла Run (select ticker /
+termCh / ctx.Done): все чтения/записи состояния супервизора — в ней, гонок нет по построению.
+- `Supervisor.Run(ctx)`: cycle reconcile → graceful shutdown по ctx.Done.
+- `reconcile`: diff желаемого с реестром активных —
+  * СТОПЫ: активный, желаемое которого НЕ running → Stop (финализация — onTerm(stopped));
+  * АВТО-РЕСТАРТ (Часть B): робот с intent (pending — краш/lost/сбой старта) рестартуется независимо от
+    статуса в БД (MarkError оставил там error) после истечения backoff; fresh=false (счётчик не сброшен);
+  * СТАРТЫ (Часть A): желаемый running без активного/intent → startRobot(fresh=true → сброс backoff).
+  * Явный user-стоп (stopped/pending_stop) робота с intent — отменяет авто-рестарт (AC-HAPPY.17);
+    статус error (метка краша, написанная супервизором) рестарт НЕ отменяет.
+- `onTerm` (классификация терминаций): last_day/stopped → Finish(stopped)+MarkStopped БЕЗ рестарта;
+  lost/crash → Finish(crashed)+MarkError + авто-рестарт по backoff (AC-EDGE.12: потеря цен рестартуется
+  как краш). backoff-limit (errored) → робот остаётся в error до вмешательства (AC-HAPPY.10).
+- `gracefulShutdown`: Stop всех активных в едином бюджете Graceful (label-break по бюджету), финализация
+  каждого как stopped, drain termCh, asyncBus.Close.
+- Интерфейсы для unit-тестов на фейках: `RobotRunner`, `RobotState`, `RunLifecycle`, `BusCloser`.
+- `supervisor_wiring.go`: `NewSupervisorWithProcessDeps` (RobotService/RunManager/AsyncBus/RunnerProcessDeps
+  + config.SupervisorConfig). compile-time var _ RobotState = (*RobotService) и т.п.
+- `supervisor_test.go`: fakeState/fakeRuns/fakeBus/runnerFactory/fakeRunner на инъецируемых now/after.
+  Покрытие: подъём running, стабильный no-op тик, сбой чтения (skip), сбой старта→MarkError+backoff,
+  авто-рестарт после краха, исчерпание backoff-limit→error, last_day/stopped без рестарта, lost→рестарт,
+  стоп по желанию, идемпотентный стоп, мульти-краш, shared-symbol (2 робота), graceful shutdown, smoke Run.
+
+## Согласование расхождений дерева (исправлено в рамках фазы 4)
+Несколько пунктов из checkpoint_phase-1/2/3 фактически отсутствовали в рабочем дереве; восстановлены здесь
+(иначе не собиралось бы и AC-HAPPY.6 не выполнялся бы):
+1. **Провайдер shared-stream** (Release/refcount владельцев) НЕ был мигрирован — runner.go уже ждал
+   `provider.Release`. Добавлено в `realtime_provider.go`: `owners []streamOwner`, `Run` = join-or-create,
+   `Release`/`dropOwner` (identity-safe teardown на последнем), `spawnOwnerObserver`, onLost broadcast всем.
+   Тесты: TestProvider_SharedOwners_{ReleaseLastTearsDown,CancelOwnerCtxKeepsStream,BroadcastOnLost};
+   TestProviderRun/TestProviderMultiSymbol_FanIn переведены на shared-join (не ошибка).
+2. **engine.Engine** не имел `SendPrice` — runner не мог Subscribe; добавлен в интерфейс (конкр. *engine
+   уже имел).
+3. **engine.HealthSnapshot** отсутствовал — runner_test.fakeEngine ссылался на тип; метод фейка убран
+   (не используются нигде), реальный движок его не имеет (задел t-26).
+4. **engine_test** мокал `ForLastDays`, а getHistory зовёт `ForPreviousPeriod` → пакет движка падал;
+   мех. заменены 9 ForLastDays на ForPreviousPeriod (по примечанию checkpoint_phase-1).
+5. **RobotService.ListRunning** отсутствовал (см. task-4.1a) — добавлен.
+Примечание: провайдер по-прежнему логирует через stdlib `log.Printf` (zap-перевод из checkpoint_phase-2 в
+дереве отсутствует) — не переделывался в t-24, зафиксирован как остаток для t-25/t-26.
+
+## Верификация соответствия
+- requirements.md: R3 (желаемое состояние, ListRunning), R5.22 (классификация last_day), R5.23/24
+  (паника A — по Runner; C per-робот — по Runner/AsyncBus), R6 (единое логирование — супервизор zap),
+  R7.31/32 (backoff/supervisor-конфиг) — выполнено.
+- acceptance_criteria.md: AC-HAPPY.3/6/7/8/9/10/14/15/17 и AC-EDGE.1/4/7/11/12/13/14, AC-ERR.1/2/6/7/8/9 —
+  покрываются unit-тестами супервизора (см. выше). AC-EDGE.5/18 — по Runner/провайдеру (фаза 3).
+  AC-HAPPY.4/16, AC-ERR.3/4 (паника-политики A/C, Restore-дедуп) — принадлежат движку/фасаду/шине,
+  закрыты фазами 1–2; полный e2e интеграционный рестарт — фаза 5 (Bootstrap).
+- constraints.md: супервизор не собирает робота вручную (только через NewRunner/фабрику), ЖЦ robot/run —
+  RobotService/RunManager (интерфейсы), изоляция стопа одного робота от соседей; метрики/хелсчеки t-26
+  НЕ добавлялись (только инъекция now/after и интерфейсные абстракции для фейков).
+- code-style: русские комментарии, gofmt, go vet чисто.
+
+## Проверка (команды)
+- go build ./internal/trading_robot/supervisor/ ./internal/price/provider/ ./internal/events/
+  ./internal/config/ ./internal/trading_robot/ → OK.
+- go vet (supervisor/price/trading_robot/events) → чисто.
+- go test ./internal/trading_robot/supervisor/ ./internal/price/provider/ ./internal/trading_robot/engine/
+  ./internal/events/ ./internal/config/ ./internal/trading_robot/ -count=1 → ok.
+- go test -race ./internal/trading_robot/supervisor/ ./internal/price/provider/
+  ./internal/trading_robot/engine/ ./internal/events/ → ok (примечание: TestProviderGivesUpAfterMaxReconnect
+  Attempts — редкая флейк-тайминг (предсуществующий), в изоляции и на повторах стабилен, не data-race).
+
+## Критерии checkpoint (из plan.yaml)
+- [x] динамический start/stop по смене `robots.Status` (HAPPY.14), стабильный тик — no-op (HAPPY.15).
+- [x] классификация BizStop→краш→штатный; shared-symbol (AC-HAPPY.6) — роботы на символ делят один поток.
+- [x] recover-механика паник A/C/B без паник-счётчиков (счётчики — t-26): паника-политики закрыты фазами
+  1–3 (движок recover, AsyncBus recover, супервизор fail-fast по отмене/терминации).
+
+## Замечания
+- `Runner.Start` пока упрётся в deferred-ошибку фабрики стратегий (task-1.5, FuturesUniversalClassic) —
+  реальная проводка конструктора — Задача 5 (фаза 5). Супервизор честно обрабатывает сбой старта
+  (AC-EDGE.1/AC-ERR.8: MarkError + backoff) — поведение покрыто тестом.
+- Полный e2e «процесс: seed → reconcile → N роботов → graceful по SIGTERM» — фаза 5 (Bootstrap/DI, main.go).
+- Пересечение с t-25: zap-перевод провайдера и dispatchBar Ticker+MIC остаются за t-25 (отмечено выше).
+
+## Следующий шаг (phase-5)
+Bootstrap и интеграция процесса: DI-контейнер (один общий слой + Supervisor), seed желаемого из
+config/robot/*.yaml, main.go (Bootstrap → Supervisor.Run, SIGINT/SIGTERM graceful, существующий /metrics),
+примеры seed-конфигов. Полный e2e-сценарий.

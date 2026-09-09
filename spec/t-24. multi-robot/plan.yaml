@@ -1,0 +1,446 @@
+plan:
+  name: "Multi-robot через супервизор/контроллер ЖЦ (Вариант C)"
+  jira_id: "T-24"
+  service: "finam-downloader"
+  spec_dir: "spec/t-24. multi-robot"
+  phases:
+    - id: phase-1
+      name: "Интерфейсы и контракты ядра (инфраструктура)"
+      description: >-
+        Определить базовые интерфейсы/контракты, на которых строится Runner и Supervisor:
+        типизированный бизнес-стоп BizStop (единственный last_day), конфиг supervisor:,
+        интерфейс движка (SendPrice + хелс-снимок + типизированный стоп + recover-граница),
+        in-memory backoff, задел-фабрика стратегий.
+      tasks:
+        - id: task-1.1
+          name: "BizStop — типизированный бизнес-стоп движения"
+          description: >-
+            Создать internal/trading_robot/supervisor/bizstop.go: тип BizStop (единственный вид last_day,
+            без поля Kind), errors.As-совместимый (pkg/errors Cause/report). Контракт классификации
+            (errors.As первым шагом) зафиксирован тестом. Потеря цен НЕ бизнес-стоп — через onLost/reason lost.
+          artifact: "internal/trading_robot/supervisor/bizstop.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: low
+          ac_coverage:
+            - "AC-ERR.2"
+            - "AC-EDGE.6"
+          validation: "go test ./internal/trading_robot/supervisor/ -run BizStop; errors.As корректно распознаёт BizStop{last_day}"
+        - id: task-1.2
+          name: "Конфиг supervisor: блок с дефолтами"
+          description: >-
+            Создать internal/config/supervisor.go: блок supervisor: (interval_reconcile,
+            restart_backoff_step/max/limit) с дефолтами, парсинг yaml/env, валидация (NaN/отрицательные/
+            max<step — ошибка старта). health:-часть НЕ здесь (t-26).
+          artifact: "internal/config/supervisor.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.18"
+          validation: "unit-тест дефолты+парсинг+валидация; go test ./internal/config/"
+        - id: task-1.3
+          name: "Движок: Engine-интерфейс, SendPrice, хелс-снимок, типизированный стоп last_day, recover"
+          description: >-
+            Изменить internal/trading_robot/engine/engine.go: вернуть Engine из New; интерфейс Engine
+            (Run + SendPrice(ctx,*store.PriceCandle) — реализует RealtimePriceSubscriber); экспонировать
+            хелс-снимок (свежесть цен/lastProcessedAt, живость цикла) как задел для t-26; выход last_day
+            возвращать как BizStop-ошибку (не пустое закрытие, не краш, не самозакрытие канала);
+            recover на границе run() + defer unlock (паника-политика A).
+          artifact: "internal/trading_robot/engine/engine.go"
+          depends_on:
+            - "task-1.1"
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.4"
+            - "AC-HAPPY.12"
+            - "AC-EDGE.8"
+            - "AC-ERR.2"
+            - "AC-ERR.3"
+          validation: "unit: SendPrice/Errors/health-snapshot/errors.As(BizStop{last_day})/recover+defer unlock; go test ./internal/trading_robot/engine/"
+        - id: task-1.4
+          name: "Backoff — in-memory экспоненциальный рестарт"
+          description: >-
+            Создать internal/trading_robot/supervisor/backoff.go: restart_backoff_step/max, счётчик
+            последовательных рестартов, лимит; исчерпание → error без авто-рестарта; in-memory
+            (сбрасывается при рестарте процесса, persist в БД — вне scope).
+          artifact: "internal/trading_robot/supervisor/backoff.go"
+          depends_on:
+            - "task-1.2"
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.9"
+            - "AC-HAPPY.10"
+            - "AC-ERR.8"
+          validation: "unit: backoff-планировщик, достижение лимита; go test ./internal/trading_robot/supervisor/ -run Backoff"
+        - id: task-1.5
+          name: "Фабрика стратегий — задел"
+          description: >-
+            Создать internal/trading_robot/supervisor/strategy_factory.go: дешёвый map
+            StrategyType → constructor, сейчас один тип FuturesSimpleConfig. Детальная проработка —
+            Отложенные задачи (Задача 5). Не меняет контракт Strategy.HandleCandle.
+          artifact: "internal/trading_robot/supervisor/strategy_factory.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading-strategy"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.1"
+          validation: "unit: маппинг StrategyType→constructor, один тип; go test ./internal/trading_robot/supervisor/ -run Factory"
+      checkpoint:
+        description: "Контракты/интерфейсы ядра определены и компилируются"
+        criteria:
+          - "go build ./... проходит"
+          - "unit-тесты BizStop/backoff/config/фабрики зелёные"
+          - "BizStop единственный (last_day), без Kind, prices_closed отсутствует"
+
+    - id: phase-2
+      name: "Доменные правки (поддержка Runner/Supervisor)"
+      description: >-
+        Точечные правки существующих доменов, которые потребуются Runner (книга, шина, провайдер) и
+        Supervisor (RobotService, метрики-совместимость). Контракты доменов (HandleCandle/Place/
+        bookSegment) не меняются.
+      tasks:
+        - id: task-2.1
+          name: "RobotService: ListRunning + mapper + EnsureRunning не-перезапись"
+          description: >-
+            Изменить internal/trading_robot/robot_service.go: добавить ListRunning() (чтение желаемого
+            состояния) + mapper store.Robot→RobotConfig; EnsureRunning НЕ перезаписывает
+            stopped/error/pending_stop существующего робота на running (вопреки upsert
+            CreateOrGetByName robot_store.go:60-71).
+          artifact: "internal/trading_robot/robot_service.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.17"
+            - "AC-ERR.7"
+          validation: "integration с реальной БД: seed после ручного стопа → статус сохранён; unit EnsureRunning find-or-create"
+        - id: task-2.2
+          name: "Провайдер: полная идентификация, детерминированный Stop(symbol), reason lost, zap"
+          description: >-
+            Изменить internal/price/provider/realtime_provider.go: dispatchBar сверяет полную
+            идентификацию (Ticker + SecurityBoard/MIC); Stop(symbol) дожидается отвязанного
+            ctx-наблюдателя (WaitGroup/канал) — закрывает гонку stop→start на том же symbol; передача
+            onLost-причины (reason lost); перевод stdlib log.Printf на процессный zap-логгер.
+          artifact: "internal/price/provider/realtime_provider.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.4"
+            - "AC-EDGE.3"
+            - "AC-EDGE.5"
+            - "AC-EDGE.12"
+            - "AC-EDGE.17"
+          validation: "unit Ticker+MIC коллизия; integration рестарт на том же symbol (новый Run не снят), onLost per-symbol"
+        - id: task-2.3
+          name: "Книга: дедуп addOpen по positionID"
+          description: >-
+            Изменить internal/trading_robot/position/book.go: addOpen дедуп по positionID (идемпотентный
+            повторный Restore в переживающий сегмент; сейчас append без дедупа book.go:428-434).
+          artifact: "internal/trading_robot/position/book.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/trading-position"
+          context_budget: low
+          ac_coverage:
+            - "AC-EDGE.16"
+            - "AC-HAPPY.16"
+          validation: "unit: два Restore одного снимка → одна позиция в segment/byPos/bySymbol"
+        - id: task-2.4
+          name: "AsyncBus: recover на границе воркера + defer unlock"
+          description: >-
+            Изменить internal/events/async_bus.go: recover на границе воркера робота (defer unlock) —
+            паника C per-робот → локальная эскалация владельца (onFatal), не смерть процесса;
+            мутексы снимаются (нет дедлока сегмента/шины).
+          artifact: "internal/events/async_bus.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/async-bus"
+          context_budget: medium
+          ac_coverage:
+            - "AC-ERR.4"
+            - "AC-ERR.8"
+            - "AC-EDGE.8"
+          validation: "unit recover+defer unlock; integration паника воркера не валит процесс"
+        - id: task-2.5
+          name: "Metrics: обратная совместимость существующего /metrics"
+          description: >-
+            Изменить internal/monitoring/metrics.go: НЕ ломать существующий /metrics (promhttp),
+            recorder-метрики и БД-gauge'ы не переименовывать; регистрация в reg остаётся уникальной
+            (без паники дублей). Новые коллекторы/хелсчеки НЕ добавляются (t-26).
+          artifact: "internal/monitoring/metrics.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.11"
+          validation: "unit reg.Gather() без дублей; integration /metrics в Bootstrap отдаёт существующие — без ошибок"
+      checkpoint:
+        description: "Домены правлены как инфраструктура для Runner/Supervisor"
+        criteria:
+          - "go build ./... и go test по затронутым пакетам зелёные"
+          - "контракты HandleCandle/Place/bookSegment не изменены"
+          - "не добавлено новых метрик/хелсчеков (t-26)"
+
+    - id: phase-3
+      name: "Runner — per-робот компоновщик (без своей горутины)"
+      description: >-
+        Тонкий компоновщик одного робота поверх общего слоя: упорядоченный старт, per-робот ctx, стоп =
+        локальный teardown, единая поверхность Errors(), передача reason терминации супервизору.
+      tasks:
+        - id: task-3.1
+          name: "Runner: композиция одного робота"
+          description: >-
+            Создать internal/trading_robot/supervisor/runner.go: Start(ctx, robot, runID) придерживается
+            упорядоченного контракта (SetRunID/SetExchange → Restore → facade.Start → engine.Run →
+            наблюдатель Errors() немедленно → provider.Run+Subscribe); один и тот же ctx в engine.Run и
+            provider.Run; Stop(reason,err) = cancel() + facade.Stop() (локальный teardown, без
+            Finish/статусов — их делает супервизор); Errors() <-chan error; атрибуты RobotID/Symbol/RunID;
+            производный logger.With(robot_id,run_id,symbol). Сборка стратегии через фабрику (task-1.5).
+          artifact: "internal/trading_robot/supervisor/runner.go"
+          depends_on:
+            - "task-1.1"
+            - "task-1.3"
+            - "task-1.5"
+            - "task-2.2"
+            - "task-2.3"
+            - "task-2.4"
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/trading-position"
+            - "domain/async-bus"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.3"
+            - "AC-HAPPY.5"
+            - "AC-HAPPY.16"
+            - "AC-EDGE.13"
+            - "AC-EDGE.18"
+            - "AC-EDGE.12"
+          validation: "unit: порядок старта (наблюдатель сразу после engine.Run), стоп=teardown без статусов; integration: краш→рестарт с Restore без дублей"
+      checkpoint:
+        description: "Runner компанует одного робота без побочных эффектов на супервизор"
+        criteria:
+          - "Runner не вызывает RobotService/RunManager; готовые robot+runID — от супервизора"
+          - "один ctx в engine.Run и provider.Run; Stop локальный"
+          - "reason терминации (lost/last_day/crash/stopped) передаётся супервизору"
+
+    - id: phase-4
+      name: "Supervisor — control-plane ЖЦ"
+      description: >-
+        Контроллер ЖЦ: реестр активных, цикл реконсиляции желаемого состояния, start/stop/классификация
+        терминаций, backoff, C4, graceful shutdown, инварианты изоляции/гонок.
+      tasks:
+        - id: task-4.1
+          name: "Supervisor: реестр, реконсиляция, классификация, C4, graceful"
+          description: >-
+            Создать internal/trading_robot/supervisor/supervisor.go: реестр map[robotID]*runnerHandle
+            (состояния starting/running/stopping/backoff/error); цикл по тику interval_reconcile —
+            чтение желаемого RobotService.ListRunning, startRobot/stopRobot, классификация терминаций
+            (BizStop→краш→штатный), backoff (task-1.4), C4-валидация (account,symbol); обработка
+            pending_stop; graceful shutdown (cancel → ждать errCh → asyncBus.Close(timeout) → Stop →
+            Finish+MarkStopped; таймаут параметризуемый). Наблюдатель на Errors() навешивается сразу
+            после engine.Run. Паника B — fail-fast.
+          artifact: "internal/trading_robot/supervisor/supervisor.go"
+          depends_on:
+            - "task-3.1"
+            - "task-2.1"
+            - "task-1.4"
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/async-bus"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.3"
+            - "AC-HAPPY.6"
+            - "AC-HAPPY.7"
+            - "AC-HAPPY.8"
+            - "AC-HAPPY.9"
+            - "AC-HAPPY.10"
+            - "AC-HAPPY.14"
+            - "AC-HAPPY.15"
+            - "AC-EDGE.1"
+            - "AC-EDGE.4"
+            - "AC-EDGE.11"
+            - "AC-EDGE.12"
+            - "AC-EDGE.13"
+            - "AC-EDGE.14"
+            - "AC-ERR.1"
+            - "AC-ERR.2"
+            - "AC-ERR.5"
+            - "AC-ERR.6"
+            - "AC-ERR.7"
+            - "AC-ERR.9"
+            - "AC-ERR.10"
+          validation: "unit на фейках (fake Runner/robotService/runManager/провайдер): реконсиляция, классификация, backoff, C4, graceful, гонки; integration e2e start/stop на лету"
+      checkpoint:
+        description: "Супервизор управляет ЖЦ N роботов без рестарта процесса"
+        criteria:
+          - "динамический start/stop по смене robots.Status (HAPPY.14), стабильный тик — no-op (HAPPY.15)"
+          - "классификация BizStop→краш→штатный, фабрика account,symbol (C4)"
+          - "recover-механика паник A/C/B без паник-счётчиков (счётчики — t-26)"
+
+    - id: phase-5
+      name: "Bootstrap и интеграция процесса"
+      description: >-
+        Собрать процесс: DI-контейнер строит общий слой один раз, seed желаемого состояния из
+        config/robot/*.yaml, Supervisor.Run, graceful shutdown по сигналам, сохранение существующего
+        /metrics и единого журнала процесса.
+      tasks:
+        - id: task-5.1
+          name: "DI-контейнер: сборка Supervisor, seed-ридер, логгер процесса"
+          description: >-
+            Изменить internal/di/container.go: сборка Supervisor, seed-ридера желаемого состояния,
+            единого логгера процесса (LOG_DIR/флаг, один файл с ротацией, лейблы robot_id/run_id/symbol,
+            матрица уровней; провайдер переведён на zap). HealthRegistry НЕ здесь (t-26).
+          artifact: "internal/di/container.go"
+          depends_on:
+            - "task-4.1"
+            - "task-2.2"
+          skills_to_load:
+            - "core/code-style"
+            - "core/skeleton"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.13"
+          validation: "go build ./...; unit/интеграция сборки контейнера"
+        - id: task-5.2
+          name: "main.go: Bootstrap процесса"
+          description: >-
+            Изменить cmd/trading_robot/main.go: Bootstrap строит общий слой из DI → Supervisor.Run(ctx);
+            seed config/robot/*.yaml (glob) через EnsureRunning; SIGINT/SIGTERM → graceful через
+            супервизор; сохранить существующий /metrics (тот же mux); убрать односимвольный hardcode
+            шагов 1-7. Хелс-эндпоинты /healthz/readyz/health/robots НЕ добавляются (t-26).
+          artifact: "cmd/trading_robot/main.go"
+          depends_on:
+            - "task-5.1"
+            - "task-1.2"
+          skills_to_load:
+            - "core/code-style"
+            - "core/skeleton"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.8"
+            - "AC-HAPPY.11"
+            - "AC-EDGE.2"
+            - "AC-EDGE.14"
+          validation: "e2e: процесс стартует, seed регистрирует роботов, /metrics отдаёт существующие, graceful по SIGTERM"
+        - id: task-5.3
+          name: "Примеры seed-конфигов config/robot/*.yaml"
+          description: >-
+            Создать config/robot/*.yaml — пример валидных seed-конфигов (FuturesSimpleConfig) для
+            желаемого состояния; документировать формат. Невалидный seed не роняет процесс (EDGE.2).
+          artifact: "config/robot/*.yaml"
+          depends_on:
+            - "task-5.2"
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.2"
+            - "AC-EDGE.2"
+          validation: "процесс поднимается с seed; дубль символа среди YAML → C4 (EDGE.14)"
+      checkpoint:
+        description: "Процесс целиком: seed → reconcile → N роботов, graceful shutdown"
+        criteria:
+          - "e2e-сценарий прошёл (seed→старт→динамический стоп→SIGTERM graceful)"
+          - "существующий /metrics не сломан и не переименован"
+          - "единый журнал процесса; хелс-эндпоинты и новые метрики отсутствуют (t-26)"
+    - id: phase-6
+      name: "Доработки по final-verification (Findings 1–6)"
+      description: >-
+        Закрытие Findings финальной верификации: движок эмиттит BizStop (last_day) — генерирующая
+        половина контракта; интерфейс хелс-снимка движка (задел t-26); дедуп addOpen по positionID;
+        синхронизация документации с фактом (Задачи 2/4 fixes-and-updates отложены; MIC-сверка
+        dispatchBar отложена — board отсутствует в store.PriceCandle).
+      tasks:
+        - id: task-6.1
+          name: "Движок эмиттит BizStop{last_day} в errCh (F1)"
+          description: >-
+            Обе ветки last-day engine.run (без позиции; с открытой позицией после 10:00) отправляют
+            в errCh типизированную ошибку *engine.BizStop{Symbol} вместо голого return. Отправка через
+            тот же sync.Once (escalateOnce), чтобы не конфликтовать с параллельным escalate-крашем
+            (двойной send на unbuffered errChan невозможен). Обновить тесты LastDayOfAppeal + добавить
+            тест errors.As(&BizStop). AC-ERR.2/AC-EDGE.6 end-to-end.
+          artifact: "internal/trading_robot/engine/engine.go (+bizstop_test.go)"
+          depends_on: []
+          skills_to_load: ["core/code-style", "core/testing", "domain/trading-strategy"]
+          context_budget: medium
+          ac_coverage: ["AC-ERR.2", "AC-EDGE.6", "AC-HAPPY.10"]
+          validation: "go test ./internal/trading_robot/engine/ — LastDay-тесты дают errors.As(&BizStop)"
+        - id: task-6.2
+          name: "engine.Engine.HealthSnapshot — интерфейс-задел (F2)"
+          description: >-
+            Добавить в engine.Engine метод HealthSnapshot() HealthInfo {LastProcessedAt, PricesFlowing/
+            LoopAlive, ContextDone, ErrChOpen} на атомиках (обновление в цикле решений); построение
+            наблюдаемости поверх — по-прежнему t-26. Unit-тест снимка.
+          artifact: "internal/trading_robot/engine/engine.go"
+          depends_on: []
+          skills_to_load: ["core/code-style", "core/testing"]
+          context_budget: medium
+          ac_coverage: ["AC-HAPPY.12"]
+          validation: "unit: после обработки свечи LastProcessedAt != zero; после отмены ctx ContextDone=true"
+        - id: task-6.3
+          name: "Дедуп addOpen по positionID (F3)"
+          description: >-
+            bookSegment.addOpen: гейт «позиция уже в каноне (byPos)» → no-op до append/bySymbol.
+            Повторный Restore в переживающий сегмент идемпотентен (одна запись в byPos/bySymbol).
+            Unit-тест «два addOpen одного снимка → одна позиция в bySymbol».
+          artifact: "internal/trading_robot/position/book.go (+book_test.go)"
+          depends_on: []
+          skills_to_load: ["core/code-style", "core/testing", "domain/trading-position"]
+          context_budget: low
+          ac_coverage: ["AC-EDGE.16"]
+          validation: "go test ./internal/trading_robot/position/ -run Restore/addOpen"
+        - id: task-6.4
+          name: "Синхронизация документации (F4/F5/F6)"
+          description: >-
+            requirements.md R5.22/R6.28 и acceptance_criteria.md (AC-ERR.2/EDGE.6 — реализовано;
+            AC-EDGE.16 — реализовано; AC-HAPPY.4 MIC-часть — отложена: board отсутствует в
+            store.PriceCandle, перенос в t-25/бэклог; Задачи 2/4 fixes-and-updates — осознанно
+            отложены). proposal.md: путь runner/ → supervisor/, Errors()/Done(), опечатки.
+          artifact: "spec/t-24. multi-robot/{requirements,acceptance_criteria,proposal,fixes-and-updates}.md"
+          depends_on: ["task-6.1", "task-6.2", "task-6.3"]
+          skills_to_load: []
+          context_budget: low
+          ac_coverage: []
+          validation: "доки соответствуют коду; отложенные пункты явно помечены"
+      checkpoint:
+        description: "Findings 1-3 закрыты кодом+тестами; 4-6 документированы"
+        criteria:
+          - "go test -race по engine/position/supervisor — зелёные"
+          - "BizStop-ветка достижима end-to-end (тест движка)"
+          - "повторный addOpen идемпотентен (тест)"
+          - "доки синхронизированы с фактом"

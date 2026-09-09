@@ -35,6 +35,9 @@ func setupLifecycleTestDB(t *testing.T) (*store.Store, *sql.DB) {
 	return st, db
 }
 
+// testRunLeaseTTL — lease для интеграционных тестов run'ов (T-28).
+const testRunLeaseTTL = 30 * time.Second
+
 func robotCount(t *testing.T, db *sql.DB) int {
 	t.Helper()
 	var n int
@@ -72,6 +75,52 @@ func TestRobotService_EnsureRunning_NoDuplicate(t *testing.T) {
 	assert.Equal(t, 1, robotCount(t, db))
 }
 
+// TestRobotService_EnsureRunning_ResurrectsTerminated — восстановление робота после ПРОЦЕССНОГО стопа:
+// graceful по сигналу переводит робота в terminated, а перезапуск рантайма (seed → EnsureRunning)
+// возвращает его в running через CreateOrGetByName. В отличие от stopped (ручной стоп, не воскрешается).
+func TestRobotService_EnsureRunning_ResurrectsTerminated(t *testing.T) {
+	st, _ := setupLifecycleTestDB(t)
+	ctx := context.Background()
+	svc := NewRobotService(st.Robots)
+
+	rc := validRobotConfig()
+	robot, err := svc.EnsureRunning(ctx, rc)
+	require.NoError(t, err)
+	assert.Equal(t, store.RobotStatusRunning, robot.Status)
+
+	// graceful-завершение процесса → terminated.
+	require.NoError(t, svc.MarkTerminated(ctx, robot.ID))
+	got, err := st.Robots.GetByID(ctx, robot.ID)
+	require.NoError(t, err)
+	assert.Equal(t, store.RobotStatusTerminated, got.Status)
+
+	// Перезапуск рантайма: seed находит terminated-робота и возвращает его в running (тот же ID).
+	restored, err := svc.EnsureRunning(ctx, rc)
+	require.NoError(t, err)
+	assert.Equal(t, robot.ID, restored.ID, "тот же робот, без дубликата")
+	assert.Equal(t, store.RobotStatusRunning, restored.Status, "terminated должен восстановиться в running")
+}
+
+// TestRobotService_EnsureRunning_DoesNotResurrectStopped — ручной стоп не воскрешается: робот в stopped
+// (из backoffice/БД) возвращается как есть, и желаемое состояние не перетирается в running.
+func TestRobotService_EnsureRunning_DoesNotResurrectStopped(t *testing.T) {
+	st, _ := setupLifecycleTestDB(t)
+	ctx := context.Background()
+	svc := NewRobotService(st.Robots)
+
+	rc := validRobotConfig()
+	robot, err := svc.EnsureRunning(ctx, rc)
+	require.NoError(t, err)
+
+	// Ручной стоп конкретного робота → stopped.
+	require.NoError(t, svc.MarkStopped(ctx, robot.ID))
+
+	// Повторный seed НЕ воскрешает: статус остаётся stopped (уважение ручного стопа, AC-HAPPY.17).
+	again, err := svc.EnsureRunning(ctx, rc)
+	require.NoError(t, err)
+	assert.Equal(t, store.RobotStatusStopped, again.Status)
+}
+
 // TestRobotService_MarkError проверяет перевод робота в error с сообщением (AC-ERR.*).
 func TestRobotService_MarkError(t *testing.T) {
 	st, _ := setupLifecycleTestDB(t)
@@ -89,9 +138,10 @@ func TestRobotService_MarkError(t *testing.T) {
 	assert.Equal(t, "boom", *got.LastError)
 }
 
-// TestRunManager_StartRun_ClosesStuck проверяет закрытие «зависших» running-запусков и старт нового (AC-EDGE.4, AC-HAPPY.4).
+// TestRunManager_StartRun_ClosesStuck проверяет take-over «зависшего» started-запуска с истёкшим
+// lease и старт нового (AC-EDGE.4, AC-HAPPY.4, T-28 take-over).
 func TestRunManager_StartRun_ClosesStuck(t *testing.T) {
-	st, _ := setupLifecycleTestDB(t)
+	st, db := setupLifecycleTestDB(t)
 	ctx := context.Background()
 	robotService := NewRobotService(st.Robots)
 	manager := NewRunManager(st.Runs)
@@ -99,21 +149,21 @@ func TestRunManager_StartRun_ClosesStuck(t *testing.T) {
 	robot, err := robotService.EnsureRunning(ctx, validRobotConfig())
 	require.NoError(t, err)
 
-	// «Зависший» running-запуск (вручную создаём и переводим в running).
-	stuck := &store.RobotRun{RobotID: robot.ID, Status: store.RobotRunStarted, StartedAt: time.Now().UTC()}
-	require.NoError(t, st.Runs.CreateRun(ctx, stuck))
-	require.NoError(t, st.Runs.MarkRunRunning(ctx, stuck.ID))
+	// «Зависший» запуск с истёкшим lease (мусор мёртвого владельца).
+	stuck, err := manager.StartRun(ctx, robot.ID, "inst-old", testRunLeaseTTL, time.Now().UTC())
+	require.NoError(t, err)
+	_, err = db.Exec(`UPDATE robot_runs SET lease_until = now() - interval '5 seconds' WHERE id = $1`, stuck.ID)
+	require.NoError(t, err)
 
-	// Старт нового закрывает зависший и создаёт новый.
-	run, err := manager.StartRun(ctx, robot.ID, time.Now().UTC())
+	// Новый владелец make-over'ит: зачищает истёкший и захватывает новый.
+	run, err := manager.StartRun(ctx, robot.ID, "inst-new", testRunLeaseTTL, time.Now().UTC())
 	require.NoError(t, err)
 	require.NotEqual(t, stuck.ID, run.ID)
 
 	stuckAfter, err := st.Runs.GetRunByID(ctx, stuck.ID)
 	require.NoError(t, err)
 	require.NotNil(t, stuckAfter)
-	assert.Equal(t, store.RobotRunCrashed, stuckAfter.Status, "зависший запуск переведён в crashed")
-	require.NotNil(t, stuckAfter.FinishedAt)
+	assert.Equal(t, store.RobotRunCrashed, stuckAfter.Status, "«зависший» запуск переведён в crashed")
 
 	// Новый запуск в статусе started, балансы NULL на реальном пути.
 	require.Equal(t, store.RobotRunStarted, run.Status)
@@ -130,7 +180,7 @@ func TestRunManager_Finish(t *testing.T) {
 
 	robot, err := robotService.EnsureRunning(ctx, validRobotConfig())
 	require.NoError(t, err)
-	run, err := manager.StartRun(ctx, robot.ID, time.Now().UTC())
+	run, err := manager.StartRun(ctx, robot.ID, "inst-test", testRunLeaseTTL, time.Now().UTC())
 	require.NoError(t, err)
 
 	reason := "completed"

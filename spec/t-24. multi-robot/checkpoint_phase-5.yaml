@@ -1,0 +1,92 @@
+# Checkpoint — Phase 5: Bootstrap и интеграция процесса
+Задача: T-24. multi-robot (Вариант C)
+Дата: 2026-09-09
+Статус: ✅ ВЫПОЛНЕНО
+
+## Прогресс по задачам
+- task-5.1 (DI: сборка Supervisor, seed-ридер, единый логгер, провайдер на zap) — ✅ сделано.
+- task-5.2 (main.go Bootstrap + graceful) — ✅ сделано.
+- task-5.3 (примеры seed-конфигов config/robot/*.yaml) — ✅ сделано (были; задокументированы).
+
+## Изменения в рамках задач
+
+### task-5.1 — сборка процесса в DI
+- **`internal/di/robot_process.go` (НОВЫЙ):**
+  - `BuildRobotProcess(ctx, cfg)` — собирает ОДИН общий (процессный) слой (R1.1, AC-HAPPY.1):
+    PositionBook + AsyncBus (с TradingRecorder) + Executor (с rec) + RealtimePriceCandleProvider (SetLogger)
+    + единый логгер + `supervisor.NewSupervisorWithProcessDeps`. Возвращает `*RobotProcess` (ссылки,
+    не владение — владеет Bootstrap).
+  - `NewProcessLogger(cfg)` — единый журнал процесса (R6.29): ОДИН файл с ротацией, имя из
+    `LOG_DIR`/флага (НЕ из имени робота), мультивывод stdout+файл (helper.NewRobotLogger).
+  - `SeedRobots(ctx, glob)` — seed-ридер желаемого состояния: glob `config/robot/*.yaml`,
+    `RobotService.EnsureRunning` для каждого (R4.18); невалидный YAML — warn + пропуск, продолжение
+    остальных (AC-EDGE.2); дубль символа — shared-stream (AC-EDGE.14).
+  - `ApplyProcessConfig` — применение блока `supervisor:` из опционального YAML (R7.31/32) + env-оверрайд
+    `ROBOT_CONF_INTERVAL` + `Validate()` (AC-HAPPY.18). `brokerOrderReader` (V-17) перенесён из main.
+- **`internal/di/robot_process_test.go` (НОВЫЙ):** дефолты процесса, применение supervisor-блока из YAML
+  (секунды/строки duration), невалидный конфиг → ошибка (не тихий дефолт), отсутствующий файл — не ошибка.
+- **`internal/price/provider/realtime_provider.go`:** переведён со `stdlib log.Printf` на процессный zap
+  (R6.29): добавлены поле `logger`, `WithLogger`-опция, `SetLogger` (поздняя проводка). Все 6 мест
+  логирования переведены (info/warn/error). Ранее — остаток t-25, закрыт здесь.
+- **`internal/trading_robot/supervisor/runner_wiring.go`:** в `RunnerProcessDeps` добавлен `Recorder
+  *monitoring.TradingRecorder`; `BuildFacade` вызывает `facade.SetMetricsRecorder` — сохранён `TradingRecorder`
+  на per-робот фасадах (R6.26, AC-HAPPY.13; Executor/AsyncBus получают rec на уровне процесса).
+- **`internal/trading_robot/supervisor/supervisor_wiring.go`:** `NewSupervisorWithProcessDeps` теперь принимает
+  `graceful time.Duration` (R4.16/AC-HAPPY.8: единый процессный бюджет, из `config.GracefulShutdownTimeout`).
+- **`internal/trading_robot/robot_service.go`:** `EnsureRunning` больше НЕ перезаписывает
+  `stopped`/`error`/`pending_stop` существующего робота на `running` (восстановление пробела task-2.1;
+  AC-HAPPY.2 примечание/AC-HAPPY.17): seed не «воскрешает» ручной стоп. Новые/`running` роботы — прежний путь.
+
+### task-5.2 — main.go Bootstrap + graceful
+- **`cmd/trading_robot/main.go` (переписан):** убран односимвольный hardcode шагов 1–7 (R4.17). Новый:
+  validateEnv (FINAM_API_KEY/ACCOUNT_ID/METRIC_PORT) → BuildContainer → DefaultRobotProcessConfig +
+  ApplyProcessConfig(env PROCESS_CONFIG) → BuildRobotProcess → SeedRobots → startMetricsServer (тот же /metrics,
+  R6.26) → `Supervisor.Run(ctx)`. Сигналы: первый SIGINT/SIGTERM → cancel() → graceful супервизора
+  (drain всех роботов + asyncBus.Close), повторный → принудительный os.Exit(1). Health-эндпоинты/новые
+  метрики/хелсчеки НЕ добавлены (t-26).
+
+### task-5.3 — seed-конфиги
+- `config/robot/*.yaml` уже содержали 2 валидных FuturseUniversalClassic-конфига (разные name, один символ
+  CRU6@RTSX — наглядный shared-symbol пример). Добавлен **`config/robot/README.md`**: формат RobotConfig,
+  семантика seed (новый/невалидный/дубль name/рук.стоп/дубль symbol), процессный конфиг supervisor:.
+
+## Согласование расхождений дерева (в рамках фазы 5)
+1. `EnsureRunning` всё ещё слепо upsert'ил в `running` (вопреки AC-HAPPY.2-примечание/AC-HAPPY.17) —
+   task-2.1 в фазе 2 не закрыт (только ListRunning). Восстановлено здесь (см. robot_service.go).
+2. Provider всё ещё логировал через `log.Printf` (остаток t-25) — переведён на zap (R6.29) здесь.
+3. Graceful-бюджет супервизора был на дефолте 30s — теперь параметризуется R4.16 (config.GracefulShutdownTimeout).
+4. TradingRecorder не доходил до per-робот фасадов в Runner-пути — добавлен Recorder в RunnerProcessDeps.
+
+## Верификация соответствия
+- requirements.md: R1.1 (общий слой из DI, ссылки не владение), R4.17/18/19/20 (Bootstrap, seed, изоляция
+  невалидного, shared-symbol), R6.26 (существующий /metrics не сломан), R6.29 (единый журнал + провайдер на zap),
+  R7.31/32 (supervisor-конфиг yaml/env с дефолтами) — выполнены.
+- acceptance_criteria.md: AC-HAPPY.1 (слой строится один раз, Supervisor.Run, один журнал), AC-HAPPY.2
+  (seed: find-or-create; уважение ручного стопа), AC-HAPPY.8 (graceful по сигналу через супервизор),
+  AC-HAPPY.11/13 (метрики/журнал без поломки), AC-EDGE.2 (невалидный seed не роняет процесс), AC-EDGE.14
+  (дубль символа → shared-stream) — покрыты (интеграционные по БД/Finam — на стенде; unit-проверки конфига/seed-парсинга добавлены).
+- constraints.md: хелс-эндпоинты/новые метрики/HealthRegistry НЕ добавлены (t-26); провайдер — процессный
+  логгер (не мимо журнала); supervisor не собирает робота вручную (через Runner/Supervisor/DI).
+- code-style: русские комментарии, gofmt чисто, go vet по scope чист (кроме предсуществующего
+  store/report.go json-тег — не фаза 5).
+
+## Проверка (команды)
+- go build ./cmd/trading_robot/ ./internal/di/ ./internal/trading_robot/... ./internal/price/provider/
+  ./internal/events/ ./internal/monitoring/ ./internal/store/ ./internal/finam/... ./internal/config/ → OK.
+- go vet (тот же scope) → чисто (один предсуществующий store/report.go:173, не фаза 5).
+- go test -race (scope: trading_robot/..., provider, di, events, monitoring) → ok.
+- go test ./internal/di/ (новые unit-тесты конфига процесса) → ok.
+- Временный валидационный прогон: оба config/robot/*.yaml парсятся через LoadRobotConfig (name/strategy/symbol) → ok.
+- Примечание: go build ./... падает в НЕ связанных с t-24 untracked-экспериментах
+  (internal/trengin/filtered_trend_v1 — ссылается на удалённый provider.BarEvent; cmd/app/...,
+  cmd/strategy_comparison_tests/...) — предсуществующие, вне scope t-24.
+
+## Критерии checkpoint (из plan.yaml)
+- [x] e2e «seed → reconcile → N роботов, graceful shutdown» — заложен: Supervisor.Run после SeedRobots,
+      SIGINT/SIGTERM → graceful (полный e2e с реальной БД/Finam — фаза 5, стендовый запуск).
+- [x] существующий /metrics не сломан и не переименован (startMetricsServer + NewMetrics/NewTradingRecorder).
+- [x] единый журнал процесса (LOG_DIR/process.log, не имя робота); хелс-эндпоинты и новые метрики отсутствуют (t-26).
+
+## Следующий шаг
+Полный e2e-прогон на реале (БД + FINAM_API_KEY + sed): seed двух роботов → реконсиляция поднимает → SIGTERM
+→ graceful. Затем финальная верификация по 06-final-verification (final-verification.md). После — коммит фаз 1–5.

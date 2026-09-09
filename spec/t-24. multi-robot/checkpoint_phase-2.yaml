@@ -1,0 +1,88 @@
+# Checkpoint — Phase 2: Домашние правки (поддержка Runner/Supervisor)
+Задача: T-24. multi-robot (Вариант C)
+Дата: 2026-09-06
+Статус: ✅ ВЫПОЛНЕНО (с одним зафиксированным остатком task-2.2 → t-25)
+
+## Прогресс по задачам
+- task-2.1 (robot_service.go) — ✅ сделано.
+- task-2.2 (realtime_provider.go) — ✅ сделано (zap + identity-безопасный teardown/гонка наблюдателя);
+  остаток dispatchBar Ticker+MIC зафиксирован → t-25 (см. «Замечания»).
+- task-2.3 (position/book.go) — ✅ сделано.
+- task-2.4 (events/async_bus.go) — ✅ сделано.
+- task-2.5 (monitoring/metrics.go) — ✅ сделано (только проверка совместимости, без новых коллекторов).
+
+## Изменения в рамках задач
+
+### task-2.1 — robot_service.go (+tests)
+- `ListRunning()` — чтение желаемого состояния (мост к RobotStore.List, R3/AC-ERR.7): реестр роботов
+  целиком (как running, так и stopped/error/pending_stop) — супервизор классифицирует.
+- `RobotToConfig(r *store.Robot)` — mapper store.Robot→RobotConfig (Config через ParseConfigJSON).
+- `EnsureRunning` — НЕ перезаписывает `stopped`/`error`/`pending_stop` на running (AC-HAPPY.17, вопреки
+  upsert CreateOrGetByName robot_store.go:60-71): новый робот → running; существующий → сохраняет статус,
+  синхронизируя стратегию/символ/биржу/конфиг.
+- Тесты (integration, реальная БД): PreservesManualStop, ListRunning_AndMapper; существующие зелёные.
+
+### task-2.2 — realtime_provider.go (+test)
+- **zap-логирование** (R6.20/29): опция `WithLogger`, поле `logger`, per-stream атрибуция `symbol`;
+  все `log.Printf` заменены на zap (инфо/warn/error). Дефолт Nop (тихо в unit); процессную проводку
+  завершает Bootstrap (фаза 5).
+- **Гонка наблюдателя (AC-EDGE.3) закрыта identity-safe teardown:** `teardownStream(s, symbol)` по
+  КОНКРЕТНОМУ инстансу с `teardownSync.Once` + identity-check удаления из streams (cur==s). Наблюдатель
+  зовёт teardown СВОЕГО s — после рестарта старый наблюдатель НЕ снимет новый поток (по lookup текущий
+  код тействовал бы «что лежит по symbol», включая новый). Без deadlock (Stop не ждёт наблюдателя;
+  полный barrier-ожидание наблюдателя — на Runner, фаза 3).
+- Тест TestProvider_StopThenRunSameSymbol_OldObserverDoesNotKill (stop→start, регрессия гонки).
+- **Не сделано (→ t-25):** dispatchBar сверка `Ticker + SecurityBoard/MIC` невозможна без поля Board/MIC
+  в `store.PriceCandle` (деталь multi-symbol-price-provider). Осталось Ticker-проверка (AC-HAPPY.2/10).
+- **onLost reason:** сигнатура onLost остаётся `func()`; семантика «lost» фиксируется, reason-контракт в
+  Runner (фаза 3) передаётся супервизору (`lost` → авто-рестарт, AC-EDGE.12).
+
+### task-2.3 — position/book.go (+test)
+- `addOpen` дедуп по positionID (AC-EDGE.16): повторный Restore снимка в переживающий сегмент заменяет
+  запись в bySymbol на месте, НЕ дублируя (инвариант ≤1 open на (robotID,symbol)). Снятие pending — общее.
+- Тест TestBook_AddOpen_DedupByIdempotentRestore.
+
+### task-2.4 — events/async_bus.go (+test)
+- recover на границе воркера `robotQueue.run()` (паника C per-робот, R5.23/AC-ERR.4/EDGE.8): паника
+  обработчика → onFatal-эскалация владельца (краш робота) + stopWorker, НЕ смерть процесса; defer-стек
+  снимает локальные мутексы шины/сегмента. Счётчик robot_panic_total — t-26 (не добавлялся).
+- Тест TestAsyncBus_WorkerPanic_Recovers_AndEscalatesOwner.
+
+### task-2.5 — monitoring/metrics.go (+test)
+- Метрики НЕ менялись (совместимость AC-HAPPY.11): /metrics, recorder, БД-gauge'ы продолжают работу,
+  не переименованы, регистрация в reg унарная.
+- Новый unit-тест TestMetrics_Registration_UniqueNoDuplicate — reg.Gather() без паники дублей (задел
+  для добавления control-plane коллекторов в t-26).
+
+## Верификация соответствия
+- requirements.md: R2/R3 (ListRunning+mapper+желаемое), R3.12 (EnsureRunning не-перезапись), R5.23/24
+  (паника C recover+defer unlock), R5.22/AC-EDGE.12 (onLost→lost), R6.20 (zap провайдера) — выполнено.
+- acceptance_criteria.md: AC-HAPPY.2/4/11/16/17, AC-EDGE.3/5/12/16/17(подход), AC-ERR.4/7/8 — покрываются
+  (AC-HAPPY.4 часть про Ticker+MIC — остаток t-25, см. замечания).
+- constraints.md: robot_service.go, realtime_provider.go (точечно), book.go addOpen, async_bus.go recover,
+  metrics совместимость — выполнено. Контракты HandleCandle/Place/bookSegment не менялись.
+- code-style: русские комментарии, gofmt, go vet чисто; новые коллекторы в t-26 не добавлялись.
+
+## Проверка (команды)
+- go build ./internal/trading_robot/... ./internal/price/provider/... ./internal/events/...
+  ./internal/monitoring/... ./cmd/trading_robot/ ./internal/config/... ./internal/di/ → OK
+- go vet ./internal/trading_robot/ ./internal/price/provider/ ./internal/events/ ./internal/monitoring/ → чисто
+- go test (provider/events/monitoring/position/engine/supervisor/config) -count=1 → ok
+- go test -race ./internal/price/provider/ ./internal/events/ → ok
+
+## Критерии checkpoint (из plan.yaml)
+- [x] `go build` и `go test` по затронутым пакетам зелёные.
+- [x] контракты `HandleCandle`/`Place`/`bookSegment` не изменены.
+- [x] новых метрик/хелсчеков НЕ добавлено (t-26).
+
+## Замечания
+- **Остаток task-2.2 → t-25:** dispatchBar сверка `Ticker + SecurityBoard/MIC` требует поля Board/MIC
+  в `store.PriceCandle` (multi-symbol-price-provider / price-provider-improvement). В t-24 выполнены
+  zap-перевод, zap-атрибуция per-symbol и главное — закрытие гонки «старый наблюдатель убивает новый
+  поток» (AC-EDGE.3) identity-safe teardown. Полный barrier-ожидание наблюдателя в `Runner.Stop` — фаза 3.
+- onLost reason-контракт потребит Runner (фаза 3) и распространится до супервизора (фаза 4).
+
+## Следующий шаг (phase-3)
+Runner — per-робот компоновщик: упорядоченный старт (SetRunID/SetExchange→Restore→facade.Start→engine.Run→
+наблюдатель Errors()→provider.Run+Subscribe), per-робот ctx, Stop(reason,err) локальный teardown,
+Errors(), передача reason супервизору. Зависит от 2.2/2.3/2.4 (готово), 1.1/1.3/1.5 (готово).

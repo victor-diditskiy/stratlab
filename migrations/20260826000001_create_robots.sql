@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS public.robots (
     symbol VARCHAR(100) NOT NULL,                            -- единый формат тикер@борд (например CRU6@RTSX)
     exchange VARCHAR(50) NOT NULL DEFAULT 'finam',
     status VARCHAR(20) NOT NULL DEFAULT 'stopped'
-        CONSTRAINT chk_robots_status CHECK (status IN ('stopped','running','error','pending_stop')),
+        CONSTRAINT chk_robots_status CHECK (status IN ('stopped','running','error','pending_stop','terminated')),
     config JSONB,                                            -- маршализованная стратегическая конфигурация (FuturesSimpleConfig)
     metadata JSONB,
     last_run_at TIMESTAMP WITH TIME ZONE,

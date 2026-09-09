@@ -13,6 +13,11 @@ const (
 	RobotStatusRunning     RobotStatus = "running"
 	RobotStatusError       RobotStatus = "error"
 	RobotStatusPendingStop RobotStatus = "pending_stop"
+	// RobotStatusTerminated — робот штатно остановлен вместе с ПРОЦЕССОМ (graceful shutdown по сигналу).
+	// Отличие от stopped (ручной стоп конкретного робота из backoffice): terminated НЕ воскрешается
+	// вручную, а ВОССТАНАВЛИВАЕТСЯ перезапуском рантайма — seed (EnsureRunning) переводит его обратно
+	// в running при следующем развёртывании (CreateOrGetByName ставит status=running).
+	RobotStatusTerminated RobotStatus = "terminated"
 )
 
 // Robot — робот в реестре (R1)
