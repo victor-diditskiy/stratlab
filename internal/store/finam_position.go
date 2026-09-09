@@ -17,6 +17,8 @@ const (
 	PositionStatusOpen   = "open"   // открыта по ExecutionResult.success (MarkOpen)
 	PositionStatusClosed = "closed" // закрыта (ClosePosition)
 	PositionStatusFailed = "failed" // сбой исполнения / откат «зависшего» draft (AC-ERR.1, 26a)
+	PositionStatusClosing = "closing" // персистентный transient «близ-ордер размещён/размещается, позиция
+	// ещё не закрыта» (t-27): переход до размещения close-ордера, восстановление на рестарте (треб. 1)
 )
 
 // FinamPosition — запись о позиции робота (R3); статус выражается полем Status.
@@ -26,7 +28,7 @@ type FinamPosition struct {
 	RunID        *string          // связь на запуск
 	Symbol       string           // тикер@борд
 	Side         string           // сторона открытия позиции (BUY/SELL из proto)
-	Status       string           // единый enum: draft/pending/open/closed/failed (треб. 25a)
+	Status       string           // единый enum: draft/pending/open/closed/failed/closing (треб. 25a, t-27)
 	OpenedAt     time.Time        // время открытия; на draft NULL, проставляется при open ([C])
 	ClosedAt     *time.Time       // время закрытия
 	OpenOrderID  *string          // биржевой id открывающего ордера

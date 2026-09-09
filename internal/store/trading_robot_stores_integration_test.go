@@ -306,8 +306,8 @@ func TestRobotRunStore_SetRunBalance(t *testing.T) {
 	ctx := context.Background()
 	robot := insertRobot(t, ctx, stores, "bal-robot")
 
-	run := &RobotRun{RobotID: robot.ID, Status: RobotRunCompleted, StartedAt: time.Now().UTC()}
-	require.NoError(t, stores.Runs.CreateRun(ctx, run))
+	run, err := stores.Runs.AcquireRun(ctx, robot.ID, "inst-test", testLeaseTTL, time.Now().UTC())
+	require.NoError(t, err)
 
 	require.NoError(t, stores.Runs.SetRunBalance(ctx, run.ID, 10000.0, 10500.0, 500.0))
 

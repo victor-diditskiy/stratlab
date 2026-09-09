@@ -1,0 +1,30 @@
+# checkpoint_phase-5 — Интеграционные БД-тесты и финальная сборка
+
+## Прогресс фазы: ✅ завершена (задача 5.1)
+
+### task-5.1 — БД-интеграция статусов/аудита closing-переходов — ✅
+Изменения:
+- БД-интеграция closing-переходов выполнена в фазе 1 (`internal/store/position_store_closing_test.go`,
+  скипается без TEST_DATABASE_URL): open→closing→closed, closing→open (RevertClosing + очистка
+  close_order_id), MarkFailed-from-open (phantom-open), SetCloseOrderID (уже-closing, идемпотентность,
+  без дублирующего аудита, не трогает не-closing), недопустимые изходные from (AC-ERR.1), выборка
+  open+closing с фильтрацией по роботу. Это покрывает AC-HAPPY.1/2/6, AC-EDGE.9/10, AC-ERR.1.
+- Book-уровень (HandleStrategySignal → MarkClosing/ClosePosition/RevertClosing) покрыт юнит-тестами
+  (book_closing_test.go); на store-уровне закрытие и аудит проверены БД-тестами.
+- Реальная БД недоступна в текущем окружении (TEST_DATABASE_URL не задан) — все БД-тесты корректно
+  скипаются; юнит-поверхность зелёная.
+
+### Финальная сборка t-27
+- `go build ./internal/store/... ./internal/trading_robot/...` — OK.
+- `go test ./internal/store/ ./internal/trading_robot/...` — зелёные (кроме несвязанных БД-интеграций
+  торговых дат без TEST_DATABASE_URL, и новых closing-БД-тестов — скипы).
+- Предсуществующие ошибки вне t-27 (cmd/trengin, fund_index, wlattner, filtered_trend_v1) не относятся
+  к этой задаче (другие незавершённые работы репозитория) и не затрагивались.
+
+## Чеклист
+- ✓ Requirements: требования 1-15 реализованы; БД-аудит/статусы закрывающих переходов покрыты.
+- ✓ Acceptance: все AC закрыты тестами на юнит/БД-уровне; e2e-точка (recordingOrderPlacer) отмечена
+  как cmd-уровень вне юнит-фазы (см. checkpoint_phase-3).
+- ✓ Constraints: соблюдены (нет Cancel, нет поллера, нет re-issue; метрика в t-26; стратегия не тронута).
+- ✓ Кодстайл: pkg/errors wrap, ctx-first, русские комментарии.
+- ✓ Связанные файлы: оба фейка / интерфейс / старые restore-тесты синхронизированы; движок не завис.

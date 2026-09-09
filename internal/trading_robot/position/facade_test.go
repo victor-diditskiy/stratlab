@@ -8,6 +8,7 @@ import (
 	"time"
 
 	v1 "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1"
+	"github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/orders"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
@@ -255,7 +256,8 @@ func TestFacade_CriticalEscalationPerRobot(t *testing.T) {
 }
 
 // TestFacade_RestoreThroughFacade — Restore через фасад восстанавливает позицию и считает метрику
-// длительности (треб. 10, AC-HAPPY.4).
+// длительности (треб. 10, AC-HAPPY.4). open-позиция подтверждается открывающей FILLED-заявкой
+// (t-27 треб. 12/AC-EDGE.12), иначе была бы откачена как phantom-open.
 func TestFacade_RestoreThroughFacade(t *testing.T) {
 	asyncBus := events.NewAsyncBus(context.Background(), zap.NewNop())
 	t.Cleanup(func() { _ = asyncBus.Close(context.Background(), time.Second) })
@@ -263,7 +265,9 @@ func TestFacade_RestoreThroughFacade(t *testing.T) {
 	positions.pos["pos-open"] = &store.FinamPosition{
 		ID: "pos-open", RobotID: "robot-a", Symbol: testSymbol, Status: store.PositionStatusOpen, Side: "BUY",
 	}
-	book := NewPositionBook(positions, newFakeLocalOrders(), newFakeOrders(), zap.NewNop())
+	fo := newFakeOrders()
+	fo.orders = []BrokerOrder{brokerOrder("robot-a", "pos-open", "o-open", orders.OrderStatus_ORDER_STATUS_FILLED)}
+	book := NewPositionBook(positions, newFakeLocalOrders(), fo, zap.NewNop())
 	f := NewRobotPositionFacade(book, asyncBus, newSuccessExecutor(), "robot-a", "acc-1", zap.NewNop())
 	f.SetRunID("run-x")
 	fm := &fakeMetrics{}

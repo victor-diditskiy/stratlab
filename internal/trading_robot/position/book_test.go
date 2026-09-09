@@ -258,15 +258,41 @@ func TestBook_UnknownResultIgnored(t *testing.T) {
 
 // ——— Восстановление ———
 
-// TestBook_RestoreLoadsOpenIntoCanon — открытая позиция поднимается в канон сегмента (AC-HAPPY.4, N3).
+// TestBook_RestoreLoadsOpenIntoCanon — открытая позиция, подтверждённая открывающим FILLED-ордером,
+// поднимается в канон сегмента (t-27 треб. 12/AC-EDGE.12, AC-HAPPY.4/N3; без подтверждения была бы
+// откачена как phantom-open).
 func TestBook_RestoreLoadsOpenIntoCanon(t *testing.T) {
 	positions := newFakePositions()
 	positions.pos["pos-open"] = &store.FinamPosition{
 		ID: "pos-open", RobotID: "robot-1", Symbol: testSymbol, Status: store.PositionStatusOpen, Side: "BUY",
 	}
-	seg := newTestBookFull(positions, newFakeLocalOrders(), newFakeOrders())
+	fo := newFakeOrders()
+	fo.orders = []BrokerOrder{brokerOrder("robot-1", "pos-open", "o-open", orders.OrderStatus_ORDER_STATUS_FILLED)}
+	seg := newTestBookFull(positions, newFakeLocalOrders(), fo)
 
 	require.NoError(t, seg.RestorePositions(context.Background(), "run-1", "acc-1", testSymbol))
+	p := seg.GetPosition(testSymbol)
+	require.NotNil(t, p)
+	require.Equal(t, "pos-open", p.ID)
+}
+
+// TestBook_RestoreTwice_Idempotent — повторный Restore того же снимка (рестарт робота в
+// переживающий сегмент, AC-EDGE.16) НЕ задваивает позицию в каноне: byPos тот же ключ,
+// bySymbol[symbol] содержит ровно одну запись, GetPosition возвращает ту же позицию.
+func TestBook_RestoreTwice_Idempotent(t *testing.T) {
+	positions := newFakePositions()
+	positions.pos["pos-open"] = &store.FinamPosition{
+		ID: "pos-open", RobotID: "robot-1", Symbol: testSymbol, Status: store.PositionStatusOpen, Side: "BUY",
+	}
+	fo := newFakeOrders()
+	fo.orders = []BrokerOrder{brokerOrder("robot-1", "pos-open", "o-open", orders.OrderStatus_ORDER_STATUS_FILLED)}
+	seg := newTestBookFull(positions, newFakeLocalOrders(), fo)
+
+	require.NoError(t, seg.RestorePositions(context.Background(), "run-1", "acc-1", testSymbol))
+	require.NoError(t, seg.RestorePositions(context.Background(), "run-2", "acc-1", testSymbol))
+
+	require.Len(t, seg.bySymbol[testSymbol], 1, "дедуп addOpen: одна позиция в bySymbol после двух Restore")
+	require.Len(t, seg.byPos, 1, "дедуп addOpen: одна позиция в byPos после двух Restore")
 	p := seg.GetPosition(testSymbol)
 	require.NotNil(t, p)
 	require.Equal(t, "pos-open", p.ID)

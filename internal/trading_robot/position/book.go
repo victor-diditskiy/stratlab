@@ -135,18 +135,32 @@ func (s *bookSegment) SetExchange(exchange string) {
 	s.exchange = exchange
 }
 
-// GetPosition возвращает позицию symbol в сегменте робота (треб. 8/26g, AC-RACE.4): открытую
-// ИЛИ восстановленную pending-позицию (не-nil блокирует открытие). Для draft/отсутствия — nil.
-// Только чтение памяти, без сети/БД. Работает и после Stop (C3, AC-EDGE.5) — гейта по started тут нет.
+// GetPosition возвращает позицию symbol в сегменте робота (треб. 8/26g, AC-RACE.4; t-27 треб. 8):
+// held-позицию (open | closing) ИЛИ восстановленную pending-позицию (не-nil блокирует открытие).
+// Для draft/отсутствия — nil. Только чтение памяти, без сети/БД. Работает и после Stop
+// (C3, AC-EDGE.5) — гейта по started тут нет.
 func (s *bookSegment) GetPosition(symbol string) *store.FinamPosition {
 	s.segMu.Lock()
 	defer s.segMu.Unlock()
-	if p := s.openOfLocked(symbol); p != nil {
+	if p := s.heldOfLocked(symbol); p != nil {
 		return p
 	}
 	if p := s.pendingPos[symbol]; p != nil {
 		cp := *p
 		return &cp
+	}
+	return nil
+}
+
+// heldOfLocked возвращает "живую" позицию сегмента по символу (open ИЛИ closing), t-27 треб. 8/
+// AC-HAPPY.3: `closing` — persistent transient, движок/стратегия не открывают вторую на (robotID,symbol).
+// draft/восстановленная-pending сюда не входят (обрабатываются отдельно). Вызывается при удерживаемом s.segMu.
+func (s *bookSegment) heldOfLocked(symbol string) *store.FinamPosition {
+	for _, p := range s.bySymbol[symbol] {
+		if p.Status == store.PositionStatusOpen || p.Status == store.PositionStatusClosing {
+			cp := *p
+			return &cp
+		}
 	}
 	return nil
 }
@@ -182,9 +196,11 @@ func (s *bookSegment) onOpenSignal(ctx context.Context, sig *events.StrategySign
 			zap.String("robot_id", s.robotID), zap.String("symbol", symbol))
 		return nil, SignalOutcome{Rejected: true, Reason: "in_flight", Symbol: symbol}, nil
 	}
-	if s.openOfLocked(symbol) != nil {
+	// t-27 треб. 9/AC-EDGE.6: гейт на held (open | closing | pending) — `closing` тоже блокирует
+	// новый open (иначе двойной open за время незавершённого близ).
+	if s.heldOfLocked(symbol) != nil {
 		s.segMu.Unlock()
-		s.book.logger.Debug("open signal rejected: already open",
+		s.book.logger.Debug("open signal rejected: already held",
 			zap.String("robot_id", s.robotID), zap.String("symbol", symbol))
 		return nil, SignalOutcome{Rejected: true, Reason: "duplicate_open", Symbol: symbol}, nil
 	}
@@ -243,10 +259,12 @@ func (s *bookSegment) onOpenSignal(ctx context.Context, sig *events.StrategySign
 	return req, SignalOutcome{Published: true, Symbol: symbol}, nil
 }
 
-// onCloseSignal — закрытие (треб. 10/12c): не создаёт новый draft; ставит pending и возвращает
+// onCloseSignal — закрытие (t-27 треб. 6/10/12c): не создаёт новый draft; ставит pending, переводит
+// позицию open → closing в БД ДО размещения близ-ордера (персистентный transient, AC-HAPPY.1) и возвращает
 // закрывающий ExecutionRequest воркеру (размещение — Executor inline). Валидирует PositionID сигнала
-// против текущей открытой позиции (N5, AC-EDGE.4): при отсутствии/несовпадении — детерминированный
-// reject вместо тихого действия.
+// против текущей ОТКРЫТОЙ позиции (только open пере-close-абельна штатным путём; N5, AC-EDGE.4):
+// при отсутствии/несовпадении — детерминированный reject. Сбой MarkClosing → снятие pending и
+// критическая ошибка, близ не размещается (AC-EDGE.7).
 func (s *bookSegment) onCloseSignal(ctx context.Context, sig *events.StrategySignal) (*events.ExecutionRequest, SignalOutcome, error) {
 	symbol := sig.Symbol
 
@@ -276,7 +294,29 @@ func (s *bookSegment) onCloseSignal(ctx context.Context, sig *events.StrategySig
 	s.pending[symbol] = pendingEntry{requestID: sig.RequestID, positionID: openPos.ID, intent: events.IntentClose}
 	s.segMu.Unlock()
 
-	// (2) Возврат закрывающего request воркеру (SQL для close нет: обновление при результате).
+	// (2) Вне лока — перевод open → closing в БД ДО размещения близ-ордера (t-27 треб. 6, AC-HAPPY.1).
+	// closeOrderID на этом этапе пуст (биржевой id появится только после размещения воркером).
+	if err := s.book.positions.MarkClosing(ctx, openPos.ID, "", time.Now().UTC()); err != nil {
+		// Rollback pending и критическая ошибка (слой данных отказал): близ НЕ размещаем (П4/AC-EDGE.7).
+		s.segMu.Lock()
+		delete(s.pending, symbol)
+		s.segMu.Unlock()
+		return nil, SignalOutcome{Symbol: symbol}, errors.Wrapf(err, "failed to mark position %s closing", openPos.ID)
+	}
+
+	// (3) Короткий Lock: обновить снапшот на closing (byPos/bySymbol), чтобы GetPosition отражал held-closing.
+	s.segMu.Lock()
+	if in := s.byPos[openPos.ID]; in != nil {
+		in.Status = store.PositionStatusClosing
+	}
+	s.segMu.Unlock()
+	s.book.logger.Info("position closing",
+		zap.String("robot_id", s.robotID), zap.String("run_id", s.runID),
+		zap.String("request_id", sig.RequestID.String()),
+		zap.String("position_id", openPos.ID), zap.String("symbol", symbol),
+		zap.String("side", sideString(sig.Side)), zap.String("status", store.PositionStatusClosing))
+
+	// (4) Возврат закрывающего request воркеру (размещение — Executor inline; обновление при результате).
 	req := &events.ExecutionRequest{
 		RequestID:  sig.RequestID,
 		PositionID: openPos.ID,
@@ -370,16 +410,26 @@ func (s *bookSegment) applyOpenResult(ctx context.Context, res *events.Execution
 	return nil
 }
 
-// applyCloseResult — результат закрытия (V-20): success → ClosePosition + удаление из канона;
-// failure → только снятие pending (позиция остаётся открытой, AC-ERR.4).
+// applyCloseResult — результат закрытия (t-27 треб. 7): success → ClosePosition (closing→closed) +
+// удаление из канона; failure → RevertClosing (closing→open, позиция остаётся открытой). Сбой персиста
+// перехода — критическая ошибка наверх (AC-ERR.4), pending снимать нельзя до успешного персиста.
 func (s *bookSegment) applyCloseResult(ctx context.Context, res *events.ExecutionResult, symbol string, pe pendingEntry) error {
 	if !res.Success {
+		// Неуспех: closing → open (RevertClosing), позиция остаётся открытой (AC-HAPPY.6). close_order_id
+		// очищается в БД (Q5); в памяти — тоже.
+		if err := s.book.positions.RevertClosing(ctx, pe.positionID); err != nil {
+			return errors.Wrapf(err, "failed to revert position %s to open", pe.positionID)
+		}
 		s.segMu.Lock()
+		if in := s.byPos[pe.positionID]; in != nil {
+			in.Status = store.PositionStatusOpen
+			in.CloseOrderID = nil
+		}
 		delete(s.pending, symbol)
 		s.segMu.Unlock()
-		s.book.logger.Warn("close order rejected, position stays open",
+		s.book.logger.Warn("close order rejected, position reverted to open",
 			zap.String("robot_id", s.robotID), zap.String("run_id", s.runID),
-			zap.String("symbol", symbol), zap.String("reason", res.Reason))
+			zap.String("position_id", pe.positionID), zap.String("symbol", symbol), zap.String("reason", res.Reason))
 		return nil
 	}
 
@@ -424,13 +474,17 @@ func (s *bookSegment) openOfLocked(symbol string) *store.FinamPosition {
 
 // addOpen атомарно добавляет открытую позицию в канон сегмента (byPos + bySymbol) и снимает
 // восстановленную pending по символу. Используется восстановлением (restoreOpen) — там pending
-// отсутствует, вечерняя секция чиста.
+// отсутствует, вечерняя секция чиста. Дедуп по positionID (AC-EDGE.16): повторный Restore того же
+// снимка (рестарт робота в переживающий сегмент) не задваивает позицию в bySymbol — идемпотентен.
 func (s *bookSegment) addOpen(p *store.FinamPosition) {
 	s.segMu.Lock()
+	defer s.segMu.Unlock()
+	if _, ok := s.byPos[p.ID]; ok {
+		return
+	}
 	s.byPos[p.ID] = p
 	s.bySymbol[p.Symbol] = append(s.bySymbol[p.Symbol], p)
 	delete(s.pendingPos, p.Symbol)
-	s.segMu.Unlock()
 }
 
 // removeByID возвращает срез без элемента с positionID (для bySymbol закрытия/пересоздания).

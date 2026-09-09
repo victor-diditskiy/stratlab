@@ -35,9 +35,11 @@ type fakePositions struct {
 	failMarkOpen  error
 	failMarkFail  error
 	failMarkPend  error
-	failClose     error
-	failGetOpen   error
-	failGetDrafts error
+	failMarkClose   error
+	failRevertClose error // сбой RevertClosing (AC-ERR.4, closing→open при отказе близ)
+	failClose       error
+	failGetOpen     error
+	failGetDrafts   error
 }
 
 func newFakePositions() *fakePositions {
@@ -118,6 +120,76 @@ func (f *fakePositions) ClosePosition(_ context.Context, id, closeOrderID string
 	p.CloseOrderID = &closeOrderID
 	p.ClosedAt = &closedAt
 	return nil
+}
+
+func (f *fakePositions) MarkClosing(_ context.Context, id, closeOrderID string, _ time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failMarkClose != nil {
+		return f.failMarkClose
+	}
+	p, ok := f.pos[id]
+	if !ok {
+		return store.ErrPositionNotFound
+	}
+	if p.Status != store.PositionStatusOpen {
+		return store.ErrPositionInvalidTransition
+	}
+	p.Status = store.PositionStatusClosing
+	if closeOrderID != "" {
+		oid := closeOrderID
+		p.CloseOrderID = &oid
+	}
+	return nil
+}
+
+func (f *fakePositions) RevertClosing(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failRevertClose != nil {
+		return f.failRevertClose
+	}
+	p, ok := f.pos[id]
+	if !ok {
+		return store.ErrPositionNotFound
+	}
+	if p.Status != store.PositionStatusClosing {
+		return store.ErrPositionInvalidTransition
+	}
+	p.Status = store.PositionStatusOpen
+	p.CloseOrderID = nil
+	return nil
+}
+
+func (f *fakePositions) SetCloseOrderID(_ context.Context, id, closeOrderID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p, ok := f.pos[id]
+	if !ok {
+		return store.ErrPositionNotFound
+	}
+	if p.Status != store.PositionStatusClosing {
+		return nil // как WHERE status=closing: чужие/не-closing не трогаем
+	}
+	if p.CloseOrderID != nil && *p.CloseOrderID == closeOrderID {
+		return nil // идемпотентно по уже-проставленному id
+	}
+	oid := closeOrderID
+	p.CloseOrderID = &oid
+	return nil
+}
+
+func (f *fakePositions) GetClosingOrOpenPositionsByRobot(_ context.Context, robotID string) ([]*store.FinamPosition, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []*store.FinamPosition
+	for _, p := range f.pos {
+		if p.RobotID == robotID && (p.Status == store.PositionStatusOpen || p.Status == store.PositionStatusClosing) {
+			c := *p
+			out = append(out, &c)
+		}
+	}
+	return out, nil
 }
 
 func (f *fakePositions) GetOpenPositionsByRobot(_ context.Context, robotID string) ([]*store.FinamPosition, error) {
@@ -230,12 +302,23 @@ func (f *fakeOrders) GetOrders(_ context.Context, _ string) ([]BrokerOrder, erro
 	return f.orders, nil
 }
 
-// brokerOrder строит BrokerOrder с меткой robotID:positionID:side (12g) и заданным статусом.
+// brokerOrder строит BrokerOrder с меткой robotID:positionID:side (12g) и заданным статусом (сторона BUY).
 func brokerOrder(robotID, positionID, orderID string, status orders.OrderStatus) BrokerOrder {
 	return BrokerOrder{
 		ID:      orderID,
 		Comment: fmt.Sprintf("%s:%s:BUY", robotID, positionID),
 		Status:  status,
+	}
+}
+
+// brokerOrderSide то же, что brokerOrder, но с явной стороной и временной меткой (t-27 сверка
+// направления/выбор «последней» заявки).
+func brokerOrderSide(robotID, positionID, orderID string, status orders.OrderStatus, side string, transactAt time.Time) BrokerOrder {
+	return BrokerOrder{
+		ID:         orderID,
+		Comment:    fmt.Sprintf("%s:%s:%s", robotID, positionID, side),
+		Status:     status,
+		TransactAt: transactAt,
 	}
 }
 

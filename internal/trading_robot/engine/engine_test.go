@@ -40,6 +40,11 @@ func openPos() *store.FinamPosition {
 	return &store.FinamPosition{Side: "BUY", Status: store.PositionStatusOpen}
 }
 
+// closingPos — held-позиция в процессе персистентного закрытия (t-27, AC-EDGE.16).
+func closingPos() *store.FinamPosition {
+	return &store.FinamPosition{ID: "pos-closing", Side: "BUY", Status: store.PositionStatusClosing}
+}
+
 // fakeStrategy — ручная реализация Strategy (вместо gomock-мока: тип engine.PriceHistory
 // в сигнатуре создал бы импорт-цикл с white-box-тестами). Фиксирует свечу, позицию,
 // длину истории и ключи карты на каждый вызов; умеет падать по счётчику/по индексам.
@@ -55,6 +60,7 @@ type fakeStrategy struct {
 	err      error
 	errTimes int          // вернуть err первые errTimes вызовов, затем nil
 	failAt   map[int]bool // если не nil, вернуть err на указанных индексах вызовов (1-based)
+	panicOn  bool         // Задача 5: паниковать в HandleCandle (проверка crash-barrier движка)
 }
 
 func (f *fakeStrategy) Name() string { return f.name }
@@ -62,6 +68,11 @@ func (f *fakeStrategy) Name() string { return f.name }
 func (f *fakeStrategy) HandleCandle(ctx context.Context, history *PriceHistory, latestCandle *store.PriceCandle, position *store.FinamPosition, cachedCandle bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+
+	// Задача 5: имитация паники стратегии в решении (движок обязан эскалировать, а не продолжить).
+	if f.panicOn {
+		panic("fakeStrategy boom")
+	}
 
 	// Исторические (cached) свечи «в решения не идут» (AC-HAPPY.16) — как реальная стратегия,
 	// фейк их пропускает. Это ключевой для отладки фиче: движок передаёт cachedCandle,
@@ -269,22 +280,6 @@ func waitErrClose(t *testing.T, ch <-chan error) {
 	}
 }
 
-// waitErrCloseClean дожидается закрытия errChan и ПРОВЕРЯЕТ, что движок не отправлял
-// ошибку (чистый stop без эскалации — как при наступлении last day of appeal).
-func waitErrCloseClean(t *testing.T, ch <-chan error) {
-	t.Helper()
-	timeout := time.After(2 * time.Second)
-	for {
-		select {
-		case v, ok := <-ch:
-			require.False(t, ok, "ожидался чистый stop без значения в errChan, получено значение: %v", v)
-			return
-		case <-timeout:
-			t.Fatal("timeout waiting for errChan to close")
-		}
-	}
-}
-
 // assertNoErrValue проверяет, что errChan не содержит значений и не закрыт (движок жив).
 func assertNoErrValue(t *testing.T, ch <-chan error) {
 	t.Helper()
@@ -294,6 +289,18 @@ func assertNoErrValue(t *testing.T, ch <-chan error) {
 	case <-time.After(100 * time.Millisecond):
 		// ok — в канале ничего нет
 	}
+}
+
+// waitBizStop дожидается типизированного бизнес-стопа BizStop в errChan (Q7, AC-ERR.2/EDGE.6):
+// значение ДО закрытия канала, затем канал закрывается. Любое другое значение или пустой
+// close — фейл (классифицировались бы супервизором как crash/stopped, а не last_day).
+func waitBizStop(t *testing.T, ch <-chan error) {
+	t.Helper()
+	err := readErr(t, ch)
+	var bs *BizStop
+	require.True(t, errors.As(err, &bs),
+		"ожидался BizStop в errChan, получено: %v (%T)", err, err)
+	waitErrClose(t, ch)
 }
 
 // waitHandled дожидается, пока стратегия обработает n свечей.
@@ -308,7 +315,7 @@ func startWithEmptyHistory(t *testing.T, fx *engineFixture, brokerTime time.Time
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	fx.prov.EXPECT().
-		ForLastDays(gomock.Any(), testSymbol, marketdata.TimeFrame_TIME_FRAME_M1, int64(5)).
+		ForPreviousPeriod(gomock.Any(), testSymbol, marketdata.TimeFrame_TIME_FRAME_M1, gomock.Any(), gomock.Any()).
 		Return([]*store.PriceCandle{}, nil)
 	fx.svc.EXPECT().GetTime(gomock.Any()).Return(brokerTime, nil).AnyTimes()
 	errC := fx.e.Run(ctx, testSymbol)
@@ -391,7 +398,7 @@ func TestEngine_Run_GetHistoryError(t *testing.T) {
 
 		fx := newEngine(ctrl)
 		fx.prov.EXPECT().
-			ForLastDays(gomock.Any(), testSymbol, marketdata.TimeFrame_TIME_FRAME_M1, int64(5)).
+			ForPreviousPeriod(gomock.Any(), testSymbol, marketdata.TimeFrame_TIME_FRAME_M1, gomock.Any(), gomock.Any()).
 			Return(nil, sentinelErr)
 
 		ctx, cancel := context.WithCancel(context.Background())
@@ -432,7 +439,7 @@ func TestEngine_Run_GetTimeError(t *testing.T) {
 
 		fx := newEngine(ctrl)
 		fx.prov.EXPECT().
-			ForLastDays(gomock.Any(), testSymbol, marketdata.TimeFrame_TIME_FRAME_M1, int64(5)).
+			ForPreviousPeriod(gomock.Any(), testSymbol, marketdata.TimeFrame_TIME_FRAME_M1, gomock.Any(), gomock.Any()).
 			Return([]*store.PriceCandle{}, nil)
 		fx.svc.EXPECT().GetTime(gomock.Any()).Return(time.Time{}, sentinelErr)
 
@@ -453,7 +460,7 @@ func TestEngine_Run_GetTimeError(t *testing.T) {
 
 		fx := newEngine(ctrl)
 		fx.prov.EXPECT().
-			ForLastDays(gomock.Any(), testSymbol, marketdata.TimeFrame_TIME_FRAME_M1, int64(5)).
+			ForPreviousPeriod(gomock.Any(), testSymbol, marketdata.TimeFrame_TIME_FRAME_M1, gomock.Any(), gomock.Any()).
 			Return([]*store.PriceCandle{}, nil)
 		fx.svc.EXPECT().GetTime(gomock.Any()).Return(time.Time{}, sentinelErr)
 
@@ -758,7 +765,7 @@ func TestEngine_Run_ContextCancellation(t *testing.T) {
 		fx := newEngine(ctrl)
 		cancelled, cancel := context.WithCancel(context.Background())
 		fx.prov.EXPECT().
-			ForLastDays(gomock.Any(), testSymbol, marketdata.TimeFrame_TIME_FRAME_M1, int64(5)).
+			ForPreviousPeriod(gomock.Any(), testSymbol, marketdata.TimeFrame_TIME_FRAME_M1, gomock.Any(), gomock.Any()).
 			Return([]*store.PriceCandle{}, nil)
 		fx.svc.EXPECT().GetTime(gomock.Any()).Return(time.Time{}, nil).AnyTimes()
 		_ = fx.e.Run(cancelled, testSymbol)
@@ -779,7 +786,7 @@ func TestEngine_Run_NoCandle_StillAlive(t *testing.T) {
 
 	fx := newEngine(ctrl)
 	fx.prov.EXPECT().
-		ForLastDays(gomock.Any(), testSymbol, marketdata.TimeFrame_TIME_FRAME_M1, int64(5)).
+		ForPreviousPeriod(gomock.Any(), testSymbol, marketdata.TimeFrame_TIME_FRAME_M1, gomock.Any(), gomock.Any()).
 		Return([]*store.PriceCandle{}, nil).Times(1)
 	fx.svc.EXPECT().GetTime(gomock.Any()).Return(time.Time{}, nil).Times(1)
 
@@ -862,7 +869,7 @@ func TestEngine_GetHistory(t *testing.T) {
 
 		c1 := candleAt(time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC), 1)
 		c2 := candleAt(time.Date(2026, 1, 1, 10, 1, 0, 0, time.UTC), 2)
-		prov.EXPECT().ForLastDays(gomock.Any(), testSymbol, marketdata.TimeFrame_TIME_FRAME_M1, int64(5)).
+		prov.EXPECT().ForPreviousPeriod(gomock.Any(), testSymbol, marketdata.TimeFrame_TIME_FRAME_M1, gomock.Any(), gomock.Any()).
 			Return([]*store.PriceCandle{c1, c2}, nil)
 
 		ph, err := e.getHistory(context.Background(), testSymbol)
@@ -881,7 +888,7 @@ func TestEngine_GetHistory(t *testing.T) {
 
 		prov := clientmock.NewMockLatestCandlesProvider(ctrl)
 		e := &engine{latestCandlesProvider: prov, logger: zap.NewNop()}
-		prov.EXPECT().ForLastDays(gomock.Any(), testSymbol, marketdata.TimeFrame_TIME_FRAME_M1, int64(5)).
+		prov.EXPECT().ForPreviousPeriod(gomock.Any(), testSymbol, marketdata.TimeFrame_TIME_FRAME_M1, gomock.Any(), gomock.Any()).
 			Return(nil, sentinelErr)
 
 		ph, err := e.getHistory(context.Background(), testSymbol)
@@ -896,7 +903,7 @@ func TestEngine_GetHistory(t *testing.T) {
 
 		prov := clientmock.NewMockLatestCandlesProvider(ctrl)
 		e := &engine{latestCandlesProvider: prov, logger: zap.NewNop()}
-		prov.EXPECT().ForLastDays(gomock.Any(), testSymbol, marketdata.TimeFrame_TIME_FRAME_M1, int64(5)).
+		prov.EXPECT().ForPreviousPeriod(gomock.Any(), testSymbol, marketdata.TimeFrame_TIME_FRAME_M1, gomock.Any(), gomock.Any()).
 			Return([]*store.PriceCandle{}, nil)
 
 		ph, err := e.getHistory(context.Background(), testSymbol)
@@ -995,7 +1002,8 @@ func TestEngine_IsLastDayOfAppeal(t *testing.T) {
 // ---------- Run: stop по last day of appeal ----------
 
 // TestEngine_Run_LastDayOfAppeal_NoPosition_Stops — при наступлении последнего дня обращения
-// без открытой позиции движок штатно останавливается (WARN) и НЕ вызывает стратегию
+// без открытой позиции движок отправляет типизированный бизнес-стоп BizStop (AC-ERR.2/EDGE.6:
+// супервизор финализирует last_day как stopped без авто-рестарта) и НЕ вызывает стратегию
 // (не нужно открывать в последний день).
 func TestEngine_Run_LastDayOfAppeal_NoPosition_Stops(t *testing.T) {
 	ctrl := gomock.NewController(t)
@@ -1007,7 +1015,7 @@ func TestEngine_Run_LastDayOfAppeal_NoPosition_Stops(t *testing.T) {
 
 	fx.e.SendPrice(ctx, candleAt(time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC), 1))
 
-	waitErrCloseClean(t, errC) // чистый stop без эскалации в errChan
+	waitBizStop(t, errC) // значение BizStop ДО закрытия канала, не краш и не пустой stopped
 	require.True(t, fx.e.priceChanClosed.Load())
 	require.Zero(t, fx.strat.len(), "без позиции в last day движок останавливается до вызова стратегии")
 }
@@ -1046,9 +1054,28 @@ func TestEngine_Run_LastDayOfAppeal_OpenPosition_After10_Stops(t *testing.T) {
 
 	fx.e.SendPrice(ctx, candleAt(time.Date(2026, 1, 5, 11, 0, 0, 0, time.UTC), 1))
 
-	waitErrCloseClean(t, errC)
+	waitBizStop(t, errC) // CRITICAL-ветка last-day тоже BizStop, а не пустой stopped
 	require.True(t, fx.e.priceChanClosed.Load())
 	require.Zero(t, fx.strat.len(), "при открытой позиции после 10:00 движок останавливается до стратегии")
+}
+
+// TestEngine_Run_LastDayOfAppeal_Closing_After10_BizStopNoCrash — AC-EDGE.16: held-closing в последний
+// день ПОСЛЕ 10:00 трактуется как близ-идущая: движок останавливается корректным last_day-BizStop
+// (stopped), НЕ формируя ложный CRITICAL «has open position» (close_order идёт/доверен брокеру).
+func TestEngine_Run_LastDayOfAppeal_Closing_After10_BizStopNoCrash(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	fx := newEngineWithSecurities(ctrl, []*store.Security{secWithLastDay(lDayForTest)})
+	fx.pm.setPosition(closingPos())
+	ctx, cancel, errC := startWithEmptyHistory(t, fx, time.Time{})
+	defer cancel()
+
+	fx.e.SendPrice(ctx, candleAt(time.Date(2026, 1, 5, 11, 0, 0, 0, time.UTC), 1))
+
+	waitBizStop(t, errC) // корректный last_day-стоп (НЕ crash-значение)
+	require.True(t, fx.e.priceChanClosed.Load())
+	require.Zero(t, fx.strat.len(), "held-closing в last day останавливает движок до стратегии (без CRITICAL)")
 }
 
 // TestEngine_Run_NotLastDayOfAppeal_Continues — до наступления последнего дня обращения движок
@@ -1068,4 +1095,67 @@ func TestEngine_Run_NotLastDayOfAppeal_Continues(t *testing.T) {
 
 	cancel()
 	waitErrClose(t, errC)
+}
+
+// TestEngine_StrategyPanic_Crashes — Задача 5, п.1 (per-robot crash barrier): паника стратегии в
+// HandleCandle эскалируется в errChan ЗНАЧЕНИЕМ (+close), а НЕ тихим close-без-значения. Наблюдатель
+// (r.observe) классифицирует значение как ReasonCrash (backoff + авто-рестарт), а закрытие-без-значения
+// ушло бы в stopped/lost.
+func TestEngine_StrategyPanic_Crashes(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	fx := newEngine(ctrl)
+	fx.strat.panicOn = true
+
+	ctx, cancel, errC := startWithEmptyHistory(t, fx, time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC))
+	defer cancel()
+
+	fx.e.SendPrice(ctx, candleAt(time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC), 10))
+
+	err := readErr(t, errC) // значение ДО закрытия канала
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "strategy panic")
+}
+
+// TestEngine_HealthSnapshot — R6.28/AC-HAPPY.12: снимок отражает факты владельца —
+// до Run: nil-состояние (LastProcessedAt zero, LoopAlive false, ErrChOpen false, ContextDone false);
+// после обработки свечи: LastProcessedAt заполнен, LoopAlive true; после отмены ctx: ContextDone true;
+// после терминации движка: ErrChOpen false, LoopAlive false.
+func TestEngine_HealthSnapshot(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	fx := newEngine(ctrl)
+
+	// До Run — факты отсутствия запуска.
+	h := fx.e.HealthSnapshot()
+	require.True(t, h.LastProcessedAt.IsZero(), "до Run свечей не было")
+	require.False(t, h.LoopAlive)
+	require.False(t, h.ErrChOpen)
+	require.False(t, h.ContextDone)
+
+	ctx, cancel, errC := startWithEmptyHistory(t, fx, time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC))
+	defer cancel()
+
+	// После Run: цикл жив, errChan открыт, контекст не отменён.
+	h = fx.e.HealthSnapshot()
+	require.True(t, h.LoopAlive)
+	require.True(t, h.ErrChOpen)
+	require.False(t, h.ContextDone)
+
+	fx.e.SendPrice(ctx, candleAt(time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC), 10))
+	waitHandled(t, fx.strat, 1)
+
+	require.Eventually(t, func() bool {
+		return !fx.e.HealthSnapshot().LastProcessedAt.IsZero()
+	}, time.Second, time.Millisecond, "после обработки свечи LastProcessedAt заполнен")
+
+	// Отмена контекста → ContextDone; движок завершается → LoopAlive false, ErrChOpen false.
+	cancel()
+	waitErrClose(t, errC)
+
+	require.Eventually(t, func() bool {
+		h := fx.e.HealthSnapshot()
+		return !h.LoopAlive && !h.ErrChOpen && h.ContextDone
+	}, time.Second, time.Millisecond,
+		"после остановки: LoopAlive=false, ErrChOpen=false, ContextDone=true")
 }

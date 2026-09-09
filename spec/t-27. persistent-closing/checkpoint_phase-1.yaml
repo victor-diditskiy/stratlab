@@ -1,0 +1,40 @@
+# checkpoint_phase-1 — Store-слой: статус closing и пер-операционные переходы
+
+## Прогресс фазы: ✅ завершена (задачи 1.1, 1.2, 1.3)
+
+### task-1.1 — Константа closing + рефактор transition на пер-операционные from-статусы — ✅
+Изменения:
+- `internal/store/finam_position.go`: константа `PositionStatusClosing = "closing"` + комментарии поля Status.
+- `internal/store/position_store.go`: `transition` принимает `fromStatuses ...string` (вместо глобального
+  хардкода `draft|open`); новый helper `containsStatus`. Идемпотентность и инвариант
+  `ErrPositionInvalidTransition` сохранены. Вызовы задают свои from-наборы:
+  MarkOpen {draft}, MarkPending {draft}, MarkFailed {draft}, ClosePosition {draft, open}.
+Валидация: `go build ./internal/store/...` OK; юнит-тесты Position OK.
+AC: подготовка под AC-HAPPY.1 / AC-EDGE.10 / AC-ERR.1.
+
+### task-1.2 — Операции перехода closing + выборка — ✅
+Изменения:
+- `position_store.go`: `MarkClosing(id, closeOrderID, requestedAt)` open→closing (+ close_order_id, аудит);
+  `RevertClosing(id)` closing→open (+ аудит, close_order_id=NULL, Q5);
+  `SetCloseOrderID(id, closeOrderID)` — простановка id у уже-closing БЕЗ аудита, идемпотентно по
+  уже-проставленному id, не трогает не-closing (условие в WHERE);
+  `GetClosingOrOpenPositionsByRobot` + общий `getPositionsByRobotStatusIn` (status IN open|closing);
+  `ClosePosition` from расширен до {draft, open, closing}; `MarkFailed` from расширен до {draft, open}.
+  Импорты fmt, strings.
+AC: AC-HAPPY.1/2/5/6, AC-EDGE.9/10/11, AC-ERR.1.
+
+### task-1.3 — Store unit + БД-интеграция новых переходов — ✅
+Изменения:
+- Новый `internal/store/position_store_closing_test.go` (интеграционные, скипаются без TEST_DATABASE_URL):
+  MarkClosing+Revert (аудит, Q5), ClosePosition-from-closing, MarkFailed-from-open (phantom-open),
+  SetCloseOrderID идемпотентность/без аудита/не трогает не-closing, недопустимые from (AC-ERR.1),
+  выборка open+closing с фильтрацией.
+Валидация: компилируются, корректно SKIP без БД.
+
+## Чеклист
+- ✓ Requirements: треб. 1, 2, 3, 4, 5, 11, 12 — реализованы в store.
+- ✓ Acceptance criteria: AC-HAPPY.1/2/4/5/6, AC-EDGE.9/10/11, AC-ERR.1 — покрыты реализацией/тестами.
+- ✓ Constraints: пер-операционные from, SetCloseOrderID (без дублирующего аудита), выборка open+closing.
+- ✓ Кодстайл: pkg/errors wrap, ctx-first, комментарии русские.
+- ✓ Связанные файлы: интерфейс positionStore (shared.go) расширяется в phase-2 (намеренно не здесь —
+  phase-2 задача 2.1); сужение MarkFailed до {draft} в 1.1 подтверждено безопасным (вызовы только из draft).

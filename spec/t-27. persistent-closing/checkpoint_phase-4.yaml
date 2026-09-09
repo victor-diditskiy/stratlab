@@ -1,0 +1,21 @@
+# checkpoint_phase-4 — Движок: last-day при held-closing
+
+## Прогресс фазы: ✅ завершена (задача 4.1)
+
+### task-4.1 — last-day: closing как близ-идущая, корректный stop — ✅
+Изменения:
+- `engine.go` (last-day ветка, `position != nil && hour > 10`): если `position.Status ==
+  store.PositionStatusClosing` — трактуется как близ-идущая: Info/Warn-лог «CLOSE IN PROGRESS» +
+  корректный `sendBizStop` (last_day → stopped) БЕЗ ложного CRITICAL «has open position». Стратегия
+  universal_classic не тронута.
+- `engine_test.go`: helper `closingPos()` + тест
+  `TestEngine_Run_LastDayOfAppeal_Closing_After10_BizStopNoCrash` (AC-EDGE.16): held-closing в last day
+  после 10:00 → корректный BizStop, не crash-значение.
+Валидация: `go test ./internal/trading_robot/engine/ -run LastDay` — зелёные (включая новый).
+
+## Чеклист
+- ✓ Requirements: треб. 15/AC-EDGE.16 (движок трактует closing как близ-идущую в last day).
+- ✓ Acceptance: AC-EDGE.16.
+- ✓ Constraints: engine-раздел — НЕ CRITICAL для closing, стратегия не трогается; isLastDayOfAppeal не менялась.
+- ✓ Кодстайл: wrap-free логи, русские комментарии.
+- ✓ Связанные файлы: движок зависим только от store.PositionStatusClosing (константа из phase-1), импорт есть.

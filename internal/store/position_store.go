@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/pkg/errors"
@@ -137,14 +139,32 @@ func (s *PositionStore) GetDraftPositionsByRobot(ctx context.Context, robotID st
 }
 
 func (s *PositionStore) getPositionsByRobotStatus(ctx context.Context, robotID, status string) ([]*FinamPosition, error) {
+	return s.getPositionsByRobotStatusIn(ctx, robotID, status)
+}
+
+// GetClosingOrOpenPositionsByRobot возвращает позиции робота со статусом open ИЛИ closing
+// (t-27 треб. 5): единый набор для восстановления и сверки закрываемых позиций (AC-HAPPY.4/5/6).
+func (s *PositionStore) GetClosingOrOpenPositionsByRobot(ctx context.Context, robotID string) ([]*FinamPosition, error) {
+	return s.getPositionsByRobotStatusIn(ctx, robotID, PositionStatusOpen, PositionStatusClosing)
+}
+
+// getPositionsByRobotStatusIn выбирает позиции робота, чей статус входит в statuses.
+func (s *PositionStore) getPositionsByRobotStatusIn(ctx context.Context, robotID string, statuses ...string) ([]*FinamPosition, error) {
 	db := s.getDB(ctx)
 
+	ph := make([]string, len(statuses))
+	args := make([]interface{}, 0, len(statuses)+1)
+	args = append(args, robotID)
+	for i, st := range statuses {
+		ph[i] = fmt.Sprintf("$%d", i+2)
+		args = append(args, st)
+	}
+
 	rows, err := db.QueryContext(ctx,
-		`SELECT `+positionColumns+` FROM finam_positions WHERE robot_id = $1 AND status = $2 ORDER BY opened_at`,
-		robotID, status,
-	)
+		`SELECT `+positionColumns+` FROM finam_positions WHERE robot_id = $1 AND status IN (`+
+			strings.Join(ph, ",")+`) ORDER BY opened_at`, args...)
 	if err != nil {
-		return nil, errors.Wrapf(err, "failed to get positions status %s for robot %s", status, robotID)
+		return nil, errors.Wrapf(err, "failed to get positions status %v for robot %s", statuses, robotID)
 	}
 	defer rows.Close()
 
@@ -191,11 +211,12 @@ func (s *PositionStore) MarkOpen(ctx context.Context, id, openOrderID string, op
 			return errors.Wrapf(ErrPositionNotFound, "position %s to open", id)
 		}
 		return nil
-	}, openOrderID, nil)
+	}, openOrderID, nil, PositionStatusDraft)
 }
 
-// MarkFailed переводит draft → failed (сбой исполнения или откат «зависшего» draft, AC-ERR.1/26a),
-// атомарно с записью аудита. Идемпотентен для already-failed; переход не из draft — ошибка.
+// MarkFailed переводит draft|open → failed (сбой исполнения, откат «зависшего» draft либо
+// phantom-open open_not_confirmed, AC-ERR.1/26a, t-27 треб. 12), атомарно с записью аудита.
+// Идемпотентен для already-failed; переход не из draft|open — ошибка.
 // reason используется только для логируемого/диагностируемого смысла, в БД не хранится.
 func (s *PositionStore) MarkFailed(ctx context.Context, id, reason string) error {
 	return s.transition(ctx, id, PositionStatusFailed, func(tctx context.Context, p *FinamPosition) error {
@@ -210,7 +231,7 @@ func (s *PositionStore) MarkFailed(ctx context.Context, id, reason string) error
 			return errors.Wrapf(ErrPositionNotFound, "position %s to fail", id)
 		}
 		return nil
-	}, "", ptrStr(reason))
+	}, "", ptrStr(reason), PositionStatusDraft, PositionStatusOpen)
 }
 
 // MarkPending переводит draft → pending (восстановление позиции по активной неисполненной
@@ -233,13 +254,13 @@ func (s *PositionStore) MarkPending(ctx context.Context, id, openOrderID string)
 			return errors.Wrapf(ErrPositionNotFound, "position %s to pending", id)
 		}
 		return nil
-	}, openOrderID, nil)
+	}, openOrderID, nil, PositionStatusDraft)
 }
 
 // ClosePosition закрывает позицию (status = 'closed') с закрывающим ордером/временем и данными,
-// атомарно с записью аудита open → closed (треб. 26, [F]; AC-HAPPY.5/AC-RACE.5).
-// Цена закрытия/комиссия/PnL передаются как *decimal.Decimal (на реальном пути NULL).
-// Идемпотентен для уже закрытой позиции.
+// атомарно с записью аудита → closed (треб. 26, [F]; AC-HAPPY.5/AC-RACE.5; t-27 closing→closed).
+// Допустимые исходные статусы: draft|open|closing. Цена закрытия/комиссия/PnL передаются как
+// *decimal.Decimal (на реальном пути NULL). Идемпотентен для уже закрытой позиции.
 func (s *PositionStore) ClosePosition(ctx context.Context, id string, closeOrderID string, closedAt time.Time,
 	closePrice, commission, pnl *decimal.Decimal) error {
 	return s.transition(ctx, id, PositionStatusClosed, func(tctx context.Context, p *FinamPosition) error {
@@ -257,13 +278,82 @@ func (s *PositionStore) ClosePosition(ctx context.Context, id string, closeOrder
 			return errors.Wrapf(ErrPositionNotFound, "position %s to close", id)
 		}
 		return nil
-	}, closeOrderID, nil)
+	}, closeOrderID, nil, PositionStatusDraft, PositionStatusOpen, PositionStatusClosing)
+}
+
+// MarkClosing переводит open → closing (персистентный transient до размещения близ-ордера,
+// t-27 треб. 2/6, AC-HAPPY.1), атомарно с записью аудита; проставляет close_order_id (если не пуст).
+// Идемпотентен для already-closing; переход не из open — ошибка. requestedAt — запрошенное время
+// закрытия (для диагностики/будущего использования; в БД не пишется).
+func (s *PositionStore) MarkClosing(ctx context.Context, id, closeOrderID string, requestedAt time.Time) error {
+	var closeOrderIDArg interface{}
+	if closeOrderID != "" {
+		closeOrderIDArg = closeOrderID
+	}
+	return s.transition(ctx, id, PositionStatusClosing, func(tctx context.Context, p *FinamPosition) error {
+		res, err := s.getDB(tctx).ExecContext(tctx, `
+			UPDATE finam_positions
+			SET status = $2, close_order_id = $3, updated_at = NOW()
+			WHERE id = $1`,
+			id, PositionStatusClosing, closeOrderIDArg,
+		)
+		if err != nil {
+			return errors.Wrapf(err, "failed to mark position %s closing", id)
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return errors.Wrapf(ErrPositionNotFound, "position %s to closing", id)
+		}
+		return nil
+	}, closeOrderID, nil, PositionStatusOpen)
+}
+
+// RevertClosing переводит closing → open (близ не подтверждён: отказан брокером либо на рестарте
+// эффективного близ-ордера нет, t-27 треб. 3/7, AC-HAPPY.6), атомарно с записью аудита.
+// close_order_id очищается (Q5 — ордер не подтвердил закрытие). Идемпотентен для already-open;
+// переход не из closing — ошибка.
+func (s *PositionStore) RevertClosing(ctx context.Context, id string) error {
+	return s.transition(ctx, id, PositionStatusOpen, func(tctx context.Context, p *FinamPosition) error {
+		res, err := s.getDB(tctx).ExecContext(tctx, `
+			UPDATE finam_positions
+			SET status = $2, close_order_id = NULL, updated_at = NOW()
+			WHERE id = $1`,
+			id, PositionStatusOpen,
+		)
+		if err != nil {
+			return errors.Wrapf(err, "failed to revert position %s to open", id)
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return errors.Wrapf(ErrPositionNotFound, "position %s to open", id)
+		}
+		return nil
+	}, "", nil, PositionStatusClosing)
+}
+
+// SetCloseOrderID проставляет/сверяет close_order_id у уже-closing позиции с активным близ-ордером
+// (t-27 треб. 11, AC-HAPPY.5). НЕ переход статуса → НЕ пишет аудит-запись (аудит закрытия случится
+// при ClosePosition/RevertClosing). Идемпотентен: если close_order_id уже равен заданному — no-op;
+// условие в WHERE гарантирует, что не-`closing`/чужие позиции не трогаются (после close/revert не
+// перетирает close_order_id подтверждённого закрытия).
+func (s *PositionStore) SetCloseOrderID(ctx context.Context, id, closeOrderID string) error {
+	db := s.getDB(ctx)
+	_, err := db.ExecContext(ctx, `
+		UPDATE finam_positions
+		SET close_order_id = $2, updated_at = NOW()
+		WHERE id = $1 AND status = $3 AND (close_order_id IS NULL OR close_order_id <> $2)`,
+		id, closeOrderID, PositionStatusClosing,
+	)
+	if err != nil {
+		return errors.Wrapf(err, "failed to set close order id for closing position %s", id)
+	}
+	return nil
 }
 
 // transition — общий транзакционный переход статуса: проверка допустимости, применение
-// изменения (apply), атомарная запись аудита from→to. Идемпотентность для to-status.
-// orderID/requestID прокидываются в аудит-запись при наличии.
-func (s *PositionStore) transition(ctx context.Context, id, toStatus string, apply func(tctx context.Context, p *FinamPosition) error, orderID string, requestID *string) error {
+// изменения (apply), атомарная запись аудита from→to. fromStatuses задаёт набор ИСХОДНЫХ статусов,
+// из которых допустим переход (per-операционная валидация, t-27 — не глобальный хардкод draft|open).
+// Идемпотентность для to-status: уже-в-целевом — no-op. Недопустимый исходный статус →
+// ErrPositionInvalidTransition. orderID/requestID прокидываются в аудит-запись при наличии.
+func (s *PositionStore) transition(ctx context.Context, id, toStatus string, apply func(tctx context.Context, p *FinamPosition) error, orderID string, requestID *string, fromStatuses ...string) error {
 	return s.inTx(ctx, func(tctx context.Context) error {
 		p, err := s.GetPositionByID(tctx, id)
 		if err != nil {
@@ -275,7 +365,7 @@ func (s *PositionStore) transition(ctx context.Context, id, toStatus string, app
 		if p.Status == toStatus {
 			return nil // идемпотентно: повторная доставка не ломает статус (AC-EDGE.10)
 		}
-		if p.Status != PositionStatusDraft && p.Status != PositionStatusOpen {
+		if !containsStatus(fromStatuses, p.Status) {
 			return errors.Wrapf(ErrPositionInvalidTransition, "from %s to %s", p.Status, toStatus)
 		}
 
@@ -298,6 +388,16 @@ func (s *PositionStore) transition(ctx context.Context, id, toStatus string, app
 			OrderID:    orderIDPtr,
 		})
 	})
+}
+
+// containsStatus сообщает, присутствует ли статус s в наборе fromStatuses.
+func containsStatus(fromStatuses []string, s string) bool {
+	for _, fs := range fromStatuses {
+		if fs == s {
+			return true
+		}
+	}
+	return false
 }
 
 // insertEvent добавляет запись в position_events (audit-trail, append-only).

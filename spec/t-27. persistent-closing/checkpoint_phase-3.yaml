@@ -1,0 +1,48 @@
+# checkpoint_phase-3 — Восстановление open|closing (book_recovery + facade)
+
+## Прогресс фазы: ✅ завершена (задачи 3.1, 3.2, 3.3)
+
+### task-3.1 — RestorePositions: единый алгоритм сверки open|closing — ✅
+Изменения (`book_recovery.go`, переписан):
+- `RestorePositions`: выборка open|closing (target) ДО восстановления draft (фикс: draft→open не
+  захватывается повторно и не phantom-откатывается); draft-обработка через local order + брокерскую
+  сверку (26a); ранний выход из GetOrders если сверять нечего (AC-EDGE.15/12b); GetOrders один раз.
+- `reconcileOpenClosing`: (1) эффективный близ-ордер (side=opposite, последний по TransactAt):
+  FILLED→ClosePosition(closed, удалить из held), активный→closing (MarkClosing для open / SetCloseOrderID
+  для уже-closing) БЕЗ повторного размещения, терминальный→(2); (2) сверка открывающего (side==Side):
+  FILLED→open (closing→RevertClosing), активный→held+Warn без отката, отсутствует/терминальный→phantom-open
+  (open→MarkFailed; closing→RevertClosing затем MarkFailed), удалить из held.
+- Helpers: lastMatchingOrder (choice по TransactAt/AcceptAt), orderSide, orderTime, opposite, readPosition,
+  addClosing, removeFromHeld, restoreCloseClosed/restoreCloseActive/restoreOpenConfirmed/restoreOpenActiveWarn/
+  restorePhantomOpen.
+AC: AC-HAPPY.4/5/6, AC-EDGE.1/2/3/4/8/11/12/13/15, AC-ERR.2/3.
+
+### task-3.2 — Facade.Restore: без re-issue, логирование — ✅
+Изменения: фасад не потребовал правок — `Restore` (facade.go:176) уже не публикует близ-сигнал и не
+пере-размещает (треб. 13, Q1); критический сбой эскалируется (AC-ERR.2). Логирование восстановленных
+closing (robot_id/run_id/symbol/position_id/order_id + причина) — в book_recovery (restoreCloseClosed/
+restoreCloseActive). Метрика held-closing — вне t-27 (Q8).
+AC: AC-HAPPY.5 (нет повторного размещения архитектурно).
+
+### task-3.3 — Book_recovery unit-тесты (таблица) — ✅
+Изменения:
+- Новый `book_recovery_closing_test.go`: FilledClose→closed (closing|open), ActiveClose→closing trusted +
+  SetCloseOrderID, open+ActiveClose→closing, closing+открывающая FILLED→open (revert + Q5), phantom-open→failed,
+  выбор последней близ-заявки по TransactAt (AC-EDGE.1), направление близ (BUY-заявка не закрывает), чужой
+  robotID игнорируется, ре-enter GetOrders NOT called (AC-EDGE.15), GetOrders error → критическая (AC-ERR.2),
+  активный открывающий → open+held (AC-EDGE.13).
+- helper brokerOrderSide.
+- Старые restore-тесты адаптированы под новую семантику (open-позиция подтверждается открывающим FILLED:
+  TestBook_RestoreLoadsOpenIntoCanon, TestBook_RestoreTwice_Idempotent, TestFacade_RestoreThroughFacade).
+Валидация: `go test ./internal/trading_robot/...` — все пакеты зелёные.
+
+## Чеклист
+- ✓ Requirements: треб. 10, 11, 12, 12b, 13, 14 — реализованы в book_recovery/facade.
+- ✓ Acceptance: AC-HAPPY.4/5/6, AC-EDGE.1/2/3/4/8/11/12/13/15, AC-ERR.2/3 — покрыты unit-тестами.
+- ✓ Constraints: доверие активному близ-ордеру без re-place; SetCloseOrderID; ранний выход; held-closing;
+  phantom-open → MarkFailed (open_not_confirmed); логирование restored closing.
+- ✓ Кодстайл: pkg/errors wrap, ctx-first, русские комментарии.
+- ✓ Связанные файлы: восстановление open больше не «как есть», а сверяется — адаптированы 3 старых теста.
+- ⚠ Отложено как e2e (вне юнит-фазы): cmd-уровень recordingOrderPlacer не готов; отсутствие повторного
+  размещения в книге доказано архитектурно (Restore не публикует близ и не вызывает placer) + тест
+  ActiveCloseTrusted. Финализировать при 06-final-verification при необходимости.

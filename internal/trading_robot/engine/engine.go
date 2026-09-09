@@ -8,7 +8,8 @@ package engine
 import (
 	"context"
 	stderrors "errors"
-	"github.com/victor-diditskiy/finam-downloader/internal/tools"
+	"fmt"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -19,10 +20,31 @@ import (
 
 	finamclient "github.com/victor-diditskiy/finam-downloader/internal/finam/client"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/finam-downloader/internal/tools"
 )
 
 type Engine interface {
 	Run(ctx context.Context, symbol string) <-chan error
+	// SendPrice доставляет свечу в движок (обязателен: движок — RealtimePriceSubscriber провайдера,
+	// runner подписывает его интерфейсно, R2.9/AC-HAPPY.4).
+	SendPrice(ctx context.Context, price *store.PriceCandle)
+	// HealthSnapshot отдаёт хелс-снимок движка (R6.28/AC-HAPPY.12, интерфейс-задел t-24;
+	// построение наблюдаемости поверх — t-26): свежесть цен (lastProcessedAt), живость
+	// цикла решений, открытость errChan, живость контекста запуска.
+	HealthSnapshot() HealthInfo
+}
+
+// HealthInfo — хелс-снимок движка (задел для наблюдаемости t-26). Все поля — факты владельца
+// (движка), читаются атомиками без блокировок.
+type HealthInfo struct {
+	// LastProcessedAt — время обработки последней свечи (zero — свечей ещё не было: прогрев).
+	LastProcessedAt time.Time
+	// LoopAlive — жива ли горутина цикла решений (run ещё не завершилась).
+	LoopAlive bool
+	// ErrChOpen — открыт ли канал ошибок (терминации ещё не было).
+	ErrChOpen bool
+	// ContextDone — отменён ли контекст запуска (движок штатно останавливается).
+	ContextDone bool
 }
 
 // Порог эскалации ошибок стратегии: N последовательных ошибок HandleCandle переводят
@@ -63,6 +85,9 @@ type engine struct {
 	errChan         chan error
 	historyMu       sync.Mutex
 
+	// runCtx — контекст последнего вызова Run (для ContextDone в HealthSnapshot); nil до Run.
+	runCtx atomic.Pointer[context.Context] // *context.Context
+
 	// Пороговая эскалация ошибок стратегии (AC-ERR.2): одиночные ошибки только
 	// логируются, но при strategyErrThreshold последовательных сбоях движок
 	// останавливается и ошибка уходит в errChan.
@@ -72,6 +97,11 @@ type engine struct {
 
 	escalated    atomic.Bool // фатальная остановка инициирована
 	escalateOnce sync.Once   // защита небуферизованного errChan от двойной отправки
+
+	// Хелс-снимок (R6.28/AC-HAPPY.12): обновляются в цикле решений/Run, читаются HealthSnapshot.
+	lastProcessedNano atomic.Int64 // unix-nano последней обработанной свечи (0 — не было)
+	loopAlive         atomic.Bool  // горутина цикла решений жива
+	errChOpen         atomic.Bool  // errChan открыт (терминации не было)
 }
 
 // New создаёт движок. positionManager обязателен (движок подтягивает позицию для
@@ -118,9 +148,27 @@ func (e *engine) Run(ctx context.Context, symbol string) <-chan error {
 	e.logger.Info("starting engine",
 		zap.String("strategy", e.strategy.Name()), zap.String("symbol", symbol))
 
-	go e.run(ctx, symbol)
+	e.runCtx.Store(&ctx)
+	e.errChOpen.Store(true)
+	e.loopAlive.Store(true)
+	go func() {
+		defer e.loopAlive.Store(false)
+		e.run(ctx, symbol)
+	}()
 
 	return e.errChan
+}
+
+// HealthSnapshot отдаёт хелс-снимок движка (R6.28/AC-HAPPY.12): факты на атомиках, без блокировок.
+func (e *engine) HealthSnapshot() HealthInfo {
+	h := HealthInfo{LoopAlive: e.loopAlive.Load(), ErrChOpen: e.errChOpen.Load()}
+	if n := e.lastProcessedNano.Load(); n != 0 {
+		h.LastProcessedAt = time.Unix(0, n)
+	}
+	if ptr := e.runCtx.Load(); ptr != nil {
+		h.ContextDone = (*ptr).Err() != nil
+	}
+	return h
 }
 
 func (e *engine) run(ctx context.Context, symbol string) {
@@ -128,7 +176,22 @@ func (e *engine) run(ctx context.Context, symbol string) {
 		e.priceChanClosed.Store(true)
 		close(e.prices)
 	}()
+	// Хелс-снимок (R6.28): канал ошибок закрывается — снимок должен показать ErrChOpen=false
+	// ДО фактического close (упорядочивание через атомик, читатель снимка — другая горутина).
+	defer e.errChOpen.Store(false)
 	defer close(e.errChan)
+	// Задача 5, п.1 (per-robot crash barrier): recover-дефер регистрируем ПОСЛЕДНИМ (LIFO → выполняется
+	// ПЕРВЫМ). Паника стратегии/движка (HandleCandle) эскалируется значением в errChan ДО close(e.errChan):
+	// читатель (r.observe) получит «значение + close» → корректная классификация ReasonCrash (backoff +
+	// авто-рестарт со свежим состоянием), а НЕ тихий close-без-значения (ушедший бы в stopped/lost).
+	defer func() {
+		if r := recover(); r != nil {
+			e.logger.Error("PANIC in engine.run",
+				zap.Any("panic", r),
+				zap.ByteString("stack", debug.Stack()))
+			e.escalate(fmt.Errorf("strategy panic: %v", r))
+		}
+	}()
 
 	ticker := tools.GetTickerFromSymbol(symbol)
 	security, err := e.getSecurity(ctx, ticker)
@@ -195,6 +258,7 @@ func (e *engine) run(ctx context.Context, symbol string) {
 				continue
 			}
 			handledMinute = minute
+			e.lastProcessedNano.Store(time.Now().UnixNano())
 
 			// Позиция робота из PM (ребро engine→PM, треб. 18, AC-EDGE.4): nil для
 			// draft/отсутствующей позиции, снапшот — для открытой.
@@ -202,20 +266,33 @@ func (e *engine) run(ctx context.Context, symbol string) {
 
 			if e.isLastDayOfAppeal(security, price.Datetime) {
 				if position == nil {
-					e.logger.Warn("WARNING engine stop because of last day of security appeal comes",
+					e.logger.Warn("engine stop: last day of security appeal comes",
 						zap.String("symbol", symbol),
 						zap.String("strategy", e.strategy.Name()),
 					)
-
+					// Типизированный бизнес-стоп (Q7, AC-ERR.2/EDGE.6): НЕ краш и НЕ пустое закрытие —
+					// супервизор финализирует last_day как stopped без авто-рестарта.
+					e.sendBizStop(symbol)
 					return
 				}
 
 				if price.Datetime.Hour() > 10 {
-					e.logger.Error("CRITICAL engine stop because of last day of security appeal comes. HAS OPEN POSITION",
+					// t-27 AC-EDGE.16: held-closing в последний день — близ-ИДУЩАЯ, а не «has open position».
+					// Корректно завершаем last_day без ложного CRITICAL (закрытие идёт/доверено брокеру).
+					if position.Status == store.PositionStatusClosing {
+						e.logger.Warn("engine stop: last day of security appeal comes. CLOSE IN PROGRESS",
+							zap.String("symbol", symbol),
+							zap.String("strategy", e.strategy.Name()),
+							zap.String("position", position.ID),
+						)
+						e.sendBizStop(symbol)
+						return
+					}
+					e.logger.Error("CRITICAL engine stop: last day of security appeal comes. HAS OPEN POSITION",
 						zap.String("symbol", symbol),
 						zap.String("strategy", e.strategy.Name()),
 					)
-
+					e.sendBizStop(symbol)
 					return
 				}
 			}
@@ -317,6 +394,16 @@ func (e *engine) escalate(err error) {
 	e.escalateOnce.Do(func() {
 		e.escalated.Store(true)
 		e.errChan <- err
+	})
+}
+
+// sendBizStop отправляет типизированный бизнес-стоп (last_day) через тот же
+// escalateOnce (Q7, AC-ERR.2/EDGE.6): гонка с параллельным escalate-крашем
+// (эскалация фасада в той же свече) не даёт второй send на unbuffered errChan —
+// побеждает первый (краш приоритетнее бизнес-стопа, читатель получит ровно одно значение).
+func (e *engine) sendBizStop(symbol string) {
+	e.escalateOnce.Do(func() {
+		e.errChan <- &BizStop{Symbol: symbol}
 	})
 }
 

@@ -36,6 +36,12 @@ type positionStore interface {
 	GetOpenPositionsByRobot(ctx context.Context, robotID string) ([]*store.FinamPosition, error)
 	GetDraftPositionsByRobot(ctx context.Context, robotID string) ([]*store.FinamPosition, error)
 	GetPositionByID(ctx context.Context, id string) (*store.FinamPosition, error)
+
+	// t-27: персистентное закрытие.
+	MarkClosing(ctx context.Context, id, closeOrderID string, requestedAt time.Time) error       // open→closing
+	RevertClosing(ctx context.Context, id string) error                                          // closing→open
+	SetCloseOrderID(ctx context.Context, id, closeOrderID string) error                          // id у уже-closing, без аудита
+	GetClosingOrOpenPositionsByRobot(ctx context.Context, robotID string) ([]*store.FinamPosition, error) // open|closing
 }
 
 // localOrders — чтение ЛОКАЛЬНЫХ заявок позиции (finam_orders) для корнер-кейса восстановления

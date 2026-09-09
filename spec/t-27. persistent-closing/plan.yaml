@@ -1,0 +1,360 @@
+plan:
+  name: "Персистентное закрытие и восстановление закрываемых позиций"
+  jira_id: "t-27"
+  service: "finam-downloader"
+  spec_dir: "spec/t-27. persistent-closing"
+
+  phases:
+    - id: phase-1
+      name: "Store-слой: статус closing и пер-операционные переходы"
+      description: >
+        Инфраструктура персистентности: константа closing, рефактор общего transition на набор
+        допустимых from-статусов (параметр), новые операции перехода и выборка open+closing.
+      tasks:
+        - id: task-1.1
+          name: "Константа closing + рефактор transition на пер-операционные from-статусы"
+          description: >
+            Добавить PositionStatusClosing="closing" в finam_position.go. В position_store.go вынести
+            допустимые from-статусы общего transition в параметр (сейчас хардкод draft|open на строке 278),
+            чтобы MarkClosing/RevertClosing/ClosePosition/MarkFailed могли задавать свой набор; инвариант
+            "недопустимый переход — ошибка" и идемпотентность уже-в-целевом не ослабляются.
+          artifact: "internal/store/finam_position.go, internal/store/position_store.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-EDGE.10"
+            - "AC-ERR.1"
+          validation: "go build ./... && go test ./internal/store/..."
+
+        - id: task-1.2
+          name: "Операции перехода closing: MarkClosing/RevertClosing/SetCloseOrderID/ClosePosition-from-closing/MarkFailed-from-open + выборка"
+          description: >
+            MarkClosing(id, closeOrderID, requestedAt): open→closing + аудит + close_order_id.
+            RevertClosing(id): closing→open + аудит + очистка close_order_id (Q5).
+            SetCloseOrderID(id, closeOrderID): проставление/сверка close_order_id у уже-closing БЕЗ
+            новой аудит-записи, идемпотентно по уже-проставленному id, обновляет на более поздний
+            активный близ-ордер по TransactAt (треб. 11).
+            ClosePosition: допустимый from включает closing (вместе с draft|open).
+            MarkFailed: допустимый from включает open (phantom-open open_not_confirmed).
+            Выборка GetClosingOrOpenPositionsByRobot (status IN open|closing) по образцу getPositionsByRobotStatus.
+          artifact: "internal/store/position_store.go"
+          depends_on: ["task-1.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.5"
+            - "AC-HAPPY.6"
+            - "AC-EDGE.9"
+            - "AC-EDGE.10"
+            - "AC-EDGE.11"
+            - "AC-ERR.1"
+          validation: "go build ./internal/store/... && go vet ./internal/store/..."
+
+        - id: task-1.3
+          name: "Store unit-тесты новых переходов"
+          description: >
+            Тесты: MarkClosing (open→closing; недопустимый from), RevertClosing (closing→open; недопустимый),
+            SetCloseOrderID (уже-closing, идемпотентность, обновление на поздний активный), ClosePosition из
+            closing, MarkFailed из open (phantom-open), выборка open+closing, идемпотентность повторных вызовов,
+            аудит открытость записи position_events.
+          artifact: "internal/store/position_*_test.go"
+          depends_on: ["task-1.2"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.6"
+            - "AC-EDGE.9"
+            - "AC-EDGE.10"
+            - "AC-ERR.1"
+          validation: "go test ./internal/store/... (unit + интеграция под TEST_DATABASE_URL)"
+
+      checkpoint:
+        description: "Store-слой готов: все переходы closing применимы и протестированы."
+        criteria:
+          - "go test ./internal/store/... зелёный (unit + БД-интеграция)"
+          - "Переходы вне допустимых from-статусов возвращают ErrPositionInvalidTransition"
+          - "SetCloseOrderID у уже-closing проставляет/сверяет id без дублирующей аудит-записи"
+
+    - id: phase-2
+      name: "Интерфейс positionStore и книга (book)"
+      description: >
+        Расширить интерфейс positionStore новыми методами и внедрить closing-флоу в ядро книги:
+        перевод в closing до размещения близ-ордера, применение результата, held-GetPosition, open-гейт.
+      tasks:
+        - id: task-2.1
+          name: "Расширение интерфейса positionStore в shared.go"
+          description: >
+            Добавить в positionStore интерфейс (shared.go) методы MarkClosing, RevertClosing,
+            SetCloseOrderID, GetClosingOrOpenPositionsByRobot. Обновить фейки (fakePositions,
+            benchPositionStore) для компиляции тестов.
+          artifact: "internal/trading_robot/position/shared.go"
+          depends_on: ["task-1.2"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage: []
+          validation: "go build ./internal/trading_robot/..."
+
+        - id: task-2.2
+          name: "onCloseSignal: перевод в closing до размещения"
+          description: >
+            После существующих гейтов (pending, openOfLocked/held, сверка PositionID) в коротком гейт-локе
+            зарезервировать pending, вне лока вызвать MarkClosing; при сбое — снять pending (rollback) и
+            вернуть критическую ошибку (П4, AC-EDGE.7), НЕ размещать close. При успехе — обновить
+            in-memory снапшоты byPos/bySymbol на closing, чтобы GetPosition отражал held-closing.
+          artifact: "internal/trading_robot/position/book.go"
+          depends_on: ["task-2.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading-position"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-EDGE.5"
+            - "AC-EDGE.7"
+          validation: "go build ./internal/trading_robot/..."
+
+        - id: task-2.3
+          name: "applyCloseResult: успех→ClosePosition, неуспех→RevertClosing"
+          description: >
+            Применение результата близ: success → ClosePosition (closing→closed) + удаление из канона +
+            снятие pending; failure → RevertClosing (closing→open) + снятие pending. Сбой персиста любого
+            из переходов — возвращать ошибку (критическая эскалация), pending не снимать до успешного
+            персиста (AC-ERR.4).
+          artifact: "internal/trading_robot/position/book.go"
+          depends_on: ["task-2.2"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading-position"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.6"
+            - "AC-ERR.4"
+          validation: "go build ./internal/trading_robot/..."
+
+        - id: task-2.4
+          name: "GetPosition held-closing + open-гейт onOpenSignal"
+          description: >
+            GetPosition: возвращать held open|closing|pending (новая heldOfLocked-проверка), openOfLocked
+            оставить строго open (только её можно пере-close-ить штатным путём). onOpenSignal: гейт использует
+            held-проверку (включая closing), чтобы закрыть второй open (AC-EDGE.6, треб. 9).
+          artifact: "internal/trading_robot/position/book.go"
+          depends_on: ["task-2.2"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading-position"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.3"
+            - "AC-EDGE.6"
+            - "AC-EDGE.14"
+          validation: "go build ./internal/trading_robot/..."
+
+        - id: task-2.5
+          name: "Book unit-тесты (closing-флоу)"
+          description: >
+            Юнит-тесты (фейк-positionStore, book_test.go): happy close через closing; failure → revert в open;
+            сбой MarkClosing → крит без pending; GetPosition возвращает closing (held); onOpen блокируется
+            при closing; повторный близ-сигнал отклоняется (pending gate). Покрыть AC-EDGE.14 (restored-holding
+            closing не даёт open и close).
+          artifact: "internal/trading_robot/position/book_test.go"
+          depends_on: ["task-2.3", "task-2.4"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/trading-position"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.3"
+            - "AC-EDGE.5"
+            - "AC-EDGE.6"
+            - "AC-EDGE.7"
+            - "AC-EDGE.14"
+            - "AC-ERR.4"
+          validation: "go test ./internal/trading_robot/position/..."
+
+      checkpoint:
+        description: "Книга блокирует unall сдвойной open/close при pending/held-closing; близ-результат применяется корректно."
+        criteria:
+          - "go test ./internal/trading_robot/position/... зелёный (unit)"
+          - "onCloseSignal переводит позицию в closing ДО размещения, при сбое MarkClosing — крит без pending"
+          - "GetPosition/onOpenSignal учитывают held-closing"
+
+    - id: phase-3
+      name: "Восстановление open|closing (book_recovery + facade)"
+      description: >
+        Переписать RestorePositions единым алгоритмом сверки open|closing по брокеру (без re-issue, без
+        поллера), фасад логирует восстановленные closing; e2e подтверждает отсутствие повторного размещения.
+      tasks:
+        - id: task-3.1
+          name: "RestorePositions: единый алгоритм сверки open|closing по брокеру"
+          description: >
+            Загрузить open+closing+draft по символу; если superving нет (нет open/closing/draft) — ранний
+            выход без GetOrders (AC-EDGE.15/П2); иначе один раз GetOrders, проиндексировать заявки по
+            parseOrderLabel (robotID:positionID:side) с фильтром robotID. Для каждой open|closing: (1)
+            релевантный близ-ордер (robotID+positionID+side=opposite, последний по TransactAt): FILLED→
+            ClosePosition(closed), ACTIVE→closing + SetCloseOrderID БЕЗ размещения, нет/терминальный→(2);
+            (2) сверка открывающего ордера (side==Side): FILLED→open (без изменений), отсутствует/
+            терминальный→MarkFailed(open_not_confirmed), ACTIVE→open + Warn. Draft-обработку сохранить без
+            изменений. Восстановленную closing класть в held (byPos/bySymbol, статус closing), идемпотентно
+            (дедуп по positionID). Сбои GetOrders/персиста — критическая ошибка наверх.
+          artifact: "internal/trading_robot/position/book_recovery.go"
+          depends_on: ["task-2.4"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading-position"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.4"
+            - "AC-HAPPY.5"
+            - "AC-HAPPY.6"
+            - "AC-EDGE.1"
+            - "AC-EDGE.2"
+            - "AC-EDGE.3"
+            - "AC-EDGE.4"
+            - "AC-EDGE.8"
+            - "AC-EDGE.11"
+            - "AC-EDGE.12"
+            - "AC-EDGE.13"
+            - "AC-EDGE.15"
+            - "AC-ERR.2"
+            - "AC-ERR.3"
+          validation: "go build ./internal/trading_robot/..."
+
+        - id: task-3.2
+          name: "Facade.Restore: без re-issue, логирование восстановленных closing"
+          description: >
+            Убедиться, что Restore (facade.go:176) НЕ публикует близ-сигнал и не пере-размещает близ (Q1);
+            восстанавливает позиции и логирует закрывающие с robot_id/run_id/symbol/position_id/order_id +
+            причина классификации (filled/active/trusted). Не менять поток Restore→Start.
+          artifact: "internal/trading_robot/position/facade.go"
+          depends_on: ["task-3.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading-position"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.5"
+          validation: "go build ./internal/trading_robot/..."
+
+        - id: task-3.3
+          name: "Book_recovery/facade unit + e2e тесты (recordingOrderPlacer)"
+          description: >
+            Юнит-тесты (таблица): open|closing × {FILLED/ACTIVE/no-order/terminal} × {side совпадает/
+            отличается}; «последняя по TransactAt»; идемпотентность повторного Restore; ранний выход
+            GetOrders (фейк: не вызывается); критические GetOrders/transition. e2e (recordingOrderPlacer):
+            крэш после размещения close + рестарт → FILLED→closed, ACTIVE→closing, к брокеру ПОВТОРНО ордер
+            НЕ уходит (Q1, AC-HAPPY.5).
+          artifact: "internal/trading_robot/position/book_recovery_test.go, facade_test.go, e2e"
+          depends_on: ["task-3.2"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/trading-position"
+            - "domain/async-bus"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.4"
+            - "AC-HAPPY.5"
+            - "AC-HAPPY.6"
+            - "AC-EDGE.1"
+            - "AC-EDGE.2"
+            - "AC-EDGE.3"
+            - "AC-EDGE.4"
+            - "AC-EDGE.8"
+            - "AC-EDGE.11"
+            - "AC-EDGE.12"
+            - "AC-EDGE.13"
+            - "AC-EDGE.15"
+            - "AC-ERR.2"
+            - "AC-ERR.3"
+          validation: "go test ./internal/trading_robot/... + e2e (recordingOrderPlacer): повторный близ-ордер не уходит"
+
+      checkpoint:
+        description: "Восстановление open|closing классифицирует по брокеру без re-issue; e2e подтверждает отсутствие двойного размещения."
+        criteria:
+          - "go test ./internal/trading_robot/... зелёный (unit + e2e)"
+          - "Ранний выход из GetOrders, когда сверять нечего"
+          - "e2e: при ACTIVE близ-ордере на рестарте повторный close-ордер брокеру НЕ уходит"
+
+    - id: phase-4
+      name: "Движок: last-day при held-closing"
+      description: "Движок трактует held-closing в последний день обращения как близ-идущую, без ложного CRITICAL-стопа."
+      tasks:
+        - id: task-4.1
+          name: "last-day: closing как близ-идущая, корректный stop"
+          description: >
+            В engine.go (last-day ветка, ~стр. 279-286, position != nil && hour > 10): если
+            position.Status == PositionStatusClosing — трактовать как близ-идущую (НЕ «has open position»),
+            НЕ логировать CRITICAL; корректно завершить через sendBizStop (last_day → stopped) с
+            Info/Warn-логом. Стратегию universal_classic не трогать. Тест в engine_test.go.
+          artifact: "internal/trading_robot/engine/engine.go"
+          depends_on: ["task-2.4"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/trading-position"
+          context_budget: low
+          ac_coverage:
+            - "AC-EDGE.16"
+          validation: "go test ./internal/trading_robot/engine/... (held-closing в last day → stopped без CRITICAL)"
+
+      checkpoint:
+        description: "Движок корректно завершается в last day при held-closing."
+        criteria:
+          - "go test ./internal/trading_robot/engine/... зелёный"
+          - "нет CRITICAL 'has open position' для held-closing в last day"
+
+    - id: phase-5
+      name: "Интеграционные БД-тесты и финальная сборка"
+      description: "БД-интеграция всех новых transitions/аудита + итоговая сборка/прогон всего пакета."
+      tasks:
+        - id: task-5.1
+          name: "БД-интеграция статусов/аудита"
+          description: >
+            Расширить db_integration_test.go (+ store position-тесты под TEST_DATABASE_URL): переходы
+            open→closing→closed и closing→open, аудит position_events (from/to/order_id), выборка
+            open+closing, SetCloseOrderID без дублирующего аудита.
+          artifact: "internal/trading_robot/position/db_integration_test.go, internal/store/position tests"
+          depends_on: ["task-1.3", "task-2.5", "task-3.3"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/store"
+            - "domain/trading-position"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.6"
+            - "AC-EDGE.9"
+            - "AC-EDGE.10"
+          validation: "TEST_DATABASE_URL=... go test ./internal/... -run Position"
+      checkpoint:
+        description: "БД-интеграция всех closing-переходов и аудита зелёная."
+        criteria:
+          - "TEST_DATABASE_URL=... go test ./... (интеграционные) зелёный"
+
+  final_verification:
+    description: "Полный прогон сборки и тестов по затронутым пакетам."
+    criteria:
+      - "go build ./..."
+      - "go test ./internal/store/... ./internal/trading_robot/... (unit + e2e) зелёный"
+      - "TEST_DATABASE_URL=... go test ./... (интеграционные) зелёный (при доступной БД)"
+      - "Все AC из acceptance_criteria.md покрыты тестами (по таблице ac_coverage)"

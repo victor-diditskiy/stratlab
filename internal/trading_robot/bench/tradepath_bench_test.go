@@ -60,10 +60,20 @@ func (s *benchPositionStore) MarkOpen(ctx context.Context, id, openOrderID strin
 }
 func (benchPositionStore) MarkPending(ctx context.Context, id, openOrderID string) error { return nil }
 func (benchPositionStore) MarkFailed(ctx context.Context, id, reason string) error       { return nil }
+func (benchPositionStore) MarkClosing(ctx context.Context, id, closeOrderID string, requestedAt time.Time) error {
+	return nil
+}
+func (benchPositionStore) RevertClosing(ctx context.Context, id string) error { return nil }
+func (benchPositionStore) SetCloseOrderID(ctx context.Context, id, closeOrderID string) error {
+	return nil
+}
 func (benchPositionStore) ClosePosition(ctx context.Context, id, closeOrderID string, closedAt time.Time, closePrice, commission, pnl *decimal.Decimal) error {
 	return nil
 }
 func (benchPositionStore) GetOpenPositionsByRobot(ctx context.Context, robotID string) ([]*store.FinamPosition, error) {
+	return nil, nil
+}
+func (benchPositionStore) GetClosingOrOpenPositionsByRobot(ctx context.Context, robotID string) ([]*store.FinamPosition, error) {
 	return nil, nil
 }
 func (benchPositionStore) GetDraftPositionsByRobot(ctx context.Context, robotID string) ([]*store.FinamPosition, error) {

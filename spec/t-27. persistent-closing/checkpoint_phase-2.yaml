@@ -1,0 +1,47 @@
+# checkpoint_phase-2 — Интерфейс positionStore и книга (book)
+
+## Прогресс фазы: ✅ завершена (задачи 2.1, 2.2, 2.3, 2.4, 2.5)
+
+### task-2.1 — Расширение интерфейса positionStore в shared.go — ✅
+Изменения:
+- `shared.go`: интерфейс `positionStore` дополнен MarkClosing, RevertClosing, SetCloseOrderID,
+  GetClosingOrOpenPositionsByRobot.
+- Фейки адаптированы: `helpers_test.go` (fakePositions: новые методы + failMarkClose/failRevertClose),
+  `bench/tradepath_bench_test.go` (benchPositionStore no-op методы).
+Валидация: build + компиляция тестов OK.
+
+### task-2.2 — onCloseSignal: перевод в closing до размещения — ✅
+Изменения:
+- `book.go`: после гейтов (pending, openOfLocked-close, сверка PositionID) и резерва pending — вне лока
+  `MarkClosing(openPos.ID, "", now)`; при сбое — снятие pending (rollback) + критическая ошибка, близ НЕ
+  размещается (AC-EDGE.7); при успехе — снапшот byPos[].Status=closing (GetPosition отражает held-closing),
+  лог «position closing». Обновлён doc-комментарий.
+AC: AC-HAPPY.1, AC-EDGE.5, AC-EDGE.7.
+
+### task-2.3 — applyCloseResult: success→ClosePosition, failure→RevertClosing — ✅
+Изменения:
+- `book.go`: отказ близ → `RevertClosing` (closing→open, close_order_id очищен в БД и памяти) + снятие pending;
+  сбой персиста RevertClosing/ClosePosition → критическая ошибка наверх, pending не снимается до успеха (AC-ERR.4).
+AC: AC-HAPPY.2, AC-HAPPY.6, AC-ERR.4.
+
+### task-2.4 — GetPosition held-closing + open-гейт onOpenSignal — ✅
+Изменения:
+- `book.go`: `GetPosition` → held (`open|closing`) через новый `heldOfLocked`, `openOfLocked` оставлен
+  (только open пере-close-абельна); `onOpenSignal` гейт → `heldOfLocked` (включает closing), reason duplicate_open.
+AC: AC-HAPPY.3, AC-EDGE.6, AC-EDGE.14 (частично, GetPosition; полный interplay — engine на фазе 4).
+
+### task-2.5 — Book unit-тесты (closing-флоу) — ✅
+Изменения:
+- Новый `book_closing_test.go`: closing до размещения (БД + held), held-closing блокирует open (AC-EDGE.6,
+  со снятием pending для чистого held-сценария), сбой MarkClosing → крит без pending + повтор близ валиден
+  (AC-EDGE.7), отказ близ → revert в open + close_order_id очищен (AC-HAPPY.6), сбой персиста RevertClosing →
+  ошибка + pending держится (AC-ERR.4), успешный близ closing→closed + close_order_id (AC-HAPPY.2).
+Валидация: `go test ./internal/trading_robot/...` — все зелёные.
+
+## Чеклист
+- ✓ Requirements: треб. 6, 7, 8, 9 — реализованы в книге; треб. 2/3/4/11 — через интерфейс store.
+- ✓ Acceptance: AC-HAPPY.1/2/3/6, AC-EDGE.5/6/7, AC-ERR.4 — покрыты unit-тестами.
+- ✓ Constraints: held=open|closing; MarkClosing до размещения; revert при отказе; недопустимый from — ошибка.
+- ✓ Кодстайл: pkg/errors wrap, ctx-first, русские комментарии (по кодовому мэйнтейнеру).
+- ✓ Связанные файлы: интерфейс + оба фейка синхронизированы; существующие тесты близ-флоу
+  (TestBook_CloseResultFailed) не сломаны (позиция остаётся open теперь через RevertClosing).

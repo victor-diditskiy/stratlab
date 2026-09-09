@@ -1,14 +1,13 @@
 // book_recovery.go — восстановление позиций робота в канон книги сегмента (T-23, треб. 4/11/17;
-// AC-HAPPY.4/5, AC-EDGE.7/8/10/12).
+// AC-HAPPY.4/5, AC-EDGE.7/8/10/12; t-27 треб. 5/10/11/12).
 //
-// В отличие от старого менеджера, ВСЕ функции пишут результат в канон сегмента
-// (byPos[positionID] + индекс bySymbol[]) через bookSegment.addOpen, а НЕ в старые
-// symbol-ключевые карты (N3). Метка заявки robotID:positionID:side разбирается с извлечением
-// стороны, которая используется как доп. сверка направления с d.Side (N4, AC-EDGE.12): заявка
-// противоположной стороны не считается открывающей.
+// Единый алгоритм восстановления (t-27): на рестарте сверяются по брокеру позиции open И closing
+// (персистентное закрытие), а также «зависшие» draft — по схеме 26a. Метка заявки
+// robotID:positionID:side разбирается с извлечением стороны (N4/N5, AC-EDGE.12): близ-заявка — сторона
+// противоположная позиции, открывающая — совпадающая.
 //
 // Сбой GetOrders и сбои персистентности здесь возвращаются ошибкой — критическую эскалацию
-// (фатальная остановка робота) выполняет фасад (K1, треб. 12).
+// (фатальная остановка робота) выполняет фасад (K1, треб. 12; AC-ERR.2/3).
 package position
 
 import (
@@ -33,31 +32,76 @@ func parseOrderLabel(comment string) (robotID, positionID, side string, ok bool)
 	return parts[0], parts[1], parts[2], true
 }
 
-// RestorePositions восстанавливает на старте позиции робота сегмента (треб. 11/17, AC-EDGE.4/6):
-// открытые поднимаются в канон как есть; «зависшие» draft — по брокерскому подтверждению (GetOrders
-// + метка comment). runID фиксируется в сегмент (треб. 17: при рестарте новый run, тот же сегмент);
-// accountID — счёт брокера (константа процесса, B5). Вызывается фасадом до engine.Run.
-// Возвращает ошибку при критическом сбое (GetOrders/персист) — фасад эскалирует (AC-ERR.2).
+// orderSide возвращает сторону заявки из её метки robotID:positionID:side; "" если не разобралась.
+func orderSide(o BrokerOrder) string {
+	_, _, side, ok := parseOrderLabel(o.Comment)
+	if !ok {
+		return ""
+	}
+	return side
+}
+
+// orderTime возвращает время заявки для выбора «последней»: TransactAt, fallback AcceptAt.
+func orderTime(o BrokerOrder) time.Time {
+	if !o.TransactAt.IsZero() {
+		return o.TransactAt
+	}
+	return o.AcceptAt
+}
+
+// opposite возвращает противоположную сторону ("BUY"↔"SELL") для сверки близ-заявки.
+func opposite(side string) string {
+	switch side {
+	case "BUY":
+		return "SELL"
+	case "SELL":
+		return "BUY"
+	}
+	return side
+}
+
+// lastMatchingOrder возвращает заявку списка (все наши заявки позиции), чья сторона == wantSide,
+// позднейшую по времени (TransactAt/AcceptAt) — «последняя заявка» (AC-EDGE.1/треб. 11).
+func lastMatchingOrder(orders []BrokerOrder, wantSide string) (BrokerOrder, bool) {
+	var best *BrokerOrder
+	for i := range orders {
+		o := &orders[i]
+		if orderSide(*o) != wantSide {
+			continue
+		}
+		if best == nil || orderTime(*o).After(orderTime(*best)) {
+			best = o
+		}
+	}
+	if best == nil {
+		return BrokerOrder{}, false
+	}
+	return *best, true
+}
+
+// RestorePositions восстанавливает на старте позиции робота сегмента (t-27 треб. 5/10/11/12 + 26a):
+// open|closing сверяются по брокеру (классификация близ- и открывающей заявки), «зависшие» draft —
+// по брокерскому подтверждению. runID фиксируется в сегмент (треб. 17); accountID — счёт брокера.
+// Вызывается фасадом до engine.Run. Возвращает ошибку при критическом сбое (GetOrders/персист) —
+// фасад эскалирует (AC-ERR.2/3).
 func (s *bookSegment) RestorePositions(ctx context.Context, runID, accountID, symbol string) error {
 	s.SetRunID(runID)
 
-	// (a) Открытые позиции — в канон как есть (AC-HAPPY.4, треб. 11).
-	open, err := s.book.positions.GetOpenPositionsByRobot(ctx, s.robotID)
+	// (a) open|closing позиции символа (t-27): единая сверка по брокеру. Выборка выполняется ДО
+	// восстановления draft, чтобы только что переведённые draft→open не были повторно захвачены
+	// в сверку и откачены как phantom-open.
+	openClosing, err := s.book.positions.GetClosingOrOpenPositionsByRobot(ctx, s.robotID)
 	if err != nil {
-		return errors.Wrap(err, "failed to load open positions for restore")
+		return errors.Wrap(err, "failed to load open/closing positions for restore")
 	}
-	for _, p := range open {
-		if p.Symbol != symbol || p.Status != store.PositionStatusOpen {
-			continue
+	var target []*store.FinamPosition
+	for _, p := range openClosing {
+		if p.Symbol == symbol {
+			target = append(target, p)
 		}
-		s.addOpen(p)
-		s.book.logger.Info("position restored",
-			zap.String("robot_id", s.robotID), zap.String("run_id", s.runID),
-			zap.String("symbol", p.Symbol), zap.String("position_id", p.ID),
-			zap.String("side", p.Side), zap.String("status", p.Status))
 	}
 
-	// (b) «Зависшие» draft: сначала локальная заявка (26a-viii), затем брокерская сверка (26a-i..vi).
+	// (b) draft-позиции символа: сначала локальная заявка позиции (26a-viii), потом брокерская сверка.
 	drafts, err := s.book.positions.GetDraftPositionsByRobot(ctx, s.robotID)
 	if err != nil {
 		return errors.Wrap(err, "failed to load draft positions for restore")
@@ -75,45 +119,42 @@ func (s *bookSegment) RestorePositions(ctx context.Context, runID, accountID, sy
 			remaining = append(remaining, d)
 		}
 	}
-	// remaining — draft-позиции символа без ЛОКАЛЬНОЙ открывающей заявки (не восстановлены в (b)).
-	// Пустой remaining означает: все draft уже обработаны (восстановлены в open или отброшены) —
-	// брокерская сверка (GetOrders, 26a-i) не нужна, выходим сразу.
-	if len(remaining) == 0 {
+
+	// (c) Ранний выход: если сверять нечего (нет open|closing и нет draft без локальной заявки) —
+	// GetOrders НЕ вызываем (AC-EDGE.15/П2): робот стартует при недоступном брокере.
+	if len(target) == 0 && len(remaining) == 0 {
 		return nil
 	}
 
-	// 26a-i: брокерская сверка только для draft без локальной открывающей заявки. Сбой GetOrders
-	// критичен (потеряли бы реально открытую позицию) — возвращаем ошибку → фасад останавливает.
+	// (d) GetOrders ровно один раз. Сбой критичен (потеряли бы реально открытую/закрываемую позицию).
 	resp, err := s.book.orders.GetOrders(ctx, accountID)
 	if err != nil {
 		return errors.Wrap(err, "CRITICAL failed to read broker orders for position restore")
 	}
 
-	// 26a-ii: по метке robotID:positionID:side индексируем заявки НАШЕГО робота по position_id.
-	byPos := make(map[string]BrokerOrder, len(resp))
-	sideOf := make(map[string]string, len(resp))
+	// (e) По метке robotID:positionID:side индексируем заявки НАШЕГО робота по position_id.
+	byPos := make(map[string][]BrokerOrder, len(resp))
 	for _, o := range resp {
-		rid, pid, side, ok := parseOrderLabel(o.Comment)
+		rid, pid, _, ok := parseOrderLabel(o.Comment)
 		if !ok || rid != s.robotID || pid == "" {
 			continue
 		}
-		byPos[pid] = o
-		sideOf[pid] = side
+		byPos[pid] = append(byPos[pid], o)
 	}
 
+	// (f) Сверка open|closing позиций (t-27 треб. 10-12).
+	for _, p := range target {
+		if err := s.reconcileOpenClosing(ctx, p, byPos); err != nil {
+			return err
+		}
+	}
+
+	// (g) Draft-сверка (26a-i..vi).
 	for _, d := range remaining {
-		order, found := byPos[d.ID]
+		order, found := lastMatchingOrder(byPos[d.ID], d.Side)
 		if !found {
 			// 26a-vi: подтверждающей заявки нет — откат.
 			if err := s.restoreRollback(ctx, d, "broker_order_not_found"); err != nil {
-				return err
-			}
-			continue
-		}
-		// N4/AC-EDGE.12: сверка direction метки с d.Side — при несоответствии заявка не считается
-		// открывающей (не-подтверждение → откат).
-		if side := sideOf[d.ID]; side != "" && side != d.Side {
-			if err := s.restoreRollback(ctx, d, "direction_mismatch"); err != nil {
 				return err
 			}
 			continue
@@ -134,6 +175,178 @@ func (s *bookSegment) RestorePositions(ctx context.Context, runID, accountID, sy
 		}
 	}
 	return nil
+}
+
+// reconcileOpenClosing классифицирует одну open|closing позицию по брокерским заявкам (t-27 треб. 10-12):
+//  1. эффективный близ-ордер (side = opposite(Side), последний по времени):
+//     - FILLED/EXECUTED → ClosePosition (closed), удалить из held;
+//     - активный → привести к closing + close_order_id (SetCloseOrderID) БЕЗ повторного размещения;
+//     - терминальный/отсутствует → перейти к (2);
+//  2. сверка открывающего ордера (side == Side, последний по времени):
+//     - FILLED/EXECUTED → подтверждена открытой → open;
+//     - активный → консервативно остаёмся held (open|closing) + Warn (не откатываем);
+//     - отсутствует/терминальный → phantom-open → MarkFailed(open_not_confirmed), удалить из held.
+func (s *bookSegment) reconcileOpenClosing(ctx context.Context, p *store.FinamPosition, byPos map[string][]BrokerOrder) error {
+	// (1) Релевантный близ-ордер.
+	if closeOrder, ok := lastMatchingOrder(byPos[p.ID], opposite(p.Side)); ok {
+		switch classifyOrder(closeOrder.Status) {
+		case brokerFilled:
+			return s.restoreCloseClosed(ctx, p, closeOrder)
+		case brokerActive:
+			return s.restoreCloseActive(ctx, p, closeOrder)
+		default:
+			// терминальный-неисполненный близ — неэффективен, переходим к открывающему (2).
+		}
+	}
+
+	// (2) Сверка открывающего ордера.
+	if openOrder, ok := lastMatchingOrder(byPos[p.ID], p.Side); ok {
+		switch classifyOrder(openOrder.Status) {
+		case brokerFilled:
+			return s.restoreOpenConfirmed(ctx, p)
+		case brokerActive:
+			return s.restoreOpenActiveWarn(ctx, p, openOrder)
+		default:
+			return s.restorePhantomOpen(ctx, p)
+		}
+	}
+	// Открывающего ордера нет вовсе — phantom-open.
+	return s.restorePhantomOpen(ctx, p)
+}
+
+// readPosition читает позицию из БД как источник истины после перехода.
+func (s *bookSegment) readPosition(ctx context.Context, id string) (*store.FinamPosition, error) {
+	p, err := s.book.positions.GetPositionByID(ctx, id)
+	if err != nil {
+		return nil, errors.Wrapf(err, "failed to read position %s after restore", id)
+	}
+	if p == nil {
+		return nil, errors.Errorf("restored position %s not found", id)
+	}
+	return p, nil
+}
+
+// restoreCloseClosed — близ-ордер FILLED/EXECUTED (AC-HAPPY.4): позиция закрыта на момент рестарта.
+func (s *bookSegment) restoreCloseClosed(ctx context.Context, p *store.FinamPosition, closeOrder BrokerOrder) error {
+	closedAt := time.Now().UTC()
+	if !closeOrder.TransactAt.IsZero() {
+		closedAt = closeOrder.TransactAt.UTC()
+	}
+	if err := s.book.positions.ClosePosition(ctx, p.ID, closeOrder.ID, closedAt, nil, nil, nil); err != nil {
+		return errors.Wrapf(err, "failed to close restored position %s", p.ID)
+	}
+	s.removeFromHeld(p.ID)
+	s.book.logger.Info("position restored to closed (broker close filled)",
+		zap.String("robot_id", s.robotID), zap.String("run_id", s.runID),
+		zap.String("symbol", p.Symbol), zap.String("position_id", p.ID),
+		zap.String("order_id", closeOrder.ID), zap.String("status", store.PositionStatusClosed))
+	return nil
+}
+
+// restoreCloseActive — близ-ордер активен (NEW/PARTIALLY_FILLED): доверяем паркованному ордеру БЕЗ
+// повторного размещения (AC-HAPPY.5, Q1). Позиция — closing (для open → MarkClosing), close_order_id
+// проставляется (для уже-closing → SetCloseOrderID). Held-позиция остаётся (блокирует новый open).
+func (s *bookSegment) restoreCloseActive(ctx context.Context, p *store.FinamPosition, closeOrder BrokerOrder) error {
+	if p.Status != store.PositionStatusClosing {
+		if err := s.book.positions.MarkClosing(ctx, p.ID, closeOrder.ID, time.Now().UTC()); err != nil {
+			return errors.Wrapf(err, "failed to mark restored position %s closing", p.ID)
+		}
+	} else if err := s.book.positions.SetCloseOrderID(ctx, p.ID, closeOrder.ID); err != nil {
+		return errors.Wrapf(err, "failed to set close order id for restored closing position %s", p.ID)
+	}
+	restored, err := s.readPosition(ctx, p.ID)
+	if err != nil {
+		return err
+	}
+	s.addClosing(restored)
+	s.book.logger.Info("position restored to closing (broker close order active, trusted)",
+		zap.String("robot_id", s.robotID), zap.String("run_id", s.runID),
+		zap.String("symbol", p.Symbol), zap.String("position_id", p.ID),
+		zap.String("order_id", closeOrder.ID), zap.String("status", store.PositionStatusClosing))
+	return nil
+}
+
+// restoreOpenConfirmed — открывающий ордер FILLED/EXECUTED, эффективного близ-ордера нет: позиция
+// подтверждена открытой (AC-EDGE.12). closing → open (RevertClosing), open остаётся.
+func (s *bookSegment) restoreOpenConfirmed(ctx context.Context, p *store.FinamPosition) error {
+	if p.Status == store.PositionStatusClosing {
+		if err := s.book.positions.RevertClosing(ctx, p.ID); err != nil {
+			return errors.Wrapf(err, "failed to revert restored position %s to open", p.ID)
+		}
+	}
+	restored, err := s.readPosition(ctx, p.ID)
+	if err != nil {
+		return err
+	}
+	s.addOpen(restored)
+	s.book.logger.Info("position restored to open (broker open order filled)",
+		zap.String("robot_id", s.robotID), zap.String("run_id", s.runID),
+		zap.String("symbol", p.Symbol), zap.String("position_id", p.ID),
+		zap.String("status", store.PositionStatusOpen))
+	return nil
+}
+
+// restoreOpenActiveWarn — открывающий ордер активен, эффективного близ-ордера нет: неоднозначно.
+// Консервативно НЕ откатываем и НЕ закрываем — остаёмся held (open|closing) с Warn-логом
+// (AC-EDGE.13, треб. 12 п.3).
+func (s *bookSegment) restoreOpenActiveWarn(ctx context.Context, p *store.FinamPosition, openOrder BrokerOrder) error {
+	restored, err := s.readPosition(ctx, p.ID)
+	if err != nil {
+		return err
+	}
+	if restored.Status == store.PositionStatusClosing {
+		s.addClosing(restored)
+	} else {
+		s.addOpen(restored)
+	}
+	s.book.logger.Warn("position has active open order without effective close order; kept held",
+		zap.String("robot_id", s.robotID), zap.String("run_id", s.runID),
+		zap.String("symbol", p.Symbol), zap.String("position_id", p.ID),
+		zap.String("order_id", openOrder.ID), zap.String("status", restored.Status))
+	return nil
+}
+
+// restorePhantomOpen — открывающего подтверждения нет (отсутствует или терминальный-неисполненный):
+// phantom-open (AC-EDGE.11, треб. 12 п.2). open → MarkFailed; closing → сначала RevertClosing (близ
+// неэффективен), затем MarkFailed. Позиция удаляется из held.
+func (s *bookSegment) restorePhantomOpen(ctx context.Context, p *store.FinamPosition) error {
+	if p.Status == store.PositionStatusClosing {
+		if err := s.book.positions.RevertClosing(ctx, p.ID); err != nil {
+			return errors.Wrapf(err, "failed to revert closing position %s before phantom rollback", p.ID)
+		}
+	}
+	if err := s.book.positions.MarkFailed(ctx, p.ID, "open_not_confirmed"); err != nil {
+		return errors.Wrapf(err, "failed to mark phantom open position %s failed", p.ID)
+	}
+	s.removeFromHeld(p.ID)
+	s.book.logger.Warn("phantom open position rolled back on restart",
+		zap.String("robot_id", s.robotID), zap.String("run_id", s.runID),
+		zap.String("symbol", p.Symbol), zap.String("position_id", p.ID),
+		zap.String("reason", "open_not_confirmed"))
+	return nil
+}
+
+// addClosing кладёт closing-позицию в held (канон byPos/bySymbol, статус closing) без повторного
+// размещения; дедуп по positionID (ипдемпотентность повторного Restore, AC-EDGE.4).
+func (s *bookSegment) addClosing(p *store.FinamPosition) {
+	s.segMu.Lock()
+	defer s.segMu.Unlock()
+	if _, ok := s.byPos[p.ID]; ok {
+		return
+	}
+	s.byPos[p.ID] = p
+	s.bySymbol[p.Symbol] = append(s.bySymbol[p.Symbol], p)
+	delete(s.pendingPos, p.Symbol)
+}
+
+// removeFromHeld удаляет позицию из канона сегмента (byPos/bySymbol) — для закрытой/failed.
+func (s *bookSegment) removeFromHeld(id string) {
+	s.segMu.Lock()
+	defer s.segMu.Unlock()
+	if p, ok := s.byPos[id]; ok {
+		s.bySymbol[p.Symbol] = removeByID(s.bySymbol[p.Symbol], id)
+		delete(s.byPos, id)
+	}
 }
 
 // tryRestoreFromLocalOrder восстанавливает draft в open по ЛОКАЛЬНОЙ заявке позиции

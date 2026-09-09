@@ -81,8 +81,9 @@ func TestDB_AsyncWorker_OpenClosePersist(t *testing.T) {
 	})
 	require.NoError(t, err)
 	// Создаём реальный запуск: finam_positions.run_id и finam_orders.run_id — UUID с FK на robot_runs.
-	run := &store.RobotRun{RobotID: robot.ID, Status: store.RobotRunRunning, StartedAt: time.Now().UTC()}
-	require.NoError(t, st.Runs.CreateRun(ctx, run)) // CreateRun заполняет run.ID
+	// lease-off (owner="", ttl=0 → NULL lease) — позиционный путь без lease-протокола.
+	run, err := st.Runs.AcquireRun(ctx, robot.ID, "", 0, time.Now().UTC())
+	require.NoError(t, err) // AcquireRun заполняет run.ID
 	t.Cleanup(func() {
 		_, _ = db.Exec(`DELETE FROM finam_orders WHERE robot_id = $1`, robot.ID)
 		_, _ = db.Exec(`DELETE FROM position_events WHERE position_id IN (SELECT id FROM finam_positions WHERE robot_id = $1)`, robot.ID)
