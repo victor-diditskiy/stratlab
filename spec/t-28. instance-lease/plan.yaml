@@ -1,0 +1,284 @@
+plan:
+  name: "instance-lease — защита от двух рантаймов на одних роботов (lease/ttl + take-over)"
+  jira_id: "t-28. instance-lease"
+  service: "finam-downloader"
+  spec_dir: "spec/t-28. instance-lease"
+  phases:
+    - id: phase-1
+      name: "Схема данных + store-слой"
+      description: "Миграция lease-колонок и unique-индекса, поля модели, новые store-методы
+        (AcquireRun/RenewLeases/SweepExpiredLeases/MarkRunRunningGuarded), release в FinishRun,
+        удаление CreateRun/CloseStuckRuns; интеграционные тесты store"
+      tasks:
+        - id: task-1.1
+          name: "Миграция add_robot_run_lease"
+          description: "migrations/20260910000001_add_robot_run_lease.sql: nullable owner_instance
+            text + lease_until timestamptz; pre-clean живых run'ов (crashed, pre_lease_cleanup) ДО
+            CREATE UNIQUE INDEX robot_runs_one_live_per_robot ON public.robot_runs (robot_id)
+            WHERE status IN ('started','running'); StatementBegin/End, схема public.; Down —
+            drop в обратном порядке"
+          artifact: "migrations/20260910000001_add_robot_run_lease.sql"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: low
+          ac_coverage:
+            - "AC-EDGE.1"
+            - "AC-EDGE.9"
+            - "AC-EDGE.10"
+          validation: "goose up на чистой и на грязной БД (дубли живых run'ов); goose down/up
+            повторно; индекс существует после up, отсутствует после down"
+        - id: task-1.2
+          name: "Модель RobotRun: lease-поля"
+          description: "internal/store/robot_run.go — поля OwnerInstance *string, LeaseUntil
+            *time.Time; robot_run_columns/robotRunScan (robot_run_store.go) дополняются двумя
+            колонками"
+          artifact: "internal/store/robot_run.go"
+          depends_on: ["task-1.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.3"
+          validation: "компиляция; scan/select живых run'ов возвращает новые поля"
+        - id: task-1.3
+          name: "Store-методы lease-протокола"
+          description: "internal/store/robot_run_store.go: sentinel ErrLeaseHeld; AcquireRun —
+            транзакция из трёх шагов (per-robot зачистка lease_until IS NULL OR < now() → INSERT
+            с now() + make_interval(secs => $3) или (NULL, NULL) при leaseTTL<=0 → RETURNING);
+            unique_violation 23505 (errors.As по pq.Error) → ErrLeaseHeld; RenewLeases с RETURNING
+            id ([]string продлённых); SweepExpiredLeases (int64); MarkRunRunningGuarded (bool, 0
+            строк → false, nil); FinishRun — lease_until = NULL, owner_instance НЕ обнуляется.
+            УДАЛИТЬ CreateRun и CloseStuckRuns (вызыватели переходят в task-2.1/2.3 той же ветки —
+            фаза 2 идёт до commit'а чекпоинта фазы 1)"
+          artifact: "internal/store/robot_run_store.go"
+          depends_on: ["task-1.2"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.3"
+            - "AC-HAPPY.4"
+            - "AC-HAPPY.5"
+            - "AC-HAPPY.9"
+            - "AC-EDGE.2"
+            - "AC-EDGE.3"
+            - "AC-EDGE.6"
+            - "AC-EDGE.7"
+            - "AC-ERR.3"
+          validation: "интеграционные тесты store (реальная БД, TEST_DATABASE_URL) из task-1.4 зелёные"
+        - id: task-1.4
+          name: "Интеграционные тесты store"
+          description: "robot_run_store_test.go (реальная БД): захват свободного, ErrLeaseHeld,
+            take-over истёкшего, legacy NULL-lease, lease-off (NULL,NULL), конкурентная гонка двух
+            горутин (ровно один успех), экстремальные lease_until 2000/2099 для sweep/Acquire,
+            RenewLeases extend/partial, sweep, MarkRunRunningGuarded true/false, FinishRun
+            (lease=NULL, owner сохранён); тест миграции: down/up на тестовой БД; тест errors.As:
+            ErrLeaseHeld достаётся сквозь RunManager после task-2.1"
+          artifact: "internal/store/robot_run_store_test.go"
+          depends_on: ["task-1.3"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.3"
+            - "AC-HAPPY.4"
+            - "AC-HAPPY.5"
+            - "AC-HAPPY.9"
+            - "AC-EDGE.1"
+            - "AC-EDGE.2"
+            - "AC-EDGE.3"
+            - "AC-EDGE.6"
+            - "AC-EDGE.7"
+            - "AC-EDGE.9"
+            - "AC-EDGE.10"
+            - "AC-ERR.3"
+          validation: "go test ./internal/store/... -run Lease против реальной БД — все зелёные"
+      checkpoint:
+        description: "Схема и store-слой готовы; до перехода к фазе 2"
+        criteria:
+          - "goose up/down/up проходит на чистой и грязной БД"
+          - "все store-интеграционные тесты зелёные против реальной БД (TEST_DATABASE_URL)"
+          - "CreateRun/CloseStuckRuns удалены; go build ./... падает только на вызывателях
+            (robot_run_store.go вне робо-пути их не имеет), компилируется пакет store"
+    - id: phase-2
+      name: "RunManager + supervisor: lease-протокол"
+      description: "StartRun с ownerInstance/leaseTTL, guarded MarkRunning, sentinel ErrLeaseLost,
+        ReasonLeaseLost в runner, heartbeat + глобальный sweep в reconcile, ветка ErrLeaseHeld с
+        rate-limited Warn, onTerm lease-lost без MarkError/backoff; unit-тесты"
+      tasks:
+        - id: task-2.1
+          name: "RunManager: StartRun/MarkRunning/sentinel"
+          description: "internal/trading_robot/run_manager.go: StartRun(ctx, robotID, ownerInstance,
+            leaseTTL, startedAt) → AcquireRun; ErrLeaseHeld пробрасывается БЕЗ pkg/errors.Wrap
+            (errors.As по 23505 должен достать); MarkRunning(ctx, runID, ownerInstance) →
+            MarkRunRunningGuarded, 0 строк → sentinel ErrLeaseLost"
+          artifact: "internal/trading_robot/run_manager.go"
+          depends_on: ["phase-1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.4"
+            - "AC-EDGE.7"
+            - "AC-ERR.3"
+          validation: "компиляция; тест-обвязка errors.Is(err, ErrLeaseHeld) после прохождения через RunManager"
+        - id: task-2.2
+          name: "ReasonLeaseLost + onTerm-ветка"
+          description: "internal/trading_robot/supervisor/runner.go — новый TerminationReason
+            ReasonLeaseLost рядом с существующими (teardown-логику Stop/observe НЕ трогать).
+            supervisor.go onTerm — отдельная ветка ReasonLeaseLost: Finish(crashed,
+            exit_reason=lease_lost) + возврат; БЕЗ MarkError, БЕЗ scheduleRestart"
+          artifact: "internal/trading_robot/supervisor/runner.go"
+          depends_on: ["task-2.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/logger"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.11"
+            - "AC-EDGE.4"
+          validation: "unit-тесты task-2.4: onTerm(ReasonLeaseLost) — MarkError НЕ вызван, scheduleRestart НЕ вызван, Finish(crashed, lease_lost) записан"
+        - id: task-2.3
+          name: "Supervisor: heartbeat, sweep, ErrLeaseHeld-ветка"
+          description: "supervisor.go: RunLifecycle — новые сигнатуры StartRun/MarkRunning +
+            RenewLeases(ctx, runIDs); SupervisorDeps += InstanceID string, LeaseTTL time.Duration;
+            reconcile в начале тика: leaseEnabled = InstanceID != \"\"; RenewLeases по runID всех
+            active (ошибка — Warn, тик продолжается; непродлённые id → Stop(ReasonLeaseLost)),
+            затем SweepExpiredLeases (только lease-on); startRobot: StartRun с instanceID/TTL,
+            ветка errors.Is(err, ErrLeaseHeld) ПЕРЕД общим Error-логом → rate-limited Warn
+            (map[robotID]last, 30s, часы deps.Now), без failStart; MarkRunning → ErrLeaseLost →
+            НЕ регистрировать в active, Stop(ReasonLeaseLost). Rate-limiter на deps.Now (НЕ
+            time.Now())"
+          artifact: "internal/trading_robot/supervisor/supervisor.go"
+          depends_on: ["task-2.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/logger"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.5"
+            - "AC-HAPPY.6"
+            - "AC-HAPPY.9"
+            - "AC-HAPPY.10"
+            - "AC-HAPPY.11"
+            - "AC-EDGE.4"
+            - "AC-EDGE.5"
+            - "AC-EDGE.7"
+            - "AC-EDGE.8"
+            - "AC-ERR.1"
+            - "AC-ERR.2"
+            - "AC-ERR.4"
+            - "AC-ERR.6"
+          validation: "unit-тесты task-2.4 зелёные; go build ./... компилируется (после перевода wiring в task-3.2 — на этом чекпоинте допустим временный adapter в тестовом wiring)"
+        - id: task-2.4
+          name: "Unit-тесты supervisor/run_manager"
+          description: "На фейках RunLifecycle/RobotState (паттерн существующих supervisor-тестов):
+            ErrLeaseHeld → робот не в active, без MarkError/backoff/Error-лога, rate-limited Warn
+            (фейковые часы: второй вызов в пределах 30s — один лог); heartbeat каждый тик;
+            lease-lost → Stop(ReasonLeaseLost) только для потерянных; ошибка RenewLeases —
+            non-fatal; lease-lost без MarkError/backoff; MarkRunning ErrLeaseLost → не в active;
+            sweep каждый тик при lease-on, не вызывается при off; take-over и оживший владелец
+            (7.17/7.18) на двух Supervisor с разными InstanceID; ErrLeaseHeld без оборачивания
+            (errors.Is через RunManager)"
+          artifact: "internal/trading_robot/supervisor/supervisor_lease_test.go"
+          depends_on: ["task-2.2", "task-2.3"]
+          skills_to_load:
+            - "core/testing"
+            - "core/logger"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.6"
+            - "AC-HAPPY.9"
+            - "AC-HAPPY.10"
+            - "AC-HAPPY.11"
+            - "AC-EDGE.4"
+            - "AC-EDGE.5"
+            - "AC-EDGE.7"
+            - "AC-EDGE.8"
+            - "AC-ERR.1"
+            - "AC-ERR.2"
+            - "AC-ERR.3"
+            - "AC-ERR.4"
+            - "AC-ERR.6"
+          validation: "go test ./internal/trading_robot/... — все зелёные, включая существующие t-24 тесты (регресс)"
+      checkpoint:
+        description: "Lease-протокол работает end-to-end на фейках; до перехода к DI"
+        criteria:
+          - "go test ./internal/trading_robot/... — зелёные (новые lease-тесты + существующие t-24 не сломаны)"
+          - "errors.Is(err, store.ErrLeaseHeld) и errors.Is(err, ErrLeaseLost) работают сквозь RunManager"
+          - "на фейках воспроизведён сценарий 7.17 (оживший владелец не мешает новому)"
+    - id: phase-3
+      name: "DI + конфиг: InstanceID и LeaseTTL"
+      description: "newInstanceID (<uuid>@<host>:<pid>), проводка InstanceID через
+        supervisor_wiring.go в SupervisorDeps, lease_ttl в YAML/env с валидацией, lease-off режим
+        для тестов/бэктестов; unit-тесты config/di"
+      tasks:
+        - id: task-3.1
+          name: "Config: LeaseTTL"
+          description: "internal/config/supervisor.go: поле LeaseTTL time.Duration; дефолт 120s в
+            DefaultSupervisorConfig; валидация LeaseTTL >= 3*IntervalReconcile (внятная ошибка);
+            rawSupervisorConfig: lease_ttl rawDuration (парсинг duration-строки)"
+          artifact: "internal/config/supervisor.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.8"
+            - "AC-ERR.5"
+          validation: "unit-тесты task-3.3: дефолт, YAML, env, невалидное значение → ошибка валидации на старте"
+        - id: task-3.2
+          name: "DI: newInstanceID + проводка"
+          description: "internal/di/robot_process.go: newInstanceID() — fmt.Sprintf(\"%s@%s:%d\",
+            uuid.NewString(), os.Hostname(), os.Getpid()); ApplyProcessConfig: env ROBOT_LEASE_TTL
+            (по аналогии с ROBOT_CONF_INTERVAL, robot_process.go:85-89). ОБЯЗАТЕЛЬНО
+            internal/trading_robot/supervisor/supervisor_wiring.go: NewSupervisorWithProcessDeps
+            расширяется параметром instanceID и проводит в SupervisorDeps.InstanceID (LeaseTTL —
+            через cfg.Supervisor); пустая строка = lease-off. Без этого звена lease молча выключен
+            навсегда"
+          artifact: "internal/di/robot_process.go"
+          depends_on: ["task-2.3", "task-3.1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.8"
+            - "AC-HAPPY.9"
+          validation: "go build ./... без ошибок; unit-тест wiring: instanceID доходит до SupervisorDeps; compile-time assertion supervisor_wiring.go проходит"
+        - id: task-3.3
+          name: "Unit-тесты config/di"
+          description: "config: дефолт 120s, YAML lease_ttl, env ROBOT_LEASE_TTL, валидация
+            LeaseTTL >= 3*IntervalReconcile (граница ровно 3x — ок, меньше — ошибка), непарсимое
+            значение — ошибка. di: newInstanceID формат <uuid>@<host>:<pid> (uuid-часть валидна,
+            host/pid не пустые); проводка InstanceID/LeaseTTL в SupervisorDeps через wiring;
+            lease-off при пустом InstanceID"
+          artifact: "internal/config/supervisor_test.go"
+          depends_on: ["task-3.1", "task-3.2"]
+          skills_to_load:
+            - "core/testing"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.8"
+            - "AC-HAPPY.9"
+            - "AC-ERR.5"
+          validation: "go test ./internal/config/... ./internal/di/... — зелёные; go vet ./... чисто"
+      checkpoint:
+        description: "Полная проводка конфигурации; релизная готовность ветки"
+        criteria:
+          - "go build ./... и go vet ./... — чисто"
+          - "go test ./... — все зелёные (store, supervisor, config, di + существующие пакеты)"
+          - "формат newInstanceID и дефолт TTL=120s подтверждены тестами"
+          - "compile-time assertion RunLifecycle в supervisor_wiring.go проходит"

@@ -1,0 +1,48 @@
+checkpoint:
+  phase: 3
+  name: "DI + конфиг: InstanceID и LeaseTTL"
+  status: "done"
+  updated: "2026-09-09"
+  tasks:
+    - id: task-3.1
+      name: "Config: LeaseTTL"
+      status: "done"
+      changes: |
+        internal/config/supervisor.go:
+          - поле LeaseTTL time.Duration;
+          - дефолт 120s в DefaultSupervisorConfig;
+          - валидация LeaseTTL >= 3*IntervalReconcile (AC-ERR.5);
+          - rawSupervisorConfig.lease_ttl rawDuration (duration-строка/число).
+    - id: task-3.2
+      name: "DI: newInstanceID + проводка"
+      status: "done"
+      changes: |
+        internal/di/robot_process.go:
+          - newInstanceID() = "<uuid>@<host>:<pid>" (google/uuid);
+          - env ROBOT_LEASE_TTL (по аналогии с ROBOT_CONF_INTERVAL);
+          - BuildRobotProcess передаёт newInstanceID() в NewSupervisorWithProcessDeps.
+        internal/trading_robot/supervisor/supervisor_wiring.go:
+          - NewSupervisorWithProcessDeps расширен параметром instanceID;
+          - проводит в SupervisorDeps.InstanceID и cfg.LeaseTTL → SupervisorDeps.LeaseTTL.
+        Единственный вызыватель (robot_process.go) обновлён; в тестах не используется.
+    - id: task-3.3
+      name: "Unit-тесты config/di"
+      status: "done"
+      changes: |
+        internal/config/supervisor_test.go:
+          - дефолт LeaseTTL=120s; YAML lease_ttl (число/строка); невалидный duration;
+          - валидация lease_ttl < 3*interval → ошибка; граница ровно 3x — ок.
+        internal/di/robot_process_test.go:
+          - lease_ttl из YAML и env ROBOT_LEASE_TTL (перекрытие, невалидный env,
+            невалидный YAML → ошибка старта, граница 3x);
+          - newInstanceID формат <uuid>@<host>:<pid> + уникальность.
+  validation:
+    - "go vet ./internal/config/... ./internal/di/... — чисто"
+    - "go test ./internal/config/... ./internal/di/... — зелёные"
+    - "go build ./internal/di/... ./internal/config/... ./internal/trading_robot/supervisor/... — ок"
+    - "compile-time assertions RunLifecycle/RobotState/BusCloser в supervisor_wiring.go проходят"
+  checkpoint_criteria_per_phase:
+    - "go build ./... — чисто (кроме предсуществующих чужих untracked: wlattner/strategy_comparison_tests/trengin/fund)"
+    - "go test ./... — все зелёные (store/supervisor/config/di + существующие пакеты); интеграционные БД-тесты skip в short"
+    - "формат newInstanceID и дефолт TTL=120s подтверждены тестами"
+    - "compile-time assertion RunLifecycle в supervisor_wiring.go проходит"

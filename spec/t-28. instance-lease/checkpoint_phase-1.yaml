@@ -1,0 +1,63 @@
+checkpoint:
+  phase: 1
+  name: "Схема данных + store-слой"
+  status: "in_progress"
+  updated: "2026-09-09"
+  tasks:
+    - id: task-1.1
+      name: "Миграция add_robot_run_lease"
+      status: "done"
+      changes: |
+        migrations/20260910000001_add_robot_run_lease.sql создан:
+          - Up: ALTER TABLE robot_runs ADD COLUMN owner_instance TEXT, lease_until TIMESTAMPTZ;
+            pre-clean живых run'ов (started/running -> crashed, exit_reason=pre_lease_cleanup);
+            CREATE UNIQUE INDEX robot_runs_one_live_per_robot ON (robot_id) WHERE status IN ('started','running');
+          - Down: drop index + обе колонки.
+        Формат по конвенции (goose StatementBegin/End, схема public.).
+      validation_note: |
+        goose up/down на чистой/грязной БД НЕ выполнен — нет TEST_DATABASE_URL в текущей
+        среде. Требует реальной БД (AC-EDGE.1/9/10). SQL статически выверен по constraints.
+    - id: task-1.2
+      name: "Модель RobotRun: lease-поля"
+      status: "done"
+      changes: |
+        internal/store/robot_run.go: OwnerInstance *string, LeaseUntil *time.Time.
+        internal/store/robot_run_store.go: robotRunColumns + owner_instance, lease_until;
+        robotRunScan передаёт &r.OwnerInstance, &r.LeaseUntil. store компилируется.
+    - id: task-1.3
+      name: "Store-методы lease-протокола"
+      status: "done"
+      changes: |
+        internal/store/robot_run_store.go:
+          - sentinel ErrLeaseHeld + errors.As по pq.Error 23505 (leaseConflictOr);
+          - AcquireRun — транзакция 3 шагов (per-robot sweep истёкших/NULL lease → INSERT с
+            now()+make_interval(secs) или (NULL,NULL) при TTL<=0 → RETURNING id);
+          - RenewLeases (RETURNING id, owner-guard, []string продлённых);
+          - SweepExpiredLeases (int64, только lease-on с истёкшим lease);
+          - MarkRunRunningGuarded (owner-guard, 0 строк → false, nil);
+          - FinishRun — lease_until=NULL, owner_instance СОХРАНЁН (req 4);
+          - УДАЛЕНЫ CreateRun и CloseStuckRuns.
+        Ожидаемое падение go build ./... только в run_manager.go (task-2.1, фаза 2);
+        чужие ошибки trengin/fund — untracked чужая работа, не t-28.
+    - id: task-1.4
+      name: "Интеграционные тесты store"
+      status: "done (написаны; ПРОГОН — требуется TEST_DATABASE_URL)"
+      changes: |
+        internal/store/robot_run_store_test.go создан: захват свободного, ErrLeaseHeld,
+        take-over истёкшего, legacy NULL-lease, lease-off (NULL,NULL), конкурентная гонка
+        (ровно один успех), экстремальные lease_until 2000/2099, RenewLeases extend/partial,
+        sweep (NULL-lease не трогает), MarkRunRunningGuarded true/false, FinishRun
+        (lease=NULL, owner сохранён).
+        Старые store-тесты переведены на новые методы (п.8 флоу):
+          - robot_infra_store_test.go TestRobotRunStore_Lifecycle (CreateRun→AcquireRun,
+            take-over вместо CloseStuckRuns);
+          - trading_robot_stores_integration_test.go TestRobotRunStore_SetRunBalance.
+        Файлы вне пакета store (trading_robot/monitoring/position) применяют CreateRun —
+        это вызыватели, переводятся в фазе 2 (ожидаемо).
+      validation_note: |
+        go vet ./internal/store/ — чисто (кроме предсущ. report.go json tag, не мой).
+        store тесты НЕ прогнаны против реальной БД — нет TEST_DATABASE_URL в среде.
+  checkpoint_criteria_per_phase:
+    - "goose up/down/up проходит на чистой и грязной БД"
+    - "все store-интеграционные тесты зелёные (TEST_DATABASE_URL)"
+    - "CreateRun/CloseStuckRuns удалены; go build ./... падает только на вызывателях"

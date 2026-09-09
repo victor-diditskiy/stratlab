@@ -31,5 +31,7 @@ type RobotRun struct {
 	Pnl            *decimal.Decimal // на реальном пути NULL
 	ErrorMessage   *string          // текст ошибки при сбое
 	Metadata       json.RawMessage  // произвольные метаданные (JSONB)
+	OwnerInstance  *string          // владелец lease (instanceID); NULL при lease-off (T-28)
+	LeaseUntil     *time.Time       // дедлайн lease; NULL при lease-off (T-28)
 	CreatedAt      time.Time
 }

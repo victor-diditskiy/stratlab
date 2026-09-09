@@ -1,0 +1,66 @@
+checkpoint:
+  phase: 2
+  name: "RunManager + supervisor: lease-протокол"
+  status: "in_progress"
+  updated: "2026-09-09"
+  tasks:
+    - id: task-2.1
+      name: "RunManager: StartRun/MarkRunning/sentinel"
+      status: "done"
+      changes: |
+        internal/trading_robot/run_manager.go:
+          - StartRun(ctx, robotID, ownerInstance, leaseTTL, startedAt) → AcquireRun;
+            ErrLeaseHeld пробрасывается БЕЗ оборачивания (errors.As по 23505, AC-ERR.3);
+          - MarkRunning(ctx, runID, ownerInstance) → MarkRunRunningGuarded; 0 строк →
+            sentinel ErrLeaseLost;
+          - + RenewLeases / SweepExpiredLeases проксируют в store (для RunLifecycle).
+        Новый sentinel ErrLeaseLost в пакете trading_robot.
+    - id: task-2.2
+      name: "ReasonLeaseLost + onTerm-ветка"
+      status: "done"
+      changes: |
+        runner.go: добавлена константа ReasonLeaseLost (teardown/Stop НЕ тронуты — constraints).
+        supervisor.go onTerm: ветка ReasonLeaseLost — Finish(crashed, lease_lost), delete(pending/
+        errored), БЕЗ MarkError и БЕЗ scheduleRestart (AC-HAPPY.11, AC-EDGE.4).
+    - id: task-2.3
+      name: "Supervisor: heartbeat, sweep, ErrLeaseHeld-ветка"
+      status: "done"
+      changes: |
+        supervisor.go:
+          - RunLifecycle расширен (новые сигнатуры StartRun/MarkRunning + RenewLeases +
+            SweepExpiredLeases);
+          - SupervisorDeps += InstanceID string, LeaseTTL time.Duration;
+          - reconcile в начале тика: heartbeat (RenewLeases активных; непродлённые →
+            Stop(ReasonLeaseLost)) затем SweepExpiredLeases (lease-on только);
+          - startRobot: ErrLeaseHeld-ветка ПЕРЕД общим Error-логом — rate-limited Warn 30s/robotID
+            (map conflict, часы deps.Now), БЕЗ failStart/MarkError/backoff; MarkRunning →
+            ErrLeaseLost → НЕ в active, finishRun(crashed, lease_lost), без MarkError;
+          - leaseOwnerInstance()/leaseEnabled()/warnLeaseConflict()/heartbeat()/sweepExpired().
+    - id: task-2.4
+      name: "Unit-тесты supervisor/run_manager"
+      status: "done"
+      changes: |
+        supervisor_lease_test.go создан (на фейках, паттерн существующих тестов):
+          - ErrLeaseHeld → не в active, без MarkError/backoff; rate-limited Warn (фейковые часы);
+          - heartbeat каждый тик, sweep каждый тик (lease-on); lease-off — не вызываются;
+          - lease-lost на heartbeat → Stop(ReasonLeaseLost) только потерянных;
+          - RenewError — non-fatal;
+          - MarkRunning ErrLeaseLost → не в active, без MarkError;
+          - onTerm(ReasonLeaseLost) — Finish(crashed, lease_lost) без MarkError/backoff;
+          - take-over + оживший владелец (7.17/7.18): два Supervisor на общем fakeRuns с
+            честным владением.
+        fakeRuns (supervisor_test.go) расширен: честное владение liveOwner (ErrLeaseHeld),
+        markRunningErr/renewErr/dropRenew; добавлен hasFinishReason.
+        robot_lifecycle_test.go: переведён на AcquireRun/StartRun(owner,ttl) и take-over.
+        position/db_integration_test.go + monitoring/metrics_test.go: CreateRun → AcquireRun
+        (lease-off).
+  validation:
+    - "go vet ./internal/trading_robot/... — чисто"
+    - "go test ./internal/trading_robot/... ./internal/trading_robot/supervisor/... — зелёные
+      (новые lease + существующие t-24 регресс)"
+    - "go test -short ./internal/trading_robot/position/... — зелёные"
+    - "интеграционные (БД) тесты store/run_manager — НЕ прогнаны (нет TEST_DATABASE_URL)"
+  checkpoint_criteria_per_phase:
+    - "go test ./internal/trading_robot/... — зелёные (новые lease + t-24 не сломаны)"
+    - "errors.Is(err, store.ErrLeaseHeld) и errors.Is(err, trading_robot.ErrLeaseLost) сквозь RunManager"
+    - "на фейках воспроизведён сценарий 7.17 (оживший владелец не мешает новому)"

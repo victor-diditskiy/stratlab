@@ -127,13 +127,8 @@ func TestRobotRunStore_Lifecycle(t *testing.T) {
 	ctx := context.Background()
 	robot := insertRobot(t, ctx, stores, "run-robot")
 
-	// Создание запуска (AC-HAPPY.4)
-	run := &RobotRun{
-		RobotID:   robot.ID,
-		Status:    RobotRunStarted,
-		StartedAt: time.Now().UTC(),
-	}
-	err := stores.Runs.CreateRun(ctx, run)
+	// Создание запуска (AC-HAPPY.4): захват lease с owner-guard (T-28).
+	run, err := stores.Runs.AcquireRun(ctx, robot.ID, "inst-test", testLeaseTTL, time.Now().UTC())
 	require.NoError(t, err)
 	require.NotEmpty(t, run.ID)
 
@@ -142,9 +137,10 @@ func TestRobotRunStore_Lifecycle(t *testing.T) {
 	require.NotNil(t, got)
 	assert.Equal(t, RobotRunStarted, got.Status)
 
-	// Переход в running
-	err = stores.Runs.MarkRunRunning(ctx, run.ID)
+	// Переход в running (owner-guard)
+	ok, err := stores.Runs.MarkRunRunningGuarded(ctx, run.ID, "inst-test")
 	require.NoError(t, err)
+	assert.True(t, ok)
 
 	// Штатная остановка (AC-HAPPY.5): статус stopped, баланс/PnL недоступны (NULL)
 	finishedAt := time.Now().UTC()
@@ -157,12 +153,18 @@ func TestRobotRunStore_Lifecycle(t *testing.T) {
 	require.NotNil(t, final.FinishedAt)
 	assert.Nil(t, final.InitialBalance)
 
-	// Зависший running-запуск закрывается при новом старте (AC-EDGE.4)
-	stuck := &RobotRun{RobotID: robot.ID, Status: RobotRunRunning, StartedAt: time.Now().UTC()}
-	require.NoError(t, stores.Runs.CreateRun(ctx, stuck))
-	n, err := stores.Runs.CloseStuckRuns(ctx, robot.ID, time.Now().UTC())
+	// «Зависший» started-запуск с истёкшим lease закрывается при новом старте (AC-EDGE.4 → take-over).
+	stuck, err := stores.Runs.AcquireRun(ctx, robot.ID, "inst-test", -time.Second, time.Now().UTC())
 	require.NoError(t, err)
-	assert.Equal(t, int64(1), n)
+	// Помечаем stuck истёкшим (имитация смерти владельца).
+	_, err = db.Exec(`UPDATE robot_runs SET lease_until = now() - interval '5 seconds' WHERE id = $1`, stuck.ID)
+	require.NoError(t, err)
+
+	// Новый старт зачищает stuck и захватывает новый run.
+	takeover, err := stores.Runs.AcquireRun(ctx, robot.ID, "inst-new", testLeaseTTL, time.Now().UTC())
+	require.NoError(t, err)
+	require.NotEmpty(t, takeover.ID)
+	assert.NotEqual(t, stuck.ID, takeover.ID)
 
 	stuckFinal, err := stores.Runs.GetRunByID(ctx, stuck.ID)
 	require.NoError(t, err)
