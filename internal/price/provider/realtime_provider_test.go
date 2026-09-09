@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -88,10 +89,14 @@ func TestProviderRun(t *testing.T) {
 		t.Error("ожидалась ошибка для неверного формата символа")
 	}
 
-	// 3. Повторный Run на ТОТ ЖЕ символ — ошибка (AC-EDGE.2)
-	err = provider.Run(ctx, symbol, timeframe, nil)
-	if err == nil {
-		t.Error("ожидалась ошибка при повторном запуске того же символа")
+	// 3. Повторный Run на ТОТ ЖЕ символ — shared-join (AC-HAPPY.6): второй владелец присоединяется
+	// к существующему стриму, а НЕ ошибка (замена C4-запрета на shared-stream).
+	ctx2 := context.Background()
+	if err = provider.Run(ctx2, symbol, timeframe, nil); err != nil {
+		t.Fatalf("ожидался успешный shared-join при повторном Run на тот же символ, got %v", err)
+	}
+	if !provider.IsRunning(symbol) {
+		t.Error("символ должен оставаться запущенным после shared-join")
 	}
 
 	// 4. Остановка одного символа
@@ -761,9 +766,10 @@ func TestProviderMultiSymbol_FanIn(t *testing.T) {
 		t.Fatal("не все подписчики стрима A получили свечу")
 	}
 
-	// Второй Run на тот же символ — ошибка (AC-EDGE.2).
-	if err := provider.Run(ctx, symbolA, tf, nil); err == nil {
-		t.Error("ожидалась ошибка при повторном Run на тот же символ")
+	// Второй Run на тот же символ — shared-join (AC-HAPPY.6): присоединение владельца, не ошибка.
+	ctx2 := context.Background()
+	if err := provider.Run(ctx2, symbolA, tf, nil); err != nil {
+		t.Fatalf("ожидался успешный shared-join при повторном Run на тот же символ, got %v", err)
 	}
 }
 
@@ -1277,5 +1283,135 @@ func TestProviderSubscribe_StoppedSymbolError(t *testing.T) {
 	s.mu.RUnlock()
 	if n != 0 {
 		t.Errorf("подписка не должна была добавить подписчика, добавлено %d", n)
+	}
+}
+
+// --- t-24 shared-stream: N владельцев на один символ (AC-HAPPY.6) ---
+
+// TestProvider_SharedOwners_ReleaseLastTearsDown — два владельца на один символ; Release одного не гасит
+// стрим, реальный teardown — на последнем владельце.
+func TestProvider_SharedOwners_ReleaseLastTearsDown(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	client := newPerSymbolRealtimeClient(ctrl)
+	provider := NewRealtimePriceCandleProvider(client.creator)
+
+	ctxA, cancelA := context.WithCancel(context.Background())
+	defer cancelA()
+	ctxB, cancelB := context.WithCancel(context.Background())
+	defer cancelB()
+
+	symbol := "SBER@MISX"
+	tf := marketdata.TimeFrame_TIME_FRAME_M1
+	if err := provider.Run(ctxA, symbol, tf, nil); err != nil {
+		t.Fatalf("Run(A): %v", err)
+	}
+	// Второй владелец делит тот же стрим (не создаёт новый поток).
+	if err := provider.Run(ctxB, symbol, tf, nil); err != nil {
+		t.Fatalf("Run(B): %v", err)
+	}
+
+	// Release одного владельца — стрим жив (другой владелец остаётся).
+	if err := provider.Release(ctxA, symbol); err != nil {
+		t.Fatalf("Release(A): %v", err)
+	}
+	if !provider.IsRunning(symbol) {
+		t.Fatal("стрим должен жить после Release первого владельца (есть второй)")
+	}
+
+	// Release последнего владельца — teardown.
+	if err := provider.Release(ctxB, symbol); err != nil {
+		t.Fatalf("Release(B): %v", err)
+	}
+	if provider.IsRunning(symbol) {
+		t.Fatal("стрим должен быть остановлен после Release последнего владельца")
+	}
+}
+
+// TestProvider_SharedOwners_CancelOwnerCtxKeepsStream — отмена ctx одного владельца эквивалентна Release:
+// освобождает ТОЛЬКО его владение, стрим жилё для соседа (AC-HAPPY.5/6).
+func TestProvider_SharedOwners_CancelOwnerCtxKeepsStream(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	client := newPerSymbolRealtimeClient(ctrl)
+	provider := NewRealtimePriceCandleProvider(client.creator)
+
+	ctxA, cancelA := context.WithCancel(context.Background())
+	ctxB := context.Background()
+
+	symbol := "SBER@MISX"
+	tf := marketdata.TimeFrame_TIME_FRAME_M1
+	if err := provider.Run(ctxA, symbol, tf, nil); err != nil {
+		t.Fatalf("Run(A): %v", err)
+	}
+	if err := provider.Run(ctxB, symbol, tf, nil); err != nil {
+		t.Fatalf("Run(B): %v", err)
+	}
+
+	// Отмена ctx первого владельца → наблюдатель Release(A); стрим жив для B.
+	cancelA()
+	deadline := time.Now().Add(2 * time.Second)
+	for provider.IsRunning(symbol) && time.Now().Before(deadline) {
+		// владелец A отпускается асинхронно наблюдателем; стрим остаётся (B)
+		time.Sleep(time.Millisecond)
+	}
+	if !provider.IsRunning(symbol) {
+		t.Fatal("стрим должен остаться после отмены ctx одного владельца")
+	}
+}
+
+// TestProvider_SharedOwners_BroadcastOnLost — реальная потеря потока (reconnect исчерпан) рассылает
+// onLost ВСЕМ владельцам символа (shared-stream: без цен — все эскалируются, AC-EDGE.5/12).
+func TestProvider_SharedOwners_BroadcastOnLost(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	client := newPerSymbolRealtimeClient(ctrl)
+	cfg := ReconnectConfig{InitialBackoff: time.Millisecond, MaxBackoff: time.Millisecond, MaxAttempts: 2}
+	provider := NewRealtimePriceCandleProvider(client.creator, WithReconnect(cfg), WithClock(immediateAfter))
+
+	// ВАЖНО: контексты владельцев РАЗЛИЧНЫ (в проде у каждого робота свой дочерний ctx). Использование
+	// context.Background() для обоих склеило бы их (dedup владельцев по ctx), оставив одного владельца.
+	ctxA, cancelA := context.WithCancel(context.Background())
+	defer cancelA()
+	ctxB, cancelB := context.WithCancel(context.Background())
+	defer cancelB()
+	tf := marketdata.TimeFrame_TIME_FRAME_M1
+	symbol := "SBER@MISX"
+
+	var lostACalled, lostBCalled int32
+	onLostA := func() { atomic.AddInt32(&lostACalled, 1) }
+	onLostB := func() { atomic.AddInt32(&lostBCalled, 1) }
+
+	if err := provider.Run(ctxA, symbol, tf, onLostA); err != nil {
+		t.Fatalf("Run(A): %v", err)
+	}
+	if err := provider.Run(ctxB, symbol, tf, onLostB); err != nil {
+		t.Fatalf("Run(B): %v", err)
+	}
+
+	// Исчерпываем reconnect (immediateAfter — мгновенно), пока стрим жив.
+	var lastClosed chan *store.PriceCandle
+	deadline := time.Now().Add(3 * time.Second)
+	for provider.IsRunning(symbol) {
+		ch := client.chanFor(symbol)
+		if ch != nil && ch != lastClosed {
+			lastClosed = ch
+			close(ch)
+			continue
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("символ не исчерпал reconnect")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	if got := atomic.LoadInt32(&lostACalled); got != 1 {
+		t.Errorf("onLost(A) вызван %d раз, ожидался 1", got)
+	}
+	if got := atomic.LoadInt32(&lostBCalled); got != 1 {
+		t.Errorf("onLost(B) вызван %d раз, ожидался 1 (broadcast всем владельцам)", got)
 	}
 }

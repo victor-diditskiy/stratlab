@@ -1,0 +1,48 @@
+checkpoint:
+  phase: phase-2
+  name: "Новые multi-symbol тесты (роутинг, изоляция, гонки/утечки)"
+  status: DONE
+  date: "2026-09-04"
+
+  summary: >
+    Добавлены новые multi-symbol тесты в internal/price/provider/realtime_provider_test.go:
+    роутинг по символу, защита Ticker, fan-in, per-symbol reconnect/эскалация с изоляцией,
+    детерминированный тайминг (WithClock), жизненный цикл стопов/подписок, гонки и утечки под -race.
+    Полный пакет под -race -count=4 зелёный.
+
+  tasks:
+    - id: task-2.1
+      name: "Multi-symbol роутинг, защита Ticker, fan-in"
+      status: DONE
+      changes:
+        - "Добавлен помощник perSymbolClient (отдельный канал баров на символ)."
+        - "TestProviderMultiSymbol_EachGetsOwnCandles (AC-HAPPY.1): два символа, каждый подписчик получает только свои свечи."
+        - "TestProviderMultiSymbol_TickerRoutingGuard (AC-HAPPY.2/10): чужая свеча (Ticker≠stream.ticker) отбрасывается, своя проходит."
+        - "TestProviderMultiSymbol_FanIn (AC-HAPPY.11, AC-EDGE.2): несколько подписчиков одного стрима получают свечи; второй Run на тот же символ — ошибка."
+
+    - id: task-2.2
+      name: "Per-symbol reconnect/эскалация и изоляция; детерминированный тайминг"
+      status: DONE
+      changes:
+        - "TestProviderMultiSymbol_StopOneKeepsOther (AC-HAPPY.4): Stop(A) не трогает B."
+        - "TestProviderMultiSymbol_ExhaustionIsolates (AC-HAPPY.6/7/12): исчерпание A зовёт только onLost(A), B живёт и получает свечи; тайминг детерминирован (WithClock/immediateAfter)."
+        - "TestProviderMultiSymbol_CancelCtxStopsOnlySymbol (AC-EDGE.10): отмена ctx Run(A) останавливает только A."
+
+    - id: task-2.3
+      name: "Жизненный цикл подписчиков/стопов и гонки/утечки под -race"
+      status: DONE
+      changes:
+        - "TestProviderUnsubscribeLastSubscriberStreamLives (AC-EDGE.9): стрим живёт, повторная подписка на тот же стрим."
+        - "TestProviderRepeatSubscribe_SameSubscriberError (AC-EDGE.3)."
+        - "TestProviderStopIdempotent (AC-EDGE.6/7): Stop на отсутствующий/повторный — no-op."
+        - "TestProviderRunOnCancelledCtx (AC-EDGE.13); TestProviderRunAfterGlobalStop (AC-ERR.1)."
+        - "TestProviderStopNoRecreate (AC-ERR.5): после Stop(A) стрим не пересоздаётся."
+        - "TestProviderStopExhaustedSymbolNoLeak (AC-ERR.4): исчерпанный символ отцеплен, очереди чищены без утечки."
+        - "TestProviderConcurrentStopAndStop (AC-ERR.6): конкурентные Stop(symbol)+Stop() без double close."
+        - "TestProviderConcurrentDispatchAndUnsubscribe (AC-EDGE.11/12): конкурентные dispatchBar и Unsubscribe без panic/гонок."
+
+  verification:
+    - "go vet ./internal/price/provider/... — clean"
+    - "go test ./internal/price/provider/... — ok (все новые multi-symbol тесты PASS за 1 прогон)"
+    - "go test -race -count=4 ./internal/price/provider/... — ok"
+    - "AC покрыто фазой: HAPPY.1/2/4/6/7/10/11/12, EDGE.2/3/6/7/9/10/11/12/13, ERR.1/4/5/6"

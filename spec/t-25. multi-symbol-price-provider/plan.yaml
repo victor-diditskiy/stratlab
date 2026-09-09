@@ -1,0 +1,248 @@
+plan:
+  name: "RealtimePriceCandleProvider — поддержка нескольких символов"
+  jira_id: "t-25"
+  service: "finam-downloader"
+  spec_dir: "spec/t-25. multi-symbol-price-provider"
+  phases:
+    - id: phase-1
+      name: "Мультисимвольная структура и полный рефакторинг провайдера"
+      description: >
+        Атомарный рефакторинг internal/price/provider/realtime_provider.go: перенос одиночных полей в
+        per-symbol symbolStream, per-subscriber subscriberQueue с дочерними контекстами, роутинг свечей
+        по символу, per-symbol reconnect с конфигурируемым backoff (ReconnectConfig/WithClock). Полная
+        замена API (Run/Subscribe/Unsubscribe/Stop/Stop()/IsRunning). Миграция существующих тестов в
+        этой же фазе (правило «тесты — в той же фазе, что и реализация»), чтобы пакет оставался зелёным.
+      tasks:
+        - id: task-1.1
+          name: "Типы symbolStream/subscriberQueue + ReconnectConfig/опции + конструктор"
+          description: >
+            Ввести per-symbol контекст symbolStream (symbol/ticker/timeframe, stream/barChan, дочерний
+            stream.ctx/cancel, subscribers, mu, cfg/after, backoff/reconnectAttempts/streamClosed/stopped,
+            wg, onReconnectExhausted) и subscriberQueue (subscriber/queue/дочерний sq.ctx/cancel/wg).
+            ReconnectConfig{InitialBackoff,MaxBackoff,MaxAttempts} (default 1s/30s/5), Option,
+            WithReconnect(cfg), WithClock(after func(time.Duration)<-chan time.Time); провайдерские
+            streams map[string]*symbolStream, cfg, after; убрать одиночные поля и пакетные backoff-константы.
+            NewRealtimePriceCandleProvider(client, opts ...Option). Общего провайдерского wg нет.
+          artifact: "internal/price/provider/realtime_provider.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.3"
+            - "AC-HAPPY.12"
+          validation: "go build ./internal/price/provider/... ; go vet ./internal/price/provider/..."
+        - id: task-1.2
+          name: "Мультисимвольный API жизненного цикла (Run/Subscribe/Unsubscribe/Stop/Stop()/IsRunning)"
+          description: >
+            Run(ctx, symbol, timeframe, onLost) — создание symbolStream, наследование provider.cfg/after,
+            валидация формата (содержит '@', non-empty ticker), повторный Run на открытый символ — error,
+            Run после глобального Stop() — error (p.ctx.Err()!=nil), watcher по отмене внешнего ctx →
+            Stop(symbol) (не глобальный). Subscribe(sub, symbol)/Unsubscribe(sub, symbol) — создание
+            subscriberQueue с дочерним sq.ctx под stream.mu, processQueue; повторный Subscribe той же пары —
+            error; Unsubscribe несуществующего — error. Stop(symbol) — порядок stream.cancel() → закрыть
+            стрим → sq.cancel() подписчиков ДО stream.wg.Wait() → удалить из streams, идемпотентно.
+            Stop() — итерация всех стримов. IsRunning(symbol). processQueue/SendPrice — с sq.ctx.
+          artifact: "internal/price/provider/realtime_provider.go"
+          depends_on: ["task-1.1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.3"
+            - "AC-HAPPY.4"
+            - "AC-HAPPY.5"
+            - "AC-HAPPY.8"
+            - "AC-EDGE.1"
+            - "AC-EDGE.2"
+            - "AC-EDGE.3"
+            - "AC-EDGE.4"
+            - "AC-EDGE.5"
+            - "AC-EDGE.6"
+            - "AC-EDGE.7"
+            - "AC-EDGE.8"
+            - "AC-EDGE.9"
+            - "AC-EDGE.10"
+            - "AC-EDGE.13"
+            - "AC-ERR.1"
+            - "AC-ERR.2"
+            - "AC-ERR.3"
+            - "AC-ERR.5"
+          validation: "go build ./internal/price/provider/... ; go vet ./internal/price/provider/..."
+        - id: task-1.3
+          name: "Роутинг dispatchBar + per-symbol reconnect с cfg/after/Ticker"
+          description: >
+            dispatchBar(stream, candle) — копия списка подписчиков своего stream под stream.mu.RLock,
+            рассылка select {case sq.queue<-candle; case <-sq.ctx.Done()}, обязательная сверка
+            candle.Ticker == stream.ticker (пропуск чужой). runReader/reconnect per-stream: backoff по
+            stream.cfg (InitialBackoff→MaxBackoff, MaxAttempts), отменяемое ожидание
+            select {<-stream.ctx.Done(); <-after(d)} (nil→time.After), подъём своего
+            NewBarStreamWithChannel; исчерпание → stream.onReconnectExhausted() + stream.cancel() +
+            sq.cancel() подписчиков + отцепление из streams + stopped; стрим не «воскрешать».
+          artifact: "internal/price/provider/realtime_provider.go"
+          depends_on: ["task-1.2"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.6"
+            - "AC-HAPPY.7"
+            - "AC-HAPPY.10"
+            - "AC-HAPPY.12"
+            - "AC-EDGE.11"
+            - "AC-ERR.4"
+            - "AC-ERR.6"
+          validation: "go build ./internal/price/provider/... ; go vet ./internal/price/provider/..."
+        - id: task-1.4
+          name: "Миграция существующих тестов под новые сигнатуры/поля"
+          description: >
+            Обновить 9 существующих тестов (TestNewRealtimePriceCandleProvider, TestProviderRun,
+            TestProviderSubscribe, TestProviderSendsBarsToSubscriber, TestMultipleSubscribers,
+            TestProviderStopWithSubscribers, TestProviderReconnectsAfterChannelClose,
+            TestProviderGivesUpAfterMaxReconnectAttempts, TestConcurrentSubscribers) на новые сигнатуры
+            (Run+Subscribe(sub,symbol), IsRunning(symbol), dispatchBar(stream,candle)). Reconnect-тайминг —
+            через NewRealtimePriceCandleProvider(client, WithReconnect(cfg), WithClock(after)) без хака
+            provider.initialBackoff и без реальных time.Sleep. createTestCandle(symbol, ...) уже в коде
+            (находка №4). Убрать обращения к удалённым provider.subscribers/provider.mu/provider.running.
+          artifact: "internal/price/provider/realtime_provider_test.go"
+          depends_on: ["task-1.3"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.9"
+            - "AC-HAPPY.12"
+          validation: "go test ./internal/price/provider/... -run 'Test(NewRealtimePriceCandleProvider|ProviderRun|ProviderSubscribe|ProviderSendsBarsToSubscriber|MultipleSubscribers|ProviderStopWithSubscribers|ProviderReconnectsAfterChannelClose|ProviderGivesUpAfterMaxReconnectAttempts|ConcurrentSubscribers)'"
+      checkpoint:
+        description: "Провайдер переведён на multi-symbol, пакет компилируется, существующие тесты зелёные без хака backoff."
+        criteria:
+          - "go build ./... проходит для price/provider (потребители main.go ещё не обновлены — допускается ошибка только в них)"
+          - "go vet ./internal/price/provider/... чист"
+          - "существующие 9 тестов провайдера зелёные под новыми сигнатурами"
+          - "ReconnectConfig/WithClock реально используются в тайминговом reconnect-тесте, прямой записи provider.initialBackoff нет"
+
+    - id: phase-2
+      name: "Новые multi-symbol тесты (роутинг, изоляция, гонки/утечки)"
+      description: >
+        Добавить новые тесты: multi-symbol роутинг (каждый подписчик получает свои свечи), защита
+        роутинга по Ticker, fan-in нескольких подписчиков на один стрим, per-symbol reconnect/эскалация
+        с изоляцией, детерминированный тайминг через WithClock, остановка одного символа не трогает
+        другой, гонки и утечки под -race.
+      tasks:
+        - id: task-2.1
+          name: "Multi-symbol роутинг, защита Ticker, fan-in"
+          description: >
+            Тесты: два символа в одном провайдере — каждый подписчик получает СВОИ свечи (AC-HAPPY.1);
+            свеча символа A не доставляется подписчику B, dispatchBar сверяет Ticker (AC-HAPPY.2/10);
+            несколько разных подписчиков на один стрим получают свечи символа (AC-HAPPY.11).
+          artifact: "internal/price/provider/realtime_provider_test.go"
+          depends_on: []
+          skills_to_load:
+            - "core/testing"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.10"
+            - "AC-HAPPY.11"
+          validation: "go test ./internal/price/provider/... -run 'Test.*(MultiSymbol|Routing|FanIn|Ticker)' -count=1"
+        - id: task-2.2
+          name: "Per-symbol reconnect/эскалация и изоляция; детерминированный тайминг"
+          description: >
+            Тесты: reconnect одного символа не трогает другой; исчерпание одного зовёт его
+            onLost (AC-HAPPY.7), другие живут (AC-HAPPY.6/7); конфигурируемый backoff и детерминированный
+            тайминг через WithReconnect(cfg)+WithClock(after) (AC-HAPPY.12); отмена внешнего ctx Run
+            останавливает только свой символ (AC-EDGE.10); остановка одного символа не влияет на другой
+            (AC-HAPPY.4).
+          artifact: "internal/price/provider/realtime_provider_test.go"
+          depends_on: ["task-2.1"]
+          skills_to_load:
+            - "core/testing"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.4"
+            - "AC-HAPPY.6"
+            - "AC-HAPPY.7"
+            - "AC-HAPPY.12"
+            - "AC-EDGE.10"
+          validation: "go test ./internal/price/provider/... -run 'Test.*(Reconnect|Isolation|Escalate|OnLost)' -count=1"
+        - id: task-2.3
+          name: "Жизненный цикл подписчиков/стопов и гонки/утечки под -race"
+          description: >
+            Тесты: отписка последнего подписчика: стрим живёт, повторная подписка получает свечи
+            (AC-EDGE.9); повторный Run/Subscribe — ошибка (AC-EDGE.2/3); Subscribe без Run — ошибка
+            (AC-EDGE.1); Stop(symbol) на отсутствующий/повторный — no-op (AC-EDGE.6/7); Run на отменённом
+            ctx (AC-EDGE.13); Run после Stop() — ошибка (AC-ERR.1); Stop(symbol) завершает runReader без
+            «воскрешения» (AC-ERR.5); исчерпанный символ отцеплен и очереди чищены без утечки (AC-ERR.4);
+            конкурентные Stop(symbol)+Stop() без двойного close (AC-ERR.6); конкурентный dispatchBar с
+            Stop/Unsubscribe без паники/гонок (AC-EDGE.11/12). Все — под -race и goroutine-leak check.
+          artifact: "internal/price/provider/realtime_provider_test.go"
+          depends_on: ["task-2.2"]
+          skills_to_load:
+            - "core/testing"
+          context_budget: medium
+          ac_coverage:
+            - "AC-EDGE.1"
+            - "AC-EDGE.2"
+            - "AC-EDGE.3"
+            - "AC-EDGE.6"
+            - "AC-EDGE.7"
+            - "AC-EDGE.9"
+            - "AC-EDGE.11"
+            - "AC-EDGE.12"
+            - "AC-EDGE.13"
+            - "AC-ERR.1"
+            - "AC-ERR.4"
+            - "AC-ERR.5"
+            - "AC-ERR.6"
+          validation: "go test ./internal/price/provider/... -race -count=5"
+      checkpoint:
+        description: "Все критерии приёмки t-25 покрыты тестами; пакет зелёный под -race, без утечек горутин."
+        criteria:
+          - "go test ./internal/price/provider/... -race -count=5 зелёный"
+          - "покрыты multi-symbol роутинг, изоляция, reconnect/эскалация, идемпотентные стопы"
+          - "гонки/утечки проверены под -race и goroutine-leak check"
+          - "ReconnectConfig/WithClock детерминированно протестированы без time.Sleep"
+
+    - id: phase-3
+      name: "Обновление потребителей API (2 main.go)"
+      description: >
+        Перевести cmd/trading_robot/main.go и cmd/trading_robot_deprecated/main.go на новый multi-symbol
+        API: Run(ctx, symbol, timeframe, onLost) + Subscribe(sub, symbol); onLost эскалирует уровень робота
+        (отмена его ctx), а не глобальную отмену процесса. Убрать SetOnReconnectExhausted.
+      tasks:
+        - id: task-3.1
+          name: "cmd/trading_robot/main.go → новый API"
+          description: >
+            Заменить: realTime.SetOnReconnectExhausted(...)+realTime.Run(ctx,symbol,timeframe) на единый
+            realTime.Run(ctx, rc.Symbol, timeframe, onLost) с onLost, отменяющим контекст робота;
+            Subscribe(eng) → Subscribe(eng, rc.Symbol). Проверить Stop/фасад робота на корректность.
+          artifact: "cmd/trading_robot/main.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.3"
+            - "треб.15"
+          validation: "go build ./cmd/trading_robot/... ; go vet ./cmd/trading_robot/..."
+        - id: task-3.2
+          name: "cmd/trading_robot_deprecated/main.go → новый API"
+          description: >
+            Обновить все вызовы Run/Subscribe под новые сигнатуры (Run(ctx, symbol, timeframe, onLost),
+            Subscribe(filteredTrendV1, ticker)). SetOnReconnectExhausted убрать.
+          artifact: "cmd/trading_robot_deprecated/main.go"
+          depends_on: ["task-3.1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "треб.16"
+          validation: "go build ./cmd/trading_robot_deprecated/... ; go vet ./cmd/trading_robot_deprecated/..."
+      checkpoint:
+        description: "Проект целиком компилируется и типобезопасен; старые сигнатуры нигде не используются."
+        criteria:
+          - "go build ./... успешен по всему проекту"
+          - "go vet ./... чист"
+          - "SetOnReconnectExhausted и подписки без symbol нигде не остались (grep)"

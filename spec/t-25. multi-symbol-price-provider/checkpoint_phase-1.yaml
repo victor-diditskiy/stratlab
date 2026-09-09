@@ -1,0 +1,61 @@
+checkpoint:
+  phase: phase-1
+  name: "Мультисимвольная структура и полный рефакторинг провайдера"
+  status: DONE
+  date: "2026-09-04"
+
+  summary: >
+    internal/price/provider/realtime_provider.go переведён на multi-symbol: per-symbol symbolStream,
+    per-subscriber subscriberQueue с дочерними контекстами, роутинг по символу, per-symbol reconnect
+    с ReconnectConfig/WithClock. Полная замена API. Существующие тесты мигрированы. Гонка в IsRunning
+    обнаружена и закрыта. Пакет: build/vet/test(-race) зелёные.
+
+  tasks:
+    - id: task-1.1
+      name: "Типы symbolStream/subscriberQueue + ReconnectConfig/опции/конструктор"
+      status: DONE
+      changes:
+        - "Введён symbolStream (symbol/ticker/timeframe, stream/barChan, дочерний ctx/cancel, subscribers, mu RWMutex, cfg/backoff/reconnectAttempts/streamClosed/stopped/after, wg, onReconnectExhausted, back-pointer provider)."
+        - "Введён subscriberQueue (subscriber/queue/ctx/cancel/wg)."
+        - "ReconnectConfig{InitialBackoff,MaxBackoff,MaxAttempts} (default 1s/30s/5) — заменяет пакетные константы; Option/WithReconnect/WithClock(after func(time.Duration)<-chan time.Time)."
+        - "Провайдер: streams map[string]*symbolStream, cfg/after, конструктор с opts; одиночные поля и провайдерский wg убраны (треб.2/3)."
+
+    - id: task-1.2
+      name: "Мультисимвольный API жизненного цикла"
+      status: DONE
+      changes:
+        - "Run(ctx, symbol, timeframe, onLost): валидация формата, Run после Stop()→error (p.ctx.Err), повторный Run на тот же символ→error, watcher→Stop(symbol); наследование cfg/after."
+        - "Subscribe/Unsubscribe(sub, symbol): создание subscriberQueue с дочерним sq.ctx; повторная подписка той же пары→error; Unsubscribe несуществующего→error; очередь не закрывается."
+        - "Stop — variadic (Go без перегрузки): Stop('A') per-symbol (порядок stream.cancel→close→sq.cancel→wg.Wait→удалить), Stop() глобально (p.cancel + per-symbol)."
+        - "IsRunning(symbol); processQueue/SendPrice(sq.ctx, ...)."
+
+    - id: task-1.3
+      name: "Роутинг dispatchBar + per-symbol reconnect"
+      status: DONE
+      changes:
+        - "dispatchBar(stream, candle): копия подписчиков под RLock, select {sq.queue<-candle; <-sq.ctx.Done()}, сверка candle.Ticker==stream.ticker (пропуск чужого)."
+        - "runReader/reconnect per-stream: backoff по stream.cfg, отменяемое ожидание select {<-stream.ctx.Done(); <-after(d)} (nil→time.After) — важная №1 ревью."
+        - "Исчерпание → onReconnectExhausted() + stream.cancel/SQ.cancel подписчиков + детач из streams + stopped; стрим не воскрешать."
+
+    - id: task-1.4
+      name: "Миграция существующих тестов"
+      status: DONE
+      changes:
+        - "9 существующих тестов переведены на новые сигнатуры (Run(ctx,symbol,timeframe,onLost), Subscribe/Unsubscribe(sub,symbol), IsRunning(symbol), dispatchBar через provider.streams[symbol])."
+        - "Хак provider.initialBackoff=10ms убран; тайминговый reconnect-тест — через WithReconnect(cfg)+WithClock(immediateAfter), без реальных time.Sleep."
+        - "SetOnReconnectExhausted заменён на параметр onLost в Run; maxReconnectAttempts-константа заменена на cfg.MaxAttempts."
+        - "Тест TestProviderRun скорректирован: повторный Run на ДРУГОЙ символ больше не ошибка (multi-symbol), ошибка — повторный Run на тот же символ (AC-EDGE.2)."
+
+  verification:
+    - "go build ./internal/price/provider/... — exit 0"
+    - "go vet ./internal/price/provider/... — clean"
+    - "go test ./internal/price/provider/... — ok (6.2s)"
+    - "go test -race -count=5 ./internal/price/provider/... — ok"
+    - "Исправлена data race: IsRunning читал s.stopped только под p.mu, писался под s.mu — теперь читается под s.mu.RLock."
+
+  # Треб.1-23, AC-HAPPY.3/4/5/6/7/8/10/12, AC-EDGE.1-10/13, AC-ERR.1-6 — покрыто реализацией
+  # и мигрированными тестами; консьюмеры (main.go) будут приведены в phase-3.
+  note: >
+    Вне scope этой фазы (по плану — phase-3): обновление cmd/trading_robot/main.go и
+    cmd/trading_robot_deprecated/main.go под новые сигнатуры. До этого go build ./... неполон
+    по этим двум пакетам (ожидаемо).

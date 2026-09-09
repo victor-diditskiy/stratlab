@@ -1,0 +1,55 @@
+checkpoint:
+  phase: phase-3
+  name: "Обновление потребителей API (2 main.go + стратегия FilteredTrendV1)"
+  status: DONE
+  date: "2026-09-04"
+
+  summary: >
+    Все потребители переведены на новый multi-symbol API провайдера. cmd/trading_robot/main.go и
+    cmd/trading_robot_deprecated/main.go используют Run(ctx, symbol, timeframe, onLost) + Subscribe(sub, symbol).
+    Поскольку старый интерфейс OnBar(provider.BarEvent) удалён, FilteredTrendV1 (стратегия deprecated-робота
+    и cmd/strategy_comparison_tests/filtered_trend_v1) переделана напрямую: OnBar → SendPrice(price),
+    канал цен chan *store.PriceCandle, импорт provider убран. Проект типобезопасен; старые сигнатуры
+    нигде не остались (grep подтверждён).
+
+  tasks:
+    - id: task-3.1
+      name: "cmd/trading_robot/main.go → новый API"
+      status: DONE
+      changes:
+        - "realTime.Run(ctx, rc.Symbol, timeframe, onLost): onLost отменяет контекст робота через cancel() — исчерпание потока цен эскалирует уровень робота, а не глобальную отмену процесса."
+        - "Subscribe(eng) → Subscribe(eng, rc.Symbol)."
+        - "SetOnReconnectExhausted удалён. Stop/фасад робота проверены — логика завершения не изменилась."
+
+    - id: task-3.2
+      name: "cmd/trading_robot_deprecated/main.go → новый API"
+      status: DONE
+      changes:
+        - "realTimeCandlesProvider.Run(ctx, ticker, timeframe, nil) — колбэк не нужен (deprecated)."
+        - "Subscribe(filteredTrendV1, ticker) вместо Subscribe без символа."
+        - "SetOnReconnectExhausted удалён."
+
+    - id: task-3.3
+      name: "FilteredTrendV1: OnBar → SendPrice (прямая замена интерфейса)"
+      status: DONE
+      changes:
+        - "internal/trading_system/strategies/filtered_trend_v1/strategy.go: priceCh chan *store.PriceCandle (был chan provider.BarEvent); OnBar(ctx, provider.BarEvent) заменён на SendPrice(ctx, price *store.PriceCandle); GetPriceChannel() <-chan *store.PriceCandle; Run: case candle := <-ch без ветки event.Error; импорт provider удалён."
+        - "internal/trading_system/strategies/filtered_trend_v1/strategy_test.go: тест переименован в TestFilteredTrendV1_SendPrice_GetPriceChannel; типы каналов → chan *store.PriceCandle; отправки в FullFlow → candleAt; удалён устаревший TestFilteredTrendV1_Run_SkipsErrorEvents (в SendPrice нет error-событий); импорт provider удалён."
+        - "cmd/strategy_comparison_tests/filtered_trend_v1/main.go: s.OnBar(runCtx, provider.BarEvent{...}) → s.SendPrice(runCtx, candle); комментарии приведены; импорт provider удалён (неиспользуем)."
+
+  verification:
+    - "go vet ./cmd/trading_robot/... ./cmd/trading_robot_deprecated/... ./cmd/strategy_comparison_tests/filtered_trend_v1/... ./internal/trading_system/strategies/filtered_trend_v1/... ./internal/price/provider/... — clean"
+    - "go build перечисленных пакетов — exit 0"
+    - "go test -race ./internal/price/provider/... — ok"
+    - "grep: SetOnReconnectExhausted — none; .OnBar( — none; provider.BarEvent вне internal/price/provider — none"
+    - "AC покрыто фазой: HAPPY.3, треб.15/16"
+
+  # Вне scope этой фазы (предсуществующие, не связаны с t-25):
+  # 4 теста strategy-пакета падают и в состоянии master@6e5bcf8 до изменений (TestFilteredTrendV1_ProcessBar_
+  # BearishCrossCloseLongThenOpenShort/CloseOrderError, TestFilteredTrendV1_Run_FullFlow_BullishCrossOpenLong,
+  # TestHelper_CalculateMA — дефект calculateMA при period==len истории). Мои изменения фазы 3 НЕ добавили
+  # ни одного нового падения (набор FAIL идентичен до/после под -race).
+  # go build ./... по всему проекту неполон и ДО t-25 из-за 5 неродственных untracked-WIP пакетов.
+  note: >
+    Стратегия переделана напрямую (по явному указанию пользователя) вместо SendPrice-адаптера:
+    интерфейс RealtimePriceSubscriber теперь совпадает с сигнатурой SendPrice, адаптер избыточен.
