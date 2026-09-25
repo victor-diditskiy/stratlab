@@ -3,21 +3,18 @@ package trading_dates
 import (
 	"context"
 	"database/sql"
-	"os"
 	"testing"
 	"time"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
-	"github.com/stretchr/testify/require"
 	_ "github.com/lib/pq"
+	"github.com/stretchr/testify/require"
+	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/finam-downloader/internal/testdb"
 )
 
 // setupCalculatorIntegrationTestDB creates a test database connection
 func setupCalculatorIntegrationTestDB(t *testing.T) *sql.DB {
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Fatal("TEST_DATABASE_URL environment variable is not set")
-	}
+	dsn := testdb.URL(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
 
 	db, err := sql.Open("postgres", dsn)
 	require.NoError(t, err, "Failed to connect to test database")

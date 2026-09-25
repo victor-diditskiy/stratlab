@@ -6,13 +6,13 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/finam-downloader/internal/testdb"
 )
 
 // TestGetGeneralReportsV2_Functional тестирует API v2 с фильтрацией по parameters
@@ -21,10 +21,7 @@ func TestGetGeneralReportsV2_Functional(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL environment variable is not set")
-	}
+	dsn := testdb.URL(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
 
 	// Подготовка БД
 	db, err := sql.Open("postgres", dsn)
@@ -243,10 +240,7 @@ func TestGetGeneralReportsV2_ParametersFilter(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL environment variable is not set")
-	}
+	dsn := testdb.URL(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
 
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
@@ -433,10 +427,7 @@ func TestGetGeneralReportsV2_DateFilter(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL environment variable is not set")
-	}
+	dsn := testdb.URL(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
 
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
@@ -605,10 +596,7 @@ func TestGetGeneralReportsV2_ResponseFormat(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL environment variable is not set")
-	}
+	dsn := testdb.URL(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
 
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {

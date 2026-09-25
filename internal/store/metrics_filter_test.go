@@ -4,12 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
 	_ "github.com/lib/pq"
 	"github.com/stretchr/testify/assert"
+	"github.com/victor-diditskiy/finam-downloader/internal/testdb"
 )
 
 // TestMetricsFilterV2_ProfitPercent tests filtering by ProfitPercent
@@ -54,7 +54,7 @@ func TestMetricsFilterV2_ProfitPercent(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			db, err := sql.Open("postgres", os.Getenv("TEST_DATABASE_URL"))
+			db, err := sql.Open("postgres", testdb.URL(t))
 			if err != nil {
 				t.Skip("TEST_DATABASE_URL not set")
 			}
@@ -145,7 +145,7 @@ func TestMetricsFilterV2_AnnualReturn(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			db, err := sql.Open("postgres", os.Getenv("TEST_DATABASE_URL"))
+			db, err := sql.Open("postgres", testdb.URL(t))
 			if err != nil {
 				t.Skip("TEST_DATABASE_URL not set")
 			}
@@ -223,7 +223,7 @@ func TestMetricsFilterV2_AvgProfitPercent(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			db, err := sql.Open("postgres", os.Getenv("TEST_DATABASE_URL"))
+			db, err := sql.Open("postgres", testdb.URL(t))
 			if err != nil {
 				t.Skip("TEST_DATABASE_URL not set")
 			}
@@ -307,7 +307,7 @@ func TestMetricsFilterV2_DealCount(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			db, err := sql.Open("postgres", os.Getenv("TEST_DATABASE_URL"))
+			db, err := sql.Open("postgres", testdb.URL(t))
 			if err != nil {
 				t.Skip("TEST_DATABASE_URL not set")
 			}
@@ -397,7 +397,7 @@ func TestMetricsFilterV2_ProfitFactor(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			db, err := sql.Open("postgres", os.Getenv("TEST_DATABASE_URL"))
+			db, err := sql.Open("postgres", testdb.URL(t))
 			if err != nil {
 				t.Skip("TEST_DATABASE_URL not set")
 			}
@@ -487,7 +487,7 @@ func TestMetricsFilterV2_RecoveryFactor(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			db, err := sql.Open("postgres", os.Getenv("TEST_DATABASE_URL"))
+			db, err := sql.Open("postgres", testdb.URL(t))
 			if err != nil {
 				t.Skip("TEST_DATABASE_URL not set")
 			}
@@ -565,7 +565,7 @@ func TestMetricsFilterV2_MaxDrawdownPercent(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			db, err := sql.Open("postgres", os.Getenv("TEST_DATABASE_URL"))
+			db, err := sql.Open("postgres", testdb.URL(t))
 			if err != nil {
 				t.Skip("TEST_DATABASE_URL not set")
 			}
@@ -643,7 +643,7 @@ func TestMetricsFilterV2_FixedMaxDrawdownPercent(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			db, err := sql.Open("postgres", os.Getenv("TEST_DATABASE_URL"))
+			db, err := sql.Open("postgres", testdb.URL(t))
 			if err != nil {
 				t.Skip("TEST_DATABASE_URL not set")
 			}
@@ -721,7 +721,7 @@ func TestMetricsFilterV2_MaxDrawdownPeriodDays(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			db, err := sql.Open("postgres", os.Getenv("TEST_DATABASE_URL"))
+			db, err := sql.Open("postgres", testdb.URL(t))
 			if err != nil {
 				t.Skip("TEST_DATABASE_URL not set")
 			}
@@ -765,7 +765,7 @@ func TestMetricsFilterV2_MaxDrawdownPeriodDays(t *testing.T) {
 
 // TestMetricsFilterV2_CombinedFilters tests combined metric filters
 func TestMetricsFilterV2_CombinedFilters(t *testing.T) {
-	db, err := sql.Open("postgres", os.Getenv("TEST_DATABASE_URL"))
+	db, err := sql.Open("postgres", testdb.URL(t))
 	if err != nil {
 		t.Skip("TEST_DATABASE_URL not set")
 	}

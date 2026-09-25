@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	_ "github.com/lib/pq"
@@ -21,6 +23,12 @@ func SetupTestDB() (*sql.DB, error) {
 	dbURL := os.Getenv("TEST_DATABASE_URL")
 	if dbURL == "" {
 		panic("no TEST_DATABASE_URL env found")
+	}
+	// КРИТИЧНО: SetupTestDB может TRUNCATE-ить таблицы — запрещено на основной БД shares_analyzer / не *_test.
+	if dbName, err := url.Parse(dbURL); err == nil {
+		if name := strings.TrimPrefix(dbName.Path, "/"); name == "shares_analyzer" || (name != "" && !strings.HasSuffix(name, "_test")) {
+			panic(fmt.Sprintf("критично: тестовая БД не может быть %q (только *_test)", name))
+		}
 	}
 
 	// Connect to database

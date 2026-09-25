@@ -6,13 +6,13 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/finam-downloader/internal/testdb"
 )
 
 func TestGetReports_Functional(t *testing.T) {
@@ -20,10 +20,7 @@ func TestGetReports_Functional(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL environment variable is not set")
-	}
+	dsn := testdb.URL(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
 
 	// Подготовка БД
 	db, err := sql.Open("postgres", dsn)
@@ -63,10 +60,10 @@ func TestGetReports_Functional(t *testing.T) {
 		DealCount:   10,
 	})
 	err = st.Reports.SaveReport(ctx, &store.Report{
-			ExecutionID: createdExec.ID,
-			ReportType:  store.ReportTypeGeneral,
-			Data:        reportData,
-		})
+		ExecutionID: createdExec.ID,
+		ReportType:  store.ReportTypeGeneral,
+		Data:        reportData,
+	})
 	require.NoError(t, err)
 
 	// Запускаем сервер
@@ -218,10 +215,7 @@ func TestGetReports_ByTSName(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL environment variable is not set")
-	}
+	dsn := testdb.URL(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
 
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
@@ -251,10 +245,10 @@ func TestGetReports_ByTSName(t *testing.T) {
 		DealCount:   10,
 	})
 	err = st.Reports.SaveReport(ctx, &store.Report{
-			ExecutionID: createdExec1.ID,
-			ReportType:  store.ReportTypeGeneral,
-			Data:        reportData,
-		})
+		ExecutionID: createdExec1.ID,
+		ReportType:  store.ReportTypeGeneral,
+		Data:        reportData,
+	})
 	require.NoError(t, err)
 
 	// Создаем второй execution с другим TSName
@@ -268,11 +262,11 @@ func TestGetReports_ByTSName(t *testing.T) {
 	require.NoError(t, err)
 
 	reportData2, _ := json.Marshal(store.GeneralReportData{TotalProfit: 10000, DealCount: 10})
-		err = st.Reports.SaveReport(ctx, &store.Report{
-			ExecutionID: createdExec2.ID,
-			ReportType:  store.ReportTypeGeneral,
-			Data:        reportData2,
-		})
+	err = st.Reports.SaveReport(ctx, &store.Report{
+		ExecutionID: createdExec2.ID,
+		ReportType:  store.ReportTypeGeneral,
+		Data:        reportData2,
+	})
 	require.NoError(t, err)
 
 	// Запускаем сервер
@@ -337,10 +331,7 @@ func TestGetReports_LabelsANDLogic(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL environment variable is not set")
-	}
+	dsn := testdb.URL(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
 
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
@@ -400,18 +391,18 @@ func TestGetReports_LabelsANDLogic(t *testing.T) {
 
 	// Сохраняем отчеты
 	rd1, _ := json.Marshal(store.GeneralReportData{TotalProfit: 1000})
-		err = st.Reports.SaveReport(ctx, &store.Report{
-			ExecutionID: exec1.ID,
-			ReportType:  store.ReportTypeGeneral,
-			Data:        rd1,
-		})
+	err = st.Reports.SaveReport(ctx, &store.Report{
+		ExecutionID: exec1.ID,
+		ReportType:  store.ReportTypeGeneral,
+		Data:        rd1,
+	})
 	require.NoError(t, err)
 	rd2, _ := json.Marshal(store.GeneralReportData{TotalProfit: 2000})
-		err = st.Reports.SaveReport(ctx, &store.Report{
-			ExecutionID: exec2.ID,
-			ReportType:  store.ReportTypeGeneral,
-			Data:        rd2,
-		})
+	err = st.Reports.SaveReport(ctx, &store.Report{
+		ExecutionID: exec2.ID,
+		ReportType:  store.ReportTypeGeneral,
+		Data:        rd2,
+	})
 	require.NoError(t, err)
 
 	// Запускаем сервер
@@ -467,10 +458,7 @@ func TestGetReports_LabelValuesORLogic(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL environment variable is not set")
-	}
+	dsn := testdb.URL(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
 
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
@@ -522,18 +510,18 @@ func TestGetReports_LabelValuesORLogic(t *testing.T) {
 
 	// Сохраняем отчеты
 	rd1, _ := json.Marshal(store.GeneralReportData{TotalProfit: 1000})
-		err = st.Reports.SaveReport(ctx, &store.Report{
-			ExecutionID: exec1.ID,
-			ReportType:  store.ReportTypeGeneral,
-			Data:        rd1,
-		})
+	err = st.Reports.SaveReport(ctx, &store.Report{
+		ExecutionID: exec1.ID,
+		ReportType:  store.ReportTypeGeneral,
+		Data:        rd1,
+	})
 	require.NoError(t, err)
 	rd2, _ := json.Marshal(store.GeneralReportData{TotalProfit: 2000})
-		err = st.Reports.SaveReport(ctx, &store.Report{
-			ExecutionID: exec2.ID,
-			ReportType:  store.ReportTypeGeneral,
-			Data:        rd2,
-		})
+	err = st.Reports.SaveReport(ctx, &store.Report{
+		ExecutionID: exec2.ID,
+		ReportType:  store.ReportTypeGeneral,
+		Data:        rd2,
+	})
 	require.NoError(t, err)
 
 	// Запускаем сервер
@@ -590,10 +578,7 @@ func TestGetReports_CombinedFilters(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL environment variable is not set")
-	}
+	dsn := testdb.URL(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
 
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
@@ -656,18 +641,18 @@ func TestGetReports_CombinedFilters(t *testing.T) {
 
 	// Сохраняем отчеты
 	rd1, _ := json.Marshal(store.GeneralReportData{TotalProfit: 1000})
-		err = st.Reports.SaveReport(ctx, &store.Report{
-			ExecutionID: exec1.ID,
-			ReportType:  store.ReportTypeGeneral,
-			Data:        rd1,
-		})
+	err = st.Reports.SaveReport(ctx, &store.Report{
+		ExecutionID: exec1.ID,
+		ReportType:  store.ReportTypeGeneral,
+		Data:        rd1,
+	})
 	require.NoError(t, err)
 	rd2, _ := json.Marshal(store.GeneralReportData{TotalProfit: 2000})
-		err = st.Reports.SaveReport(ctx, &store.Report{
-			ExecutionID: exec2.ID,
-			ReportType:  store.ReportTypeGeneral,
-			Data:        rd2,
-		})
+	err = st.Reports.SaveReport(ctx, &store.Report{
+		ExecutionID: exec2.ID,
+		ReportType:  store.ReportTypeGeneral,
+		Data:        rd2,
+	})
 	require.NoError(t, err)
 
 	// Запускаем сервер
@@ -725,10 +710,7 @@ func TestGetReports_MultipleLabelValuesDifferentLabels(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL environment variable is not set")
-	}
+	dsn := testdb.URL(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
 
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
@@ -771,11 +753,11 @@ func TestGetReports_MultipleLabelValuesDifferentLabels(t *testing.T) {
 
 	// Сохраняем отчет
 	rd7, _ := json.Marshal(store.GeneralReportData{TotalProfit: 1000})
-		err = st.Reports.SaveReport(ctx, &store.Report{
-			ExecutionID: exec.ID,
-			ReportType:  store.ReportTypeGeneral,
-			Data:        rd7,
-		})
+	err = st.Reports.SaveReport(ctx, &store.Report{
+		ExecutionID: exec.ID,
+		ReportType:  store.ReportTypeGeneral,
+		Data:        rd7,
+	})
 	require.NoError(t, err)
 
 	// Запускаем сервер
@@ -814,10 +796,7 @@ func TestGetReports_NoLabelsAtAll(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL environment variable is not set")
-	}
+	dsn := testdb.URL(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
 
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
@@ -844,11 +823,11 @@ func TestGetReports_NoLabelsAtAll(t *testing.T) {
 
 	// Сохраняем отчет
 	rd7, _ := json.Marshal(store.GeneralReportData{TotalProfit: 1000})
-		err = st.Reports.SaveReport(ctx, &store.Report{
-			ExecutionID: exec.ID,
-			ReportType:  store.ReportTypeGeneral,
-			Data:        rd7,
-		})
+	err = st.Reports.SaveReport(ctx, &store.Report{
+		ExecutionID: exec.ID,
+		ReportType:  store.ReportTypeGeneral,
+		Data:        rd7,
+	})
 	require.NoError(t, err)
 
 	// Запускаем сервер

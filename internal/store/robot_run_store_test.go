@@ -294,6 +294,63 @@ func TestMarkRunRunningGuarded(t *testing.T) {
 	assert.False(t, ok)
 }
 
+// TestAmIOwner — проверка владения живым run'ом (t-30, AC-HAPPY.3 / AC-EDGE.2/3 / AC-ERR.5).
+func TestAmIOwner(t *testing.T) {
+	db, cleanup := setupRobotInfraTestDB(t)
+	defer cleanup()
+
+	stores := NewStore(db)
+	ctx := context.Background()
+	robot := insertRobot(t, ctx, stores, "lease-owner")
+
+	// Владелец живого run'а (started, валидный lease) → true (AC-HAPPY.3).
+	run, err := stores.Runs.AcquireRun(ctx, robot.ID, "inst-1", testLeaseTTL, time.Now().UTC())
+	require.NoError(t, err)
+	require.NotNil(t, run)
+
+	owner, err := stores.Runs.AmIOwner(ctx, run.ID, "inst-1")
+	require.NoError(t, err)
+	assert.True(t, owner, "владелец живого run'а должен быть подтверждён")
+
+	// Чужой владелец → false (AC-EDGE.3: смена владельца при живом статусе).
+	owner, err = stores.Runs.AmIOwner(ctx, run.ID, "inst-2")
+	require.NoError(t, err)
+	assert.False(t, owner, "чужой owner_instance не должен быть владельцем")
+
+	// Валидный lease + статус running → тоже true.
+	ok, err := stores.Runs.MarkRunRunningGuarded(ctx, run.ID, "inst-1")
+	require.NoError(t, err)
+	assert.True(t, ok)
+	owner, err = stores.Runs.AmIOwner(ctx, run.ID, "inst-1")
+	require.NoError(t, err)
+	assert.True(t, owner, "владелец running-run'а должен быть подтверждён")
+
+	// Истёкший lease → false (AC-EDGE.2).
+	expired, err := stores.Runs.AcquireRun(ctx, robot.ID, "inst-1", 100*time.Millisecond, time.Now().UTC())
+	require.NoError(t, err)
+	time.Sleep(200 * time.Millisecond)
+	owner, err = stores.Runs.AmIOwner(ctx, expired.ID, "inst-1")
+	require.NoError(t, err)
+	assert.False(t, owner, "run с истёкшим lease не принадлежит владельцу")
+
+	// После TakeRun-перехвата (смена владельца) старый владелец → false (AC-EDGE.3).
+	taken, err := stores.Runs.AcquireRun(ctx, robot.ID, "inst-2", testLeaseTTL, time.Now().UTC())
+	require.NoError(t, err)
+	owner, err = stores.Runs.AmIOwner(ctx, taken.ID, "inst-1")
+	require.NoError(t, err)
+	assert.False(t, owner, "перехваченный run не принадлежит старому владельцу")
+	owner, err = stores.Runs.AmIOwner(ctx, taken.ID, "inst-2")
+	require.NoError(t, err)
+	assert.True(t, owner, "новый владелец после перехвата подтверждён")
+
+	// Финализация снимает владение даже у настоящего владельца (run не live).
+	err = stores.Runs.FinishRun(ctx, taken.ID, RobotRunStopped, nil, nil, time.Now().UTC())
+	require.NoError(t, err)
+	owner, err = stores.Runs.AmIOwner(ctx, taken.ID, "inst-2")
+	require.NoError(t, err)
+	assert.False(t, owner, "после финализации run не live — владение не подтверждается")
+}
+
 // TestFinishRun_ResetsLeaseKeepsOwner — FinishRun обнуляет lease_until, сохраняет owner_instance
 // (AC-HAPPY.5, req 4).
 func TestFinishRun_ResetsLeaseKeepsOwner(t *testing.T) {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"os"
 	"testing"
 	"time"
 
@@ -13,6 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	_ "github.com/lib/pq"
+
+	"github.com/victor-diditskiy/finam-downloader/internal/testdb"
 )
 
 // setupRobotInfraTestDB подключает integration-тесты к реальной тестовой БД.
@@ -21,10 +22,7 @@ func setupRobotInfraTestDB(t *testing.T) (*sql.DB, func()) {
 	if testing.Short() {
 		t.Skip("skipping integration test in short mode")
 	}
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL environment variable is not set")
-	}
+	dsn := testdb.URL(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
 
 	db, err := sql.Open("postgres", dsn)
 	require.NoError(t, err, "Failed to connect to test database")
@@ -200,11 +198,9 @@ func TestPositionStore_OpenCloseAndRecovery(t *testing.T) {
 	assert.Equal(t, PositionStatusOpen, open[0].Status)
 	assert.Equal(t, "BUY", open[0].Side)
 
-	// Закрытие позиции с недоступными данными (цена/комиссия/PnL = NULL на реальном пути, AC-HAPPY.8)
-	closePrice := decimal.NewFromFloat(100.5)
-	commission := decimal.NewFromFloat(1.2)
-	pnl := decimal.NewFromFloat(50.0)
-	err = stores.Positions.ClosePosition(ctx, pos.ID, "order-2", time.Now().UTC(), &closePrice, &commission, &pnl)
+	// Закрытие позиции. Цена/комиссия/PnL на реальном пути NULL (AC-HAPPY.8); с t-34 ClosePosition
+	// НЕ пишет их вовсе (единый автор агрегатов — трейд-лента, треб. 20) — close_price остаётся NULL.
+	err = stores.Positions.ClosePosition(ctx, pos.ID, "order-2", time.Now().UTC())
 	require.NoError(t, err)
 
 	closed, err := stores.Positions.GetPositionByID(ctx, pos.ID)
@@ -214,8 +210,9 @@ func TestPositionStore_OpenCloseAndRecovery(t *testing.T) {
 	assert.Equal(t, "BUY", closed.Side)
 	require.NotNil(t, closed.CloseOrderID)
 	assert.Equal(t, "order-2", *closed.CloseOrderID)
-	require.NotNil(t, closed.ClosePrice)
-	assert.True(t, closePrice.Equal(*closed.ClosePrice))
+	assert.Nil(t, closed.ClosePrice, "ClosePosition не пишет close_price (t-34: трейд-лента — автор)")
+	assert.Nil(t, closed.Commission)
+	assert.Nil(t, closed.Pnl)
 
 	// После закрытия открытых позиций для восстановления нет (AC-EDGE.1)
 	open, err = stores.Positions.GetOpenPositionsByRobot(ctx, robot.ID)
@@ -236,7 +233,7 @@ func TestPositionStore_CloseKeepsNullOnRealPath(t *testing.T) {
 	require.NoError(t, stores.Positions.CreatePosition(ctx, pos))
 
 	// Закрытие с NULL-данными (реальный путь)
-	err := stores.Positions.ClosePosition(ctx, pos.ID, "order-9", time.Now().UTC(), nil, nil, nil)
+	err := stores.Positions.ClosePosition(ctx, pos.ID, "order-9", time.Now().UTC(),)
 	require.NoError(t, err)
 
 	closed, err := stores.Positions.GetPositionByID(ctx, pos.ID)
@@ -290,7 +287,7 @@ func TestPositionStore_TwoPhaseDraftToOpenAndAudit(t *testing.T) {
 	assert.Equal(t, "order-open", *openAfter[0].OpenOrderID)
 
 	// 4. Закрытие open → closed.
-	require.NoError(t, stores.Positions.ClosePosition(ctx, draft.ID, "order-close", time.Now().UTC(), nil, nil, nil))
+	require.NoError(t, stores.Positions.ClosePosition(ctx, draft.ID, "order-close", time.Now().UTC()))
 
 	// 5. Аудит зафиксировал последовательность переходов (треб. 26e, AC-RACE.5).
 	events, err := stores.Positions.GetPositionEventsByPositionID(ctx, draft.ID)
@@ -337,8 +334,8 @@ func TestPositionStore_TransitionsIdempotentAndInvalid(t *testing.T) {
 	// Идемпотентность: повторные MarkOpen/ClosePosition — no-op без дублей аудита.
 	require.NoError(t, stores.Positions.MarkOpen(ctx, pos.ID, "o1", time.Now().UTC()))
 	require.NoError(t, stores.Positions.MarkOpen(ctx, pos.ID, "o1", time.Now().UTC()))
-	require.NoError(t, stores.Positions.ClosePosition(ctx, pos.ID, "c1", time.Now().UTC(), nil, nil, nil))
-	require.NoError(t, stores.Positions.ClosePosition(ctx, pos.ID, "c1", time.Now().UTC(), nil, nil, nil))
+	require.NoError(t, stores.Positions.ClosePosition(ctx, pos.ID, "c1", time.Now().UTC()))
+	require.NoError(t, stores.Positions.ClosePosition(ctx, pos.ID, "c1", time.Now().UTC()))
 
 	events, err := stores.Positions.GetPositionEventsByPositionID(ctx, pos.ID)
 	require.NoError(t, err)
@@ -390,8 +387,8 @@ func TestOrderStore_IdempotentByOrderID(t *testing.T) {
 		Symbol:         "CRU6@RTSX",
 		Side:           "BUY",
 		Status:         strPtr("NEW"),
-		Quantity:       1,
-		FilledQuantity: 1,
+		Quantity:       decimal.NewFromInt(1),
+		FilledQuantity:       decimal.NewFromInt(1),
 	}
 	ok, err := stores.Orders.CreateOrder(ctx, o)
 	require.NoError(t, err)
@@ -404,14 +401,14 @@ func TestOrderStore_IdempotentByOrderID(t *testing.T) {
 		Symbol:         "CRU6@RTSX",
 		Side:           "BUY",
 		Status:         strPtr("NEW"),
-		Quantity:       1,
-		FilledQuantity: 1,
+		Quantity:       decimal.NewFromInt(1),
+		FilledQuantity:       decimal.NewFromInt(1),
 	}
 	ok, err = stores.Orders.CreateOrder(ctx, dup)
 	require.NoError(t, err)
 	assert.False(t, ok, "повторная вставка должна быть подавлена уникальным ключом")
 
-	got, err := stores.Orders.GetOrderByID(ctx, "exchange-order-1")
+	got, err := stores.Orders.GetOrderByID(ctx, "exchange-order-1", "")
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.Equal(t, o.ID, got.ID, "должна сохраниться ровно одна запись")

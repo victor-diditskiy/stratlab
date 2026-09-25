@@ -49,14 +49,14 @@ func TestOrderStore_LinkOrderToPositionOnCreate(t *testing.T) {
 		Symbol:         "CRU6@RTSX",
 		Side:           "BUY",
 		Status:         strPtr("NEW"),
-		Quantity:       1,
-		FilledQuantity: 1,
+		Quantity:       decimal.NewFromInt(1),
+		FilledQuantity:       decimal.NewFromInt(1),
 	}
 	ok, err := stores.Orders.CreateOrder(ctx, o)
 	require.NoError(t, err)
 	assert.True(t, ok, "первая вставка должна пройти")
 
-	got, err := stores.Orders.GetOrderByID(ctx, "exec-link-1")
+	got, err := stores.Orders.GetOrderByID(ctx, "exec-link-1", "")
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.Equal(t, draft.ID, got.PositionID, "заявка должна быть связана с позицией на создании (12f)")
@@ -82,8 +82,8 @@ func TestOrderStore_SetPositionID_BackCompat(t *testing.T) {
 		Symbol:         "CRU6@RTSX",
 		Side:           "SELL",
 		Status:         strPtr("FILLED"),
-		Quantity:       1,
-		FilledQuantity: 1,
+		Quantity:       decimal.NewFromInt(1),
+		FilledQuantity:       decimal.NewFromInt(1),
 	}
 	ok, err := stores.Orders.CreateOrder(ctx, o)
 	require.NoError(t, err)
@@ -98,7 +98,7 @@ func TestOrderStore_SetPositionID_BackCompat(t *testing.T) {
 
 	require.NoError(t, stores.Orders.SetPositionID(ctx, "legacy-1", pos.ID))
 
-	got, err := stores.Orders.GetOrderByID(ctx, "legacy-1")
+	got, err := stores.Orders.GetOrderByID(ctx, "legacy-1", "")
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.Equal(t, pos.ID, got.PositionID, "SetPositionID должен связать legacy-заявку с позицией")

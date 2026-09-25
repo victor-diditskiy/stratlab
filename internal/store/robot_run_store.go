@@ -138,6 +138,29 @@ func (s *RobotRunStore) GetRunByID(ctx context.Context, id string) (*RobotRun, e
 	return run, nil
 }
 
+// AmIOwner возвращает true, только если существует живой run с id, принадлежащий ownerInstance и
+// имеющий валидный lease (t-30 req 3, AC-HAPPY.3 / AC-EDGE.2/3). Чистое чтение (EXISTS), без мутаций.
+// lease_until IS NULL валиден — режим lease-off для одноинстансных прогонов (AC-EDGE.10).
+// Сбой запроса → (false, wrapped err) — вызыватель трактует консервативно (AC-ERR.5).
+func (s *RobotRunStore) AmIOwner(ctx context.Context, id, ownerInstance string) (bool, error) {
+	db := s.getDB(ctx)
+
+	var ok bool
+	err := db.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM robot_runs
+			WHERE id = $1 AND owner_instance = $2
+			  AND status IN ($3, $4)
+			  AND (lease_until IS NULL OR lease_until > now())
+		)`,
+		id, ownerInstance, string(RobotRunStarted), string(RobotRunRunning),
+	).Scan(&ok)
+	if err != nil {
+		return false, errors.Wrapf(err, "failed to check ownership of robot run %s", id)
+	}
+	return ok, nil
+}
+
 // MarkRunRunningGuarded переводит запуск робота в статус running только если он по-прежнему
 // принадлежит текущему владельцу lease (owner-guard, T-28 req 7, AC-HAPPY.4/AC-EDGE.7).
 // 0 обновлённых строк → (false, nil) — защита от «воскресения» run'а, зачищенного соседом или
