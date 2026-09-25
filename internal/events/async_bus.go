@@ -2,6 +2,7 @@ package events
 
 import (
 	"context"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -66,16 +67,19 @@ type AsyncBus struct {
 	robots  map[string]*robotQueue
 	closed  bool
 	metrics asyncMetrics
+	panics  panicCounter // t-26 (D.11): паник-счётчик per-робот (safeSignal), nil → no-op
 }
 
 // robotQueue — очередь + один воркер одного робота.
 type robotQueue struct {
-	robotID string
-	handler SignalHandler
-	onFatal FatalHandler // эскалация критической ошибки цепочки владельцу (треб. 23 / AC-ERR.8)
-	ctx     context.Context
-	logger  *zap.Logger
+	robotID   string
+	robotName string // человеко-читаемое имя робота (атрибуция логов)
+	handler   SignalHandler
+	onFatal   FatalHandler // эскалация критической ошибки цепочки владельцу (треб. 23 / AC-ERR.8)
+	ctx       context.Context
+	logger    *zap.Logger
 	metrics asyncMetrics // async_robot_* (phase-3); наследуется из шины при RegisterRobot
+	panics  panicCounter // t-26 (D.11); наследуется из шины при RegisterRobot, nil → no-op
 
 	mu         sync.Mutex
 	queue      []*StrategySignal // FIFO (растёт, без дропов: треб. 13)
@@ -94,6 +98,12 @@ type asyncMetrics interface {
 	RobotHold(robotID string, n int)                    // 1 — цепочка удерживает сигнал на gate (HOLD), 0 — нет
 	RobotApplied(robotID string)                        // counter применённых сигналов (ack)
 	RobotWorkerObserve(robotID string, seconds float64) // латентность обработки сигнала воркером
+}
+
+// panicCounter — паник-счётчик per-робот границы async-слоя (t-26, D.11). Реализуется
+// *monitoring.PanicMetrics; внедряется через SetPanicCounter. nil-tolerant (nil → no-op).
+type panicCounter interface {
+	IncRobot(robotID string)
 }
 
 // nopAsyncMetrics — пустая реализация asyncMetrics по умолчанию.
@@ -137,6 +147,18 @@ func (b *AsyncBus) SetAsyncMetrics(r asyncMetrics) {
 	b.metrics = r
 }
 
+// SetPanicCounter внедряет паник-счётчик per-робот (t-26, D.11; по умолчанию no-op). Должен вызываться
+// до RegisterRobot — воркер наследует текущий счётчик при создании. nil → no-op.
+func (b *AsyncBus) SetPanicCounter(pc panicCounter) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if pc == nil {
+		b.panics = nil
+		return
+	}
+	b.panics = pc
+}
+
 // RegisterRobot создаёт очередь и воркера робота и регистрирует robotID в роутере (ВАРИАНТ A,
 // владелец воркера — робот; соответствует фасаду Start). Повторная регистрация того же robotID до
 // UnregisterRobot — ошибка (не создаёт второй воркер / двойную доставку, AC-HAPPY.11).
@@ -144,7 +166,7 @@ func (b *AsyncBus) SetAsyncMetrics(r asyncMetrics) {
 // onFatal — колбэк критической ошибки цепочки (эскалация владельца). Опциональен в сигнатуре (unit-тесты
 // ядра могут не задавать), НО по контракту фасад-владелец ОБЯЗАН его передать (треб. 23 / AC-ERR.8):
 // при ошибке обработчика воркер зовёт его и останавливает обработку сигналов робота.
-func (b *AsyncBus) RegisterRobot(robotID string, h SignalHandler, onFatal ...FatalHandler) error {
+func (b *AsyncBus) RegisterRobot(robotID, robotName string, h SignalHandler, onFatal ...FatalHandler) error {
 	if robotID == "" {
 		return errors.New("robotID is required")
 	}
@@ -160,12 +182,14 @@ func (b *AsyncBus) RegisterRobot(robotID string, h SignalHandler, onFatal ...Fat
 		return errors.Errorf("robot %s already registered", robotID)
 	}
 	rq := &robotQueue{
-		robotID: robotID,
-		handler: h,
+		robotID:   robotID,
+		robotName: robotName,
+		handler:   h,
 		onFatal: firstFatalHandler(onFatal),
 		ctx:     b.baseCtx,
 		logger:  b.logger,
 		metrics: b.metrics,
+		panics:  b.panics,
 		stop:    make(chan struct{}),
 		done:    make(chan struct{}),
 		ready:   make(chan struct{}, 1),
@@ -188,10 +212,14 @@ func firstFatalHandler(hs []FatalHandler) FatalHandler {
 // процесс. Обёртка приводит её к обычному err: воркер попадает в штатную ветку «ошибка цепочки = CRITICAL»
 // (onFatal → facade.escalate(true) → движок → errChan → ReasonCrash), воркер останавливается, очередь не
 // продолжается (состояние цепи после паники может быть битым).
-func safeSignal(h SignalHandler) SignalHandler {
+func safeSignal(h SignalHandler, onPanic func()) SignalHandler {
 	return func(ctx context.Context, sig *StrategySignal) (err error) {
 		defer func() {
 			if rec := recover(); rec != nil {
+				// t-26 (D.11): per-робот паник-колбэк (счётчик + лог со стеком — в run(), где есть logger).
+				if onPanic != nil {
+					onPanic()
+				}
 				err = errors.Errorf("signal handler panic (robot %s): %v", sig.RobotID, rec)
 			}
 		}()
@@ -283,7 +311,16 @@ func (r *robotQueue) run() {
 		r.metrics.RobotInFlight(r.robotID, 1)
 		r.metrics.RobotHold(r.robotID, 1)
 		start := time.Now()
-		err := safeSignal(r.handler)(r.ctx, sig) // паника chain → error (Задача 5, п.2)
+		// t-26 (D.11/D.13): паника chain → per-робот счётчик + лог со стеком; повторно в error (Задача 5).
+		err := safeSignal(r.handler, func() {
+			if r.panics != nil {
+				r.panics.IncRobot(r.robotID)
+			}
+			r.logger.Error("PANIC in signal chain",
+				zap.Bool("panic", true),
+				zap.String("robot_id", r.robotID), zap.String("robot_name", r.robotName),
+				zap.ByteString("stack", debug.Stack()))
+		})(r.ctx, sig)
 		r.metrics.RobotWorkerObserve(r.robotID, time.Since(start).Seconds())
 		r.metrics.RobotHold(r.robotID, 0)
 		r.metrics.RobotApplied(r.robotID)
@@ -294,7 +331,7 @@ func (r *robotQueue) run() {
 			// AC-ERR.8): эскалируем владельцу (эскалация робота) и прекращаем обработку сигналов робота —
 			// продолжение торговли с потерянным состоянием (рассинхронизированная книга) недопустимо.
 			r.logger.Error("robot worker signal handler failed: critical, stopping robot",
-				zap.String("robot_id", r.robotID),
+				zap.String("robot_id", r.robotID), zap.String("robot_name", r.robotName),
 				zap.String("symbol", sig.Symbol),
 				zap.Error(err))
 			if r.onFatal != nil {

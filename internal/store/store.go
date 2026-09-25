@@ -18,6 +18,7 @@ type Store struct {
 	Runs       *RobotRunStore // история запусков (R2)
 	Positions  *PositionStore // позиции (R3)
 	Orders     *OrderStore    // ордера (R3.3)
+	Trades     *TradeStore    // трейд-лента (t-34, task-1.2; единый автор метрик)
 }
 
 type MomentumKoefs struct {
@@ -67,6 +68,7 @@ func NewStore(db *sql.DB) *Store {
 	s.Runs = NewRobotRunStore(db)
 	s.Positions = NewPositionStore(db)
 	s.Orders = NewOrderStore(db)
+	s.Trades = NewTradeStore(db)
 	return s
 }
 

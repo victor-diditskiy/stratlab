@@ -3,7 +3,7 @@ package trading_robot
 import (
 	"context"
 	"database/sql"
-	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/finam-downloader/internal/testdb"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
 )
 
@@ -19,10 +20,7 @@ func setupLifecycleTestDB(t *testing.T) (*store.Store, *sql.DB) {
 	if testing.Short() {
 		t.Skip("skipping integration test in short mode")
 	}
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL environment variable is not set")
-	}
+	dsn := testdb.URL(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
 	db, err := sql.Open("postgres", dsn)
 	require.NoError(t, err)
 	require.NoError(t, db.Ping())
@@ -193,4 +191,61 @@ func TestRunManager_Finish(t *testing.T) {
 	require.NotNil(t, after.FinishedAt)
 	require.NotNil(t, after.ExitReason)
 	assert.Equal(t, "completed", *after.ExitReason)
+}
+
+// ——— t-26 (J.29, AC-HAPPY.14): учёт запусков RunManager'а ———
+
+// spyRunsMetrics фиксирует эмиссии (trading_runs_active / trading_runs_finished_total) на спокойных.
+type spyRunsMetrics struct {
+	mu       sync.Mutex
+	active   map[string]float64 // status → суммарная дельта
+	finished []string           // "status/exit_reason"
+}
+
+func newSpyRunsMetrics() *spyRunsMetrics { return &spyRunsMetrics{active: map[string]float64{}} }
+func (s *spyRunsMetrics) RunActive(status store.RobotRunStatus, delta float64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.active[string(status)] += delta
+}
+func (s *spyRunsMetrics) RunFinished(status store.RobotRunStatus, exitReason string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.finished = append(s.finished, string(status)+"/"+exitReason)
+}
+func (s *spyRunsMetrics) activeOf(status store.RobotRunStatus) float64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.active[string(status)]
+}
+func (s *spyRunsMetrics) finishedCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.finished)
+}
+
+// TestRunManager_RunsMetrics_Emitted — старт/переход в running/завершение эмиттят gauge trading_runs_active
+// (баланс: started+1, started→running сдвиг, running−1) и counter trading_runs_finished_total (AC-HAPPY.14).
+func TestRunManager_RunsMetrics_Emitted(t *testing.T) {
+	st, _ := setupLifecycleTestDB(t)
+	ctx := context.Background()
+	robotService := NewRobotService(st.Robots)
+	manager := NewRunManager(st.Runs)
+	spy := newSpyRunsMetrics()
+	manager.SetRunsMetrics(spy)
+
+	robot, err := robotService.EnsureRunning(ctx, validRobotConfig())
+	require.NoError(t, err)
+	run, err := manager.StartRun(ctx, robot.ID, "inst-m", testRunLeaseTTL, time.Now().UTC())
+	require.NoError(t, err)
+	require.NoError(t, manager.MarkRunning(ctx, run.ID, "inst-m"))
+
+	require.Equal(t, 1.0, spy.activeOf(store.RobotRunRunning), "после MarkRunning активен running")
+	require.Equal(t, 0.0, spy.activeOf(store.RobotRunStarted), "started сдвинут в running")
+
+	reason := "engine_panic"
+	require.NoError(t, manager.Finish(ctx, run.ID, store.RobotRunCrashed, &reason, nil, time.Now().UTC()))
+
+	require.Equal(t, 0.0, spy.activeOf(store.RobotRunRunning), "после Finish активных running нет")
+	require.Equal(t, 1, spy.finishedCount())
 }

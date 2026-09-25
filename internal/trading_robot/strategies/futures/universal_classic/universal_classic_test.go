@@ -2,18 +2,24 @@ package universal_classic
 
 import (
 	"context"
+	"sort"
+	"sync"
 	"testing"
 	"time"
 
-	assets "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/assets"
 	v1 "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1"
+	assets "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/assets"
+	"github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/marketdata"
+	"github.com/golang/mock/gomock"
 	"github.com/google/uuid"
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 	"google.golang.org/genproto/googleapis/type/interval"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
+	clientmock "github.com/victor-diditskiy/finam-downloader/internal/finam/client/mock"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/engine"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
@@ -57,16 +63,28 @@ var dummySched = &stubSchedule{}
 
 var testSymbol = testTicker + "@RTSX"
 
-// recordingBus — фейк шины, собирающий опубликованные сигналы (вместо OrderPlacer-мока).
+// recordingBus — потокобезопасный фейк шины, собирающий опубликованные сигналы (вместо OrderPlacer-мока).
+// В интеграционных тестах движка HandleCandle исполняется в горутине run, поэтому чтение сигналов из
+// тестовой горутины идёт через snapshot под мьютексом (иначе -race).
 type recordingBus struct {
+	mu      sync.Mutex
 	signals []*events.StrategySignal
 }
 
 func (b *recordingBus) Publish(_ context.Context, ev events.Event) error {
 	if s, ok := ev.(*events.StrategySignal); ok {
+		b.mu.Lock()
 		b.signals = append(b.signals, s)
+		b.mu.Unlock()
 	}
 	return nil
+}
+
+// snapshot возвращает копию опубликованных сигналов (чтение из тестовой горутины).
+func (b *recordingBus) snapshot() []*events.StrategySignal {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]*events.StrategySignal(nil), b.signals...)
 }
 
 // testCfg возвращает базовую конфигурацию стратегии для тестов.
@@ -83,12 +101,36 @@ func testCfg() *trading_system.FuturesSimpleConfig {
 	}
 }
 
+// newSecurities — benign SecurityStore: всегда отдаёт security без LastDayOfAppeal для testTicker.
+// Нужен вместо прежнего nil (t-41: securities — обязательная зависимость конструктора, nil → ошибка).
+func newSecurities() *fakeSecurities {
+	return &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityNoLastDay()}}}
+}
+
+// newUC оборачивает обязательный error конструктора: тесты не повторяют nil-проверку securities.
+// Параметры robotID/robotName/runID/logger в тестах всегда константны.
+func newUC(bt bus, securities securitiesStore, assets scheduleProvider, cfg *trading_system.FuturesSimpleConfig) *FuturesUniversalClassic {
+	s, err := NewFuturesUniversalClassic(bt, securities, assets, cfg, "robot-1", "robot-1", "run-1", nil)
+	if err != nil {
+		panic(err)
+	}
+	return s
+}
+
 func newUniversalClassic(bt *recordingBus) (*FuturesUniversalClassic, *trading_system.FuturesSimpleConfig) {
 	cfg := testCfg()
-	// nil-сеcurities: проверка LastDayOfAppeal пропускается (fail-open) — существующие
-	// сценарии открытия/закрытия не зависят от SecurityStore. dummySched — раннее закрытие
-	// не задействовано (config.CloseBeforeNonTradingDayTime == 0). robotID/runID — N1 (атрибуция).
-	return NewFuturesUniversalClassic(bt, nil, dummySched, cfg, "robot-1", "run-1", nil), cfg
+	// dummySched — раннее закрытие не задействовано (config.CloseBeforeNonTradingDayTime == 0).
+	return newUC(bt, newSecurities(), dummySched, cfg), cfg
+}
+
+// TestNewFuturesUniversalClassic_NilSecurities — securities обязательная зависимость (t-41, AC-EDGE.3):
+// nil-store в рантайме невозможен, конструктор возвращает ошибку сборки.
+func TestNewFuturesUniversalClassic_NilSecurities(t *testing.T) {
+	bt := &recordingBus{}
+	s, err := NewFuturesUniversalClassic(bt, nil, dummySched, testCfg(), "robot-1", "robot-1", "run-1", nil)
+	require.Error(t, err, "nil securities обязателен → ошибка сборки")
+	require.Contains(t, err.Error(), "securities store is mandatory")
+	require.Nil(t, s, "при ошибке сборки стратегия не создаётся")
 }
 
 // fakeSecurities — фейк SecurityStore: возвращает заранее заданный результат по TradeCode,
@@ -126,6 +168,23 @@ func candleAt(dayOffset, mins int, close float64) *store.PriceCandle {
 	}
 }
 
+// phOnDay строит историю свечей за день dayOffset с заданными ценами по минутам (сортировка по минуте).
+// Помощник для TestWarmUp (t-41): окна стратегии лежат по минутам, удобно задавать цены в мапе.
+func phOnDay(dayOffset int, closesByMin map[int]float64) *engine.PriceHistory {
+	ph := &engine.PriceHistory{Map: make(map[string]*store.PriceCandle)}
+	mins := make([]int, 0, len(closesByMin))
+	for m := range closesByMin {
+		mins = append(mins, m)
+	}
+	sort.Ints(mins)
+	for _, m := range mins {
+		c := candleAt(dayOffset, m, closesByMin[m])
+		ph.Slice = append(ph.Slice, c)
+		ph.Map[c.Datetime.Format(time.RFC3339)] = c
+	}
+	return ph
+}
+
 // historyFromCloses строит историю с равными ценами: SMA окон совпадают → koef = 0.
 func historyFromCloses(closes ...float64) *engine.PriceHistory {
 	ph := &engine.PriceHistory{
@@ -157,16 +216,17 @@ func openPos(side string) *store.FinamPosition {
 
 // lastSignalOf возвращает последний сигнал заданного интента.
 func lastSignalOf(bus *recordingBus, intent events.Intent) (*events.StrategySignal, bool) {
-	for i := len(bus.signals) - 1; i >= 0; i-- {
-		if bus.signals[i].Intent == intent {
-			return bus.signals[i], true
+	sigs := bus.snapshot()
+	for i := len(sigs) - 1; i >= 0; i-- {
+		if sigs[i].Intent == intent {
+			return sigs[i], true
 		}
 	}
 	return nil, false
 }
 
 func forwardAll(bus *recordingBus) (opens, closes int) {
-	for _, s := range bus.signals {
+	for _, s := range bus.snapshot() {
 		switch s.Intent {
 		case events.IntentOpen:
 			opens++
@@ -286,7 +346,6 @@ func TestUniversalClassic_OpenThenClose(t *testing.T) {
 	require.True(t, ok, "ожидался IntentOpen")
 	require.Equal(t, testSymbol, openSig.Symbol)
 	require.Equal(t, v1.Side_SIDE_BUY, openSig.Side)
-	require.Equal(t, size, openSig.Size)
 	require.NotEqual(t, uuid.Nil, openSig.RequestID, "каждый сигнал несёт уникальный RequestID")
 	require.Nil(t, s.state.startWindowSMA)
 	require.Nil(t, s.state.endWindowSMA)
@@ -379,7 +438,7 @@ func TestUniversalClassic_UnknownPositionSideSkipsClose(t *testing.T) {
 	require.NoError(t, s.HandleCandle(ctx, hist, candleAt(0, winClose, 100), openPos("FOO"), false))
 
 	closes := 0
-	for _, sig := range bt.signals {
+	for _, sig := range bt.snapshot() {
 		if sig.Intent == events.IntentClose {
 			closes++
 		}
@@ -389,25 +448,25 @@ func TestUniversalClassic_UnknownPositionSideSkipsClose(t *testing.T) {
 
 // ---------- Сценарий 6: закрытие только для status = open (26g) ----------
 
-// TestUniversalClassic_NoCloseForPending — по pending-позиции (активная неисполненная заявка)
-// закрытие НЕ генерируется на CloseDealTime (26g, треб. 14): нет фактического исполнения.
-func TestUniversalClassic_NoCloseForPending(t *testing.T) {
+// TestUniversalClassic_NoCloseForOpening — по opening-позиции (активная неисполненная заявка,
+// t-32: ранее pending) закрытие НЕ генерируется на CloseDealTime (26g, треб. 14): нет исполнения.
+func TestUniversalClassic_NoCloseForOpening(t *testing.T) {
 	bt := &recordingBus{}
 	s, _ := newUniversalClassic(bt)
 
 	hist := historyFromCloses(100, 100, 100, 100, 100, 100)
 	ctx := context.Background()
 
-	// status = pending (восстановленная позиция с активной заявкой) — закрытие не публикуется.
-	require.NoError(t, s.HandleCandle(ctx, hist, candleAt(0, winClose, 100), &store.FinamPosition{Side: "BUY", Status: store.PositionStatusPending}, false))
+	// status = opening (восстановленная позиция с активной заявкой) — закрытие не публикуется.
+	require.NoError(t, s.HandleCandle(ctx, hist, candleAt(0, winClose, 100), &store.FinamPosition{Side: "BUY", Status: store.PositionStatusOpening}, false))
 
 	closes := 0
-	for _, sig := range bt.signals {
+	for _, sig := range bt.snapshot() {
 		if sig.Intent == events.IntentClose {
 			closes++
 		}
 	}
-	require.Zero(t, closes, "закрытие по pending-позиции не публикуется (26g)")
+	require.Zero(t, closes, "закрытие по opening-позиции не публикуется (26g)")
 }
 
 // TestUniversalClassic_NoCloseForDraft — по draft-статусу закрытие не генерируется (26g).
@@ -421,7 +480,7 @@ func TestUniversalClassic_NoCloseForDraft(t *testing.T) {
 	require.NoError(t, s.HandleCandle(ctx, hist, candleAt(0, winClose, 100), &store.FinamPosition{Side: "BUY", Status: store.PositionStatusDraft}, false))
 
 	closes := 0
-	for _, sig := range bt.signals {
+	for _, sig := range bt.snapshot() {
 		if sig.Intent == events.IntentClose {
 			closes++
 		}
@@ -435,7 +494,7 @@ func TestUniversalClassic_NoOpenOnLastDayOfAppeal(t *testing.T) {
 	bt := &recordingBus{}
 	// LastDayOfAppeal == дата свечи candleAt (2026-01-05).
 	lastDay := time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
-	s := NewFuturesUniversalClassic(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityWithLastDay(lastDay)}}}, dummySched, testCfg(), "robot-1", "run-1", nil)
+	s := newUC(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityWithLastDay(lastDay)}}}, dummySched, testCfg())
 
 	startHist := smaHist(100)
 	bullish := smaHist(150) // koef = 0.5 → сторона BUY, открытие готово к публикации
@@ -453,7 +512,7 @@ func TestUniversalClassic_OpenBeforeLastDayOfAppeal(t *testing.T) {
 	bt := &recordingBus{}
 	// LastDayOfAppeal на другой день — открытие разрешено.
 	lastDay := time.Date(2026, 1, 7, 0, 0, 0, 0, time.UTC)
-	s := NewFuturesUniversalClassic(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityWithLastDay(lastDay)}}}, dummySched, testCfg(), "robot-1", "run-1", nil)
+	s := newUC(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityWithLastDay(lastDay)}}}, dummySched, testCfg())
 
 	startHist := smaHist(100)
 	bullish := smaHist(150)
@@ -468,12 +527,84 @@ func TestUniversalClassic_OpenBeforeLastDayOfAppeal(t *testing.T) {
 	require.Equal(t, testSymbol, openSig.Symbol)
 }
 
+// ---------- Сценарий: форс-закрытие в последний день на 15:00 (t-46) ----------
+
+func countIntent(bus *recordingBus, intent events.Intent) int {
+	n := 0
+	for _, s := range bus.snapshot() {
+		if s.Intent == intent {
+			n++
+		}
+	}
+	return n
+}
+
+// TestUniversalClassic_ForceCloseOnLastDayAfter15 — на 15:00 (MSK) последнего дня при ОТКРЫТОЙ позиции
+// стратегия размещает ровно один форс-IntentClose (страховка от брошенной позиции на экспирации);
+// повторные свечи на той же позиции не дублируют сигнал (one-shot флаг forceCloseSent).
+func TestUniversalClassic_ForceCloseOnLastDayAfter15(t *testing.T) {
+	bt := &recordingBus{}
+	lastDay := time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
+	s := newUC(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityWithLastDay(lastDay)}}}, dummySched, testCfg())
+	ctx := context.Background()
+	pos := &store.FinamPosition{ID: "pos-42", Side: "BUY", Status: store.PositionStatusOpen}
+
+	// 15:00 MSK (engine.LastDayForceCloseMinute = 900 мин от 00:00); штатный CloseDealTime (720) уже прошёл.
+	require.NoError(t, s.HandleCandle(ctx, smaHist(100), candleAt(0, engine.LastDayForceCloseMinute, 100), pos, false))
+	require.Equal(t, 1, countIntent(bt, events.IntentClose), "форс-закрытие публикует ровно один IntentClose на 15:00")
+	closeSig, ok := lastSignalOf(bt, events.IntentClose)
+	require.True(t, ok)
+	require.Equal(t, testSymbol, closeSig.Symbol)
+	require.Equal(t, v1.Side_SIDE_SELL, closeSig.Side, "сторона закрытия обратна открытию (BUY→SELL)")
+	require.Equal(t, "pos-42", closeSig.PositionID)
+
+	// 15:01 — one-shot: повторный IntentClose не публикуется.
+	require.NoError(t, s.HandleCandle(ctx, smaHist(100), candleAt(0, engine.LastDayForceCloseMinute+1, 100), pos, false))
+	require.Equal(t, 1, countIntent(bt, events.IntentClose), "one-shot флаг: без повторных IntentClose")
+}
+
+// TestUniversalClassic_NoForceCloseBefore15 — до 15:00 форс-закрытия нет (ждём штатного CloseDealTime).
+func TestUniversalClassic_NoForceCloseBefore15(t *testing.T) {
+	bt := &recordingBus{}
+	lastDay := time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
+	s := newUC(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityWithLastDay(lastDay)}}}, dummySched, testCfg())
+	ctx := context.Background()
+	pos := openPos("BUY")
+
+	require.NoError(t, s.HandleCandle(ctx, smaHist(100), candleAt(0, 14*60, 100), pos, false)) // 14:00
+	require.Zero(t, countIntent(bt, events.IntentClose), "до 15:00 форс-закрытие не публикуется")
+}
+
+// TestUniversalClassic_NoForceCloseNonLastDay — в обычный день форс-закрытия нет даже на 15:00.
+func TestUniversalClassic_NoForceCloseNonLastDay(t *testing.T) {
+	bt := &recordingBus{}
+	s := newUC(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityNoLastDay()}}}, dummySched, testCfg())
+	ctx := context.Background()
+	pos := openPos("BUY")
+
+	require.NoError(t, s.HandleCandle(ctx, smaHist(100), candleAt(0, engine.LastDayForceCloseMinute, 100), pos, false))
+	require.Zero(t, countIntent(bt, events.IntentClose), "не в последний день форс-закрытия нет")
+}
+
+// TestUniversalClassic_ForceCloseWorksOnCachedCandle — форс-закрытие НЕ отменяется переигранной
+// свечой (cachedCandle=true): на экспирации обязаны закрыть, а не дожидаться нового исполнения.
+func TestUniversalClassic_ForceCloseWorksOnCachedCandle(t *testing.T) {
+	bt := &recordingBus{}
+	lastDay := time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
+	s := newUC(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityWithLastDay(lastDay)}}}, dummySched, testCfg())
+	ctx := context.Background()
+	pos := openPos("BUY")
+
+	require.NoError(t, s.HandleCandle(ctx, smaHist(100), candleAt(0, engine.LastDayForceCloseMinute, 100), pos, true))
+	require.Equal(t, 1, countIntent(bt, events.IntentClose), "форс-закрытие работает на переигранной свече")
+}
+
 // ---------- Корнеры: кеширование security и ошибки SecurityStore ----------
 
 // TestUniversalClassic_NoLastDayOfAppealOpens — LastDayOfAppeal не заполнен → открытие разрешено.
 func TestUniversalClassic_NoLastDayOfAppealOpens(t *testing.T) {
 	bt := &recordingBus{}
-	s := NewFuturesUniversalClassic(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityNoLastDay()}}}, dummySched, testCfg(), "robot-1", "run-1", nil)
+	s := newUC(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityNoLastDay()}}}, dummySched, testCfg())
 
 	startHist := smaHist(100)
 	bullish := smaHist(150)
@@ -493,7 +624,7 @@ func TestUniversalClassic_NoLastDayOfAppealOpens(t *testing.T) {
 func TestUniversalClassic_SecurityCachedOnce(t *testing.T) {
 	bt := &recordingBus{}
 	fake := &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityNoLastDay()}}}
-	s := NewFuturesUniversalClassic(bt, fake, dummySched, testCfg(), "robot-1", "run-1", nil)
+	s := newUC(bt, fake, dummySched, testCfg())
 
 	startHist := smaHist(100)
 	bullish := smaHist(150)
@@ -512,7 +643,7 @@ func TestUniversalClassic_SecurityCachedOnce(t *testing.T) {
 func TestUniversalClassic_SecurityNotFound(t *testing.T) {
 	bt := &recordingBus{}
 	// В наборе нет testTicker → FindBy возвращает пустой слайс.
-	s := NewFuturesUniversalClassic(bt, &fakeSecurities{set: map[string][]*store.Security{}}, dummySched, testCfg(), "robot-1", "run-1", nil)
+	s := newUC(bt, &fakeSecurities{set: map[string][]*store.Security{}}, dummySched, testCfg())
 	ctx := context.Background()
 
 	err := s.HandleCandle(ctx, smaHist(100), candleAt(0, winStart, 100), nil, false)
@@ -525,7 +656,7 @@ func TestUniversalClassic_SecurityNotFound(t *testing.T) {
 // TestUniversalClassic_MultipleSecuritiesFound — более одного security по TradeCode → ошибка.
 func TestUniversalClassic_MultipleSecuritiesFound(t *testing.T) {
 	bt := &recordingBus{}
-	s := NewFuturesUniversalClassic(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityNoLastDay(), securityNoLastDay()}}}, dummySched, testCfg(), "robot-1", "run-1", nil)
+	s := newUC(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityNoLastDay(), securityNoLastDay()}}}, dummySched, testCfg())
 	ctx := context.Background()
 
 	err := s.HandleCandle(ctx, smaHist(100), candleAt(0, winStart, 100), nil, false)
@@ -538,7 +669,7 @@ func TestUniversalClassic_MultipleSecuritiesFound(t *testing.T) {
 // TestUniversalClassic_SecurityStoreError — ошибка SecurityStore при FindBy → ошибка.
 func TestUniversalClassic_SecurityStoreError(t *testing.T) {
 	bt := &recordingBus{}
-	s := NewFuturesUniversalClassic(bt, &fakeSecurities{err: errors.New("db down")}, dummySched, testCfg(), "robot-1", "run-1", nil)
+	s := newUC(bt, &fakeSecurities{err: errors.New("db down")}, dummySched, testCfg())
 	ctx := context.Background()
 
 	err := s.HandleCandle(ctx, smaHist(100), candleAt(0, winStart, 100), nil, false)
@@ -562,9 +693,9 @@ func TestUniversalClassic_EarlyCloseWhenNoTradingTomorrow(t *testing.T) {
 	bt := &recordingBus{}
 	// Сессия типа CLOSED на следующий день → торгов завтра нет (CLOSED игнорируется).
 	nextDay := time.Date(2026, 1, 6, 0, 0, 0, 0, time.UTC)
-	s := NewFuturesUniversalClassic(bt, nil, &stubSchedule{resp: &assets.ScheduleResponse{
+	s := newUC(bt, newSecurities(), &stubSchedule{resp: &assets.ScheduleResponse{
 		Sessions: []*assets.ScheduleResponse_Sessions{session("CLOSED", nextDay, nextDay.Add(24*time.Hour))},
-	}}, testCfgEarlyClose(), "robot-1", "run-1", nil)
+	}}, testCfgEarlyClose())
 
 	hist := historyFromCloses(100, 100, 100, 100, 100, 100)
 	ctx := context.Background()
@@ -583,9 +714,9 @@ func TestUniversalClassic_EarlyCloseWhenNoTradingTomorrow(t *testing.T) {
 func TestUniversalClassic_NoEarlyCloseWhenTradingTomorrow(t *testing.T) {
 	bt := &recordingBus{}
 	nextDay := time.Date(2026, 1, 6, 0, 0, 0, 0, time.UTC)
-	s := NewFuturesUniversalClassic(bt, nil, &stubSchedule{resp: &assets.ScheduleResponse{
+	s := newUC(bt, newSecurities(), &stubSchedule{resp: &assets.ScheduleResponse{
 		Sessions: []*assets.ScheduleResponse_Sessions{session("OPEN", nextDay, nextDay.Add(24*time.Hour))},
-	}}, testCfgEarlyClose(), "robot-1", "run-1", nil)
+	}}, testCfgEarlyClose())
 
 	hist := historyFromCloses(100, 100, 100, 100, 100, 100)
 	ctx := context.Background()
@@ -600,7 +731,7 @@ func TestUniversalClassic_NoEarlyCloseWhenTradingTomorrow(t *testing.T) {
 // → раннее закрытие выключено (GetSchedule даже не запрашивается).
 func TestUniversalClassic_EarlyCloseDisabled(t *testing.T) {
 	bt := &recordingBus{}
-	s := NewFuturesUniversalClassic(bt, nil, dummySched, testCfg(), "robot-1", "run-1", nil)
+	s := newUC(bt, newSecurities(), dummySched, testCfg())
 
 	hist := historyFromCloses(100, 100, 100, 100, 100, 100)
 	ctx := context.Background()
@@ -632,4 +763,271 @@ func TestUniversalClassic_ClosedSessionDoesNotCount(t *testing.T) {
 	got, err = open.hasTradingTomorrow(context.Background(), testSymbol, dayOf)
 	require.NoError(t, err)
 	require.True(t, got, "OPEN-сессия считается торговлей завтра")
+}
+
+// ---------- TestWarmUp (t-41, треб. 8) ----------
+
+// day0 — базовый торговый день тестов (2026-01-05, candleAt day offset 0).
+var day0 = time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
+
+// TestWarmUp_FullWindows — оба окна в истории за now-день (AC-HAPPY.2, AC-EDGE.7): SMA+индексы+koef
+// предвычислены; koef = (end-start)/start.
+func TestWarmUp_FullWindows(t *testing.T) {
+	bt := &recordingBus{}
+	s := newUC(bt, newSecurities(), dummySched, testCfg())
+	ctx := context.Background()
+	now := time.Date(2026, 1, 5, 12, 0, 0, 0, time.UTC)
+
+	// start-окно (600=10:00) на индексе 5: SMA по 5 предшествующим (595-599)=100.
+	// end-окно (630=10:30) на индексе 11: SMA по 6-10 (625-629)=101.
+	hist := phOnDay(0, map[int]float64{
+		595: 100, 596: 100, 597: 100, 598: 100, 599: 100, 600: 100,
+		625: 101, 626: 101, 627: 101, 628: 101, 629: 101, 630: 101,
+	})
+
+	require.NoError(t, s.WarmUp(ctx, hist, now))
+	require.NotNil(t, s.state.startWindowSMA)
+	require.NotNil(t, s.state.endWindowSMA)
+	require.InDelta(t, 100.0, *s.state.startWindowSMA, 1e-9)
+	require.InDelta(t, 101.0, *s.state.endWindowSMA, 1e-9)
+	require.NotNil(t, s.state.koef, "обе SMA есть → koef предвычислен до live-решения")
+	require.InDelta(t, (101.0-100.0)/100.0, *s.state.koef, 1e-9)
+	require.NotNil(t, s.state.startWindowIdx)
+	require.Equal(t, 5, *s.state.startWindowIdx)
+	require.NotNil(t, s.state.endWindowIdx)
+	require.Equal(t, 11, *s.state.endWindowIdx)
+}
+
+// TestWarmUp_PartialStartOnly — только StartWindow в истории (AC-HAPPY.1, треб. 4.6): startWindowSMA(+idx)
+// восстановлен, koef == nil (EndWindow придёт live и досчитает). Флагманский путь фичи.
+func TestWarmUp_PartialStartOnly(t *testing.T) {
+	bt := &recordingBus{}
+	s := newUC(bt, newSecurities(), dummySched, testCfg())
+	ctx := context.Background()
+	now := time.Date(2026, 1, 5, 11, 0, 0, 0, time.UTC) // после Start, до End
+
+	hist := phOnDay(0, map[int]float64{595: 100, 596: 100, 597: 100, 598: 100, 599: 100, 600: 100})
+
+	require.NoError(t, s.WarmUp(ctx, hist, now))
+	require.NotNil(t, s.state.startWindowSMA)
+	require.InDelta(t, 100.0, *s.state.startWindowSMA, 1e-9)
+	require.Equal(t, 5, *s.state.startWindowIdx)
+	require.Nil(t, s.state.endWindowSMA, "EndWindow ещё не в истории")
+	require.Nil(t, s.state.koef, "частичный прогрев: koef остаётся nil")
+}
+
+// TestWarmUp_EmptyHistory — nil/пустая история (AC-EDGE.2): return nil без изменения стейта.
+func TestWarmUp_EmptyHistory(t *testing.T) {
+	bt := &recordingBus{}
+	s := newUC(bt, newSecurities(), dummySched, testCfg())
+	ctx := context.Background()
+	now := time.Date(2026, 1, 5, 12, 0, 0, 0, time.UTC)
+
+	require.NoError(t, s.WarmUp(ctx, nil, now))
+	require.NoError(t, s.WarmUp(ctx, &engine.PriceHistory{Map: map[string]*store.PriceCandle{}}, now))
+	require.Nil(t, s.state.startWindowSMA)
+	require.Nil(t, s.state.endWindowSMA)
+	require.Nil(t, s.state.koef)
+}
+
+// TestWarmUp_OtherDaySkips — вчерашняя история (AC-EDGE.1) и утро без now-даты: фильтр дня → no-op.
+func TestWarmUp_OtherDaySkips(t *testing.T) {
+	bt := &recordingBus{}
+	s := newUC(bt, newSecurities(), dummySched, testCfg())
+	ctx := context.Background()
+	now := time.Date(2026, 1, 5, 12, 0, 0, 0, time.UTC) // day0
+
+	// последняя свеча — вчера (day -1) → день != now → чужим днём не греем.
+	histYesterday := phOnDay(-1, map[int]float64{595: 100, 596: 100, 597: 100, 598: 100, 599: 100, 600: 100})
+	require.NoError(t, s.WarmUp(ctx, histYesterday, now))
+	require.Nil(t, s.state.startWindowSMA, "вчерашняя история не греется")
+	require.Nil(t, s.state.koef)
+	require.Nil(t, s.state.security, "до подтверждения дня security не устанавливается")
+
+	// утро: now уже day0, но в истории нет свечей day0 (последняя вчера) → no-op.
+	s2 := newUC(bt, newSecurities(), dummySched, testCfg())
+	require.NoError(t, s2.WarmUp(ctx, histYesterday, now))
+	require.Nil(t, s2.state.startWindowSMA)
+}
+
+// TestWarmUp_MixedDays — смесь вчера+сегодня (AC-EDGE.7): фильтр берёт только день последней свечи (day0).
+func TestWarmUp_MixedDays(t *testing.T) {
+	bt := &recordingBus{}
+	s := newUC(bt, newSecurities(), dummySched, testCfg())
+	ctx := context.Background()
+	now := time.Date(2026, 1, 5, 12, 0, 0, 0, time.UTC)
+
+	// вчера «загрязняем» теми же минутами с другими ценами — в стейт не должны попасть.
+	hist := phOnDay(0, map[int]float64{595: 100, 596: 100, 597: 100, 598: 100, 599: 100, 600: 100})
+	hist.Slice = append([]*store.PriceCandle{
+		candleAt(-1, 595, 200), candleAt(-1, 596, 200), candleAt(-1, 597, 200),
+		candleAt(-1, 598, 200), candleAt(-1, 599, 200), candleAt(-1, 600, 200),
+	}, hist.Slice...)
+
+	require.NoError(t, s.WarmUp(ctx, hist, now))
+	require.NotNil(t, s.state.startWindowSMA)
+	require.InDelta(t, 100.0, *s.state.startWindowSMA, 1e-9, "окна считаются только за день последней свечи")
+}
+
+// TestWarmUp_SecurityByTicker — state.security == nil → setSecurityBy по ticker первой свечи дня (треб. 4.3).
+func TestWarmUp_SecurityByTicker(t *testing.T) {
+	bt := &recordingBus{}
+	s := newUC(bt, newSecurities(), dummySched, testCfg())
+	ctx := context.Background()
+	now := time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC)
+
+	hist := phOnDay(0, map[int]float64{595: 100, 596: 100, 597: 100, 598: 100, 599: 100, 600: 100})
+	require.NoError(t, s.WarmUp(ctx, hist, now))
+	require.NotNil(t, s.state.security, "security устанавливается по ticker")
+}
+
+// TestWarmUp_Idempotent — повторный вызов (AC-EDGE.6): пересчёт по тем же правилам, состояние не
+// задваивается (значения перезаписываются консистентно).
+func TestWarmUp_Idempotent(t *testing.T) {
+	bt := &recordingBus{}
+	s := newUC(bt, newSecurities(), dummySched, testCfg())
+	ctx := context.Background()
+	now := time.Date(2026, 1, 5, 12, 0, 0, 0, time.UTC)
+
+	hist := phOnDay(0, map[int]float64{
+		595: 100, 596: 100, 597: 100, 598: 100, 599: 100, 600: 100,
+		630: 101,
+	})
+
+	require.NoError(t, s.WarmUp(ctx, hist, now))
+	firstKoef := *s.state.koef
+	require.NoError(t, s.WarmUp(ctx, hist, now))
+	require.InDelta(t, firstKoef, *s.state.koef, 0, "идемпотентно: повторный вызов не меняет koef")
+	require.NotNil(t, s.state.startWindowSMA)
+}
+
+// TestWarmUp_DeadZone — StartWindow отсутствует в истории и в будущем (AC-EDGE.8): start/koef остаются
+// nil без ошибки (день не сохраняется; задокументированное ограничение).
+func TestWarmUp_DeadZone(t *testing.T) {
+	bt := &recordingBus{}
+	s := newUC(bt, newSecurities(), dummySched, testCfg())
+	ctx := context.Background()
+	now := time.Date(2026, 1, 5, 10, 5, 0, 0, time.UTC) // mid-session, сразу после Start (10:00)
+
+	// свечи только ПОСЛЕ Start (600 отсутствует) — мёртвая зона [Start, Start+лаг).
+	hist := phOnDay(0, map[int]float64{601: 100, 602: 100, 603: 100})
+	require.NoError(t, s.WarmUp(ctx, hist, now))
+	require.Nil(t, s.state.startWindowSMA, "StartWindow не в истории и не в будущем → не восстанавливается")
+	require.Nil(t, s.state.koef)
+}
+
+// ---------- Интеграция: движок + реальная стратегия (t-41) ----------
+
+// fakePositions — минимальный positionManager/fatalHandlerSetter для движка: без позиции (open разрешён).
+type fakePositions struct{}
+
+func (fakePositions) GetPosition(string) *store.FinamPosition { return nil }
+func (fakePositions) SetFatalHandler(func(error))             {}
+
+// TestEngineIntegration_PartialWarmupOpens (AC-HAPPY.1): движок стартует mid-session после StartWindow до
+// EndWindow → WarmUp восстанавливает startWindowSMA (частичный прогрев), live-EndWindow досчитывает koef,
+// на OpenDealTime (live, не cached) публикуется open-сигнал.
+func TestEngineIntegration_PartialWarmupOpens(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	bt := &recordingBus{}
+	strategy := newUC(bt, newSecurities(), dummySched, testCfg())
+
+	svc := clientmock.NewMockAssetService(ctrl)
+	prov := clientmock.NewMockLatestCandlesProvider(ctrl)
+
+	brokerTime := time.Date(2026, 1, 5, 10, 15, 0, 0, time.UTC) // между Start(10:00) и End(10:30)
+	hist := phOnDay(0, map[int]float64{595: 100, 596: 100, 597: 100, 598: 100, 599: 100, 600: 100})
+	prov.EXPECT().
+		ForPreviousPeriod(gomock.Any(), testSymbol, marketdata.TimeFrame_TIME_FRAME_M1, gomock.Any(), gomock.Any()).
+		Return(hist.Slice, nil)
+	svc.EXPECT().GetTime(gomock.Any()).Return(brokerTime, nil).AnyTimes()
+
+	eng, err := engine.New(newSecurities(), svc, prov, strategy, fakePositions{}, zap.NewNop())
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	errC := eng.Run(ctx, testSymbol)
+
+	// Live-свечи 10:24-10:29 (624-629) ценой 150: первая (624) в историю не попадает (движок не добавляет
+	// свечу после рестарта при prevPrice==nil), поэтому для 5 предшествующих EndWindow шлём 6 свечей.
+	for m := 624; m <= 629; m++ {
+		eng.SendPrice(ctx, candleAt(0, m, 150))
+	}
+	// Live-EndWindow 10:30 (630) ценой 150 → koef = (150-100)/100 = 0.5.
+	eng.SendPrice(ctx, candleAt(0, winEnd, 150))
+	// Live-OpenDeal 11:00 (660) → koef наличие → BUY open.
+	eng.SendPrice(ctx, candleAt(0, winOpen, 150))
+
+	require.Eventually(t, func() bool {
+		_, ok := lastSignalOf(bt, events.IntentOpen)
+		return ok
+	}, time.Second, time.Millisecond)
+
+	openSig, ok := lastSignalOf(bt, events.IntentOpen)
+	require.True(t, ok, "после частичного прогрева open-сигнал публикуется на OpenDealTime")
+	require.Equal(t, v1.Side_SIDE_BUY, openSig.Side)
+
+	cancel()
+	drainEngineErr(t, errC)
+}
+
+// drainEngineErr дожидается закрытия errChan движка (потребляя возможные значения).
+func drainEngineErr(t *testing.T, ch <-chan error) {
+	t.Helper()
+	timer := time.After(2 * time.Second)
+	for {
+		select {
+		case _, ok := <-ch:
+			if !ok {
+				return
+			}
+		case <-timer:
+			t.Fatal("engine errChan not closed")
+		}
+	}
+}
+
+// TestEngineIntegration_OpenDealInHistorySkipped (AC-EDGE.5): рестарт в минуту OpenDealTime, свеча
+// открытия уже в истории → hasPriceInHistory пропускает её live → открытие в этот день НЕ публикуется
+// (принятый край: штатно свеча OpenDeal свежее лага брокера и идёт live).
+func TestEngineIntegration_OpenDealInHistorySkipped(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	bt := &recordingBus{}
+	strategy := newUC(bt, newSecurities(), dummySched, testCfg())
+	svc := clientmock.NewMockAssetService(ctrl)
+	prov := clientmock.NewMockLatestCandlesProvider(ctrl)
+
+	brokerTime := time.Date(2026, 1, 5, 10, 35, 0, 0, time.UTC) // после End(10:30), до Open(11:00)
+	// История содержит оба окна (start/end → koef=0.5) И свечу открытия 660.
+	hist := phOnDay(0, map[int]float64{
+		595: 100, 596: 100, 597: 100, 598: 100, 599: 100, 600: 100,
+		625: 150, 626: 150, 627: 150, 628: 150, 629: 150, 630: 150,
+		660: 150,
+	})
+	prov.EXPECT().
+		ForPreviousPeriod(gomock.Any(), testSymbol, marketdata.TimeFrame_TIME_FRAME_M1, gomock.Any(), gomock.Any()).
+		Return(hist.Slice, nil)
+	svc.EXPECT().GetTime(gomock.Any()).Return(brokerTime, nil).AnyTimes()
+
+	eng, err := engine.New(newSecurities(), svc, prov, strategy, fakePositions{}, zap.NewNop())
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	errC := eng.Run(ctx, testSymbol)
+
+	// Свеча открытия уже в истории → дедуп → HandleCandle не вызывается → open не публикуется.
+	eng.SendPrice(ctx, candleAt(0, winOpen, 150))
+	require.Never(t, func() bool {
+		_, ok := lastSignalOf(bt, events.IntentOpen)
+		return ok
+	}, 300*time.Millisecond, 20*time.Millisecond, "свеча OpenDeal в истории не инициирует открытие (AC-EDGE.5)")
+
+	cancel()
+	drainEngineErr(t, errC)
 }

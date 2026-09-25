@@ -32,7 +32,7 @@ func TestAsyncBus_Publish_DoesNotBlockPublisher(t *testing.T) {
 	release := make(chan struct{})
 	var mu sync.Mutex
 	started := false
-	require.NoError(t, bus.RegisterRobot("robot-a", func(_ context.Context, _ *StrategySignal) error {
+	require.NoError(t, bus.RegisterRobot("robot-a", "robot-a", func(_ context.Context, _ *StrategySignal) error {
 		mu.Lock()
 		started = true
 		mu.Unlock()
@@ -63,13 +63,13 @@ func TestAsyncBus_Routing_IsolatedPerRobot(t *testing.T) {
 	bus := newTestAsyncBus(t)
 	var mu sync.Mutex
 	var gotA, gotB []string
-	require.NoError(t, bus.RegisterRobot("robot-a", func(_ context.Context, s *StrategySignal) error {
+	require.NoError(t, bus.RegisterRobot("robot-a", "robot-a", func(_ context.Context, s *StrategySignal) error {
 		mu.Lock()
 		gotA = append(gotA, s.Symbol)
 		mu.Unlock()
 		return nil
 	}))
-	require.NoError(t, bus.RegisterRobot("robot-b", func(_ context.Context, s *StrategySignal) error {
+	require.NoError(t, bus.RegisterRobot("robot-b", "robot-b", func(_ context.Context, s *StrategySignal) error {
 		mu.Lock()
 		gotB = append(gotB, s.Symbol)
 		mu.Unlock()
@@ -96,7 +96,7 @@ func TestAsyncBus_Routing_IsolatedPerRobot(t *testing.T) {
 func TestAsyncBus_Publish_EmptyRobotID_Ignored(t *testing.T) {
 	bus := newTestAsyncBus(t)
 	var calls int
-	require.NoError(t, bus.RegisterRobot("robot-a", func(_ context.Context, _ *StrategySignal) error {
+	require.NoError(t, bus.RegisterRobot("robot-a", "robot-a", func(_ context.Context, _ *StrategySignal) error {
 		calls++
 		return nil
 	}))
@@ -112,7 +112,7 @@ func TestAsyncBus_Publish_EmptyRobotID_Ignored(t *testing.T) {
 func TestAsyncBus_Publish_UnknownRobot_Ignored(t *testing.T) {
 	bus := newTestAsyncBus(t)
 	var calls int
-	require.NoError(t, bus.RegisterRobot("robot-a", func(_ context.Context, _ *StrategySignal) error {
+	require.NoError(t, bus.RegisterRobot("robot-a", "robot-a", func(_ context.Context, _ *StrategySignal) error {
 		calls++
 		return nil
 	}))
@@ -140,7 +140,7 @@ func TestAsyncBus_Unregister_StopsDelivery_And_ReRegister_NoDouble(t *testing.T)
 		mu.Unlock()
 		return nil
 	}
-	require.NoError(t, bus.RegisterRobot("robot-a", handler))
+	require.NoError(t, bus.RegisterRobot("robot-a", "robot-a", handler))
 	bus.UnregisterRobot("robot-a")
 
 	// после остановки сигнал игнорируется (робот неизвестен, AC-EDGE.2)
@@ -151,7 +151,7 @@ func TestAsyncBus_Unregister_StopsDelivery_And_ReRegister_NoDouble(t *testing.T)
 	mu.Unlock()
 
 	// повторный Register создаёт НОВЫЙ воркер; один сигнал → ровно один вызов (нет двойной доставки)
-	require.NoError(t, bus.RegisterRobot("robot-a", handler))
+	require.NoError(t, bus.RegisterRobot("robot-a", "robot-a", handler))
 	require.NoError(t, bus.Publish(context.Background(), sig("robot-a", "Y")))
 	require.Eventually(t, func() bool {
 		mu.Lock()
@@ -167,16 +167,16 @@ func TestAsyncBus_Unregister_StopsDelivery_And_ReRegister_NoDouble(t *testing.T)
 // RegisterRobot отклоняет повторную регистрацию того же робота (исключает второй обработчик).
 func TestAsyncBus_RegisterRobot_Duplicate_Rejected(t *testing.T) {
 	bus := newTestAsyncBus(t)
-	require.NoError(t, bus.RegisterRobot("robot-a", func(_ context.Context, _ *StrategySignal) error { return nil }))
-	err := bus.RegisterRobot("robot-a", func(_ context.Context, _ *StrategySignal) error { return nil })
+	require.NoError(t, bus.RegisterRobot("robot-a", "robot-a", func(_ context.Context, _ *StrategySignal) error { return nil }))
+	err := bus.RegisterRobot("robot-a", "robot-a", func(_ context.Context, _ *StrategySignal) error { return nil })
 	require.Error(t, err)
 }
 
 // RegisterRobot валидирует аргументы.
 func TestAsyncBus_RegisterRobot_Validation(t *testing.T) {
 	bus := newTestAsyncBus(t)
-	require.Error(t, bus.RegisterRobot("", func(_ context.Context, _ *StrategySignal) error { return nil }))
-	require.Error(t, bus.RegisterRobot("robot-a", nil))
+	require.Error(t, bus.RegisterRobot("", "", func(_ context.Context, _ *StrategySignal) error { return nil }))
+	require.Error(t, bus.RegisterRobot("robot-a", "", nil))
 }
 
 // ============================================================================
@@ -189,7 +189,7 @@ func TestAsyncBus_ChainGate_NextSignalHeldUntilAck(t *testing.T) {
 	var mu sync.Mutex
 	var order []string
 	gate := make(chan struct{})
-	require.NoError(t, bus.RegisterRobot("robot-a", func(_ context.Context, s *StrategySignal) error {
+	require.NoError(t, bus.RegisterRobot("robot-a", "robot-a", func(_ context.Context, s *StrategySignal) error {
 		mu.Lock()
 		order = append(order, "start:"+s.Symbol)
 		mu.Unlock()
@@ -229,7 +229,7 @@ func TestAsyncBus_Accumulates_NoLoss_NoPublisherBlock(t *testing.T) {
 	var mu sync.Mutex
 	var processed []string
 	slow := make(chan struct{}) // держим первый in-flight, пока накапливаем остальные
-	require.NoError(t, bus.RegisterRobot("robot-a", func(_ context.Context, s *StrategySignal) error {
+	require.NoError(t, bus.RegisterRobot("robot-a", "robot-a", func(_ context.Context, s *StrategySignal) error {
 		mu.Lock()
 		wasFirst := len(processed) == 0
 		processed = append(processed, s.Symbol)
@@ -266,7 +266,7 @@ func TestAsyncBus_ChainError_EscalatesCritical_AndStopsWorker(t *testing.T) {
 	var mu sync.Mutex
 	var calls []string
 	var fatalErr error
-	require.NoError(t, bus.RegisterRobot("robot-a",
+	require.NoError(t, bus.RegisterRobot("robot-a", "robot-a",
 		func(_ context.Context, s *StrategySignal) error {
 			mu.Lock()
 			calls = append(calls, s.Symbol)
@@ -311,7 +311,7 @@ func TestAsyncBus_Close_DrainsAll(t *testing.T) {
 	var mu sync.Mutex
 	var processed []string
 	release := make(chan struct{})
-	require.NoError(t, bus.RegisterRobot("robot-a", func(_ context.Context, s *StrategySignal) error {
+	require.NoError(t, bus.RegisterRobot("robot-a", "robot-a", func(_ context.Context, s *StrategySignal) error {
 		<-start
 		<-release // in-flight задержан
 		mu.Lock()
@@ -321,7 +321,7 @@ func TestAsyncBus_Close_DrainsAll(t *testing.T) {
 	}))
 	var muB sync.Mutex
 	var processedB []string
-	require.NoError(t, bus.RegisterRobot("robot-b", func(_ context.Context, s *StrategySignal) error {
+	require.NoError(t, bus.RegisterRobot("robot-b", "robot-b", func(_ context.Context, s *StrategySignal) error {
 		muB.Lock()
 		processedB = append(processedB, s.Symbol)
 		muB.Unlock()
@@ -353,7 +353,7 @@ func TestAsyncBus_Close_TimesOut(t *testing.T) {
 	bus := newTestAsyncBus(t)
 	var ctxCancelled atomic.Bool
 	errCh := make(chan error, 1)
-	require.NoError(t, bus.RegisterRobot("robot-a", func(ctx context.Context, _ *StrategySignal) error {
+	require.NoError(t, bus.RegisterRobot("robot-a", "robot-a", func(ctx context.Context, _ *StrategySignal) error {
 		<-ctx.Done() // блок: ждём отмены корневого контекста (Close no timeout)
 		ctxCancelled.Store(true)
 		errCh <- ctx.Err()
@@ -393,10 +393,10 @@ func TestAsyncBus_Publish_AfterClose_Error(t *testing.T) {
 func TestAsyncBus_Concurrent_NoRace(t *testing.T) {
 	bus := newTestAsyncBus(t)
 	ctx := context.Background()
-	require.NoError(t, bus.RegisterRobot("robot-a", func(_ context.Context, _ *StrategySignal) error {
+	require.NoError(t, bus.RegisterRobot("robot-a", "robot-a", func(_ context.Context, _ *StrategySignal) error {
 		return nil
 	}))
-	require.NoError(t, bus.RegisterRobot("robot-b", func(_ context.Context, _ *StrategySignal) error {
+	require.NoError(t, bus.RegisterRobot("robot-b", "robot-b", func(_ context.Context, _ *StrategySignal) error {
 		return nil
 	}))
 
@@ -425,7 +425,7 @@ func TestAsyncBus_Concurrent_NoRace(t *testing.T) {
 func TestAsyncBus_NonStrategySignal_NoOp_Regression(t *testing.T) {
 	bus := newTestAsyncBus(t)
 	var calls int
-	require.NoError(t, bus.RegisterRobot("robot-a", func(_ context.Context, _ *StrategySignal) error {
+	require.NoError(t, bus.RegisterRobot("robot-a", "robot-a", func(_ context.Context, _ *StrategySignal) error {
 		calls++
 		return nil
 	}))
@@ -445,7 +445,7 @@ func TestAsyncBus_Close_DrainsWorkerChain(t *testing.T) {
 	bus := newTestAsyncBus(t)
 	var mu sync.Mutex
 	var applied []string
-	require.NoError(t, bus.RegisterRobot("robot-a", func(_ context.Context, s *StrategySignal) error {
+	require.NoError(t, bus.RegisterRobot("robot-a", "robot-a", func(_ context.Context, s *StrategySignal) error {
 		mu.Lock()
 		applied = append(applied, s.Symbol)
 		mu.Unlock()
@@ -493,7 +493,7 @@ func TestAsyncBus_QueueDepthGauge_TracksDequeueAndDrain(t *testing.T) {
 	fake := &trackingAsyncMetrics{}
 	bus.SetAsyncMetrics(fake) // до RegisterRobot — воркер наследует счётчик
 
-	require.NoError(t, bus.RegisterRobot("robot-a", func(_ context.Context, _ *StrategySignal) error {
+	require.NoError(t, bus.RegisterRobot("robot-a", "robot-a", func(_ context.Context, _ *StrategySignal) error {
 		return nil
 	}))
 
@@ -520,7 +520,7 @@ func TestAsyncBus_ChainPanic_EscalatesCritical_AndStopsWorker(t *testing.T) {
 	var mu sync.Mutex
 	var calls []string
 	var fatalErr error
-	require.NoError(t, bus.RegisterRobot("robot-a",
+	require.NoError(t, bus.RegisterRobot("robot-a", "robot-a",
 		func(_ context.Context, s *StrategySignal) error {
 			mu.Lock()
 			calls = append(calls, s.Symbol)
@@ -553,4 +553,49 @@ func TestAsyncBus_ChainPanic_EscalatesCritical_AndStopsWorker(t *testing.T) {
 	assert.Error(t, fatalErr, "onFatal получает error (паника преобразована safeSignal)")
 	assert.Contains(t, fatalErr.Error(), "panic")
 	assert.Equal(t, []string{"BAD"}, calls, "воркер остановлен после паники: следующие сигналы не обрабатываются")
+}
+
+// ——— t-26 (D.11): паник-счётчик async-слоя ———
+
+// spyPanicCounter фиксирует per-робот инкременты паник-счётчика (nil-безопасная реализация panicCounter).
+type spyPanicCounter struct {
+	mu    sync.Mutex
+	robot string
+	n     int
+}
+
+func (s *spyPanicCounter) IncRobot(robotID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.robot = robotID
+	s.n++
+}
+func (s *spyPanicCounter) count() (string, int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.robot, s.n
+}
+
+// TestAsyncBus_PanicCounter_Incremented — ПАНИКА обработчика (без фактической инъекции мониторинга)
+// через SetPanicCounter инкрементирует per-робот паник-счётчик (t-26 task-5.2, AC-HAPPY.7).
+func TestAsyncBus_PanicCounter_Incremented(t *testing.T) {
+	bus := newTestAsyncBus(t)
+	spy := &spyPanicCounter{}
+	bus.SetPanicCounter(spy)
+
+	require.NoError(t, bus.RegisterRobot("robot-a", "robot-a",
+		func(_ context.Context, _ *StrategySignal) error {
+			panic("boom")
+		},
+	))
+	require.NoError(t, bus.Publish(context.Background(), sig("robot-a", "BAD")))
+
+	require.Eventually(t, func() bool {
+		_, n := spy.count()
+		return n == 1
+	}, time.Second, time.Millisecond, "паника цепочки должна инкрементировать per-робот счётчик")
+
+	robot, n := spy.count()
+	assert.Equal(t, "robot-a", robot)
+	assert.Equal(t, 1, n)
 }

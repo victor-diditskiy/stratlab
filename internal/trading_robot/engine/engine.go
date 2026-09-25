@@ -21,6 +21,7 @@ import (
 	finamclient "github.com/victor-diditskiy/finam-downloader/internal/finam/client"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/tools"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/brokerretry"
 )
 
 type Engine interface {
@@ -53,6 +54,15 @@ type HealthInfo struct {
 // КРИТИЧЕН, AC-ERR.7).
 const defaultStrategyErrorThreshold = 5
 
+// Last day of appeal — дедлайн форс-закрытия позиции (t-46). Единый источник истины для движка
+// (Hour() >= 15) и стратегии (curTimeInMinutes >= 900): у движка НЕТ доступа к шине заявок, поэтому
+// форс-закрытие ОТКРЫТОЙ позиции на 15:00 размещает сама стратегия, а движок на 15:00 терминирует
+// ЗАВИСШИЙ closing (in-flight close доверен брокеру). 15:00 — MSK, минуты от 00:00 (900).
+const (
+	LastDayForceCloseHour   = 15
+	LastDayForceCloseMinute = LastDayForceCloseHour * 60 // 900
+)
+
 // positionManager — источник текущей позиции робота по символу (реализует *position.Manager).
 // Возвращает nil для draft/отсутствующей позиции и снапшот открытой — иначе (AC-EDGE.4).
 type positionManager interface {
@@ -83,7 +93,14 @@ type engine struct {
 	priceChanClosed atomic.Bool
 	prices          chan *store.PriceCandle
 	errChan         chan error
-	historyMu       sync.Mutex
+	// priceDone — канал уведомления о закрытии prices (t-44): закрывается РАНЬШЕ close(prices) в defer
+	// run(). SendPrice селектит по нему в ТОМ ЖЕ select, что и отправка — полностью закрывает окно
+	// «send on closed channel» (раньше оставалась TOCTOU между проверкой priceChanClosed и отправкой).
+	priceDone chan struct{}
+	historyMu sync.Mutex
+	// startupAfter — инжектируемый таймер для терпеливого старта (t-45, startup_retry.go): backoff-паузы
+	// ретрая gRPC-вызовов. Дефолт time.After; юнит-тесты пакета переопределяют напрямую (без реальных пауз).
+	startupAfter func(time.Duration) <-chan time.Time
 
 	// runCtx — контекст последнего вызова Run (для ContextDone в HealthSnapshot); nil до Run.
 	runCtx atomic.Pointer[context.Context] // *context.Context
@@ -94,6 +111,10 @@ type engine struct {
 	strategyErrThreshold int
 	consecutiveErrs      int
 	errMu                sync.Mutex
+	// lastDayAnnounced — одноразовое предупреждение «last day of appeal matched» (t-46): иначе движок
+	// печатает его на КАЖДУЮ свечу в последний день (было 887× в logs7). Guard — цикл решений run()
+	// (или прямой вызов в юнит-тесте), без конкуренции.
+	lastDayAnnounced bool
 
 	escalated    atomic.Bool // фатальная остановка инициирована
 	escalateOnce sync.Once   // защита небуферизованного errChan от двойной отправки
@@ -102,6 +123,22 @@ type engine struct {
 	lastProcessedNano atomic.Int64 // unix-nano последней обработанной свечи (0 — не было)
 	loopAlive         atomic.Bool  // горутина цикла решений жива
 	errChOpen         atomic.Bool  // errChan открыт (терминации не было)
+
+	// t-26 (D.11): паник-счётчик per-робот границы. nil-tolerant (nil → no-op); атрибуция robotID
+	// задаётся проводкой (runner_wiring) из фасада — движок сам robotID не знает.
+	panicCounter panicCounter
+	robotID      string
+}
+
+// panicCounter — паник-счётчик per-робот границы (D.11); реализуется *monitoring.PanicMetrics.
+type panicCounter interface {
+	IncRobot(robotID string)
+}
+
+// SetPanicMetrics провязывает паник-счётчик и robotID для атрибуции (t-26, D.11). nil → no-op.
+func (e *engine) SetPanicMetrics(pc panicCounter, robotID string) {
+	e.panicCounter = pc
+	e.robotID = robotID
 }
 
 // New создаёт движок. positionManager обязателен (движок подтягивает позицию для
@@ -134,7 +171,9 @@ func New(
 
 		prices:               make(chan *store.PriceCandle),
 		errChan:              make(chan error),
+		priceDone:            make(chan struct{}),
 		strategyErrThreshold: defaultStrategyErrorThreshold,
+		startupAfter:         time.After,
 	}
 
 	// Эскалация PM/фасада — из конструктора (AC-ERR.5): критическая ошибка позиции или
@@ -174,6 +213,7 @@ func (e *engine) HealthSnapshot() HealthInfo {
 func (e *engine) run(ctx context.Context, symbol string) {
 	defer func() {
 		e.priceChanClosed.Store(true)
+		close(e.priceDone) // t-44: уведомляем подписчиков о скором закрытии ДО close(e.prices); SendPrice селектит по нему
 		close(e.prices)
 	}()
 	// Хелс-снимок (R6.28): канал ошибок закрывается — снимок должен показать ErrChOpen=false
@@ -186,7 +226,13 @@ func (e *engine) run(ctx context.Context, symbol string) {
 	// авто-рестарт со свежим состоянием), а НЕ тихий close-без-значения (ушедший бы в stopped/lost).
 	defer func() {
 		if r := recover(); r != nil {
+			// t-26 (D.11/D.13): паника стратегии/движка — per-робот счётчик + лог со стеком.
+			if e.panicCounter != nil {
+				e.panicCounter.IncRobot(e.robotID)
+			}
 			e.logger.Error("PANIC in engine.run",
+				zap.Bool("panic", true),
+				zap.String("robot_id", e.robotID),
 				zap.Any("panic", r),
 				zap.ByteString("stack", debug.Stack()))
 			e.escalate(fmt.Errorf("strategy panic: %v", r))
@@ -194,22 +240,55 @@ func (e *engine) run(ctx context.Context, symbol string) {
 	}()
 
 	ticker := tools.GetTickerFromSymbol(symbol)
+
+	// t-45 (аномалия logs6 №1): старт ТЕРПИТ транзиентные флапы брокера. getHistory/GetTime — gRPC к брокеру:
+	// ретрай с ограниченным backoff (startup_retry.go), краш только на фатальной ошибке или после исчерпания
+	// окна терпения (длительная недоступность). getSecurity — БД (иной домен отказа) один-разово. При стопе
+	// робота во время терпеливого старта (ctx.Done) — выход без ложного краша (errChan не получает значение →
+	// наблюдатель классифицирует stopped по termReason).
 	security, err := e.getSecurity(ctx, ticker)
 	if err != nil {
+		if ctx.Err() != nil {
+			return
+		}
 		e.errChan <- errors.Wrapf(err, "failed to get security by trade code %s", symbol)
 		return
 	}
 
-	priceHistory, err := e.getHistory(ctx, symbol)
+	priceHistory, err := brokerretry.Retry(ctx, e.logger, e.startupAfter, "history "+symbol,
+		engineStartupMaxAttempts, engineStartupBackoffBase, engineStartupBackoffCap,
+		func(c context.Context) (*PriceHistory, error) { return e.getHistory(c, symbol) })
 	if err != nil {
+		if ctx.Err() != nil {
+			return
+		}
 		e.errChan <- errors.Wrapf(err, "failed to get history for %s", symbol)
 		return
 	}
 
-	brokerTime, err := e.assetService.GetTime(ctx)
+	brokerTime, err := brokerretry.Retry(ctx, e.logger, e.startupAfter, "broker time "+symbol,
+		engineStartupMaxAttempts, engineStartupBackoffBase, engineStartupBackoffCap,
+		func(c context.Context) (time.Time, error) { return e.assetService.GetTime(c) })
 	if err != nil {
+		if ctx.Err() != nil {
+			return
+		}
 		e.errChan <- errors.Wrapf(err, "failed to get broker time")
 		return
+	}
+
+	// t-41 (треб. 2, AC-HAPPY.3): прогрев стейта стратегии после загрузки истории и получения брокерского
+	// времени, до первого live-решения. Вызов нефатален: при ошибке — Warn и продолжение (HandleCandle
+	// пересчитает стейт на live-свечах); единственный источник ошибки — setSecurityBy (БД), он выполняется
+	// до установки окон → частичное состояние не возникает (треб. 2). Zero brokerTime (патология GetTime
+	// без ошибки, AC-ERR.2) или nil-история — пропуск вызова.
+	if priceHistory != nil && !brokerTime.IsZero() {
+		if err := e.strategy.WarmUp(ctx, priceHistory, brokerTime); err != nil {
+			e.logger.Warn("strategy warm-up failed, will recompute on live candles",
+				zap.String("symbol", symbol),
+				zap.String("strategy", e.strategy.Name()),
+				zap.Error(err))
+		}
 	}
 
 	var prevPrice *store.PriceCandle
@@ -276,10 +355,16 @@ func (e *engine) run(ctx context.Context, symbol string) {
 					return
 				}
 
-				if price.Datetime.Hour() > 10 {
-					// t-27 AC-EDGE.16: held-closing в последний день — близ-ИДУЩАЯ, а не «has open position».
-					// Корректно завершаем last_day без ложного CRITICAL (закрытие идёт/доверено брокеру).
+				// Дедлайн 15:00 (t-46). В 11:00 НЕ киллаем: конфиги робота закрывают на своём
+				// close_deal_time (11:00–12:30 MSK), подтверждённое закрытие (position == nil) выше
+				// завершает движок штатно (как 10:05→10:06). Форс-закрытие ОТКРЫТОЙ позиции на 15:00
+				// размещает сама стратегия (у движка нет доступа к шине заявок); здесь — терминал для
+				// ЗАВИСШЕГО closing, чтобы робот с долгим/неисполнимым филлом не крутился вечно
+				// (вместо прежнего жёсткого кила в 11:00, бросавшего позицию открытой).
+				if price.Datetime.Hour() >= LastDayForceCloseHour { // 15:00 MSK
 					if position.Status == store.PositionStatusClosing {
+						// t-27 AC-EDGE.16: held-closing — близ-ИДУЩАЯ, а не «has open position».
+						// Корректно завершаем last_day (закрытие идёт/доверено брокеру).
 						e.logger.Warn("engine stop: last day of security appeal comes. CLOSE IN PROGRESS",
 							zap.String("symbol", symbol),
 							zap.String("strategy", e.strategy.Name()),
@@ -288,12 +373,7 @@ func (e *engine) run(ctx context.Context, symbol string) {
 						e.sendBizStop(symbol)
 						return
 					}
-					e.logger.Error("CRITICAL engine stop: last day of security appeal comes. HAS OPEN POSITION",
-						zap.String("symbol", symbol),
-						zap.String("strategy", e.strategy.Name()),
-					)
-					e.sendBizStop(symbol)
-					return
+					// position.Status == open: НЕ останавливаем — стратегия в этот же тик разместит IntentClose.
 				}
 			}
 
@@ -365,9 +445,14 @@ func (e *engine) isLastDayOfAppeal(security *store.Security, candleDate time.Tim
 		return false
 	}
 
-	e.logger.Info("last day of appeal matched",
-		zap.String("trade_code", security.TradeCode),
-		zap.String("last_day", security.LastDayOfAppeal.String()))
+	// Одноразовое предупреждение (t-46): иначе «last day of appeal matched» печатается на КАЖДУЮ свечу
+	// в последний день (~887 строк в logs7). Дальше — тихо, до завершения робота.
+	if !e.lastDayAnnounced {
+		e.lastDayAnnounced = true
+		e.logger.Warn("last day of appeal matched",
+			zap.String("trade_code", security.TradeCode),
+			zap.String("last_day", security.LastDayOfAppeal.String()))
+	}
 	return true
 }
 
@@ -415,28 +500,36 @@ func (e *engine) SendPrice(ctx context.Context, priceCandle *store.PriceCandle) 
 		return
 	}
 
-	// Атомарный флаг защищает от гонки данных с run() (запись в priceChanClosed
-	// в его defer). Между Load() и отправкой остаётся узкое окно «send on closed
-	// channel», полностью закрыть которое можно только через канал уведомления.
+	// Быстрый путь: канал уже (почти) закрыт — не заходим в select.
 	if e.priceChanClosed.Load() {
 		e.logger.Warn("prevent sending candle to closed chan")
 		return
 	}
 
+	// t-44 (фикс «send on closed channel»): полное закрытие TOCTOU-окна — селектим priceDone в ТОМ ЖЕ
+	// select, что и отправку. run() закрывает priceDone ДО close(e.prices): как только priceDone закрыт,
+	// ветка <-priceDone постоянно готова, и send в закрытый e.prices не выбирается → паника исключена
+	// (флаг-проверка выше остаётся лишь дешёвым early-return). Единственный полноценный фикс по
+	// прежнему комментарию («только через канал уведомления»).
 	select {
 	case <-ctx.Done():
 		e.logger.Warn("context done: stop sending candle")
+		return
+	case <-e.priceDone:
 		return
 	case e.prices <- priceCandle:
 		// Отправлено
 	}
 }
 
-// getHistory возвращает локальную историю свечей для греющего горизонта движка.
+// getHistory возвращает локальную историю свечей для греющего горизонта движка (t-41, треб. 3).
+// Горизонт — [now-48h, now]: для прогрева WarmUp нужны свечи ДО момента окна; брокер может не вернуть
+// свечи последних 1-2 минут — это допустимо (следствие-край hasPriceInHistory-дедупа документировано,
+// треб. 8/AC-EDGE.4/5).
 func (e *engine) getHistory(ctx context.Context, symbol string) (*PriceHistory, error) {
 	tm := time.Now()
 	from := tm.Add(-48 * time.Hour)
-	to := tm.Add(-3 * time.Hour)
+	to := tm
 
 	localShortHistory, err := e.latestCandlesProvider.ForPreviousPeriod(ctx, symbol, marketdata.TimeFrame_TIME_FRAME_M1, from, to)
 	if err != nil {
@@ -452,8 +545,23 @@ func (e *engine) getHistory(ctx context.Context, symbol string) (*PriceHistory, 
 		priceHistory.Map[priceCandle.Datetime.Format(time.RFC3339)] = priceCandle
 	}
 
+	// Дефенс на возможный кламп to=now (треб. 9, AC-EDGE.9): фактическая гранулярность возврата истории
+	// брокера неизвестна. Если при старте посреди дня последняя свеча истории старее now-3h — подозрение
+	// на кламп → WarmUp может не найти окно; деградация до live-пересчёта безопасна (Warn, не ошибка).
+	// getHistory выполняется до GetTime, поэтому кламп-проверка опирается на системное время.
+	if len(priceHistory.Slice) > 0 {
+		last := priceHistory.Slice[len(priceHistory.Slice)-1]
+		if last.Datetime.Before(tm.Add(-3 * time.Hour)) {
+			e.logger.Warn("history tail is older than now-3h: possible clamp of to=now",
+				zap.String("symbol", symbol),
+				zap.Time("last_candle", last.Datetime),
+				zap.Time("now", tm))
+		}
+	}
+
 	e.logger.Debug("local history loaded",
-		zap.String("symbol", symbol), zap.Int("len", len(priceHistory.Slice)))
+		zap.Int("len", len(priceHistory.Slice)),
+	)
 
 	return priceHistory, nil
 }

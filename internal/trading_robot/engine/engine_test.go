@@ -57,6 +57,11 @@ type fakeStrategy struct {
 	histLens  []int
 	histKeys  [][]string
 
+	warmUpCalls int
+	warmUpNow   []time.Time
+	warmUpHists []*PriceHistory
+	warmUpErr   error // если != nil, WarmUp возвращает его (AC-ERR.1: нефатален для движка)
+
 	err      error
 	errTimes int          // вернуть err первые errTimes вызовов, затем nil
 	failAt   map[int]bool // если не nil, вернуть err на указанных индексах вызовов (1-based)
@@ -64,6 +69,27 @@ type fakeStrategy struct {
 }
 
 func (f *fakeStrategy) Name() string { return f.name }
+
+// WarmUp — спай (t-41, треб. 7): фиксирует число вызовов, переданное время и историю; при
+// warmUpErr != nil возвращает ошибку — движок должен продолжить (AC-ERR.1).
+func (f *fakeStrategy) WarmUp(ctx context.Context, history *PriceHistory, now time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.warmUpCalls++
+	f.warmUpNow = append(f.warmUpNow, now)
+	f.warmUpHists = append(f.warmUpHists, history)
+	if f.warmUpErr != nil {
+		return f.warmUpErr
+	}
+	return nil
+}
+
+// warmUpSnapshot отдаёт снапшот спай-учёта WarmUp.
+func (f *fakeStrategy) warmUpSnapshot() (calls int, hists []*PriceHistory, nows []time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.warmUpCalls, append([]*PriceHistory(nil), f.warmUpHists...), append([]time.Time(nil), f.warmUpNow...)
+}
 
 func (f *fakeStrategy) HandleCandle(ctx context.Context, history *PriceHistory, latestCandle *store.PriceCandle, position *store.FinamPosition, cachedCandle bool) error {
 	f.mu.Lock()
@@ -474,6 +500,95 @@ func TestEngine_Run_GetTimeError(t *testing.T) {
 
 		cancel()
 	})
+}
+
+// ---------- Run: WarmUp на старте (t-41) ----------
+
+// TestEngine_Run_WarmUpCalledOnce (AC-HAPPY.3): после getHistory+GetTime движок вызывает
+// WarmUp(ctx, history, brokerTime) ровно один раз до первого live-решения и передаёт брокерское
+// время (дату для фильтра дня), а не системное.
+func TestEngine_Run_WarmUpCalledOnce(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	fx := newEngine(ctrl)
+	brokerTime := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	fx.prov.EXPECT().
+		ForPreviousPeriod(gomock.Any(), testSymbol, marketdata.TimeFrame_TIME_FRAME_M1, gomock.Any(), gomock.Any()).
+		Return([]*store.PriceCandle{{Datetime: brokerTime.Add(-time.Hour), Close: 100}}, nil)
+	fx.svc.EXPECT().GetTime(gomock.Any()).Return(brokerTime, nil).AnyTimes()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	errC := fx.e.Run(ctx, testSymbol)
+
+	require.Eventually(t, func() bool {
+		calls, _, _ := fx.strat.warmUpSnapshot()
+		return calls == 1
+	}, time.Second, time.Millisecond)
+	calls, hists, nows := fx.strat.warmUpSnapshot()
+	require.Equal(t, 1, calls, "WarmUp вызывается ровно один раз")
+	require.Len(t, nows, 1)
+	require.Equal(t, brokerTime, nows[0], "передаётся брокерское время, не системное")
+	require.Len(t, hists, 1, "передаётся загруженная история")
+	require.Len(t, hists[0].Slice, 1)
+
+	cancel()
+	waitErrClose(t, errC)
+}
+
+// TestEngine_Run_WarmUpErrorNotFatal (AC-ERR.1): ошибка WarmUp не роняет движок — Warn + продолжение;
+// HandleCandle пересчитает стейт на live-свечах (нет эскалации/остановки).
+func TestEngine_Run_WarmUpErrorNotFatal(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	fx := newEngine(ctrl)
+	fx.strat.warmUpErr = errors.New("warmup boom")
+	brokerTime := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	fx.prov.EXPECT().
+		ForPreviousPeriod(gomock.Any(), testSymbol, marketdata.TimeFrame_TIME_FRAME_M1, gomock.Any(), gomock.Any()).
+		Return([]*store.PriceCandle{{Datetime: brokerTime.Add(-time.Hour), Close: 100}}, nil)
+	fx.svc.EXPECT().GetTime(gomock.Any()).Return(brokerTime, nil).AnyTimes()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	errC := fx.e.Run(ctx, testSymbol)
+
+	// WarmUp вернул ошибку, но движок обрабатывает live-свечу и не эскалирует.
+	fx.e.SendPrice(ctx, candleAt(time.Date(2026, 1, 1, 12, 1, 0, 0, time.UTC), 10))
+	waitHandled(t, fx.strat, 1)
+	require.Len(t, fx.strat.handled, 1, "движок продолжает работу после ошибки WarmUp")
+	assertNoErrValue(t, errC)
+
+	cancel()
+	waitErrClose(t, errC)
+}
+
+// TestEngine_Run_WarmUpSkippedOnZeroBrokerTime (AC-ERR.2): GetTime без ошибки возвращает zero —
+// WarmUp не вызывается (условие !brokerTime.IsZero()), движок продолжает live-пересчёт как сейчас.
+func TestEngine_Run_WarmUpSkippedOnZeroBrokerTime(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	fx := newEngine(ctrl)
+	fx.prov.EXPECT().
+		ForPreviousPeriod(gomock.Any(), testSymbol, marketdata.TimeFrame_TIME_FRAME_M1, gomock.Any(), gomock.Any()).
+		Return([]*store.PriceCandle{{Datetime: time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC), Close: 100}}, nil)
+	fx.svc.EXPECT().GetTime(gomock.Any()).Return(time.Time{}, nil).AnyTimes()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	errC := fx.e.Run(ctx, testSymbol)
+
+	fx.e.SendPrice(ctx, candleAt(time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC), 10))
+	waitHandled(t, fx.strat, 1)
+
+	calls, _, _ := fx.strat.warmUpSnapshot()
+	require.Zero(t, calls, "при zero brokerTime WarmUp не вызывается")
+
+	cancel()
+	waitErrClose(t, errC)
 }
 
 // ---------- Run: поток новых свечей ----------
@@ -1041,9 +1156,10 @@ func TestEngine_Run_LastDayOfAppeal_OpenPosition_Before10_Continues(t *testing.T
 	waitErrClose(t, errC)
 }
 
-// TestEngine_Run_LastDayOfAppeal_OpenPosition_After10_Stops — c открытой позицией в последний
-// день ПОСЛЕ 10:00 движок останавливается (CRITICAL «HAS OPEN POSITION») до вызова стратегии.
-func TestEngine_Run_LastDayOfAppeal_OpenPosition_After10_Stops(t *testing.T) {
+// TestEngine_Run_LastDayOfAppeal_OpenPosition_After10_Continues — c открытой позицией в последний
+// день ПОСЛЕ 10:00 движок НЕ останавливает робота (t-46): конфиги закрывают на своём
+// close_deal_time (11:00–12:30 MSK), движок ждёт штатного закрытия. Жёсткого кила в 11:00 больше нет.
+func TestEngine_Run_LastDayOfAppeal_OpenPosition_After10_Continues(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
@@ -1054,15 +1170,44 @@ func TestEngine_Run_LastDayOfAppeal_OpenPosition_After10_Stops(t *testing.T) {
 
 	fx.e.SendPrice(ctx, candleAt(time.Date(2026, 1, 5, 11, 0, 0, 0, time.UTC), 1))
 
-	waitBizStop(t, errC) // CRITICAL-ветка last-day тоже BizStop, а не пустой stopped
-	require.True(t, fx.e.priceChanClosed.Load())
-	require.Zero(t, fx.strat.len(), "при открытой позиции после 10:00 движок останавливается до стратегии")
+	waitHandled(t, fx.strat, 1) // стратегия вызывается (шанс закрыться на CloseDealTime)
+	require.Equal(t, openPos(), fx.strat.positionAt(0), "AC-EDGE.4: позиция передаётся в стратегию")
+	assertNoErrValue(t, errC) // движок жив — НЕ BizStop, НЕ CRITICAL
+
+	cancel()
+	waitErrClose(t, errC)
 }
 
-// TestEngine_Run_LastDayOfAppeal_Closing_After10_BizStopNoCrash — AC-EDGE.16: held-closing в последний
-// день ПОСЛЕ 10:00 трактуется как близ-идущая: движок останавливается корректным last_day-BizStop
-// (stopped), НЕ формируя ложный CRITICAL «has open position» (close_order идёт/доверен брокеру).
-func TestEngine_Run_LastDayOfAppeal_Closing_After10_BizStopNoCrash(t *testing.T) {
+// TestEngine_Run_LastDayOfAppeal_OpenPosition_After15_Continues_ThenClosingTerminal — на 15:00 (MSK)
+// при ОТКРЫТОЙ позиции движок продолжает работать (форс-закрытие размещает сама стратегия — у движка
+// нет доступа к шине заявок); на следующей свече, когда книга перевела позицию в closing, движок
+// терминирует last_day (in-flight close доверен брокеру) — runtime ограничен, без вечного круговорота.
+func TestEngine_Run_LastDayOfAppeal_OpenPosition_After15_Continues_ThenClosingTerminal(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	fx := newEngineWithSecurities(ctrl, []*store.Security{secWithLastDay(lDayForTest)})
+	fx.pm.setPosition(openPos())
+	ctx, cancel, errC := startWithEmptyHistory(t, fx, time.Time{})
+	defer cancel()
+
+	fx.e.SendPrice(ctx, candleAt(time.Date(2026, 1, 5, 15, 0, 0, 0, time.UTC), 1))
+
+	waitHandled(t, fx.strat, 1) // 15:00, open: движок продолжает (стратегия разместит IntentClose)
+	assertNoErrValue(t, errC)
+
+	// Форс-закрытие перевело позицию в closing; следующий тик ≥15:00 — терминал last_day.
+	fx.pm.setPosition(closingPos())
+	fx.e.SendPrice(ctx, candleAt(time.Date(2026, 1, 5, 15, 1, 0, 0, time.UTC), 1))
+
+	waitBizStop(t, errC) // закрытие идёт/доверено брокеру — корректный last_day-стоп
+	require.True(t, fx.e.priceChanClosed.Load())
+}
+
+// TestEngine_Run_LastDayOfAppeal_Closing_After10_Continues — held-closing в последний день на 11:00
+// (t-46) НЕ останавливает движок: он ждёт штатного завершения закрытия (переход в nil), после чего
+// завершается last_day. Раньше движок килял closing уже близ-идущей веткой на 11:00.
+func TestEngine_Run_LastDayOfAppeal_Closing_After10_Continues(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
@@ -1072,10 +1217,34 @@ func TestEngine_Run_LastDayOfAppeal_Closing_After10_BizStopNoCrash(t *testing.T)
 	defer cancel()
 
 	fx.e.SendPrice(ctx, candleAt(time.Date(2026, 1, 5, 11, 0, 0, 0, time.UTC), 1))
+	waitHandled(t, fx.strat, 1) // движок продолжает, стратегия вызывается
+	assertNoErrValue(t, errC)   // не BizStop на 11:00 для closing
 
-	waitBizStop(t, errC) // корректный last_day-стоп (НЕ crash-значение)
+	// Книга подтвердила закрытие (fill) — позиция ушла в nil: движок завершается штатно.
+	fx.pm.setPosition(nil)
+	fx.e.SendPrice(ctx, candleAt(time.Date(2026, 1, 5, 11, 1, 0, 0, time.UTC), 1))
+	waitBizStop(t, errC)
 	require.True(t, fx.e.priceChanClosed.Load())
-	require.Zero(t, fx.strat.len(), "held-closing в last day останавливает движок до стратегии (без CRITICAL)")
+}
+
+// TestEngine_Run_LastDayOfAppeal_Closing_After15_Stops — на 15:00 (MSK) позиция всё ещё closing
+// (долгий/зависший филл): движок терминирует last_day (in-flight close доверен брокеру), чтобы робот
+// не крутился вечно. Терминал по closing на 15:00 — вместо прежнего жёсткого кила в 11:00, бросавшего
+// позицию открытой.
+func TestEngine_Run_LastDayOfAppeal_Closing_After15_Stops(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	fx := newEngineWithSecurities(ctrl, []*store.Security{secWithLastDay(lDayForTest)})
+	fx.pm.setPosition(closingPos())
+	ctx, cancel, errC := startWithEmptyHistory(t, fx, time.Time{})
+	defer cancel()
+
+	fx.e.SendPrice(ctx, candleAt(time.Date(2026, 1, 5, 15, 0, 0, 0, time.UTC), 1))
+
+	waitBizStop(t, errC) // корректный last_day-стоп (НЕ crash), терминал по closing на 15:00
+	require.True(t, fx.e.priceChanClosed.Load())
+	require.Zero(t, fx.strat.len(), "closing на 15:00 завершает движок до вызова стратегии")
 }
 
 // TestEngine_Run_NotLastDayOfAppeal_Continues — до наступления последнего дня обращения движок
@@ -1158,4 +1327,59 @@ func TestEngine_HealthSnapshot(t *testing.T) {
 		return !h.LoopAlive && !h.ErrChOpen && h.ContextDone
 	}, time.Second, time.Millisecond,
 		"после остановки: LoopAlive=false, ErrChOpen=false, ContextDone=true")
+}
+
+// TestEngine_Run_DedupeHistoryToNow (AC-EDGE.4): live-свеча, уже присутствующая в истории (to=now),
+// пропускается через hasPriceInHistory — HandleCandle не вызывается (не дублируется решение).
+func TestEngine_Run_DedupeHistoryToNow(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	fx := newEngine(ctrl)
+	brokerTime := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	// Свеча УЖЕ в истории и не cached (datetime == brokerTime → не Before брокера): если бы не дедуп,
+	// она была бы обработана. Наличие в истории → пропуск.
+	inHist := candleAt(brokerTime, 5)
+	fx.prov.EXPECT().
+		ForPreviousPeriod(gomock.Any(), testSymbol, marketdata.TimeFrame_TIME_FRAME_M1, gomock.Any(), gomock.Any()).
+		Return([]*store.PriceCandle{{Datetime: inHist.Datetime, Close: 5}}, nil)
+	fx.svc.EXPECT().GetTime(gomock.Any()).Return(brokerTime, nil).AnyTimes()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	errC := fx.e.Run(ctx, testSymbol)
+
+	fx.e.SendPrice(ctx, inHist)
+	require.Never(t, func() bool { return fx.strat.len() > 0 }, 300*time.Millisecond, 20*time.Millisecond,
+		"свеча в истории не должна звать HandleCandle (дедуп to=now)")
+
+	cancel()
+	waitErrClose(t, errC)
+}
+
+// TestEngine_Run_ClampWarnStillProcesses (AC-EDGE.9): при старте посреди дня история непустая, но
+// последняя свеча старее now-3h (кламп to=now) → движок Warn (не ошибка) и продолжает live-пересчёт.
+func TestEngine_Run_ClampWarnStillProcesses(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	fx := newEngine(ctrl)
+	brokerTime := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	stale := time.Date(2026, 1, 1, 8, 0, 0, 0, time.UTC) // старее now-3h (wall-clock резко позже)
+	fx.prov.EXPECT().
+		ForPreviousPeriod(gomock.Any(), testSymbol, marketdata.TimeFrame_TIME_FRAME_M1, gomock.Any(), gomock.Any()).
+		Return([]*store.PriceCandle{{Datetime: stale, Close: 5}}, nil)
+	fx.svc.EXPECT().GetTime(gomock.Any()).Return(brokerTime, nil).AnyTimes()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	errC := fx.e.Run(ctx, testSymbol)
+
+	// Движок не роняет робота несмотря на подозрение на кламп: обрабатывает live-свечу.
+	fx.e.SendPrice(ctx, candleAt(time.Date(2026, 1, 1, 12, 1, 0, 0, time.UTC), 10))
+	waitHandled(t, fx.strat, 1)
+	assertNoErrValue(t, errC)
+
+	cancel()
+	waitErrClose(t, errC)
 }

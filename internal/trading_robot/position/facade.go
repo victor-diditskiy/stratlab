@@ -34,15 +34,27 @@ import (
 // СВОЕГО робота (T-22, треб. 23): Start регистрирует robotID с chain-хендлером, Stop — отменяет
 // (UnregisterRobot, AC-EDGE.12). onFatal передаётся в RegisterRobot для критической эскалации per-робот.
 type workerBus interface {
-	RegisterRobot(robotID string, h events.SignalHandler, onFatal ...events.FatalHandler) error
+	RegisterRobot(robotID, robotName string, h events.SignalHandler, onFatal ...events.FatalHandler) error
 	UnregisterRobot(robotID string)
 }
+
+// Параметры retry размещения близ-ордера (t-43, T-3/AC-EDGE.6/AC-ERR.1/6): всего до closePlaceMaxAttempts
+// вызовов размещения — 1-я `Place` (с RequestID-дедупом), далее `PlaceRetry` (без дедупа), с backoff
+// между ними. Задержки уважают ctx.Done (не растягивают graceful-shutdown).
+const (
+	closePlaceMaxAttempts = 3                      // всего вызовов размещения (1-я Place + до 2 PlaceRetry)
+	closePlaceBackoff0    = 200 * time.Millisecond // перед retry №1
+	closePlaceBackoff1    = 400 * time.Millisecond // перед retry №2
+)
 
 // orderExecutor — исполнитель заявок, вызываемый воркером INLINE (реализуется *executor.Executor,
 // T-22/треб. 12). Place размещает ордер, персистит заявку и возвращает ExecutionResult как
 // value-object (в т.ч. Critical при сбое персиста размещённого ордера — AC-ERR.7), без публикации.
 type orderExecutor interface {
 	Place(ctx context.Context, req *events.ExecutionRequest) (*events.ExecutionResult, error)
+	// PlaceRetry — повторное размещение без подавления дубликатом по RequestID (t-43, T-3/AC-EDGE.6):
+	// фасад зовёт его только для близ-retry после подтверждённого «заявка не создана».
+	PlaceRetry(ctx context.Context, req *events.ExecutionRequest) (*events.ExecutionResult, error)
 }
 
 // RobotPositionFacade — per-робот фасад активности вокруг сегмента PositionBook (треб. 7).
@@ -52,6 +64,7 @@ type RobotPositionFacade struct {
 	workerBus workerBus     // очередь+воркер робота (T-22)
 	exec      orderExecutor // общий исполнитель заявок, вызывается воркером inline (T-22/A2)
 	robotID   string
+	robotName string
 	runID     string
 	exchange  string
 	accountID string // константа процесса (B5): счёт один на процесс, мульти-счёт вне T-23
@@ -69,20 +82,22 @@ type RobotPositionFacade struct {
 // NewRobotPositionFacade создаёт фасад робота поверх общего PositionBook: держит свой сегмент robotID,
 // общие зависимости книги, очередь+воркера (workerBus) и общего исполнителя заявок (exec). Регистрация
 // воркера — в Start() (треб. 24 step 7); GetPosition работает и до/после Start. logger необязателен.
-func NewRobotPositionFacade(book *PositionBook, workerBus workerBus, exec orderExecutor, robotID, accountID string, logger *zap.Logger) *RobotPositionFacade {
+func NewRobotPositionFacade(book *PositionBook, workerBus workerBus, exec orderExecutor, robotID, robotName, accountID string, logger *zap.Logger) *RobotPositionFacade {
 	seg := book.Segment(robotID)
+	seg.SetRobotName(robotName)
 	if logger == nil {
 		logger = zap.NewNop()
 	}
-	// Единый журнал (П4): per-робот производный логгер — robot_id на всех записях фасада,
+	// Единый журнал (П4): per-робот производный логгер — robot_id/robot_name на всех записях фасада,
 	// в т.ч. на критической эскалации escalate (иначе «чей робот упал» теряется).
-	logger = logger.With(zap.String("robot_id", robotID))
+	logger = logger.With(zap.String("robot_id", robotID), zap.String("robot_name", robotName))
 	return &RobotPositionFacade{
 		book:      book,
 		seg:       seg,
 		workerBus: workerBus,
 		exec:      exec,
 		robotID:   robotID,
+		robotName: robotName,
 		runID:     seg.runID,
 		exchange:  seg.exchange,
 		accountID: accountID,
@@ -113,7 +128,7 @@ func (f *RobotPositionFacade) SetExchange(exchange string) {
 // сигнал (AC-HAPPY.10). Возвращает ошибку, если воркер не удалось зарегистрировать (робот без
 // обработчика не активируется — ошибка не подавляется).
 func (f *RobotPositionFacade) Start() error {
-	if err := f.workerBus.RegisterRobot(f.robotID, f.onStrategySignal, func(err error) {
+	if err := f.workerBus.RegisterRobot(f.robotID, f.robotName, f.onStrategySignal, func(err error) {
 		// onFatal воркера: ошибка цепочки КРИТИЧЕСКАЯ (треб. 23/AC-ERR.8) — эскалация per-робот.
 		f.escalate(true, err)
 	}); err != nil {
@@ -150,6 +165,11 @@ func (f *RobotPositionFacade) GetPosition(symbol string) *store.FinamPosition {
 	return f.seg.GetPosition(symbol)
 }
 
+// RobotID возвращает идентификатор робота фасада (t-26 D.11: атрибуция паник; проводке Runner).
+func (f *RobotPositionFacade) RobotID() string {
+	return f.robotID
+}
+
 // SetFatalHandler задаёт колбэк фатальной ошибки (часть fatalHandlerSetter движка, N2/треб. 9):
 // делегирует собственному onFatal/escalate. Вызывается один раз движком (M6/AC-ERR.3). Воркер робота
 // передаёт в escalate(true, err) — колбэк читает f.onFatal ЛЕНИВО, поэтому порядок (SetFatalHandler
@@ -171,6 +191,24 @@ func (f *RobotPositionFacade) SetMetricsRecorder(r metricsRecorder) {
 	f.lcMu.Unlock()
 }
 
+// LoadHeld выполняет ЛЁГКУЮ неблокирующую загрузку held+draft символа в сегмент (t-32, task-5.1,
+// AC-HAPPY-RESTORE.1): БЕЗ GetOrders/стрима — старт не блокируется брокером. Сбой загрузки — эскалация
+// критически per-робот (как Restore). Вызывается Runner.Start вместо тяжелого Restore.
+func (f *RobotPositionFacade) LoadHeld(ctx context.Context, symbol string) error {
+	start := time.Now()
+	defer func() {
+		f.lcMu.Lock()
+		rec := f.metrics
+		f.lcMu.Unlock()
+		rec.PositionRestoreObserve(f.robotID, time.Since(start).Seconds())
+	}()
+	if err := f.seg.LoadHeld(ctx, symbol); err != nil {
+		f.escalate(true, err)
+		return err
+	}
+	return nil
+}
+
 // Restore восстанавливает позиции робота в его сегмент (треб. 10/17): оборачивает
 // book.RestorePositions, измеряет длительность и эскалирует критический сбой (AC-ERR.2) per-робот.
 func (f *RobotPositionFacade) Restore(ctx context.Context, symbol string) error {
@@ -179,7 +217,7 @@ func (f *RobotPositionFacade) Restore(ctx context.Context, symbol string) error 
 		f.lcMu.Lock()
 		rec := f.metrics
 		f.lcMu.Unlock()
-		rec.PositionRestoreObserve(symbol, time.Since(start).Seconds())
+		rec.PositionRestoreObserve(f.robotID, time.Since(start).Seconds())
 	}()
 	if err := f.seg.RestorePositions(ctx, f.runID, f.accountID, symbol); err != nil {
 		f.escalate(true, err)
@@ -223,7 +261,20 @@ func (f *RobotPositionFacade) onStrategySignal(ctx context.Context, sig *events.
 	}
 
 	// (2) Размещение inline (воркер → Executor, треб. 4/12/A): исход — value-object, публикации нет.
-	// Ошибкой Place сама не бывает (все исходы — детерминированные, в т.ч. отказ брокера AC-ERR.1).
+	// Открытие — одним вызовом Place (ошибка цепочки / критический персист → эскалация; детерминированный
+	// отказ → applyOpenResult). Закрытие (t-43, T-3) — retry-петлёй placeCloseWithRetry: до N попыток
+	// (1-я Place, далее PlaceRetry), удержание pending, Warn-лог, критическая эскалация после исчерпания.
+	if sig.Intent == events.IntentClose {
+		return f.placeCloseWithRetry(ctx, sig, request)
+	}
+	return f.applyPlaceResult(ctx, sig, request)
+}
+
+// applyPlaceResult — размещение ОТКРЫВАЮЩЕЙ заявки одним вызовом Place (t-43: retry только для close).
+// Ошибка цепочки (err) и критический сбой персиста (Success:false && Critical — ордер у брокера, но НЕ в
+// БД = рассинхронизация, AC-ERR.6/7) — ошибка цепочки per-робот → эскалация; детерминированный отказ
+// (Success:false, не Critical) — бизнес-исход, применяется в applyOpenResult (draft/opening→failed).
+func (f *RobotPositionFacade) applyPlaceResult(ctx context.Context, sig *events.StrategySignal, request *events.ExecutionRequest) error {
 	result, err := f.exec.Place(ctx, request)
 	if err != nil {
 		return err
@@ -232,25 +283,115 @@ func (f *RobotPositionFacade) onStrategySignal(ctx context.Context, sig *events.
 		// Дубль RequestID (AC-RACE.1): результат уже применён ранее (Executor-дедуп) — обрабатывать нечего.
 		return nil
 	}
-
-	// (3) K1/AC-ERR.6/7: критический сбой персиста размещённого ордера (Success:false && Critical —
-	// ордер у брокера, но НЕ в БД = рассинхронизация). Ошибка цепочки per-робот: эскалируется критически
-	// и останавливает ТОЛЬКО этого робота (AC-ERR.6, треб. 23).
 	if !result.Success && result.Critical {
 		f.logger.Error("CRITICAL placed order not persisted",
 			zap.String("request_id", result.RequestID.String()), zap.String("symbol", sig.Symbol))
 		return errors.Errorf("placed order not persisted, request_id=%s", result.RequestID.String())
 	}
-
-	// (4) Применение результата в сегменте (open→MarkOpen / close→ClosePosition). Критический сбой
-	// персиста перехода (AC-ERR.4/5) — ошибка цепочки → эскалация.
-	if err := f.seg.HandleExecutionResult(ctx, result); err != nil {
-		return err
-	}
-	return nil
+	// Применение результата в сегменте (open→MarkOpen). Критический сбой персиста (AC-ERR.4/5) — эскалация.
+	return f.seg.HandleExecutionResult(ctx, result)
 }
 
-// recordSignalRejected считает SignalRejected(robotID, symbol, reason) на общем рекордере (M5).
+// placeCloseWithRetry — размещение ЗАКРЫВАЮЩЕЙ заявки с retry (t-43, T-3/AC-ERR.1/2/6, AC-EDGE.4/6/8).
+// Попытка N=1 (Place, с RequestID-дедупом), 2-я..— PlaceRetry (без дедупа, реально переразмещает). Попытка
+// списывается как «заявка не создана» (retriable) при err != nil ИЛИ !Success && !Critical; при этом
+// pending[symbol] удерживается, пишется Warn-лог, между попытками backoff (уважает ctx.Done). !Success &&
+// Critical (ордер у брокера, но не в БД) — НЕ retry: критическая эскалация. После N retriable-отказов —
+// критическая эскалация (robot останавливается), pending снимается фасадом не здесь: позиция остаётся open.
+func (f *RobotPositionFacade) placeCloseWithRetry(ctx context.Context, sig *events.StrategySignal, request *events.ExecutionRequest) error {
+	var result *events.ExecutionResult
+	for attempt := 0; attempt < closePlaceMaxAttempts; attempt++ {
+		var err error
+		if attempt == 0 {
+			result, err = f.exec.Place(ctx, request)
+		} else {
+			result, err = f.exec.PlaceRetry(ctx, request)
+		}
+		if err != nil { // инфра-сбой (retriable)
+			if attempt < closePlaceMaxAttempts-1 {
+				f.logCloseRetry(sig, request, attempt+1, err.Error())
+				if wErr := waitCloseBackoff(ctx, attempt); wErr != nil {
+					return wErr
+				}
+				continue
+			}
+			f.logger.Error("CRITICAL close order placement failed after retries",
+				zap.String("symbol", sig.Symbol), zap.String("position_id", request.PositionID), zap.Error(err))
+			f.clearPending(sig.Symbol) // F.2/AC-ERR.1: снять гейт pending на критической эскалации
+			return errors.Wrapf(err, "close order placement failed after %d attempts", closePlaceMaxAttempts)
+		}
+		if result == nil {
+			// Дубль RequestID (AC-RACE.1): результат уже применён ранее — обрабатывать нечего.
+			return nil
+		}
+		if !result.Success && result.Critical {
+			// Ордер у брокера, но не в БД — распределённая неоднозначность. НЕ retry (AC-ERR.2).
+			f.logger.Error("CRITICAL close order not persisted",
+				zap.String("request_id", result.RequestID.String()), zap.String("symbol", sig.Symbol))
+			f.clearPending(sig.Symbol) // F.2/AC-ERR.7: снять гейт pending на критической эскалации
+			return errors.Errorf("close order placed but not persisted, request_id=%s", result.RequestID.String())
+		}
+		if !result.Success { // детерминированный отказ брокера (retriable)
+			if attempt < closePlaceMaxAttempts-1 {
+				f.logCloseRetry(sig, request, attempt+1, result.Reason)
+				if wErr := waitCloseBackoff(ctx, attempt); wErr != nil {
+					return wErr
+				}
+				continue
+			}
+			f.logger.Error("CRITICAL close order rejected after retries",
+				zap.String("symbol", sig.Symbol), zap.String("position_id", request.PositionID),
+				zap.Int("max_attempts", closePlaceMaxAttempts), zap.String("reason", result.Reason))
+			f.clearPending(sig.Symbol) // F.2/AC-ERR.1: снять гейт pending на критической эскалации
+			return errors.Errorf("close order rejected after %d attempts: %s", closePlaceMaxAttempts, result.Reason)
+		}
+		// Успех: применяем результат — applyCloseResult(success) → open→closing (t-43, T-1).
+		return f.seg.HandleExecutionResult(ctx, result)
+	}
+	return nil // недостижимо (цикл всегда возвращает внутри)
+}
+
+// logCloseRetry пишет Warn о retriable-попытке близ-размещения (t-43, T-3.4/AC-EDGE.8) перед backoff,
+// включая поле backoff — задержку до следующей попытки (F.1/final-verification), согласованную с waitCloseBackoff.
+func (f *RobotPositionFacade) logCloseRetry(sig *events.StrategySignal, request *events.ExecutionRequest, attempt int, reason string) {
+	backoff := closePlaceBackoff0
+	if attempt > 1 {
+		backoff = closePlaceBackoff1
+	}
+	f.logger.Warn("close order placement retriable failure, retrying",
+		zap.String("run_id", f.runID),
+		zap.String("symbol", sig.Symbol),
+		zap.String("position_id", request.PositionID),
+		zap.Int("attempt", attempt),
+		zap.Int("max_attempts", closePlaceMaxAttempts),
+		zap.Duration("backoff", backoff),
+		zap.String("reason", reason))
+}
+
+// clearPending снимает гейт pending[symbol] фасадом (F.2/AC-ERR.1/7): вызывается на критической эскалации
+// близ-retry, чтобы символ не остался заблокирован после остановки/перезапуска робота. Удерживается весь retry
+// (AC-EDGE.4), снимается только ПОСЛЕ исчерпания/эскалации.
+func (f *RobotPositionFacade) clearPending(symbol string) {
+	f.seg.segMu.Lock()
+	delete(f.seg.pending, symbol)
+	f.seg.segMu.Unlock()
+}
+
+// waitCloseBackoff ожидает задержку перед следующей попыткой близ-размещения, уважая ctx.Done.
+func waitCloseBackoff(ctx context.Context, attempt int) error {
+	backoff := closePlaceBackoff0
+	if attempt >= 1 {
+		backoff = closePlaceBackoff1
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(backoff):
+		return nil
+	}
+}
+
+// recordSignalRejected считает SignalRejected(robotID, symbol, reason) на общем рекордере (M2).
 func (f *RobotPositionFacade) recordSignalRejected(symbol, reason string) {
 	f.lcMu.Lock()
 	rec := f.metrics
@@ -258,12 +399,12 @@ func (f *RobotPositionFacade) recordSignalRejected(symbol, reason string) {
 	rec.SignalRejected(f.robotID, symbol, reason)
 }
 
-// recordSignalPublished считает SignalPublished(symbol) на общем рекордере.
+// recordSignalPublished считает SignalPublished(robotID, symbol) на общем рекордере (M2).
 func (f *RobotPositionFacade) recordSignalPublished(symbol string) {
 	f.lcMu.Lock()
 	rec := f.metrics
 	f.lcMu.Unlock()
-	rec.SignalPublished(symbol)
+	rec.SignalPublished(f.robotID, symbol)
 }
 
 // escalate обрабатывает фатальную ошибку per-робот: критическая — сразу (AC-ERR.3); некритичные —

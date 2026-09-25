@@ -1,10 +1,13 @@
 package events
 
 import (
+	"context"
 	"time"
 
 	v1 "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1"
+	"github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/orders"
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 )
 
 // Топики in-memory шины (треб. 5).
@@ -59,12 +62,12 @@ type StrategySignal struct {
 	Intent     Intent
 	Symbol     string
 	Side       v1.Side
-	Size       int
 	Price      *float64
 	Confidence float64
 	Reason     string
 	RequestID  uuid.UUID
 	RobotID    string
+	RobotName  string
 	PositionID string
 }
 
@@ -81,16 +84,19 @@ func (s *StrategySignal) Topic() string { return TopicStrategySignal }
 // закрытии). Заполняется PM (единственным владельцем позиций) и проставляется Executor'ом в
 // finam_orders.position_id при CreateOrder — связывание order↔position выполняется на создании
 // заявки (атомарно), без пост-хок SetPositionID (решение, принятое на этапе исполнения T-21).
+// Size — десятичный размер (t-34, §10): дробные лоты проходят через весь конвейер без потери
+// дроби; цены — отдельные float-поля. Направление — в Side.
 type ExecutionRequest struct {
 	EventBase
 	RequestID  uuid.UUID
 	PositionID string
 	RobotID    string
+	RobotName  string
 	RunID      string
 	Exchange   string
 	Symbol     string
 	Side       v1.Side
-	Size       int
+	Size       decimal.Decimal
 }
 
 // Topic возвращает топик запроса на исполнение.
@@ -124,9 +130,36 @@ type PositionEvent struct {
 	EventBase
 	PositionID string
 	RobotID    string
+	RobotName  string
 	Symbol     string
 	Status     string
 }
 
 // Topic возвращает топик события позиции.
 func (p *PositionEvent) Topic() string { return TopicPositionUpdated }
+
+// OrderStateEvent — факт заявки счёта (t-32, разд. 4, треб. 24-29). Приходит со стрима заявок
+// (OrderStreamProvider) либо из fallback-сверки GetOrders — единый инпут OrderStreamHandler.
+// Несёт источник истины брокера: id, статус, аттрибуционную метку, исполненный объём и временные
+// метки. От обработчика не зависит (пакет events не знает про позиционную книгу): OrderStreamHandler
+// разбирает метку comment=robotID:positionID:side и маршрутизирует в сегмент нужного робота
+// (AC-HAPPY-STREAM.3). FilledQuantity — авторитет объёма открытия/частичного закрытия
+// (AC-EDGE-CLOSE.1): по событию открывающей заявки (settled fill>0) ставится open.
+type OrderStateEvent struct {
+	AccountID      string             // счёт, к которому относится заявка (контекст подписки)
+	OrderID        string             // биржевой id заявки
+	ExecID         string             // альтернативный биржевой id (исполнение); связка OrderId/ExecId (t-42, баг №2)
+	Comment        string             // метка robotID:positionID:side (12g)
+	Status         orders.OrderStatus // фактический статус заявки у брокера
+	FilledQuantity int64              // исполненный объём заявки из OrderState.ExecutedQuantity
+	TransactAt     time.Time          // время выставления
+	AcceptAt       time.Time          // время принятия (fallback метки)
+}
+
+// AccountOrderSubscriber — подписчик событий заявок счёта (аналог RealtimePriceSubscriber цен; t-32,
+// треб. 25). Обработчик (OrderStreamHandler) подписывается через OrderStreamProvider на поток заявок
+// счёта; провайдер доставляет OrderStateEvent через очередь/воркера на подписчика. SendOrderState
+// обязана вернуться (ack) — синхронный вызов в горутине воркера подписчика.
+type AccountOrderSubscriber interface {
+	SendOrderState(ctx context.Context, ev *OrderStateEvent)
+}

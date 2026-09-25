@@ -17,12 +17,28 @@ var ErrLeaseLost = errors.New("run lease lost")
 // RunManager — менеджер запусков робота (R2, AC-HAPPY.4/5/6, T-28 req 1/6/7/9).
 // Баланс/PnL на реальном пути остаются NULL (не заполняются).
 type RunManager struct {
-	runs *store.RobotRunStore
+	runs    *store.RobotRunStore
+	metrics runsMetrics // t-26 (J.29): учёт активных/завершённых запусков; nil → no-op
 }
 
-// NewRunManager создаёт RunManager.
+// NewRunManager создаёт RunManager (метрики no-op; прод-проводка через SetRunsMetrics).
 func NewRunManager(runs *store.RobotRunStore) *RunManager {
 	return &RunManager{runs: runs}
+}
+
+// runsMetrics — метрики запусков (t-26, J.29/AC-HAPPY.14); реализуется *monitoring.RunMetrics.
+type runsMetrics interface {
+	RunActive(status store.RobotRunStatus, delta float64)
+	RunFinished(status store.RobotRunStatus, exitReason string)
+}
+
+// SetRunsMetrics внедряет метрики запусков (nil → no-op). Вызывается проводкой процесса (di) один раз.
+func (m *RunManager) SetRunsMetrics(rm runsMetrics) {
+	if rm == nil {
+		m.metrics = nil
+		return
+	}
+	m.metrics = rm
 }
 
 // StartRun atomically захватывает lease на новый run робота (T-28 req 1/9): через AcquireRun,
@@ -38,6 +54,10 @@ func (m *RunManager) StartRun(ctx context.Context, robotID, ownerInstance string
 		}
 		return nil, errors.Wrap(err, "failed to acquire run for robot")
 	}
+	// t-26 (J.29): новый активный запуск (статус созданного run, обычно started).
+	if m.metrics != nil {
+		m.metrics.RunActive(run.Status, 1)
+	}
 	return run, nil
 }
 
@@ -52,7 +72,29 @@ func (m *RunManager) MarkRunning(ctx context.Context, runID, ownerInstance strin
 	if !ok {
 		return ErrLeaseLost
 	}
+	// t-26 (J.29): сдвиг активного запуска started→running (гарантированный переход по контракту
+	// StartRun→MarkRunning; баланс gauge держит supervisor как единственный прод-вызыватель).
+	if m.metrics != nil {
+		m.metrics.RunActive(store.RobotRunStarted, -1)
+		m.metrics.RunActive(store.RobotRunRunning, 1)
+	}
 	return nil
+}
+
+// AmIOwner возвращает true, если runID по-прежнему принадлежит ownerInstance с валидным lease
+// (t-30 req 3, AC-HAPPY.3). Тонкая проводка над store.RobotRunStore.AmIOwner. Используется
+// супервизором на путях финализации/teardown: только владелец живого run'а пишет финальный статус
+// run'а и robots.status (t-30 req 3–6). Сбой запроса → (false, error) — вызыватель трактует
+// консервативно (AC-ERR.5).
+func (m *RunManager) AmIOwner(ctx context.Context, runID, ownerInstance string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	ok, err := m.runs.AmIOwner(ctx, runID, ownerInstance)
+	if err != nil {
+		return false, errors.Wrap(err, "failed to check run ownership")
+	}
+	return ok, nil
 }
 
 // RenewLeases продлевает lease переданных run'ов; возвращает id продлённых. run'ы, которые не
@@ -85,6 +127,16 @@ func (m *RunManager) SweepExpiredLeases(ctx context.Context) (int64, error) {
 func (m *RunManager) Finish(ctx context.Context, runID string, status store.RobotRunStatus, exitReason, errorMessage *string, finishedAt time.Time) error {
 	if err := m.runs.FinishRun(ctx, runID, status, exitReason, errorMessage, finishedAt); err != nil {
 		return errors.Wrapf(err, "failed to finish run %s", runID)
+	}
+	// t-26 (J.29/AC-HAPPY.14): запуск завершён — gauge активных по статусу убывает, counter растёт
+	// (любой статус/причина). Пустая причина → нормализуется к "unknown" в метрике.
+	reason := ""
+	if exitReason != nil {
+		reason = *exitReason
+	}
+	if m.metrics != nil {
+		m.metrics.RunActive(status, -1)
+		m.metrics.RunFinished(status, reason)
 	}
 	return nil
 }
