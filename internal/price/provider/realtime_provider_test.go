@@ -74,7 +74,7 @@ func TestProviderRun(t *testing.T) {
 	timeframe := marketdata.TimeFrame_TIME_FRAME_M1
 
 	// 1. Успешный запуск
-	err := provider.Run(ctx, symbol, timeframe, nil)
+	err := provider.Run(ctx, symbol, timeframe, "test-robot", nil)
 	if err != nil {
 		t.Fatalf("ошибка запуска провайдера: %v", err)
 	}
@@ -84,7 +84,7 @@ func TestProviderRun(t *testing.T) {
 	}
 
 	// 2. Попытка запуска с неверным форматом символа
-	err = provider.Run(ctx, "INVALID", timeframe, nil)
+	err = provider.Run(ctx, "INVALID", timeframe, "test-robot", nil)
 	if err == nil {
 		t.Error("ожидалась ошибка для неверного формата символа")
 	}
@@ -92,7 +92,7 @@ func TestProviderRun(t *testing.T) {
 	// 3. Повторный Run на ТОТ ЖЕ символ — shared-join (AC-HAPPY.6): второй владелец присоединяется
 	// к существующему стриму, а НЕ ошибка (замена C4-запрета на shared-stream).
 	ctx2 := context.Background()
-	if err = provider.Run(ctx2, symbol, timeframe, nil); err != nil {
+	if err = provider.Run(ctx2, symbol, timeframe, "test-robot", nil); err != nil {
 		t.Fatalf("ожидался успешный shared-join при повторном Run на тот же символ, got %v", err)
 	}
 	if !provider.IsRunning(symbol) {
@@ -123,7 +123,7 @@ func TestProviderSubscribe(t *testing.T) {
 	timeframe := marketdata.TimeFrame_TIME_FRAME_M1
 
 	// Запускаем провайдер
-	err := provider.Run(ctx, symbol, timeframe, nil)
+	err := provider.Run(ctx, symbol, timeframe, "test-robot", nil)
 	if err != nil {
 		t.Fatalf("ошибка запуска провайдера: %v", err)
 	}
@@ -175,6 +175,74 @@ func TestProviderSubscribe(t *testing.T) {
 	}
 }
 
+// TestProviderUnsubscribe_StopsOnlyThatSubscriber — отписка одного подписчика НЕ гасит общий стрим
+// символа (shared-stream, два владельца) и прекращает доставку ТОЛЬКО ему: после Unsubscribe(A) свечи
+// продолжают идти в B, но не в A. Регрессия на утечку подписки движка остановленного робота
+// (Runner.terminate → Provider.Unsubscribe снимает очередь движка со стрима для соседей).
+func TestProviderUnsubscribe_StopsOnlyThatSubscriber(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	client, _ := newMockRealtimeClient(ctrl)
+	provider := NewRealtimePriceCandleProvider(client)
+
+	ctx := context.Background()
+	symbol := "SBER@MISX"
+	timeframe := marketdata.TimeFrame_TIME_FRAME_M1
+
+	// Два владельца (shared-stream): A и B делят один стрим символа.
+	ctxA, cancelA := context.WithCancel(ctx)
+	defer cancelA()
+	ctxB, cancelB := context.WithCancel(ctx)
+	defer cancelB()
+
+	if err := provider.Run(ctxA, symbol, timeframe, "robot-A", nil); err != nil {
+		t.Fatalf("ошибка запуска провайдера (A): %v", err)
+	}
+	if err := provider.Run(ctxB, symbol, timeframe, "robot-B", nil); err != nil {
+		t.Fatalf("ошибка запуска провайдера (B): %v", err)
+	}
+	defer provider.Stop()
+
+	subA := NewTestSubscriber()
+	subB := NewTestSubscriber()
+	if err := provider.Subscribe(subA, symbol); err != nil {
+		t.Fatalf("ошибка подписки (A): %v", err)
+	}
+	if err := provider.Subscribe(subB, symbol); err != nil {
+		t.Fatalf("ошибка подписки (B): %v", err)
+	}
+
+	stream := provider.streams[symbol]
+
+	// 1. Первая свеча — оба получают.
+	stream.dispatchBar(createTestCandle(symbol, 100.0, 101.5, 99.5, 101.0, 1000))
+	if !subA.WaitForBars(1, 2*time.Second) || !subB.WaitForBars(1, 2*time.Second) {
+		t.Fatalf("первая свеча не дошла до обоих подписчиков: A=%d B=%d",
+			len(subA.GetBars()), len(subB.GetBars()))
+	}
+
+	// 2. Отписываем A — очередь A останавливается, стрим символа остаётся жив (владелец B).
+	if err := provider.Unsubscribe(subA, symbol); err != nil {
+		t.Fatalf("ошибка отписки (A): %v", err)
+	}
+	if _, ok := provider.streams[symbol]; !ok {
+		t.Fatal("стрим символа не должен гаснуть при отписке одного подписчика (shared-stream)")
+	}
+
+	// 3. Вторая свеча — идёт в B, но НЕ в A.
+	stream.dispatchBar(createTestCandle(symbol, 101.0, 102.0, 100.5, 101.5, 1200))
+	if !subB.WaitForBars(2, 2*time.Second) {
+		t.Fatalf("свеча не дошла до B после отписки A: B=%d", len(subB.GetBars()))
+	}
+	time.Sleep(100 * time.Millisecond) // даём время на НЕДОСТАВКУ (нет нового бара в A)
+	if got := len(subA.GetBars()); got != 1 {
+		t.Fatalf("после Unsubscribe(A) подписчик A получил свечи (утечка): %d", got)
+	}
+
+	t.Logf("✅ отписка A остановила доставку только A, стрим жив для B")
+}
+
 // ============================================================
 // 5. ОСНОВНОЙ ТЕСТ-КЕЙС: ПРОВЕРКА ОТПРАВКИ БАРОВ В ПОДПИСЧИКА
 // ============================================================
@@ -191,7 +259,7 @@ func TestProviderSendsBarsToSubscriber(t *testing.T) {
 	symbol := "SBER@MISX"
 	timeframe := marketdata.TimeFrame_TIME_FRAME_M1
 
-	err := provider.Run(ctx, symbol, timeframe, nil)
+	err := provider.Run(ctx, symbol, timeframe, "test-robot", nil)
 	if err != nil {
 		t.Fatalf("ошибка запуска провайдера: %v", err)
 	}
@@ -256,7 +324,7 @@ func TestMultipleSubscribers(t *testing.T) {
 	symbol := "SBER@MISX"
 	timeframe := marketdata.TimeFrame_TIME_FRAME_M1
 
-	err := provider.Run(ctx, symbol, timeframe, nil)
+	err := provider.Run(ctx, symbol, timeframe, "test-robot", nil)
 	if err != nil {
 		t.Fatalf("ошибка запуска провайдера: %v", err)
 	}
@@ -306,7 +374,7 @@ func TestProviderStopWithSubscribers(t *testing.T) {
 	symbol := "SBER@MISX"
 	timeframe := marketdata.TimeFrame_TIME_FRAME_M1
 
-	err := provider.Run(ctx, symbol, timeframe, nil)
+	err := provider.Run(ctx, symbol, timeframe, "test-robot", nil)
 	if err != nil {
 		t.Fatalf("ошибка запуска провайдера: %v", err)
 	}
@@ -385,7 +453,7 @@ func TestProviderReconnectsAfterChannelClose(t *testing.T) {
 	symbol := "CRU6@RTSX"
 	timeframe := marketdata.TimeFrame_TIME_FRAME_M1
 
-	if err := provider.Run(ctx, symbol, timeframe, nil); err != nil {
+	if err := provider.Run(ctx, symbol, timeframe, "test-robot", nil); err != nil {
 		t.Fatalf("ошибка запуска провайдера: %v", err)
 	}
 	defer provider.Stop()
@@ -498,7 +566,7 @@ func TestProviderGivesUpAfterMaxReconnectAttempts(t *testing.T) {
 	symbol := "CRU6@RTSX"
 	timeframe := marketdata.TimeFrame_TIME_FRAME_M1
 
-	if err := provider.Run(ctx, symbol, timeframe, onLost); err != nil {
+	if err := provider.Run(ctx, symbol, timeframe, "test-robot", onLost); err != nil {
 		t.Fatalf("ошибка запуска провайдера: %v", err)
 	}
 	defer provider.Stop()
@@ -568,7 +636,7 @@ func TestConcurrentSubscribers(t *testing.T) {
 	symbol := "SBER@MISX"
 	timeframe := marketdata.TimeFrame_TIME_FRAME_M1
 
-	err := provider.Run(ctx, symbol, timeframe, nil)
+	err := provider.Run(ctx, symbol, timeframe, "test-robot", nil)
 	if err != nil {
 		t.Fatalf("ошибка запуска провайдера: %v", err)
 	}
@@ -659,10 +727,10 @@ func TestProviderMultiSymbol_EachGetsOwnCandles(t *testing.T) {
 	symbolA := "SBER@MISX"
 	symbolB := "VTBR@MISX"
 
-	if err := provider.Run(ctx, symbolA, tf, nil); err != nil {
+	if err := provider.Run(ctx, symbolA, tf, "test-robot", nil); err != nil {
 		t.Fatalf("Run(A): %v", err)
 	}
-	if err := provider.Run(ctx, symbolB, tf, nil); err != nil {
+	if err := provider.Run(ctx, symbolB, tf, "test-robot", nil); err != nil {
 		t.Fatalf("Run(B): %v", err)
 	}
 
@@ -709,7 +777,7 @@ func TestProviderMultiSymbol_TickerRoutingGuard(t *testing.T) {
 	ctx := context.Background()
 	symbolA := "SBER@MISX"
 	tf := marketdata.TimeFrame_TIME_FRAME_M1
-	if err := provider.Run(ctx, symbolA, tf, nil); err != nil {
+	if err := provider.Run(ctx, symbolA, tf, "test-robot", nil); err != nil {
 		t.Fatalf("Run(A): %v", err)
 	}
 	defer provider.Stop()
@@ -747,7 +815,7 @@ func TestProviderMultiSymbol_FanIn(t *testing.T) {
 	ctx := context.Background()
 	symbolA := "SBER@MISX"
 	tf := marketdata.TimeFrame_TIME_FRAME_M1
-	if err := provider.Run(ctx, symbolA, tf, nil); err != nil {
+	if err := provider.Run(ctx, symbolA, tf, "test-robot", nil); err != nil {
 		t.Fatalf("Run(A): %v", err)
 	}
 	defer provider.Stop()
@@ -768,7 +836,7 @@ func TestProviderMultiSymbol_FanIn(t *testing.T) {
 
 	// Второй Run на тот же символ — shared-join (AC-HAPPY.6): присоединение владельца, не ошибка.
 	ctx2 := context.Background()
-	if err := provider.Run(ctx2, symbolA, tf, nil); err != nil {
+	if err := provider.Run(ctx2, symbolA, tf, "test-robot", nil); err != nil {
 		t.Fatalf("ожидался успешный shared-join при повторном Run на тот же символ, got %v", err)
 	}
 }
@@ -787,10 +855,10 @@ func TestProviderMultiSymbol_StopOneKeepsOther(t *testing.T) {
 	tf := marketdata.TimeFrame_TIME_FRAME_M1
 	symbolA := "SBER@MISX"
 	symbolB := "VTBR@MISX"
-	if err := provider.Run(ctx, symbolA, tf, nil); err != nil {
+	if err := provider.Run(ctx, symbolA, tf, "test-robot", nil); err != nil {
 		t.Fatalf("Run(A): %v", err)
 	}
-	if err := provider.Run(ctx, symbolB, tf, nil); err != nil {
+	if err := provider.Run(ctx, symbolB, tf, "test-robot", nil); err != nil {
 		t.Fatalf("Run(B): %v", err)
 	}
 	subB := NewTestSubscriber()
@@ -836,10 +904,10 @@ func TestProviderMultiSymbol_ExhaustionIsolates(t *testing.T) {
 	onLostA := func() { lostMu.Lock(); lostACalled++; lostMu.Unlock() }
 	onLostB := func() { lostMu.Lock(); lostBCalled++; lostMu.Unlock() }
 
-	if err := provider.Run(ctx, symbolA, tf, onLostA); err != nil {
+	if err := provider.Run(ctx, symbolA, tf, "test-robot", onLostA); err != nil {
 		t.Fatalf("Run(A): %v", err)
 	}
-	if err := provider.Run(ctx, symbolB, tf, onLostB); err != nil {
+	if err := provider.Run(ctx, symbolB, tf, "test-robot", onLostB); err != nil {
 		t.Fatalf("Run(B): %v", err)
 	}
 	subB := NewTestSubscriber()
@@ -900,10 +968,10 @@ func TestProviderMultiSymbol_CancelCtxStopsOnlySymbol(t *testing.T) {
 	ctxA, cancelA := context.WithCancel(context.Background())
 	symbolA := "SBER@MISX"
 	symbolB := "VTBR@MISX"
-	if err := provider.Run(ctxA, symbolA, tf, nil); err != nil {
+	if err := provider.Run(ctxA, symbolA, tf, "test-robot", nil); err != nil {
 		t.Fatalf("Run(A): %v", err)
 	}
-	if err := provider.Run(context.Background(), symbolB, tf, nil); err != nil {
+	if err := provider.Run(context.Background(), symbolB, tf, "test-robot", nil); err != nil {
 		t.Fatalf("Run(B): %v", err)
 	}
 
@@ -936,7 +1004,7 @@ func TestProviderUnsubscribeLastSubscriberStreamLives(t *testing.T) {
 	ctx := context.Background()
 	symbolA := "SBER@MISX"
 	tf := marketdata.TimeFrame_TIME_FRAME_M1
-	if err := provider.Run(ctx, symbolA, tf, nil); err != nil {
+	if err := provider.Run(ctx, symbolA, tf, "test-robot", nil); err != nil {
 		t.Fatalf("Run(A): %v", err)
 	}
 	defer provider.Stop()
@@ -980,7 +1048,7 @@ func TestProviderRepeatSubscribe_SameSubscriberError(t *testing.T) {
 	ctx := context.Background()
 	symbolA := "SBER@MISX"
 	tf := marketdata.TimeFrame_TIME_FRAME_M1
-	if err := provider.Run(ctx, symbolA, tf, nil); err != nil {
+	if err := provider.Run(ctx, symbolA, tf, "test-robot", nil); err != nil {
 		t.Fatalf("Run(A): %v", err)
 	}
 	defer provider.Stop()
@@ -1013,7 +1081,7 @@ func TestProviderStopIdempotent(t *testing.T) {
 	ctx := context.Background()
 	symbolA := "SBER@MISX"
 	tf := marketdata.TimeFrame_TIME_FRAME_M1
-	if err := provider.Run(ctx, symbolA, tf, nil); err != nil {
+	if err := provider.Run(ctx, symbolA, tf, "test-robot", nil); err != nil {
 		t.Fatalf("Run(A): %v", err)
 	}
 	// Повторный Stop — идемпотентен (без panic на double close).
@@ -1039,7 +1107,7 @@ func TestProviderRunOnCancelledCtx(t *testing.T) {
 
 	symbolA := "SBER@MISX"
 	tf := marketdata.TimeFrame_TIME_FRAME_M1
-	if err := provider.Run(ctx, symbolA, tf, nil); err != nil {
+	if err := provider.Run(ctx, symbolA, tf, "test-robot", nil); err != nil {
 		t.Fatalf("Run на отменённом ctx должен вернуть nil: %v", err)
 	}
 
@@ -1068,7 +1136,7 @@ func TestProviderRunAfterGlobalStop(t *testing.T) {
 	ctx := context.Background()
 	symbolA := "SBER@MISX"
 	tf := marketdata.TimeFrame_TIME_FRAME_M1
-	if err := provider.Run(ctx, symbolA, tf, nil); err == nil {
+	if err := provider.Run(ctx, symbolA, tf, "test-robot", nil); err == nil {
 		t.Error("ожидалась ошибка: провайдер остановлен (AC-ERR.1)")
 	}
 }
@@ -1085,7 +1153,7 @@ func TestProviderStopNoRecreate(t *testing.T) {
 	ctx := context.Background()
 	symbolA := "SBER@MISX"
 	tf := marketdata.TimeFrame_TIME_FRAME_M1
-	if err := provider.Run(ctx, symbolA, tf, nil); err != nil {
+	if err := provider.Run(ctx, symbolA, tf, "test-robot", nil); err != nil {
 		t.Fatalf("Run(A): %v", err)
 	}
 
@@ -1121,7 +1189,7 @@ func TestProviderStopExhaustedSymbolNoLeak(t *testing.T) {
 	ctx := context.Background()
 	symbolA := "SBER@MISX"
 	tf := marketdata.TimeFrame_TIME_FRAME_M1
-	if err := provider.Run(ctx, symbolA, tf, nil); err != nil {
+	if err := provider.Run(ctx, symbolA, tf, "test-robot", nil); err != nil {
 		t.Fatalf("Run(A): %v", err)
 	}
 	subA := NewTestSubscriber()
@@ -1167,10 +1235,10 @@ func TestProviderConcurrentStopAndStop(t *testing.T) {
 
 	ctx := context.Background()
 	tf := marketdata.TimeFrame_TIME_FRAME_M1
-	if err := provider.Run(ctx, "SBER@MISX", tf, nil); err != nil {
+	if err := provider.Run(ctx, "SBER@MISX", tf, "test-robot", nil); err != nil {
 		t.Fatalf("Run(A): %v", err)
 	}
-	if err := provider.Run(ctx, "VTBR@MISX", tf, nil); err != nil {
+	if err := provider.Run(ctx, "VTBR@MISX", tf, "test-robot", nil); err != nil {
 		t.Fatalf("Run(B): %v", err)
 	}
 
@@ -1198,7 +1266,7 @@ func TestProviderConcurrentDispatchAndUnsubscribe(t *testing.T) {
 	ctx := context.Background()
 	symbolA := "SBER@MISX"
 	tf := marketdata.TimeFrame_TIME_FRAME_M1
-	if err := provider.Run(ctx, symbolA, tf, nil); err != nil {
+	if err := provider.Run(ctx, symbolA, tf, "test-robot", nil); err != nil {
 		t.Fatalf("Run(A): %v", err)
 	}
 	defer provider.Stop()
@@ -1245,7 +1313,7 @@ func TestProviderRun_EmptyTickerError(t *testing.T) {
 	provider := NewRealtimePriceCandleProvider(creator)
 
 	symbol := "@MIC" // начинается с @ → GetTickerFromSymbol вернёт ""
-	if err := provider.Run(context.Background(), symbol, marketdata.TimeFrame_TIME_FRAME_M1, nil); err == nil {
+	if err := provider.Run(context.Background(), symbol, marketdata.TimeFrame_TIME_FRAME_M1, "test-robot", nil); err == nil {
 		t.Fatal("Run с пустым ticker должен вернуть error (AC-EDGE.5)")
 	}
 	if provider.IsRunning(symbol) {
@@ -1304,11 +1372,11 @@ func TestProvider_SharedOwners_ReleaseLastTearsDown(t *testing.T) {
 
 	symbol := "SBER@MISX"
 	tf := marketdata.TimeFrame_TIME_FRAME_M1
-	if err := provider.Run(ctxA, symbol, tf, nil); err != nil {
+	if err := provider.Run(ctxA, symbol, tf, "test-robot", nil); err != nil {
 		t.Fatalf("Run(A): %v", err)
 	}
 	// Второй владелец делит тот же стрим (не создаёт новый поток).
-	if err := provider.Run(ctxB, symbol, tf, nil); err != nil {
+	if err := provider.Run(ctxB, symbol, tf, "test-robot", nil); err != nil {
 		t.Fatalf("Run(B): %v", err)
 	}
 
@@ -1343,10 +1411,10 @@ func TestProvider_SharedOwners_CancelOwnerCtxKeepsStream(t *testing.T) {
 
 	symbol := "SBER@MISX"
 	tf := marketdata.TimeFrame_TIME_FRAME_M1
-	if err := provider.Run(ctxA, symbol, tf, nil); err != nil {
+	if err := provider.Run(ctxA, symbol, tf, "test-robot", nil); err != nil {
 		t.Fatalf("Run(A): %v", err)
 	}
-	if err := provider.Run(ctxB, symbol, tf, nil); err != nil {
+	if err := provider.Run(ctxB, symbol, tf, "test-robot", nil); err != nil {
 		t.Fatalf("Run(B): %v", err)
 	}
 
@@ -1385,10 +1453,10 @@ func TestProvider_SharedOwners_BroadcastOnLost(t *testing.T) {
 	onLostA := func() { atomic.AddInt32(&lostACalled, 1) }
 	onLostB := func() { atomic.AddInt32(&lostBCalled, 1) }
 
-	if err := provider.Run(ctxA, symbol, tf, onLostA); err != nil {
+	if err := provider.Run(ctxA, symbol, tf, "test-robot", onLostA); err != nil {
 		t.Fatalf("Run(A): %v", err)
 	}
-	if err := provider.Run(ctxB, symbol, tf, onLostB); err != nil {
+	if err := provider.Run(ctxB, symbol, tf, "test-robot", onLostB); err != nil {
 		t.Fatalf("Run(B): %v", err)
 	}
 
@@ -1413,5 +1481,187 @@ func TestProvider_SharedOwners_BroadcastOnLost(t *testing.T) {
 	}
 	if got := atomic.LoadInt32(&lostBCalled); got != 1 {
 		t.Errorf("onLost(B) вызван %d раз, ожидался 1 (broadcast всем владельцам)", got)
+	}
+}
+
+// ——— task-4.2: ценовые метрики провайдера (t-26, C.9/C.10, AC-HAPPY.4) ———
+
+// spyPriceStreamMetrics — шпион ценовых метрик: фиксирует эмиссии по владельцам (robotID, symbol).
+// Реализует PriceStreamMetrics структурно, чтобы провайдер эмиттил на него во время reconnect/исчерпания.
+type spyPriceStreamMetrics struct {
+	mu         sync.Mutex
+	lost       []string     // "robotID/symbol"
+	reconnect  []string
+	exhausted  []string
+}
+
+func (s *spyPriceStreamMetrics) StreamLost(robotID, symbol string) {
+	s.mu.Lock(); defer s.mu.Unlock()
+	s.lost = append(s.lost, robotID+"/"+symbol)
+}
+func (s *spyPriceStreamMetrics) StreamReconnected(robotID, symbol string) {
+	s.mu.Lock(); defer s.mu.Unlock()
+	s.reconnect = append(s.reconnect, robotID+"/"+symbol)
+}
+func (s *spyPriceStreamMetrics) StreamReconnectExhausted(robotID, symbol string) {
+	s.mu.Lock(); defer s.mu.Unlock()
+	s.exhausted = append(s.exhausted, robotID+"/"+symbol)
+}
+func (s *spyPriceStreamMetrics) snapshot() (lost, rec, exh []string) {
+	s.mu.Lock(); defer s.mu.Unlock()
+	return append([]string(nil), s.lost...), append([]string(nil), s.reconnect...), append([]string(nil), s.exhausted...)
+}
+
+// rateCount подсчитывает вхождения "robotID/symbol" в срезе (без конкурентности — снимок уже снят).
+func rateCount(ss []string, key string) int {
+	n := 0
+	for _, v := range ss {
+		if v == key {
+			n++
+		}
+	}
+	return n
+}
+
+// TestProviderMetrics_LostReconnected — разрыв стрима символа эмиттит StreamLost всем владельцам
+// (shared-stream), успешный реконнект — StreamReconnected всем владельцам (t-26 C.9/C.10, AC-HAPPY.4).
+func TestProviderMetrics_LostReconnected(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	var mu sync.Mutex
+	var channels []chan *store.PriceCandle
+	barStream := NewMockBarStreamer(ctrl)
+	barStream.EXPECT().Start().AnyTimes()
+	barStream.EXPECT().Close().AnyTimes()
+	creator := NewMockBarStreamCreator(ctrl)
+	creator.EXPECT().
+		NewBarStreamWithChannel(gomock.Any(), gomock.Any(), gomock.Any()).
+		DoAndReturn(func(ctx context.Context, symbol string, timeframe marketdata.TimeFrame) (BarStreamer, <-chan *store.PriceCandle) {
+			ch := make(chan *store.PriceCandle, 10)
+			mu.Lock(); channels = append(channels, ch); mu.Unlock()
+			return barStream, ch
+		}).
+		AnyTimes()
+
+	spy := &spyPriceStreamMetrics{}
+	provider := NewRealtimePriceCandleProvider(creator, WithClock(immediateAfter))
+	provider.SetPriceStreamMetrics(spy)
+
+	symbol := "CRU6@RTSX"
+	tf := marketdata.TimeFrame_TIME_FRAME_M1
+
+	// Два владельца на ОДИН символ (shared-stream) — должна получить события потери/реконнекта ОБА.
+	// ВАЖНО: у каждого робота СВОЙ ctx (attachOwner дедуплицирует по ctx — как в реальном runner).
+	ctxA, _ := context.WithCancel(context.Background())
+	ctxB, _ := context.WithCancel(context.Background())
+	if err := provider.Run(ctxA, symbol, tf, "robot-A", nil); err != nil {
+		t.Fatalf("run A: %v", err)
+	}
+	if err := provider.Run(ctxB, symbol, tf, "robot-B", nil); err != nil {
+		t.Fatalf("run B: %v", err)
+	}
+	defer provider.Stop()
+
+	// Разрыв первого стрима → ожидаем реконнект.
+	mu.Lock(); first := channels[0]; mu.Unlock()
+	close(first)
+
+	// Дождаться успешного реконнекта (появился новый стрим).
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		mu.Lock(); n := len(channels); mu.Unlock()
+		if n >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("не произошёл реконнект")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	lost, rec, _ := spy.snapshot()
+	for _, robot := range []string{"robot-A", "robot-B"} {
+		key := robot + "/" + symbol
+		if rateCount(lost, key) < 1 {
+			t.Errorf("StreamLost для %s не эмитчен", key)
+		}
+		if rateCount(rec, key) < 1 {
+			t.Errorf("StreamReconnected для %s не эмитчен", key)
+		}
+	}
+}
+
+// TestProviderMetrics_Exhausted — исчерпание попыток реконнекта эмиттит StreamReconnectExhausted всем
+// владельцам символа (t-26 C.10, AC-HAPPY.4); onLost зовётся (изоляция per-символ сохраняется).
+func TestProviderMetrics_Exhausted(t *testing.T) {
+	const maxAttempts = 2
+	cfg := ReconnectConfig{InitialBackoff: time.Millisecond, MaxBackoff: time.Millisecond, MaxAttempts: maxAttempts}
+
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	var mu sync.Mutex
+	var channels []chan *store.PriceCandle
+	barStream := NewMockBarStreamer(ctrl)
+	barStream.EXPECT().Start().AnyTimes()
+	barStream.EXPECT().Close().AnyTimes()
+	creator := NewMockBarStreamCreator(ctrl)
+	creator.EXPECT().
+		NewBarStreamWithChannel(gomock.Any(), gomock.Any(), gomock.Any()).
+		DoAndReturn(func(ctx context.Context, symbol string, timeframe marketdata.TimeFrame) (BarStreamer, <-chan *store.PriceCandle) {
+			ch := make(chan *store.PriceCandle, 10)
+			mu.Lock(); channels = append(channels, ch); mu.Unlock()
+			return barStream, ch
+		}).
+		AnyTimes()
+
+	spy := &spyPriceStreamMetrics{}
+	provider := NewRealtimePriceCandleProvider(creator, WithReconnect(cfg), WithClock(immediateAfter))
+	provider.SetPriceStreamMetrics(spy)
+
+	symbol := "CRU6@RTSX"
+	tf := marketdata.TimeFrame_TIME_FRAME_M1
+	var lostCalled int
+	var lostMu sync.Mutex
+	ctxA, _ := context.WithCancel(context.Background())
+	ctxB, _ := context.WithCancel(context.Background())
+	if err := provider.Run(ctxA, symbol, tf, "robot-A", func() {
+		lostMu.Lock(); lostCalled++; lostMu.Unlock()
+	}); err != nil {
+		t.Fatalf("run A: %v", err)
+	}
+	if err := provider.Run(ctxB, symbol, tf, "robot-B", nil); err != nil {
+		t.Fatalf("run B: %v", err)
+	}
+	defer provider.Stop()
+
+	// Закрываем каждый новый стрим до исчерпания.
+	closedIdx := 0
+	deadline := time.Now().Add(3 * time.Second)
+	for provider.IsRunning(symbol) {
+		mu.Lock(); n := len(channels); mu.Unlock()
+		if n > closedIdx {
+			mu.Lock(); ch := channels[closedIdx]; mu.Unlock()
+			close(ch)
+			closedIdx++
+			continue
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("провайдер не исчерпал попытки реконнекта")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	_, _, exh := spy.snapshot()
+	for _, robot := range []string{"robot-A", "robot-B"} {
+		key := robot + "/" + symbol
+		if rateCount(exh, key) < 1 {
+			t.Errorf("StreamReconnectExhausted для %s не эмитчен", key)
+		}
+	}
+	lostMu.Lock(); got := lostCalled; lostMu.Unlock()
+	if got != 1 {
+		t.Errorf("onLost вызван %d раз, ожидался 1", got)
 	}
 }

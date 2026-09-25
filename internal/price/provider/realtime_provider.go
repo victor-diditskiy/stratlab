@@ -77,11 +77,28 @@ func WithLogger(l *zap.Logger) Option {
 	return func(p *RealtimePriceCandleProvider) { p.logger = l }
 }
 
+// PriceStreamMetrics — атрибутированные по роботу метрики ценового слоя (t-26, треб. C.9, AC-HAPPY.4).
+// Реализация — monitoring.PriceStreamMetrics (проводка setter'ом). По умолчанию no-op (nopPriceStreamMetrics).
+type PriceStreamMetrics interface {
+	StreamLost(robotID, symbol string)
+	StreamReconnected(robotID, symbol string)
+	StreamReconnectExhausted(robotID, symbol string)
+}
+
+// nopPriceStreamMetrics — пустая реализация по умолчанию (тесты/отсутствие проводки).
+type nopPriceStreamMetrics struct{}
+
+func (nopPriceStreamMetrics) StreamLost(string, string)              {}
+func (nopPriceStreamMetrics) StreamReconnected(string, string)       {}
+func (nopPriceStreamMetrics) StreamReconnectExhausted(string, string) {}
+
 // streamOwner — один владелец ценового потока символа (shared-stream t-24): его ctx (для Release
-// по отмене) и onLost-колбэк эскалации потери потока именно этого робота.
+// по отмене), robotID (для атрибуции ценовых метрик, t-26) и onLost-колбэк эскалации потери потока
+// именно этого робота.
 type streamOwner struct {
-	ctx    context.Context
-	onLost func()
+	ctx     context.Context
+	robotID string
+	onLost  func()
 }
 
 // symbolStream — состояние одного ценового потока на символ ("TICKER@MIC").
@@ -137,9 +154,10 @@ type RealtimePriceCandleProvider struct {
 	mu      sync.Mutex
 	streams map[string]*symbolStream // key = полный symbol
 
-	cfg    ReconnectConfig                      // default-конфиг, наследуется в каждый стрим при Run (находка №2)
-	after  func(time.Duration) <-chan time.Time // инъектируемый clock (default: time.After)
-	logger *zap.Logger                          // процессный логгер (R6.29); читается стромами через s.provider.logger
+	cfg     ReconnectConfig                      // default-конфиг, наследуется в каждый стрим при Run (находка №2)
+	after   func(time.Duration) <-chan time.Time // инъектируемый clock (default: time.After)
+	logger  *zap.Logger                          // процессный логгер (R6.29); читается стромами через s.provider.logger
+	metrics PriceStreamMetrics                   // ценовые метрики (t-26, AC-HAPPY.4); nop по умолчанию
 }
 
 func NewRealtimePriceCandleProvider(client BarStreamCreator, opts ...Option) *RealtimePriceCandleProvider {
@@ -151,11 +169,41 @@ func NewRealtimePriceCandleProvider(client BarStreamCreator, opts ...Option) *Re
 		streams: make(map[string]*symbolStream),
 		cfg:     defaultReconnectConfig,
 		logger:  zap.NewNop(),
+		metrics: nopPriceStreamMetrics{},
 	}
 	for _, opt := range opts {
 		opt(p)
 	}
 	return p
+}
+
+// SetPriceStreamMetrics подключает атрибутированные ценовые метрики (t-26, AC-HAPPY.4).
+// nil — no-op (остаётся nop). Идемпотентно; прод-проводка в DI после создания провайдера.
+func (p *RealtimePriceCandleProvider) SetPriceStreamMetrics(m PriceStreamMetrics) {
+	if m != nil {
+		p.metrics = m
+	}
+}
+
+// emitLost — потеря потока для всех владельцев символа (AC-HAPPY.4, C.10: рассылка как onLost).
+func (p *RealtimePriceCandleProvider) emitLost(owners []streamOwner, symbol string) {
+	for _, o := range owners {
+		p.metrics.StreamLost(o.robotID, symbol)
+	}
+}
+
+// emitReconnected — успешный реконнект для всех владельцев символа (C.9).
+func (p *RealtimePriceCandleProvider) emitReconnected(owners []streamOwner, symbol string) {
+	for _, o := range owners {
+		p.metrics.StreamReconnected(o.robotID, symbol)
+	}
+}
+
+// emitExhausted — исчерпание попыток реконнекта для всех владельцев символа (C.9, AC-HAPPY.4).
+func (p *RealtimePriceCandleProvider) emitExhausted(owners []streamOwner, symbol string) {
+	for _, o := range owners {
+		p.metrics.StreamReconnectExhausted(o.robotID, symbol)
+	}
 }
 
 // SetLogger задаёт процессный логгер поздней проводки (Bootstrap строит общий слой после создания
@@ -172,7 +220,7 @@ func (p *RealtimePriceCandleProvider) SetLogger(l *zap.Logger) {
 // как владельцы (refcount), деля тот же symbolStream (AC-HAPPY.6). Срок жизни стрима отвязан от ctx первого
 // владельца (context.WithCancel(p.ctx)) — отмена ctx одного робота не убивает поток соседей.
 // onLost — per-владелец колбэк потери потока (эскалация своего робота; реальная потеря рассылается всем).
-func (p *RealtimePriceCandleProvider) Run(ctx context.Context, symbol string, timeframe marketdata.TimeFrame, onLost func()) error {
+func (p *RealtimePriceCandleProvider) Run(ctx context.Context, symbol string, timeframe marketdata.TimeFrame, robotID string, onLost func()) error {
 	if !strings.Contains(symbol, "@") {
 		return fmt.Errorf("неверный формат символа: ожидается symbol@MIC, получено %s", symbol)
 	}
@@ -190,7 +238,7 @@ func (p *RealtimePriceCandleProvider) Run(ctx context.Context, symbol string, ti
 
 	// Shared-stream: если стрим символа жив, присоединяемся как владелец (не новая горутина/канал).
 	if s, ok := p.streams[symbol]; ok && !s.stopped {
-		if s.attachOwner(ctx, onLost) {
+		if s.attachOwner(ctx, robotID, onLost) {
 			p.mu.Unlock()
 			p.spawnOwnerObserver(s, symbol, ctx)
 			return nil
@@ -211,7 +259,7 @@ func (p *RealtimePriceCandleProvider) Run(ctx context.Context, symbol string, ti
 		cfg:       p.cfg, // наследование копии (находка №2)
 		backoff:   p.cfg.InitialBackoff,
 		after:     p.after, // наследование clock (находка №2)
-		owners:    []streamOwner{{ctx: ctx, onLost: onLost}},
+		owners:    []streamOwner{{ctx: ctx, robotID: robotID, onLost: onLost}},
 	}
 
 	stream, barChan := p.client.NewBarStreamWithChannel(sctx, symbol, timeframe)
@@ -226,11 +274,11 @@ func (p *RealtimePriceCandleProvider) Run(ctx context.Context, symbol string, ti
 	// тогда присоединяемся к существующему вместо создания второго (гонка двух первых владельцев).
 	if cur, ok := p.streams[symbol]; ok && !cur.stopped {
 		p.mu.Unlock()
-		if cur.attachOwner(ctx, onLost) {
+		if cur.attachOwner(ctx, robotID, onLost) {
 			p.spawnOwnerObserver(cur, symbol, ctx)
 			return nil
 		}
-		return p.Run(ctx, symbol, timeframe, onLost)
+		return p.Run(ctx, symbol, timeframe, robotID, onLost)
 	}
 	p.streams[symbol] = s
 	s.wg.Add(1)
@@ -244,20 +292,21 @@ func (p *RealtimePriceCandleProvider) Run(ctx context.Context, symbol string, ti
 
 // attachOwner присоединяет владельца к существующему стриму символа (shared-stream). Идемпотентно для
 // одного и того же ctx (тот же робот поверх уже принадлежащего ему стрима). nil — стрим уже остановлен.
-func (s *symbolStream) attachOwner(ctx context.Context, onLost func()) bool {
+func (s *symbolStream) attachOwner(ctx context.Context, robotID string, onLost func()) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.stopped {
 		return false
 	}
-	for _, o := range s.owners {
-		if o.ctx == ctx {
-			// Тот же владелец уже присоединён (повторный Run без Release) — обновляем onLost, не дублируем.
-			o.onLost = onLost
+	for i := range s.owners {
+		if s.owners[i].ctx == ctx {
+			// Тот же владелец уже присоединён (повторный Run без Release) — обновляем robotID/onLost, не дублируем.
+			s.owners[i].robotID = robotID
+			s.owners[i].onLost = onLost
 			return true
 		}
 	}
-	s.owners = append(s.owners, streamOwner{ctx: ctx, onLost: onLost})
+	s.owners = append(s.owners, streamOwner{ctx: ctx, robotID: robotID, onLost: onLost})
 	return true
 }
 
@@ -500,6 +549,10 @@ func (s *symbolStream) reconnect() bool {
 		return false
 	}
 
+	// t-26 (AC-HAPPY.4): разрыв соединения → loss для всех владельцев символа (робот-атрибуция).
+	ownersAll := append([]streamOwner(nil), s.owners...)
+	s.provider.emitLost(ownersAll, s.symbol)
+
 	// Очередная попытка; после исчерпания лимита сдаёмся.
 	s.reconnectAttempts++
 	if s.reconnectAttempts > s.cfg.MaxAttempts {
@@ -524,6 +577,9 @@ func (s *symbolStream) reconnect() bool {
 			sq.wg.Wait()
 		}
 		s.provider.removeStream(s.symbol, s)
+
+		// t-26 (AC-HAPPY.4): исчерпание попыток → exhaust для всех владельцев символа.
+		s.provider.emitExhausted(owners, s.symbol)
 
 		// Shared-stream: реальная потеря потока → эскалация ВСЕМ владельцам символа (каждый робот
 		// останавливает себя; AC-HAPPY.6/EDGE.5). Не глобальный cancel процесса.
@@ -571,6 +627,8 @@ func (s *symbolStream) reconnect() bool {
 	s.streamClosed = false
 	s.backoff = s.cfg.InitialBackoff
 	stream.Start()
+	// t-26 (AC-HAPPY.4): успешный реконнект для всех владельцев символа.
+	s.provider.emitReconnected(ownersAll, s.symbol)
 	s.provider.logger.Info("ценовой стрим переподключён", zap.String("symbol", s.symbol))
 	return true
 }

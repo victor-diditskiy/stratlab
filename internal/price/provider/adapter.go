@@ -50,10 +50,16 @@ func (a *RealClientAdapter) NewBarStreamWithChannel(ctx context.Context, symbol 
 }
 
 // GetBars — получение исторических баров (обертка над MarketDataClient.GetBars)
-// Возвращает срез свечей в формате store.PriceCandle
+// Возвращает срез свечей в формате store.PriceCandle.
+// Реактивный refresh+retry при Unauthenticated (см. finam/client/refresh.go).
 func (a *RealClientAdapter) GetBars(ctx context.Context, symbol string, tf marketdata.TimeFrame, start, end time.Time) ([]*store.PriceCandle, error) {
 	// Вызываем метод MarketDataClient.GetBars
-	barsResponse, err := a.marketDataServiceClient.GetBars(ctx, symbol, tf, start, end)
+	var barsResponse *marketdata.BarsResponse
+	err := finamclient.RetryUnauthenticated(ctx, a.client, 1, func() error {
+		var e error
+		barsResponse, e = a.marketDataServiceClient.GetBars(ctx, symbol, tf, start, end)
+		return e
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -69,10 +75,18 @@ func (a *RealClientAdapter) GetBars(ctx context.Context, symbol string, tf marke
 }
 
 // GetHistoryBars — получение исторических баров с автоматическим разбиением периода
-// Использует MarketDataClient.GetHistoryBars для работы с ограничениями по глубине
+// Использует MarketDataClient.GetHistoryBars для работы с ограничениями по глубине.
+// Реактивный refresh+retry при Unauthenticated (см. finam/client/refresh.go). Это ключевой
+// путь «failed to get history» при старте движка — при протухшем токене между тиками
+// рефрешера заявка на свежий токен почти мгновенно повторяется вместо отмены запуска.
 func (a *RealClientAdapter) GetHistoryBars(ctx context.Context, symbol string, tf marketdata.TimeFrame, start, end time.Time, limit int) ([]*store.PriceCandle, error) {
 	// Вызываем метод MarketDataClient.GetHistoryBars
-	barsResponse, err := a.marketDataServiceClient.GetHistoryBars(ctx, symbol, tf, start, end, limit)
+	var barsResponse *marketdata.BarsResponse
+	err := finamclient.RetryUnauthenticated(ctx, a.client, 1, func() error {
+		var e error
+		barsResponse, e = a.marketDataServiceClient.GetHistoryBars(ctx, symbol, tf, start, end, limit)
+		return e
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -158,7 +172,12 @@ func createCandleFromFinamStreamingBar(symbol string, tf store.Timeframe, bar *f
 
 // GetLastQuote — получение последней котировки
 func (a *RealClientAdapter) GetLastQuote(ctx context.Context, symbol string) (*store.PriceCandle, error) {
-	quote, err := a.marketDataServiceClient.GetLastQuote(ctx, symbol)
+	var quote *marketdata.QuoteResponse
+	err := finamclient.RetryUnauthenticated(ctx, a.client, 1, func() error {
+		var e error
+		quote, e = a.marketDataServiceClient.GetLastQuote(ctx, symbol)
+		return e
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -180,7 +199,13 @@ func (a *RealClientAdapter) GetLastQuote(ctx context.Context, symbol string) (*s
 
 // GetOrderBook — получение стакана
 func (a *RealClientAdapter) GetOrderBook(ctx context.Context, symbol string) (*marketdata.OrderBookResponse, error) {
-	return a.marketDataServiceClient.GetOrderBook(ctx, symbol)
+	var resp *marketdata.OrderBookResponse
+	err := finamclient.RetryUnauthenticated(ctx, a.client, 1, func() error {
+		var e error
+		resp, e = a.marketDataServiceClient.GetOrderBook(ctx, symbol)
+		return e
+	})
+	return resp, err
 }
 
 // decimalToFloat64 — вспомогательная функция для конвертации Decimal в float64
