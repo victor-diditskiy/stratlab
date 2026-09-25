@@ -3,6 +3,7 @@ package supervisor
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -78,6 +79,10 @@ func TestStrategyFactory_RegisterAndCreate(t *testing.T) {
 type fakeStrategy struct{}
 
 func (fakeStrategy) Name() string { return "fake" }
+
+func (fakeStrategy) WarmUp(context.Context, *engine.PriceHistory, time.Time) error {
+	return nil
+}
 
 func (fakeStrategy) HandleCandle(context.Context, *engine.PriceHistory, *store.PriceCandle, *store.FinamPosition, bool) error {
 	return nil

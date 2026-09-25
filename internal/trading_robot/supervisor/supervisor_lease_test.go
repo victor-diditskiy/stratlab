@@ -206,8 +206,10 @@ func TestSupervisor_Lease_RenewError_NonFatal(t *testing.T) {
 	}
 }
 
-// MarkRunning → ErrLeaseLost: робот НЕ в active, runner остановлен с ReasonLeaseLost (teardown),
-// финализация без MarkError (AC-EDGE.7, proposal §6.3 кейс 7.13).
+// MarkRunning → ErrLeaseLost ДО подъёма движка (t-30 AC-EDGE.9/ERR.4): владение подтверждается
+// (started→running owner-guarded MarkRunning) раньше NewRunner/Start, поэтому при промахе движок НЕ
+// создаётся и Stop не нужен (бесхозный торгующий движок невозможен); финализация lease_lost БЕЗ
+// MarkError/backoff, робот не в active.
 func TestSupervisor_Lease_MarkRunning_ErrLeaseLost_NotActive(t *testing.T) {
 	e := leaseEnv(t, runningRobot("r1", "SBER@MISX"))
 	e.runs.markRunningErr = trading_robot.ErrLeaseLost
@@ -219,12 +221,9 @@ func TestSupervisor_Lease_MarkRunning_ErrLeaseLost_NotActive(t *testing.T) {
 	if e.state.marksError != 0 {
 		t.Errorf("MarkRunning ErrLeaseLost не должен вызывать MarkError")
 	}
-	// движок уже стартовал (runner.Start выполнен) — требуется локальный teardown Stop(ReasonLeaseLost),
-	// иначе «бесхозный» runner продолжал бы торговать без супервизии.
-	fr := e.factory.last()
-	reasons := fr.stopReasons()
-	require.Len(t, reasons, 1, "runner должен быть остановлен ровно один раз")
-	require.Equal(t, string(ReasonLeaseLost), reasons[0], "runner должен быть остановлен с ReasonLeaseLost")
+	if n := e.factory.count(); n != 0 {
+		t.Errorf("при промахе владения до подтверждения движок не должен создаваться, NewRunner=%d", n)
+	}
 	if !e.runs.hasFinishReason("lease_lost") {
 		t.Errorf("MarkRunning ErrLeaseLost → Finish(crashed, lease_lost)")
 	}

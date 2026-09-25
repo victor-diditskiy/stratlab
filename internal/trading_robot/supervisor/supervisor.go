@@ -23,8 +23,11 @@ import (
 	"github.com/pkg/errors"
 	"go.uber.org/zap"
 
+	"github.com/victor-diditskiy/finam-downloader/internal/config"
+	"github.com/victor-diditskiy/finam-downloader/internal/monitoring"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/engine"
 )
 
 // DefaultGracefulShutdownTimeout — единый (процессный) бюджет на graceful-дрейн ВСЕХ роботов
@@ -46,6 +49,8 @@ type RobotRunner interface {
 	Done() <-chan RobotTermination
 	// Errors — сырой канал ошибок движка (для совместимости; супервизор использует Done для классификации).
 	Errors() <-chan error
+	// HealthSnapshot — хелс-снимок движка (t-26, E.16): LastProcessedAt/ErrChOpen для up/ready/staleness.
+	HealthSnapshot() engine.HealthInfo
 }
 
 // RobotState — чтение желаемого состояния и запись статусов робота (прод: *RobotService).
@@ -66,6 +71,11 @@ type RobotState interface {
 type RunLifecycle interface {
 	StartRun(ctx context.Context, robotID, ownerInstance string, leaseTTL time.Duration, startedAt time.Time) (*store.RobotRun, error)
 	MarkRunning(ctx context.Context, runID, ownerInstance string) error
+	// AmIOwner подтверждает, что runID по-прежнему принадлежит ownerInstance с валидным lease
+	// (t-30 req 3). Используется на путях финализации/teardown ДО Finish/Mark*: только владелец
+	// живого run'а финализирует run и желаемый статус (t-30 req 4–6). Проверка ДО финализации —
+	// после FinishRun статус run не live и AmIOwner у настоящего владельца дал бы false (Q5/A5).
+	AmIOwner(ctx context.Context, runID, ownerInstance string) (bool, error)
 	// RenewLeases продлевает lease по списку живых active run'ов; возвращает id продлённых.
 	// run'ы, которые не продлились (зачищены/перезахвачены соседом), не попадают в результат.
 	RenewLeases(ctx context.Context, runIDs []string, ownerInstance string, leaseTTL time.Duration) ([]string, error)
@@ -78,6 +88,79 @@ type RunLifecycle interface {
 // BusCloser — закрытие общего async-слоя на graceful-дрейне (прод: *events.AsyncBus).
 type BusCloser interface {
 	Close(ctx context.Context, timeout time.Duration) error
+}
+
+// supervisorMetrics — control-plane метрики супервизора (t-26, треб. B.5–B.8, AC-HAPPY.3).
+// Конкретная реализация — *monitoring.SupervisorMetrics; инжектируется через SupervisorDeps.
+// C4-реконсиляционный счётчик (B.8) намеренно НЕ входит: супервизор его не эмиттит (точка — слой
+// сигналов/фасада). nil-безопасность через nopSupervisorMetrics по умолчанию.
+type supervisorMetrics interface {
+	Reconcile(result string, seconds float64)
+	ReconcileError()
+	ResetActiveDesired()
+	SetActive(robotID string, v int)
+	SetDesiredRunning(robotID string, v int)
+	StartAttempt()
+	StartError(robotID, reason string)
+	Stop(robotID, reason string)
+	Crash(robotID, reason string)
+	Restart()
+	SetRestartBackoff(robotID string, seconds float64)
+	ClearRobot(robotID string)
+}
+
+// nopSupervisorMetrics — пустая реализация по умолчанию (тесты/отсутствие проводки).
+type nopSupervisorMetrics struct{}
+
+func (nopSupervisorMetrics) Reconcile(string, float64)        {}
+func (nopSupervisorMetrics) ReconcileError()                  {}
+func (nopSupervisorMetrics) ResetActiveDesired()              {}
+func (nopSupervisorMetrics) SetActive(string, int)            {}
+func (nopSupervisorMetrics) SetDesiredRunning(string, int)    {}
+func (nopSupervisorMetrics) StartAttempt()                    {}
+func (nopSupervisorMetrics) StartError(string, string)        {}
+func (nopSupervisorMetrics) Stop(string, string)              {}
+func (nopSupervisorMetrics) Crash(string, string)             {}
+func (nopSupervisorMetrics) Restart()                         {}
+func (nopSupervisorMetrics) SetRestartBackoff(string, float64) {}
+func (nopSupervisorMetrics) ClearRobot(string)                {}
+
+// panicMetrics — паник-счётчики (t-26, D.11/D.12); реализуется *monitoring.PanicMetrics. Control-plane
+// паника (runSafe) атрибутируется shared-компонентом; паника forwarder'а терминации — per-робот.
+type panicMetrics interface {
+	IncRobot(robotID string)
+	IncShared(component string)
+}
+
+// healthRegistry — общий реестр здоровья (t-26, E.14). Конкретный тип *monitoring.HealthRegistry
+// (циклов импортов нет: monitoring не зависит от supervisor). Супервизор публикует per-робот сводки
+// (up/ready/staleness); Process-агрегат для /readyz выставляет процесс (di/main). nil → no-op.
+type healthRegistry = *monitoring.HealthRegistry
+
+// Session — одна торговая сессия символа (узкий срез расписания, без proto-зависимости supervisor).
+type Session struct {
+	Type  string    // "OPEN" / "CLOSED"
+	Start time.Time // начало сессии (нулевое — не задано)
+	End   time.Time // конец сессии (нулевое — открытый интервал)
+}
+
+// scheduleProvider — источник торгового расписания символа (F.18). Прод-адаптер — в di (поверх
+// finamclient.AssetService.GetSchedule). Вынесен в интерфейс, чтобы не тащить proto в supervisor.
+type scheduleProvider interface {
+	Sessions(ctx context.Context, symbol string) ([]Session, error)
+}
+
+// nopPanicMetrics — пустая реализация по умолчанию (тесты/отсутствие проводки).
+type nopPanicMetrics struct{}
+
+func (nopPanicMetrics) IncRobot(string)   {}
+func (nopPanicMetrics) IncShared(string)  {}
+
+// nopScheduleProvider — расписание без сессий (nil-проводка): staleness по wall-clock, сессия не гасит.
+type nopScheduleProvider struct{}
+
+func (nopScheduleProvider) Sessions(context.Context, string) ([]Session, error) {
+	return nil, nil
 }
 
 // SupervisorDeps — инъекция зависимостей супервизора (для unit-тестов на фейках и прод-проводки).
@@ -99,6 +182,20 @@ type SupervisorDeps struct {
 	// алертинга (почта/телеграм) и метрик (TradingRecorder.RobotErrored). Может быть nil — тогда остаётся
 	// только заметный Error-лог. По аналогии с NewRunner — опциональный хук проводки.
 	ErroredHook func(robotID, message string)
+	// Metrics — control-plane метрики супервизора (t-26, AC-HAPPY.3). Может быть nil → nop.
+	Metrics supervisorMetrics
+	// Panics — паник-счётчики (t-26, D.11/D.12): runSafe → IncShared(supervisor.<step>);
+	// forwarder терминации → IncRobot(robot). Может быть nil → nop.
+	Panics panicMetrics
+	// Health — конфиг наблюдаемости/здоровья (t-26, G.22): пороги staleness/ready, bootstrap-окно,
+	// TTL кэша расписания. Может быть nil → DefaultHealthConfig.
+	Health *config.HealthConfig
+	// HealthRegistry — общий реестр здоровья (t-26, E.14): супервизор публикует per-робот up/ready/
+	// staleness. Может быть nil → no-op.
+	HealthRegistry healthRegistry // = *monitoring.HealthRegistry
+	// Schedule — торговое расписание символов (t-26, F.18) для staleness «только в сессию».
+	// Может быть nil → no-sessions (staleness считается по wall-clock).
+	Schedule scheduleProvider
 	// InstanceID — идентификатор данного рантайма (собственник lease, T-28). Пустая строка —
 	// режим lease-off (тесты/бэктесты): heartbeat/sweep не вызываются (AC-HAPPY.9).
 	InstanceID string
@@ -128,12 +225,14 @@ const (
 
 // runnerHandle — per-робот запись реестра активных (один на живой Runner).
 type runnerHandle struct {
-	robotID string
-	symbol  string
-	runID   string
-	robot   *store.Robot // последний известный робот (для авто-рестарта по backoff)
-	runner  RobotRunner
-	state   handleState
+	robotID    string
+	robotName  string // человеко-читаемое имя робота (атрибуция логов; независим от staleness h.robot)
+	symbol     string
+	runID      string
+	robot      *store.Robot // последний известный робот (для авто-рестарта по backoff)
+	runner     RobotRunner
+	state      handleState
+	startedAt  time.Time // момент (ре)старта робота (для bootstrap-окна staleness, F.20, AC-EDGE.6)
 }
 
 // restartIntent — запланированный авто-рестарт робота после аварийного завершения: момент, с которого
@@ -147,7 +246,10 @@ type restartIntent struct {
 // Единственный источник зависимостей — deps.SupervisorDeps (логгер/часы/интерфейсы); отдельных
 // копируемых полей-дубликатов (log/now/after) нет — используются s.deps.Logger/Now/After.
 type Supervisor struct {
-	deps SupervisorDeps
+	deps    SupervisorDeps
+	metrics supervisorMetrics // control-plane метрики (t-26); nop по умолчанию
+	panics  panicMetrics      // паник-счётчики (t-26, D.11/D.12); nop по умолчанию
+	health  *sessionizer      // торговое расписание символов с кэшем (t-26, F.18/19); stall-в-сессию
 
 	// termCh — доставка терминаций от per-робот наблюдателей в цикл Run (буферизован, чтобы
 	// наблюдатель не блокировался на отправке во время graceful-выхода из цикла).
@@ -191,8 +293,24 @@ func NewSupervisor(deps SupervisorDeps) *Supervisor {
 	if deps.After == nil {
 		deps.After = time.After
 	}
+	if deps.Metrics == nil {
+		deps.Metrics = nopSupervisorMetrics{}
+	}
+	if deps.Panics == nil {
+		deps.Panics = nopPanicMetrics{}
+	}
+	if deps.Health == nil {
+		deps.Health = config.DefaultHealthConfig()
+	}
+	// deps.HealthRegistry может остаться nil → все публикации no-op (guard в emitHealth/Register/Clear).
+	if deps.Schedule == nil {
+		deps.Schedule = nopScheduleProvider{}
+	}
 	return &Supervisor{
 		deps:     deps,
+		metrics:  deps.Metrics,
+		panics:   deps.Panics,
+		health:   newSessionizer(deps.Schedule, deps.Health.ScheduleCacheTTL, deps.Now),
 		termCh:   make(chan RobotTermination, 128),
 		active:   make(map[string]*runnerHandle),
 		backoffs: make(map[string]*RestartBackoff),
@@ -227,6 +345,8 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		select {
 		case <-ticker.C:
 			s.runSafe("reconcile", func() { s.reconcile(ctx) })
+			// t-26 (E.15/16, F.21): после diff — публикация up/ready/staleness в HealthRegistry.
+			s.runSafe("health", func() { s.emitHealth(ctx) })
 		case term := <-s.termCh:
 			s.runSafe("onTerm", func() { s.onTerm(ctx, term) })
 		case <-ctx.Done():
@@ -242,8 +362,12 @@ func (s *Supervisor) Run(ctx context.Context) error {
 func (s *Supervisor) runSafe(step string, fn func()) {
 	defer func() {
 		if r := recover(); r != nil {
+			// t-26 (D.12/D.13): паника control-plane — счётчик shared-компонента + лог со стеком.
+			s.panics.IncShared("supervisor." + step)
 			s.deps.Logger.Error("supervisor: panic recovered in control-plane step (robot isolation)",
+				zap.Bool("panic", true),
 				zap.String("step", step),
+				zap.String("component", "supervisor."+step),
 				zap.Any("panic", r),
 				zap.ByteString("stack", debug.Stack()))
 		}
@@ -261,8 +385,17 @@ func (s *Supervisor) runSafe(step string, fn func()) {
 //
 // Сбой чтения желаемого — транзиентный: warn + skip-тик (AC-ERR.7), роботы/процесс живы.
 func (s *Supervisor) reconcile(ctx context.Context) {
+	start := s.deps.Now()
+	result := "ok"
+	defer func() {
+		// Control-plane (B.5, AC-HAPPY.3): каждый тик — счётчик + длительность по результату.
+		s.metrics.Reconcile(result, s.deps.Now().Sub(start).Seconds())
+	}()
+
 	robots, err := s.deps.Robots.ListRunning(ctx)
 	if err != nil {
+		result = "error"
+		s.metrics.ReconcileError() // AC-ERR.2: ошибка чтения желаемого → тик прерывается, счётчик растёт
 		s.deps.Logger.Warn("reconcile: read desired state failed, skip tick", zap.Error(err))
 		return
 	}
@@ -310,6 +443,27 @@ func (s *Supervisor) reconcile(ctx context.Context) {
 	// СТОПЫ: активный, желаемое которого НЕ running → локальный teardown.
 	for id, h := range s.active {
 		if r, ok := desired[id]; ok && r.Status == store.RobotStatusRunning {
+			continue
+		}
+		// t-30 AC-EDGE.4: если живой run'а робота принадлежит ДРУГОМУ рантайму, невладелец НЕ
+		// останавливает чужой активный runner через Stop(ReasonStopped) и не доводит до MarkStopped:
+		// стейл-handle снимается из active, финализацию/teardown довершает владелец (или путь lease-lost
+		// heartbeat). Сбой AmIOwner трактуем консервативно (AC-ERR.5) — тоже не гасим.
+		if owner, err := s.deps.Runs.AmIOwner(ctx, h.runID, s.leaseOwnerInstance()); err != nil || !owner {
+			if err != nil {
+				s.deps.Logger.Warn("reconcile STOP: cannot confirm run ownership, skip stopping",
+					zap.String("robot_id", id), zap.String("robot_name", h.robotName), zap.String("run_id", h.runID), zap.Error(err))
+			} else {
+				s.deps.Logger.Warn("reconcile STOP: not the run owner, drop stale handle (no Stop(ReasonStopped))",
+					zap.String("robot_id", id), zap.String("robot_name", h.robotName), zap.String("run_id", h.runID))
+			}
+			delete(s.active, id)
+			s.metrics.ClearRobot(id)
+			if s.deps.HealthRegistry != nil {
+				s.deps.HealthRegistry.ClearRobot(id)
+			}
+			delete(s.errored, id)
+			delete(s.pending, id)
 			continue
 		}
 		if h.state != stateStopping {
@@ -368,27 +522,65 @@ func (s *Supervisor) reconcile(ctx context.Context) {
 		}
 		s.startRobot(ctx, r, true)
 	}
+
+	// Control-plane gauge'ы (B.6, AC-HAPPY.3): желаемое (ListRunning, running/terminated) против
+	// фактического (active). Расхождение видно на /metrics — у desired-робота без active-ряда.
+	// Сброс+пересчёт (J.30): удалённые роботы не воскрешаются, кардинальность ограничена живыми.
+	s.metrics.ResetActiveDesired()
+	for id, r := range desired {
+		if r.Status == store.RobotStatusRunning || r.Status == store.RobotStatusTerminated {
+			s.metrics.SetDesiredRunning(id, 1)
+		}
+	}
+	for id := range s.active {
+		s.metrics.SetActive(id, 1)
+	}
 }
 
-// startRobot — подъём одного робота: fresh Runner + RunManager.StartRun → Start → MarkRunning →
-// регистрация в active + наблюдатель терминации. Сбой любого шага — AC-EDGE.1/AC-ERR.8: MarkError +
-// backoff (изоляция, остальные роботы продолжают). Никогда не возвращает «провалил реконсиляцию».
+// startRobot — подъём одного робота: RunManager.StartRun → MarkRunning (подтверждение владения) →
+// NewRunner/Start → регистрация в active + наблюдатель терминации. Сбой любого шага — AC-EDGE.1/
+// AC-ERR.8: MarkError + backoff (изоляция, остальные роботы продолжают). Никогда не возвращает
+// «провалил реконсиляцию».
 // fresh=false (авто-рестарт по backoff): счётчик последовательных краш-рестартов НЕ сбрасывается;
 // fresh=true (свежий подъём из желаемого running / перезапуск процесса) — сбрасывается (AC-HAPPY.9/10).
 func (s *Supervisor) startRobot(ctx context.Context, robot *store.Robot, fresh bool) {
+	s.metrics.StartAttempt()   // B.7 (AC-HAPPY.3)
+	if !fresh {
+		s.metrics.Restart() // авто-рестарт по backoff (B.7)
+	}
 	run, err := s.deps.Runs.StartRun(ctx, robot.ID, s.leaseOwnerInstance(), s.deps.LeaseTTL, s.deps.Now())
 	if err != nil {
 		// Конфликт владения (T-28 req 8, AC-ERR.2): робот уже держится другим живым рантаймом.
 		// НЕ ошибка робота: без MarkError/backoff, rate-limited Warn (один лог в 30s на robotID,
-		// часы deps.Now — AC-HAPPY.10). Робот не регистрируется в active — следующий тик повторит.
+		// часы deps.Now — AC-HAPPY.10). Робот не регистрируется в active, движок/стрим не создаются,
+		// статус не пишется (t-30 AC-EDGE.11) — следующий тик повторит.
 		if errors.Is(err, store.ErrLeaseHeld) {
-			s.warnLeaseConflict(robot.ID)
+			s.warnLeaseConflict(robot)
 			return
 		}
-		s.deps.Logger.Error("reconcile: start run failed", zap.String("robot_id", robot.ID), zap.Error(err))
+		s.deps.Logger.Error("reconcile: start run failed", zap.String("robot_id", robot.ID), zap.String("robot_name", robot.Name), zap.Error(err))
 		return // run не создан — пропускаем; следующий тик повторит (StartRun идемпотентен close-stuck)
 	}
 	runID := run.ID
+
+	// t-30 AC-EDGE.9/ERR.4: подтверждаем владение (started→running owner-guarded MarkRunning) ДО подъёма
+	// движка/стрима — состояние «движок торгует без подтверждённого владения» исключено в принципе.
+	// Промах (перезахват до подтверждения) → teardown lease_lost БЕЗ MarkError/backoff; движок ещё НЕ
+	// создан, так что бесхозного торгующего движка не возникает. Робот остаётся в желаемом running для
+	// следующего тика (повторный Acquire).
+	if err := s.deps.Runs.MarkRunning(ctx, runID, s.leaseOwnerInstance()); err != nil {
+		if errors.Is(err, trading_robot.ErrLeaseLost) {
+			s.finishRun(ctx, runID, store.RobotRunCrashed, strPtr("lease_lost"), nil)
+			s.deps.Logger.Warn("reconcile: run lease lost before engine start",
+				zap.String("robot_id", robot.ID), zap.String("robot_name", robot.Name), zap.String("run_id", runID), zap.Error(err))
+			return
+		}
+		// Транзиентная ошибка MarkRunning (не потеря lease): владение сохранено (run 'started' под нами,
+		// live-статус для AmIOwner), статус-флип started→running просто не прошёл. Warn и продолжаем
+		// подъём — робот остаётся в active (как до t-30); не фатально.
+		s.deps.Logger.Warn("reconcile: mark run running failed (transient)",
+			zap.String("robot_id", robot.ID), zap.String("robot_name", robot.Name), zap.String("run_id", runID), zap.Error(err))
+	}
 
 	runner, err := s.deps.NewRunner(robot)
 	if err != nil {
@@ -399,31 +591,22 @@ func (s *Supervisor) startRobot(ctx context.Context, robot *store.Robot, fresh b
 		s.failStart(ctx, robot, runID, err)
 		return
 	}
-	if err := s.deps.Runs.MarkRunning(ctx, runID, s.leaseOwnerInstance()); err != nil {
-		// Owner-guard промах (T-28 req 7, AC-EDGE.7): run зачищен/перезахвачен соседом — lease потерян.
-		// Робот НЕ in active, финализация как lease_lost (не ошибка, без MarkError/backoff).
-		// ВАЖНО: runner.Start (движок + ценовой стрим) уже выполнен выше — обязательно teardown через
-		// Stop(ReasonLeaseLost), иначе двигатель остаётся «бесхозным» (не в active) и продолжает
-		// торговать без супервизии (кросс-рантаймовая интерференция, proposal §6.3, кейс 7.13).
-		if errors.Is(err, trading_robot.ErrLeaseLost) {
-			runner.Stop(ReasonLeaseLost, err)
-			s.finishRun(ctx, runID, store.RobotRunCrashed, strPtr("lease_lost"), nil)
-			s.deps.Logger.Warn("reconcile: run lease lost during mark running",
-				zap.String("robot_id", robot.ID), zap.String("run_id", runID), zap.Error(err))
-			return
-		}
-		s.deps.Logger.Warn("reconcile: mark run running failed", zap.String("run_id", runID), zap.Error(err))
-	}
 
 	h := &runnerHandle{
-		robotID: robot.ID,
-		symbol:  robot.Symbol,
-		runID:   runID,
-		robot:   robot,
-		runner:  runner,
-		state:   stateRunning,
+		robotID:   robot.ID,
+		robotName: robot.Name,
+		symbol:    robot.Symbol,
+		runID:     runID,
+		robot:     robot,
+		runner:    runner,
+		state:     stateRunning,
+		startedAt: s.deps.Now(),
 	}
 	s.active[robot.ID] = h
+	// t-26 (E.14): регистрируем робота в HealthRegistry (up/ready=0 до первого emitHealth).
+	if s.deps.HealthRegistry != nil {
+		s.deps.HealthRegistry.RegisterRobot(robot.ID)
+	}
 	// Успешный старт — сброс intent и отложенного авто-рестарта. Счётчик backoff сбрасывается ТОЛЬКО
 	// на свежем старте (fresh) — иначе последовательные краш-рестарты не накапливались бы к limit.
 	delete(s.pending, robot.ID)
@@ -434,17 +617,21 @@ func (s *Supervisor) startRobot(ctx context.Context, robot *store.Robot, fresh b
 
 	// Наблюдатель терминации: единый источник событий для цикла Run. Задача 5, п.3: recover не даёт
 	// пропасть терминации молча (потеря завершения зависла бы робота в active).
-	go func(r RobotRunner) {
+	go func(r RobotRunner, robotID string) {
 		defer func() {
 			if rec := recover(); rec != nil {
+				// t-26 (D.11/D.13): паника forwarder'а — per-робот счётчик + лог со стеком.
+				s.panics.IncRobot(robotID)
 				s.deps.Logger.Error("panic in termination forwarder",
+					zap.Bool("panic", true),
+					zap.String("robot_id", robotID), zap.String("robot_name", robot.Name),
 					zap.Any("panic", rec),
 					zap.ByteString("stack", debug.Stack()))
 			}
 		}()
 		term := <-r.Done()
 		s.termCh <- term
-	}(runner)
+	}(runner, robot.ID)
 
 	// Восстановление terminated: reconcile запускает и роботов, завершившихся в terminated (процессный
 	// стоп по сигналу). После успешного подъёма приводим желаемое состояние в БД обратно к running —
@@ -452,21 +639,40 @@ func (s *Supervisor) startRobot(ctx context.Context, robot *store.Robot, fresh b
 	if robot.Status == store.RobotStatusTerminated {
 		if err := s.deps.Robots.MarkRunning(ctx, robot.ID); err != nil {
 			s.deps.Logger.Warn("reconcile: mark robot running failed (terminated restore)",
-				zap.String("robot_id", robot.ID), zap.Error(err))
+				zap.String("robot_id", robot.ID), zap.String("robot_name", robot.Name), zap.Error(err))
 		}
 	}
 
 	s.deps.Logger.Info("robot started",
-		zap.String("robot_id", robot.ID), zap.String("symbol", robot.Symbol), zap.String("run_id", runID))
+		zap.String("robot_id", robot.ID), zap.String("robot_name", robot.Name), zap.String("symbol", robot.Symbol), zap.String("run_id", runID))
 }
 
 // failStart — финализация сбоя старта: Finish(crashed) + MarkError + планирование авто-рестарта с backoff.
+// Owner-guard (t-30 req 4/5, AC-EDGE.5): финализирует ТОЛЬКО владелец живого run'а. Проверка AmIOwner —
+// ДО финализации (после FinishRun статус run не live и AmIOwner у настоящего владельца дал бы false, Q5/A5).
 func (s *Supervisor) failStart(ctx context.Context, robot *store.Robot, runID string, err error) {
-	s.deps.Logger.Error("robot start failed", zap.String("robot_id", robot.ID), zap.Error(err))
+	s.metrics.StartError(robot.ID, "start_error") // B.7 (AC-HAPPY.3)
+	s.deps.Logger.Error("robot start failed", zap.String("robot_id", robot.ID), zap.String("robot_name", robot.Name), zap.Error(err))
 	emsg := err.Error()
+
+	owner, oerr := s.deps.Runs.AmIOwner(ctx, runID, s.leaseOwnerInstance())
+	if oerr != nil {
+		// Сбой запроса владения — консервативно: не писать чужой статус/run и не ронять процесс (AC-ERR.5).
+		s.deps.Logger.Warn("failStart: cannot confirm run ownership, skip finalization",
+			zap.String("robot_id", robot.ID), zap.String("robot_name", robot.Name), zap.String("run_id", runID), zap.Error(oerr))
+		return
+	}
+	if !owner {
+		// run перехвачен соседом — невладелец не Finish'ит чужой run и не пишет MarkError/backoff;
+		// финализацию довершает новый владелец (AC-EDGE.5).
+		s.deps.Logger.Warn("failStart: not the run owner, skip finalization",
+			zap.String("robot_id", robot.ID), zap.String("robot_name", robot.Name), zap.String("run_id", runID))
+		return
+	}
+
 	s.finishRun(ctx, runID, store.RobotRunCrashed, strPtr("start_error"), &emsg)
 	if merr := s.deps.Robots.MarkError(ctx, robot.ID, emsg); merr != nil {
-		s.deps.Logger.Warn("mark robot error failed", zap.String("robot_id", robot.ID), zap.Error(merr))
+		s.deps.Logger.Warn("mark robot error failed", zap.String("robot_id", robot.ID), zap.String("robot_name", robot.Name), zap.Error(merr))
 	}
 	s.scheduleRestart(robot)
 }
@@ -481,31 +687,55 @@ func (s *Supervisor) onTerm(ctx context.Context, term RobotTermination) {
 		return // уже финализирован (graceful) — идемпотентно
 	}
 	delete(s.active, term.RobotID)
+	// J.30/AC-HAPPY.16: робот удалён из реестра — чистим его in-memory gauge'ы (up/ready/active/backoff).
+	s.metrics.ClearRobot(term.RobotID)
+	if s.deps.HealthRegistry != nil {
+		s.deps.HealthRegistry.ClearRobot(term.RobotID) // t-26 (J.30): up/ready/staleness-лейблы робота
+	}
+
+	// Owner-guard (t-30 req 4–6, AC-EDGE.5): финализирует ТОЛЬКО владелец живого run'а. Проверка ДО
+	// финализации — после FinishRun статус run не live и AmIOwner у настоящего владельца дал бы false
+	// (Q5/A5). Невладелец/сбой запроса → стейл-handle уже снят выше, финализацию run/статуса довершает
+	// новый владелец (не Finish'ить чужой run и не трогать robots.status).
+	owner, oerr := s.deps.Runs.AmIOwner(ctx, h.runID, s.leaseOwnerInstance())
+	if oerr != nil {
+		s.deps.Logger.Warn("onTerm: cannot confirm run ownership, skip finalization",
+			zap.String("robot_id", term.RobotID), zap.String("robot_name", h.robotName), zap.String("run_id", h.runID), zap.Error(oerr))
+		return
+	}
+	if !owner {
+		s.deps.Logger.Warn("onTerm: not the run owner, skip finalization (takeover)",
+			zap.String("robot_id", term.RobotID), zap.String("robot_name", h.robotName), zap.String("run_id", h.runID))
+		return
+	}
 
 	switch term.Reason {
 	case ReasonLastDay:
+		s.metrics.Stop(term.RobotID, string(term.Reason)) // B.7 (AC-HAPPY.3)
 		s.finishRun(ctx, h.runID, store.RobotRunStopped, strPtr("last_day"), nil)
 		if err := s.deps.Robots.MarkStopped(ctx, term.RobotID); err != nil {
-			s.deps.Logger.Warn("mark robot stopped failed", zap.String("robot_id", term.RobotID), zap.Error(err))
+			s.deps.Logger.Warn("mark robot stopped failed", zap.String("robot_id", term.RobotID), zap.String("robot_name", h.robotName), zap.Error(err))
 		}
 		s.backoffFor(term.RobotID).Reset()
 		delete(s.pending, term.RobotID)
 		delete(s.errored, term.RobotID)
 
 	case ReasonStopped:
+		s.metrics.Stop(term.RobotID, string(term.Reason)) // B.7 (AC-HAPPY.3)
 		s.finishRun(ctx, h.runID, store.RobotRunStopped, strPtr("stopped"), nil)
 		if err := s.deps.Robots.MarkStopped(ctx, term.RobotID); err != nil {
-			s.deps.Logger.Warn("mark robot stopped failed", zap.String("robot_id", term.RobotID), zap.Error(err))
+			s.deps.Logger.Warn("mark robot stopped failed", zap.String("robot_id", term.RobotID), zap.String("robot_name", h.robotName), zap.Error(err))
 		}
 		s.backoffFor(term.RobotID).Reset()
 		delete(s.pending, term.RobotID)
 		delete(s.errored, term.RobotID)
 
 	case ReasonLost, ReasonCrash:
+		s.metrics.Crash(term.RobotID, string(term.Reason)) // B.7 (AC-HAPPY.3)
 		emsg := errString(term.Err)
 		s.finishRun(ctx, h.runID, store.RobotRunCrashed, strPtr(string(term.Reason)), &emsg)
 		if err := s.deps.Robots.MarkError(ctx, term.RobotID, emsg); err != nil {
-			s.deps.Logger.Warn("mark robot error failed", zap.String("robot_id", term.RobotID), zap.Error(err))
+			s.deps.Logger.Warn("mark robot error failed", zap.String("robot_id", term.RobotID), zap.String("robot_name", h.robotName), zap.Error(err))
 		}
 		// Авто-рестарт по backoff (краш/потеря цен → рестарт при желаемом running, AC-HAPPY.9/EDGE.12).
 		s.scheduleRestart(h.robot)
@@ -523,6 +753,7 @@ func (s *Supervisor) onTerm(ctx context.Context, term RobotTermination) {
 
 	s.deps.Logger.Info("robot terminated",
 		zap.String("robot_id", term.RobotID),
+		zap.String("robot_name", h.robotName),
 		zap.String("run_id", h.runID),
 		zap.String("reason", string(term.Reason)),
 		zap.Error(term.Err))
@@ -537,12 +768,13 @@ func (s *Supervisor) scheduleRestart(robot *store.Robot) {
 	if !allow {
 		s.errored[robotID] = true
 		delete(s.pending, robotID)
+		s.metrics.SetRestartBackoff(robotID, 0) // лимит исчерпан: обратного отсчёта нет (B.7)
 		// Заметный переход (Задача 3): errored — тупик без повторного упоминания в логах (только один
 		// Warn раньше). Робот «выпадал из поля зрения» до ручного вмешательства/перезапуска процесса.
 		// Error-лог + ErroredHook (метрика на /metrics + внешний алертинг) делают это состояние видимым.
 		msg := "robot auto-restart limit reached: parked in error (errored), manual/backoffice action required"
 		s.deps.Logger.Error(msg,
-			zap.String("robot_id", robotID),
+			zap.String("robot_id", robotID), zap.String("robot_name", robot.Name),
 			zap.Int("consecutive", b.Consecutive()),
 		)
 		if s.deps.ErroredHook != nil {
@@ -551,8 +783,9 @@ func (s *Supervisor) scheduleRestart(robot *store.Robot) {
 		return
 	}
 	s.pending[robotID] = &restartIntent{at: s.deps.Now().Add(delay), robot: robot}
+	s.metrics.SetRestartBackoff(robotID, delay.Seconds()) // текущая backoff-задержка (B.7, AC-HAPPY.3)
 	s.deps.Logger.Info("robot auto-restart scheduled",
-		zap.String("robot_id", robotID), zap.Duration("backoff", delay))
+		zap.String("robot_id", robotID), zap.String("robot_name", robot.Name), zap.Duration("backoff", delay))
 }
 
 // gracefulShutdown — штатный процессный стоп (AC-HAPPY.8): cancel-эквивалент всех активных роботов
@@ -586,7 +819,7 @@ drain:
 		remaining := deadline.Sub(s.deps.Now())
 		if remaining <= 0 {
 			s.deps.Logger.Warn("graceful shutdown timeout exceeded, forcing exit",
-				zap.String("robot_id", h.robotID))
+				zap.String("robot_id", h.robotID), zap.String("robot_name", h.robotName))
 			break drain
 		}
 		select {
@@ -597,11 +830,11 @@ drain:
 			// восстановлен в running (seed) — в отличие от ручного stopped (не воскрешается).
 			s.finishRun(fctx, h.runID, store.RobotRunStopped, strPtr("stopped"), nil)
 			if err := s.deps.Robots.MarkTerminated(fctx, h.robotID); err != nil {
-				s.deps.Logger.Warn("mark robot terminated failed", zap.String("robot_id", h.robotID), zap.Error(err))
+				s.deps.Logger.Warn("mark robot terminated failed", zap.String("robot_id", h.robotID), zap.String("robot_name", h.robotName), zap.Error(err))
 			}
 		case <-s.deps.After(remaining):
 			s.deps.Logger.Warn("graceful shutdown timeout exceeded, forcing exit",
-				zap.String("robot_id", h.robotID))
+				zap.String("robot_id", h.robotID), zap.String("robot_name", h.robotName))
 			break drain
 		}
 	}
@@ -689,14 +922,15 @@ func (s *Supervisor) leaseEnabled() bool {
 
 // warnLeaseConflict — rate-limited Warn о конфликте владения (ErrLeaseHeld, T-28 req 8, AC-HAPPY.10):
 // один лог в 30s на robotID. Источник времени — deps.Now (детерминированные фейковые часы тестов).
-func (s *Supervisor) warnLeaseConflict(robotID string) {
+func (s *Supervisor) warnLeaseConflict(robot *store.Robot) {
+	robotID := robot.ID
 	now := s.deps.Now()
 	if last, ok := s.conflict[robotID]; ok && now.Sub(last) < 30*time.Second {
 		return // ещё не прошло 30s с последнего лога
 	}
 	s.conflict[robotID] = now
 	s.deps.Logger.Warn("robot run held by another instance, retrying next tick",
-		zap.String("robot_id", robotID))
+		zap.String("robot_id", robotID), zap.String("robot_name", robot.Name))
 }
 
 // heartbeat — продление lease всех своих активных run'ов один раз в начале тика (T-28 req 6,

@@ -10,6 +10,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/engine"
 )
 
 // Фейки для unit-тестов ЖЦ супервизора (t-24, задача 4.1). Тесты управляют reconcile/onTerm/
@@ -114,9 +115,14 @@ type fakeRuns struct {
 	// Если живой run'а робота уже принадлежит ДРУГОМУ владельцу, StartRun → ErrLeaseHeld (как БД,
 	// сценарии 7.17/7.18). Пустая → всегда успешный захват (lease-off/простой).
 	liveOwner map[string]string
+	// ownersByRun — runID → владеющий instanceID (для честного AmIOwner по runID, t-30).
+	ownersByRun    map[string]string
+	amIOwnerErr    error   // принудительный сбой AmIOwner (AC-ERR.5)
+	amIOwnerResult *bool   // принудительный результат AmIOwner; nil → честная проверка
 	markRunningCalls int
 	renewCalls       int
 	sweepCalls       int
+	amIOwnerCalls    int
 	finishes         []finishedRun
 	// finishCtxCanceled — финализации на отменённом ctx (антипаттерн graceful-финализации).
 	finishCtxCanceled int
@@ -136,13 +142,33 @@ func (f *fakeRuns) StartRun(ctx context.Context, robotID, ownerInstance string, 
 		owner = "<off>"
 	}
 	f.runSeq++
+	run := &store.RobotRun{ID: fmt.Sprintf("run-%d", f.runSeq), RobotID: robotID, OwnerInstance: &owner}
+	if f.ownersByRun == nil {
+		f.ownersByRun = make(map[string]string)
+	}
+	f.ownersByRun[run.ID] = ownerInstance
 	if ownerInstance != "" {
 		if f.liveOwner == nil {
 			f.liveOwner = make(map[string]string)
 		}
 		f.liveOwner[robotID] = ownerInstance
 	}
-	return &store.RobotRun{ID: fmt.Sprintf("run-%d", f.runSeq), RobotID: robotID, OwnerInstance: &owner}, nil
+	return run, nil
+}
+
+// AmIOwner — честная проверка владения run'ом по перехваченным StartRun-захватам (t-30).
+// amIOwnerResult/amIOwnerErr принудительно управляют результатом (AC-ERR.5).
+func (f *fakeRuns) AmIOwner(ctx context.Context, runID, ownerInstance string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.amIOwnerCalls++
+	if f.amIOwnerErr != nil {
+		return false, f.amIOwnerErr
+	}
+	if f.amIOwnerResult != nil {
+		return *f.amIOwnerResult, nil
+	}
+	return f.ownersByRun[runID] == ownerInstance, nil
 }
 
 func (f *fakeRuns) MarkRunning(ctx context.Context, runID, ownerInstance string) error {
@@ -289,6 +315,7 @@ type fakeRunner struct {
 	stopCalls []string
 	done      chan RobotTermination
 	doneOnce  sync.Once
+	health    engine.HealthInfo // t-26 (E.16): хелс-снимок для up/ready (ErrChOpen по умолч. true)
 }
 
 func newFakeRunner() *fakeRunner {
@@ -305,6 +332,17 @@ func (f *fakeRunner) Stop(reason TerminationReason, err error) {
 }
 func (f *fakeRunner) Done() <-chan RobotTermination { return f.done }
 func (f *fakeRunner) Errors() <-chan error          { return nil }
+// HealthSnapshot — фейковый хелс-снимок (t-26, E.16): по умолчанию жив (ErrChOpen=true), без свечей
+// (LastProcessedAt zero → бутстрап). Поля можно переопределить через fakeRunner снимком.
+func (f *fakeRunner) HealthSnapshot() engine.HealthInfo {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	h := f.health
+	if h.ErrChOpen == false && h.LoopAlive == false && h.LastProcessedAt.IsZero() {
+		h.ErrChOpen = true // default: движок жив, если тест не задал явный снимок
+	}
+	return h
+}
 
 // terminate доставляет итоговое событие и закрывает done (идемпотентно).
 func (f *fakeRunner) terminate(term RobotTermination) {
@@ -478,6 +516,70 @@ func TestSupervisor_Reconcile_StartFailure_MarksError(t *testing.T) {
 	}
 }
 
+// TestSupervisor_Reconcile_StartFailure_NonOwner_SkipsFinalization — t-30 AC-EDGE.5: невладелец
+// (run перехвачен соседом) при сбое старта НЕ Finish'ит чужой run и НЕ пишет MarkError/backoff;
+// финализацию довершает владелец.
+func TestSupervisor_Reconcile_StartFailure_NonOwner_SkipsFinalization(t *testing.T) {
+	e := newEnv(t, runningRobot("r1", "SBER@MISX"))
+	e.factory.err = fmt.Errorf("build runner failed")
+	notOwner := false
+	e.runs.amIOwnerResult = &notOwner
+
+	e.s.reconcile(e.ctx)
+
+	if e.state.marksError != 0 {
+		t.Errorf("невладелец не должен писать MarkError, got=%d", e.state.marksError)
+	}
+	if e.runs.finishCount() != 0 {
+		t.Errorf("невладелец не должен Finish'ить чужой run, finishes=%v", e.runs.finishes)
+	}
+	if _, ok := e.s.pending["r1"]; ok {
+		t.Errorf("невладелец не должен планировать авто-рестарт (pending)")
+	}
+	if _, ok := e.s.active["r1"]; ok {
+		t.Errorf("сбойный старт не должен оставлять активного робота")
+	}
+}
+
+// TestSupervisor_Reconcile_StartFailure_AmIOwnerError_Conservative — t-30 AC-ERR.5: сбой AmIOwner при
+// финализации сбоя старта → консервативный пропуск (не писать статус/run), процесс не падает.
+func TestSupervisor_Reconcile_StartFailure_AmIOwnerError_Conservative(t *testing.T) {
+	e := newEnv(t, runningRobot("r1", "SBER@MISX"))
+	e.factory.err = fmt.Errorf("build runner failed")
+	e.runs.amIOwnerErr = fmt.Errorf("db down")
+
+	e.s.reconcile(e.ctx)
+
+	if e.state.marksError != 0 {
+		t.Errorf("при сбое AmIOwner статус не пишется, got=%d", e.state.marksError)
+	}
+	if e.runs.finishCount() != 0 {
+		t.Errorf("при сбое AmIOwner run не финализируется, finishes=%v", e.runs.finishes)
+	}
+}
+
+// TestSupervisor_OnTerm_NonOwner_SkipsFinalization — t-30 AC-EDGE.5: невладелец в onTerm (стоп/краш)
+// НЕ Finish'ит чужой run и НЕ пишет MarkStopped/MarkError; стейл-handle снимается из active.
+func TestSupervisor_OnTerm_NonOwner_SkipsFinalization(t *testing.T) {
+	e := newEnv(t, runningRobot("r1", "SBER@MISX"))
+	e.s.reconcile(e.ctx) // старт: создаёт run "run-1" и handle в active
+	notOwner := false
+	e.runs.amIOwnerResult = &notOwner
+
+	e.s.onTerm(e.ctx, RobotTermination{RobotID: "r1", Symbol: "SBER@MISX", RunID: "run-1", Reason: ReasonStopped})
+
+	if e.runs.finishCount() != 0 {
+		t.Errorf("невладелец не должен Finish'ить чужой run, finishes=%v", e.runs.finishes)
+	}
+	if e.state.marksStopped != 0 || e.state.marksError != 0 {
+		t.Errorf("невладелец не должен писать статус, got marksStopped=%d marksError=%d",
+			e.state.marksStopped, e.state.marksError)
+	}
+	if _, ok := e.s.active["r1"]; ok {
+		t.Errorf("стейл-handle невладельца должен быть снят из active")
+	}
+}
+
 // TestSupervisor_AutoRestartAfterCrash — AC-HAPPY.9/AC-ERR.1, AC-EDGE.12: краш → Finish(crashed)+MarkError
 // + авто-рестарт по backoff после истечения задержки.
 func TestSupervisor_AutoRestartAfterCrash(t *testing.T) {
@@ -637,6 +739,56 @@ func TestSupervisor_StopByIdempotent(t *testing.T) {
 	e.s.onTerm(e.ctx, RobotTermination{RobotID: "r1", RunID: "run-1", Reason: ReasonStopped})
 	if e.runs.finishCount() != 1 {
 		t.Errorf("двойная финализация должна быть идемпотентной, Finish=%d", e.runs.finishCount())
+	}
+}
+
+// TestSupervisor_StopCycle_NonOwner_NoStop — t-30 AC-EDGE.4: невладелец в STOP-цикле reconcile
+// (желаемое != running, а run принадлежит другому рантайму) НЕ зовёт Stop(ReasonStopped)/MarkStopped;
+// стейл-handle снимается из active.
+func TestSupervisor_StopCycle_NonOwner_NoStop(t *testing.T) {
+	e := newEnv(t, runningRobot("r1", "SBER@MISX"))
+	e.s.reconcile(e.ctx) // старт: активный handle
+	runner := e.factory.created[0]
+
+	rob := runningRobot("r1", "SBER@MISX")
+	rob.Status = store.RobotStatusStopped
+	e.state.setDesired("r1", rob)
+	notOwner := false
+	e.runs.amIOwnerResult = &notOwner
+
+	e.s.reconcile(e.ctx)
+
+	if got := runner.stopReasons(); len(got) != 0 {
+		t.Errorf("невладелец не должен Stop(ReasonStopped) чужого runner'а, got=%v", got)
+	}
+	if e.state.marksStopped != 0 {
+		t.Errorf("невладелец не должен писать MarkStopped, got=%d", e.state.marksStopped)
+	}
+	if _, ok := e.s.active["r1"]; ok {
+		t.Errorf("стейл-handle невладельца должен быть снят из active")
+	}
+}
+
+// TestSupervisor_Start_ErrLeaseHeld_NoEngineNoStatus — t-30 AC-EDGE.11: при ErrLeaseHeld на пути старта
+// (робот уже владеется другим рантаймом) движок/стрим не создаются, active пуст, MarkRunning не
+// вызывается, разделяемый статус не пишется — только пропуск тика.
+func TestSupervisor_Start_ErrLeaseHeld_NoEngineNoStatus(t *testing.T) {
+	e := newEnv(t, runningRobot("r1", "SBER@MISX"))
+	e.runs.liveOwner = map[string]string{"r1": "inst-other"} // другой рантайм уже владеет r1
+
+	e.s.reconcile(e.ctx)
+
+	if e.factory.count() != 0 {
+		t.Errorf("при ErrLeaseHeld движок не должен создаваться, NewRunner=%d", e.factory.count())
+	}
+	if e.runs.markRunningCalls != 0 {
+		t.Errorf("при ErrLeaseHeld MarkRunning не должен вызываться, calls=%d", e.runs.markRunningCalls)
+	}
+	if _, ok := e.s.active["r1"]; ok {
+		t.Errorf("при ErrLeaseHeld робот не должен регистрироваться в active")
+	}
+	if e.state.marksError != 0 {
+		t.Errorf("при ErrLeaseHeld разделяемый статус не должен писаться, got=%d", e.state.marksError)
 	}
 }
 
@@ -859,4 +1011,51 @@ func TestSupervisor_Run_RecoversPanicInReconcile(t *testing.T) {
 
 	cancel()
 	<-done // Run завершился по отмене ctx, без паники наружу
+}
+
+// ——— t-26 (D.12): паник-счётчик shared control-plane ———
+
+// spyPanicMetrics фиксирует инкременты паник-счётчика супервизора (IncRobot/IncShared).
+type spyPanicMetrics struct {
+	mu       sync.Mutex
+	shares   map[string]int
+	robots   map[string]int
+}
+
+func newSpyPanicMetrics() *spyPanicMetrics {
+	return &spyPanicMetrics{shares: map[string]int{}, robots: map[string]int{}}
+}
+func (s *spyPanicMetrics) IncRobot(robotID string) {
+	s.mu.Lock(); defer s.mu.Unlock(); s.robots[robotID]++
+}
+func (s *spyPanicMetrics) IncShared(component string) {
+	s.mu.Lock(); defer s.mu.Unlock(); s.shares[component]++
+}
+func (s *spyPanicMetrics) shared(component string) int {
+	s.mu.Lock(); defer s.mu.Unlock(); return s.shares[component]
+}
+func (s *spyPanicMetrics) robot(robotID string) int {
+	s.mu.Lock(); defer s.mu.Unlock(); return s.robots[robotID]
+}
+
+// TestSupervisor_RunSafe_PanicCounterIncrements — паника control-plane шага через runSafe инкрементирует
+// shared-паник-счётчик по компоненту "supervisor.<step>" (t-26 task-5.2, D.12, AC-HAPPY.7).
+func TestSupervisor_RunSafe_PanicCounterIncrements(t *testing.T) {
+	pm := newSpyPanicMetrics()
+	e := newEnv(t)
+	e.s.panics = pm // прозрачная инъекция: runSafe читает s.panics
+
+	e.s.runSafe("reconcile", func() { panic("boom") })
+	e.s.runSafe("onTerm", func() { panic("boom") })
+
+	if got := pm.shared("supervisor.reconcile"); got != 1 {
+		t.Fatalf("supervisor.reconcile паник-счётчик = %d, ожидался 1", got)
+	}
+	if got := pm.shared("supervisor.onTerm"); got != 1 {
+		t.Fatalf("supervisor.onTerm паник-счётчик = %d, ожидался 1", got)
+	}
+	// per-робот счётчик не трогается runSafe (нет robotID) — only shared.
+	if n := len(pm.robots); n != 0 {
+		t.Fatalf("runSafe не должен инкрементить per-робот счётчик, получено %d robot-записей", n)
+	}
 }

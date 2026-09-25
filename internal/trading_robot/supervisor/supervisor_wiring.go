@@ -32,11 +32,20 @@ func NewSupervisorWithProcessDeps(
 	graceful time.Duration,
 	logger *zap.Logger,
 	instanceID string,
+	metrics supervisorMetrics, // t-26: control-plane метрики супервизора (nil → nop)
+	healthCfg *config.HealthConfig, // t-26: конфиг здоровья (nil → дефолт)
+	healthReg healthRegistry,       // t-26: общий реестр здоровья (nil → nop)
+	schedule scheduleProvider,      // t-26: торговое расписание (nil → no-sessions)
 ) *Supervisor {
 	return NewSupervisor(SupervisorDeps{
-		Robots: service,
-		Runs:   runs,
-		Bus:    bus,
+		Robots:  service,
+		Runs:    runs,
+		Bus:     bus,
+		Metrics: metrics,
+		Panics:  pd.Panics, // t-26 (D.12): общий паник-счётчик супервизора (runSafe/forwarder)
+		Health:  healthCfg, // t-26 (G.22): staleness/ready-пороги, bootstrap-окно, TTL расписания
+		HealthRegistry: healthReg, // t-26 (E.14): публикация up/ready/staleness
+		Schedule: schedule,        // t-26 (F.18): сессии символа
 		NewRunner: func(robot *store.Robot) (RobotRunner, error) {
 			return NewRunnerWithProcessDeps(pd), nil
 		},
