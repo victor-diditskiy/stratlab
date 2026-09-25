@@ -1,0 +1,60 @@
+# Торговый робот `cmd/trading_robot` — документация
+
+Живая торговля (мультироботы, один счёт). Требует `FINAM_API_KEY`. _Единый источник документации архитектуры: содержимое перенесено из корневого `architecture.md`, обогащено диаграммами из `spec/` и переписано на mermaid._
+
+## 🗺 Карта страниц
+
+### Архитектура
+| Страница | Что описывает |
+|---|---|
+| [architecture.md](architecture.md) | Общая картина: назначение, концептуальная модель «желаемое ↔ факт», уровни (процессный / per-роботный), модель исполнения, инварианты, схема связей; процессные потоки счёта — заявок (статус-лента) и сделок (трейд-лента `finam_trades`) |
+| [lifecycle.md](lifecycle.md) | Жизненный цикл робота и run'ов: bootstrap, статусы, lease-владение, авто-рестарт, graceful shutdown, восстановление |
+
+### Компоненты процессного (общего) слоя
+| Страница | Компонент |
+|---|---|
+| [position-book.md](position-book.md) | `PositionBook` — робот-агностичный реестр сегментов книги, статус-автомат позиции, reconciled-гейт |
+| [event-bus.md](event-bus.md) | `AsyncBus` / `InMemoryBus` — асинхронная шина торгового пути |
+| [executor.md](executor.md) | `Executor` — единственный исполнитель заявок, идемпотентность, 3-исходовая модель |
+| [order-management.md](order-management.md) | `OrderPlacer` / `OrderStreamProvider` / `OrderStreamHandler` — заявки и поток счёта, атрибуция, write-through филлов; трейд-лента (t-34): `TradeStreamProvider` / `TradeStreamHandler` / `ApplyTrade` / `ReconcileFromTrades` |
+| [risk-management.md](risk-management.md) | `RiskManager` — определение размера позиции, агрегатные лимиты (t-36), протекции сверки (t-38) |
+| [price-provider.md](price-provider.md) | `RealtimePriceCandleProvider` — мультисимвольные цены realtime, shared-stream, backpressure |
+| [run-manager.md](run-manager.md) | `RunManager` + lease — жизненный цикл run'ов и владение между процессами |
+| [robot-service.md](robot-service.md) | `RobotService` — желаемое состояние роботов (`robot.status`) |
+| [store.md](store.md) | Store-слой: `robots`, `robot_runs`, `finam_orders`, `finam_positions`, `finam_trades`; сверка DB↔брокер |
+
+### Компоненты per-роботного слоя (`Runner`)
+| Страница | Компонент |
+|---|---|
+| [runner.md](runner.md) | `Runner`, фабрика стратегий, проводка (`wireStrategyFactory`), фоновая сверка символа |
+| [position-facade.md](position-facade.md) | `RobotPositionFacade` — фасад позиции робота (поверхность на свой сегмент) |
+| [engine.md](engine.md) | `Engine` — цикл свечей, эскалация, WarmUp |
+| [strategy.md](strategy.md) | `FuturesUniversalClassic` — стратегия решений |
+
+### Инфраструктура
+| Страница | Что описывает |
+|---|---|
+| [observability.md](observability.md) | Метрики, здоровье, управление, журналирование; трейд-лента: `trading_trade_stream_*` и `trading_trade_recovery_*` |
+
+## Итоговые разделы README
+README.md ссылается на эту страницу (`docs/robot/README.md`) из раздела «Торговый робот». Корневой `architecture.md` заменён указателем сюда (единый источник).
+
+## Связь с задачами `spec/`
+| Задача | Раздел |
+|---|---|
+| t-20/t-21 — каркас/рефакторинг робота | architecture, runner, engine, strategy |
+| t-22 — async-bus, executor, position | event-bus, executor, position-book |
+| t-23/t-32 — рефакторинг position-manager | position-book, position-facade |
+| t-24 — multi-robot/supervisor | architecture, lifecycle, runner |
+| t-25/t-29 — ценовой провайдер | price-provider |
+| t-26 — метрики | observability |
+| t-27 — персистентное closing | position-book, lifecycle |
+| t-28 — lease/владение | run-manager, lifecycle |
+| t-30 — runtime-run-fixes | runner, lifecycle |
+| t-31 — order-restoration | executor, order-management |
+| t-33/t-36/t-38 — риск | risk-management |
+| t-34/t-40 — атрибуция филлов, трейд-лента | order-management, position-book, store, observability |
+| t-35 — сверка DB↔broker | store, order-management |
+| t-37 — order-interleaving | position-book, executor |
+| t-39 — lifecycle-position-recovery | position-book, lifecycle |
+| t-41 — strategy-warmup | engine, strategy |

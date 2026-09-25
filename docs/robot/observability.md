@@ -1,0 +1,66 @@
+# Observability — наблюдаемость робота
+
+Метрики, здоровье, управление и журналирование. Задача t-26 (метрики торгового пути), общая инфраструктура процесса.
+
+## 1. Метрики (Prometheus)
+
+- Экспонируются на `/metrics` по схеме `trading_*`.
+- Покрывают **торговый путь**: события шины, размещённые заявки, статусы позиций, `ExecutionRequest`/`ExecutionResult` по исходам (`Success`/`Failed`/`Unknown`).
+- `Metrics` / `TradingRecorder` / `RunMetrics` — счётчики и гистограммы пути.
+
+## 2. Health и управление
+
+- Liveness/readiness — живость процесса и готовность принимать торговлю.
+- Управление роботами — через желаемое состояние в БД (см. [robot-service.md](robot-service.md)), не через runtime-команды.
+
+## 3. Журналирование (zap)
+
+- `go.uber.org/zap` + `lumberjack.v2` (ротация файлов).
+- Порядок полей — `orderedCore` (логер-инфраструктура).
+- Уровни: `Warn` на нефатальные сбои (например, сбой `WarmUp` в [engine.md](engine.md#3-warmup-t-41)), `Error` на эскалации.
+
+## 4. Трейд-лента: метрики, readiness, дашборд (t-34)
+
+Добавляет наблюдаемость исполнений (цены/проскальзывание/доходность), атрибуции, сходимости двух лент и
+восстановления. Состав и обоснование опциональности — в `spec/t-34` constraints §7.
+
+- **Здоровье стрима** {account}: `trading_trade_stream_lost_total`, `trading_trade_stream_reconnected_total`,
+  `trading_trade_stream_reconnect_exhausted_total` (реализация `monitoring.TradeStreamMetrics`, регистрируется один
+  раз при старте через `Metrics.NewTradeStreamMetrics`, подключается в `TradeStreamProvider.SetTradeStreamMetrics`).
+  Потеря/реконнект/исчерпание атрибутируются **счётом** (потребитель трейд-ленты — процесс, а не робот).
+- **Восстановление** (`ReconcileFromTrades`, регистрируется в `TradingRecorder`/`metrics.go`):
+  `trading_trade_recovery_retried_total` (счётчик ретраируемых попыток `GetTrades` сверх первой),
+  `trading_trade_recovery_duration_seconds` (длительность восстановления). Process-wide, robot-лейбла нет.
+- **Качество исполнения** {robot,symbol}: histogram `trading_slippage_entry`/`trading_slippage_exit`
+  (модуль `|fill − signal|`, ≥0), histogram `trading_profit`; gauge `trading_positions_partial_entry`
+  (`|вход − size| > tol`, WARN); gauge `trading_positions_unconverged`.
+- **Атрибуция/классификация** {robot,method=order_id|comment}: `trading_trades_attributed_total`,
+  `trading_trades_rejected_external_total`, gauge `trading_trades_unclassified`, `trading_trades_replayed_total`.
+- **Сходимость/сверка**: `trading_volume_mismatch_total` (рассинхрон вход!=выход), `trading_partial_entry_total`.
+- **Персист**: `trading_trade_persist_fail_total` (фатальный сбой вставки → критическая остановка).
+- **Задержка и очередь**: `trading_trade_lag_seconds` (transact_at → обработка), `trading_position_event_queue_depth`
+  (contention per-position мьютекса двух лент).
+
+> Перечисленные в этой секции `trading_*`-метрики — целевой наблюдаемый контур (см. `spec/t-34 constraints §7`).
+> В коде к текущему моменту **зарегистрированы** потokовые счётчики `trading_trade_stream_*` (три counter {account})
+> и восстановительные `trading_trade_recovery_retried_total` / `trading_trade_recovery_duration_seconds`; прочие
+> (slippage/profit/атрибуция/лаг и т.п.) описаны в дашборде и подключаются по мере готовности соответствующих
+> обработчиков.
+
+### Readiness
+- Потеря трейд-стрима **нефатальна** (fallback `GetTrades`) → влияет на readiness, не на liveness.
+- `/readyz`: `trade_stream_exhausted`; «закрытые позиции, не сведённые дольше grace» (`unconverged`) — порог/grace
+  задаётся конфигом (сходимость и grace-политика остаются за t-38/t-39).
+- Сводка `/health/robots` per-робот: число неклассифицированных трейдов и `unconverged`.
+
+### Dashboard
+Grafana-дашборд `deploy/observability/grafana/dashboards/t-34-trade-stream-metrics.json` (один на сервис;
+монтируется compose'ом observability-стека, см. скилл `observability`) покрывает все вышеуказанные метрики
+(в т.ч. `trading_trade_recovery_retried_total`).
+
+## 5. Связанные
+
+- [architecture.md](architecture.md), [event-bus.md](event-bus.md) — где рождаются события пути.
+- [executor.md](executor.md) — 3-исходовая модель и метрики исходов.
+- [order-management.md](order-management.md#6-трейд-лента-только-исполнения-t-34) — трейд-лента и метрики.
+- Задачи: t-26, t-34 (трейд-лента/наблюдаемость).

@@ -1,0 +1,14 @@
+# Провижининг источника данных Prometheus в Grafana.
+# Монтируется в /etc/grafana/provisioning/datasources/ и подхватывается при старте.
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: finam-prom
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090   # имя сервиса внутри docker-сети compose
+    isDefault: true
+    editable: true
+    jsonData:
+      timeInterval: 15s           # совпадает со scrape_interval прометейуса
