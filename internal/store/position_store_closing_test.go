@@ -41,11 +41,13 @@ func TestPositionStore_MarkClosingAndRevert(t *testing.T) {
 
 	events, err := stores.Positions.GetPositionEventsByPositionID(ctx, p.ID)
 	require.NoError(t, err)
-	require.Len(t, events, 3, "создание + open + closing = 3 события")
-	assert.Equal(t, PositionStatusOpen, events[2].FromStatus)
-	assert.Equal(t, PositionStatusClosing, events[2].ToStatus)
-	require.NotNil(t, events[2].OrderID)
-	assert.Equal(t, "close-1", *events[2].OrderID)
+	// Позиция создана сразу open (CreatePosition со Status=Open пишет одно событие создания),
+	// поэтому всего событий 2: [create(open), open→closing].
+	require.Len(t, events, 2, "создание(open) + closing = 2 события")
+	assert.Equal(t, PositionStatusOpen, events[1].FromStatus)
+	assert.Equal(t, PositionStatusClosing, events[1].ToStatus)
+	require.NotNil(t, events[1].OrderID)
+	assert.Equal(t, "close-1", *events[1].OrderID)
 
 	// closing → open (треб. 3, Q5): close_order_id очищен.
 	require.NoError(t, stores.Positions.RevertClosing(ctx, p.ID))
@@ -71,7 +73,7 @@ func TestPositionStore_ClosePositionFromClosing(t *testing.T) {
 	require.NoError(t, stores.Positions.CreatePosition(ctx, p))
 	require.NoError(t, stores.Positions.MarkClosing(ctx, p.ID, "c1", time.Now().UTC()))
 
-	require.NoError(t, stores.Positions.ClosePosition(ctx, p.ID, "c1", time.Now().UTC(), nil, nil, nil))
+	require.NoError(t, stores.Positions.ClosePosition(ctx, p.ID, "c1", time.Now().UTC()))
 	got, err := stores.Positions.GetPositionByID(ctx, p.ID)
 	require.NoError(t, err)
 	assert.Equal(t, PositionStatusClosed, got.Status)
@@ -172,20 +174,76 @@ func TestPositionStore_InvalidTransitionsClosing(t *testing.T) {
 		Status: PositionStatusOpen, OpenedAt: time.Now().UTC(), OpenOrderID: strPtr("o"), Exchange: "finam",
 	}
 	require.NoError(t, stores.Positions.CreatePosition(ctx, openP))
+	// RevertClosing из already-open — идемпотентный no-op (toStatus==open, AC-EDGE.10), НЕ ошибка.
 	err = stores.Positions.RevertClosing(ctx, openP.ID)
-	require.ErrorIs(t, err, ErrPositionInvalidTransition, "RevertClosing только из closing")
+	require.NoError(t, err, "RevertClosing из open идемпотентен (уже open → no-op)")
 }
 
-// TestPositionStore_GetClosingOrOpenPositionsByRobot — выборка open+closing робота (треб. 5),
-// фильтрует draft/closed.
-func TestPositionStore_GetClosingOrOpenPositionsByRobot(t *testing.T) {
+// TestPositionStore_MarkFailedFromClosingInvalid — t-43 (T-4.2/T-5, баг №1): ПРЯМОЙ переход closing → failed
+// НЕДОПУСТИМ: MarkFailed не имеет closing среди from-statuses. Это и есть корень бага №1 (прежняя
+// failInconsistentClosing звала MarkFailed на closing и получала ErrPositionInvalidTransition). Выход из
+// closing — только RevertClosing (валидный closing → open).
+func TestPositionStore_MarkFailedFromClosingInvalid(t *testing.T) {
 	db, cleanup := setupRobotInfraTestDB(t)
 	defer cleanup()
 
 	stores := NewStore(db)
 	ctx := context.Background()
-	robot := insertRobot(t, ctx, stores, "pos-closing-open-sel")
-	other := insertRobot(t, ctx, stores, "pos-closing-open-other")
+	robot := insertRobot(t, ctx, stores, "pos-fail-from-closing")
+
+	p := &FinamPosition{
+		RobotID: robot.ID, Symbol: "CRU6@RTSX", Side: "BUY",
+		Status: PositionStatusOpen, OpenedAt: time.Now().UTC(), OpenOrderID: strPtr("o1"), Exchange: "finam",
+	}
+	require.NoError(t, stores.Positions.CreatePosition(ctx, p))
+	require.NoError(t, stores.Positions.MarkClosing(ctx, p.ID, "close-1", time.Now().UTC()))
+
+	// closing → failed — невалидно (T-4.2).
+	err := stores.Positions.MarkFailed(ctx, p.ID, "closing_inconsistent")
+	require.ErrorIs(t, err, ErrPositionInvalidTransition, "closing → failed недопустим (баг №1)")
+
+	got, err := stores.Positions.GetPositionByID(ctx, p.ID)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, PositionStatusClosing, got.Status, "статус не изменился после невалидного перехода")
+}
+
+// TestPositionStore_ClosingOpenFailedValid — t-43 (T-5): корректный выход из закрытия при рассинхроне —
+// closing → open (RevertClosing), затем open → failed (MarkFailed из open) — цепочка валидна (T-4.2:
+// closing сам в failed не идёт, но через revert это достижимо как open → failed).
+func TestPositionStore_ClosingOpenFailedValid(t *testing.T) {
+	db, cleanup := setupRobotInfraTestDB(t)
+	defer cleanup()
+
+	stores := NewStore(db)
+	ctx := context.Background()
+	robot := insertRobot(t, ctx, stores, "pos-close-open-failed")
+
+	p := &FinamPosition{
+		RobotID: robot.ID, Symbol: "CRU6@RTSX", Side: "BUY",
+		Status: PositionStatusOpen, OpenedAt: time.Now().UTC(), OpenOrderID: strPtr("o1"), Exchange: "finam",
+	}
+	require.NoError(t, stores.Positions.CreatePosition(ctx, p))
+	require.NoError(t, stores.Positions.MarkClosing(ctx, p.ID, "close-1", time.Now().UTC()))
+	require.NoError(t, stores.Positions.RevertClosing(ctx, p.ID))
+	require.NoError(t, stores.Positions.MarkFailed(ctx, p.ID, "open_not_confirmed"))
+
+	got, err := stores.Positions.GetPositionByID(ctx, p.ID)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, PositionStatusFailed, got.Status, "closing → open → failed — валидная цепочка")
+}
+
+// TestPositionStore_GetHeldPositionsByRobot — выборка open+closing+opening робота (треб. 5, t-32),
+// фильтрует draft/closed.
+func TestPositionStore_GetHeldPositionsByRobot(t *testing.T) {
+	db, cleanup := setupRobotInfraTestDB(t)
+	defer cleanup()
+
+	stores := NewStore(db)
+	ctx := context.Background()
+	robot := insertRobot(t, ctx, stores, "pos-hold-sel")
+	other := insertRobot(t, ctx, stores, "pos-hold-other")
 
 	mk := func(r *Robot, sym, side, status string) *FinamPosition {
 		p := &FinamPosition{RobotID: r.ID, Symbol: sym, Side: side,
@@ -195,15 +253,16 @@ func TestPositionStore_GetClosingOrOpenPositionsByRobot(t *testing.T) {
 	}
 	open1 := mk(robot, "CRU6@RTSX", "BUY", PositionStatusOpen)
 	mk(robot, "CRH6@RTSX", "SELL", PositionStatusClosing)
+	mk(robot, "GZR9@RTSX", "BUY", PositionStatusOpening) // t-32: held opening
 	mk(robot, "SBER@TQBR", "BUY", PositionStatusDraft)
 	mk(other, "CRU6@RTSX", "BUY", PositionStatusClosing) // чужой робот
 
-	got, err := stores.Positions.GetClosingOrOpenPositionsByRobot(ctx, robot.ID)
+	got, err := stores.Positions.GetHeldPositionsByRobot(ctx, robot.ID)
 	require.NoError(t, err)
 	ids := map[string]bool{}
 	for _, p := range got {
 		ids[p.ID] = true
 	}
-	assert.Len(t, got, 2, "должны попасть open+closing своего робота (draft и чужой excluded)")
+	assert.Len(t, got, 3, "должны попасть open+closing+opening своего робота (draft и чужой excluded)")
 	assert.True(t, ids[open1.ID])
 }

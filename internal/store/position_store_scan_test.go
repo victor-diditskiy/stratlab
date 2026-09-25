@@ -61,6 +61,11 @@ func assignScanValue(dest, v interface{}) {
 			dd := v.(decimal.Decimal)
 			*d = &dd
 		}
+	case **float64:
+		if v != nil {
+			f := v.(float64)
+			*d = &f
+		}
 	case *time.Time:
 		if v != nil {
 			*d = v.(time.Time)
@@ -78,6 +83,8 @@ func TestPositionScan_DraftWithNullOpenedAt(t *testing.T) {
 		nil,                // close_order_id
 		nil, nil, nil, nil, // open/close price, commission, pnl
 		"finam", created, created,
+		// t-34: новые колонки (size, signal_*/fill/profit/slippage) — NULL у draft
+		nil, nil, nil, nil, nil, nil, nil, nil,
 	}}
 
 	p, err := positionScan(row)
@@ -98,6 +105,8 @@ func TestPositionScan_OpenPositionWithTimes(t *testing.T) {
 		opened, closed, openID, closeID,
 		openPrice, decimal.NewFromFloat(101.0), decimal.NewFromFloat(1.2), decimal.NewFromFloat(50),
 		"finam", created, created,
+		// t-34: новые колонки (size, signal_*/fill/profit/slippage) — NULL у draft
+		nil, nil, nil, nil, nil, nil, nil, nil,
 	}}
 
 	p, err := positionScan(row)

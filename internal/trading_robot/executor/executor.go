@@ -45,7 +45,9 @@ import (
 // Executor размещает заявку с меткой comment (треб. 12g, AC-HAPPY.17): единственный, кто знает
 // robotID/positionID/side (из ExecutionRequest) — он формирует comment и передаёт в placer.
 type orderPlacer interface {
-	PlaceOrderWithComment(ctx context.Context, side v1.Side, symbol string, size int, comment string) (*orders.Order, *orders.OrderState, error)
+	// PlaceOrderWithComment размещает заявку с десятичным размером (t-34 §10): дробные лоты
+	// доходят до брокера без потери дроби (размер — decimal, направление — side).
+	PlaceOrderWithComment(ctx context.Context, side v1.Side, symbol string, size decimal.Decimal, comment string) (*orders.Order, *orders.OrderState, error)
 }
 
 // orderStore — узкая персистентность заявок в finam_orders (реализуется *store.OrderStore).
@@ -57,20 +59,23 @@ type orderStore interface {
 
 // metricsRecorder — счётчики исполнения (новая поверхность, треб. 30, phase-7). По умолчанию no-op
 // (провязка в monitoring/metrics.go — на этапе метрик; счётчик execution_failure_total — AC-ERR.1).
+//
+// t-26 (M2, AC-HAPPY.1): ВСЕ методы несут robotID (из ExecutionRequest, треб. A.3): исполнитель —
+// общий на процесс, robotID исполнитель знает из req.RobotID, поэтому атрибуция не теряется.
 type metricsRecorder interface {
-	ExecutionRequested(symbol string)
-	ExecutionSucceeded(symbol string)
-	ExecutionFailed(symbol string)
-	OrderPlaceObserve(symbol string, seconds float64)
+	ExecutionRequested(robotID, symbol string)
+	ExecutionSucceeded(robotID, symbol string)
+	ExecutionFailed(robotID, symbol string)
+	OrderPlaceObserve(robotID string, seconds float64)
 }
 
 // nopMetrics — пустая реализация metricsRecorder по умолчанию.
 type nopMetrics struct{}
 
-func (nopMetrics) ExecutionRequested(string)         {}
-func (nopMetrics) ExecutionSucceeded(string)         {}
-func (nopMetrics) ExecutionFailed(string)            {}
-func (nopMetrics) OrderPlaceObserve(string, float64) {}
+func (nopMetrics) ExecutionRequested(string, string)  {}
+func (nopMetrics) ExecutionSucceeded(string, string)  {}
+func (nopMetrics) ExecutionFailed(string, string)     {}
+func (nopMetrics) OrderPlaceObserve(string, float64)  {}
 
 // Executor — единственный исполнитель заявок (треб. 12). ОБЩИЙ на процесс (A2): метрики — процессные
 // (M4, треб. 35); per-роботная семантика общего Executor — будущий задел (T-24), поведение в T-23 не
@@ -125,19 +130,36 @@ func (e *Executor) SetMetricsRecorder(r metricsRecorder) {
 // Success:false, Critical:true → воркер/фасад эскалирует робота. Функция сама error не возвращает:
 // все исходы (в т.ч. отказ брокера) — детерминированные бизнес-исходы, а не ошибки цепочки.
 func (e *Executor) Place(ctx context.Context, req *events.ExecutionRequest) (*events.ExecutionResult, error) {
-	// (1) Короткий Lock — дедуп и счётчик ДО сети (AC-RACE.1).
+	// (1) Короткий Lock — дедуп по RequestID ДО сети (AC-RACE.1).
 	e.mu.Lock()
 	if _, dup := e.seen[req.RequestID]; dup {
 		e.mu.Unlock()
 		e.logger.Debug("duplicate execution request ignored",
-			zap.String("robot_id", req.RobotID), zap.String("run_id", req.RunID),
+			zap.String("robot_id", req.RobotID), zap.String("robot_name", req.RobotName), zap.String("run_id", req.RunID),
 			zap.String("request_id", req.RequestID.String()), zap.String("symbol", req.Symbol))
 		return nil, nil
 	}
 	e.seen[req.RequestID] = struct{}{}
 	metrics := e.metrics
 	e.mu.Unlock()
-	metrics.ExecutionRequested(req.Symbol)
+	return e.place(ctx, req, metrics)
+}
+
+// PlaceRetry размещает близ-ордер ПОВТОРНО БЕЗ подавления дубликатом по RequestID (t-43, T-3/AC-EDGE.6):
+// фасад зовёт его ТОЛЬКО после подтверждённого «заявка не создана» (err != nil ИЛИ !Success && !Critical)
+// и строго последовательно — повторного двойного размещения не возникает. Обычный Place и его дедуп не
+// меняются (дедуп продолжает защищать at-least-once-доставку исходного логического запроса). В остальном
+// поведение идентично Place (размещение + персист + результат).
+func (e *Executor) PlaceRetry(ctx context.Context, req *events.ExecutionRequest) (*events.ExecutionResult, error) {
+	e.mu.Lock()
+	metrics := e.metrics
+	e.mu.Unlock()
+	return e.place(ctx, req, metrics)
+}
+
+// place — общий внутренний путь размещения/персиста для Place и PlaceRetry (вызывается вне RequestID-дедупа).
+func (e *Executor) place(ctx context.Context, req *events.ExecutionRequest, metrics metricsRecorder) (*events.ExecutionResult, error) {
+	metrics.ExecutionRequested(req.RobotID, req.Symbol)
 
 	// (2) Вне лока — размещение ордера у брокера (таймаут ограничен OrderPlaceTimeout).
 	// Латентность запроса к брокеру фиксируется в order_place_duration (треб. 30, V-22).
@@ -149,14 +171,14 @@ func (e *Executor) Place(ctx context.Context, req *events.ExecutionRequest) (*ev
 	placeStart := time.Now()
 	order, state, err := e.placer.PlaceOrderWithComment(placeCtx, req.Side, req.Symbol, req.Size, comment)
 	cancel()
-	metrics.OrderPlaceObserve(req.Symbol, time.Since(placeStart).Seconds())
+	metrics.OrderPlaceObserve(req.RobotID, time.Since(placeStart).Seconds())
 	if err != nil {
 		// AC-ERR.1: сбой размещения → result{success:false}; воркер применит draft→failed.
-		metrics.ExecutionFailed(req.Symbol)
+		metrics.ExecutionFailed(req.RobotID, req.Symbol)
 		e.logger.Warn("order placement failed",
-			zap.String("robot_id", req.RobotID), zap.String("run_id", req.RunID),
+			zap.String("robot_id", req.RobotID), zap.String("robot_name", req.RobotName), zap.String("run_id", req.RunID),
 			zap.String("request_id", req.RequestID.String()), zap.String("symbol", req.Symbol),
-			zap.String("side", sideString(req.Side)), zap.Int("size", req.Size), zap.Error(err))
+			zap.String("side", sideString(req.Side)), zap.String("size", req.Size.String()), zap.Error(err))
 		return &events.ExecutionResult{
 			RequestID: req.RequestID,
 			Success:   false,
@@ -169,12 +191,12 @@ func (e *Executor) Place(ctx context.Context, req *events.ExecutionRequest) (*ev
 	// уже размещён у брокера, но при сбое сохранения продолжение торговли с рассинхронизацией
 	// (ордер без записи в finam_orders) недопустимо — немедленный Critical-исход.
 	if err := e.persistOrder(ctx, req, order, state); err != nil {
-		metrics.ExecutionFailed(req.Symbol)
+		metrics.ExecutionFailed(req.RobotID, req.Symbol)
 		// K1/AC-ERR.6/7: ордер размещён у брокера, но заявка НЕ сохранена — КРИТИЧЕСКИЙ сбой
 		// (рассинхронизация: ордер без записи в finam_orders). Executor сам не останавливает робота —
 		// возвращает Success:false, Critical:true, а воркер/фасад эскалирует робота per-робот.
 		e.logger.Error("CRITICAL order placed but not persisted",
-			zap.String("robot_id", req.RobotID), zap.String("run_id", req.RunID),
+			zap.String("robot_id", req.RobotID), zap.String("robot_name", req.RobotName), zap.String("run_id", req.RunID),
 			zap.String("request_id", req.RequestID.String()), zap.String("symbol", req.Symbol), zap.Error(err))
 		return &events.ExecutionResult{
 			RequestID: req.RequestID,
@@ -185,13 +207,13 @@ func (e *Executor) Place(ctx context.Context, req *events.ExecutionRequest) (*ev
 	}
 
 	// (4) Исход успеха (12d: success = задача принята + заявка сохранена).
-	metrics.ExecutionSucceeded(req.Symbol)
+	metrics.ExecutionSucceeded(req.RobotID, req.Symbol)
 	e.logger.Info("order placed",
-		zap.String("robot_id", req.RobotID), zap.String("run_id", req.RunID),
+		zap.String("robot_id", req.RobotID), zap.String("robot_name", req.RobotName), zap.String("run_id", req.RunID),
 		zap.String("request_id", req.RequestID.String()),
 		zap.String("order_id", orderIDOf(state)),
 		zap.String("symbol", req.Symbol), zap.String("side", sideString(req.Side)),
-		zap.Int("size", req.Size), zap.String("position_id", req.PositionID))
+		zap.String("size", req.Size.String()), zap.String("position_id", req.PositionID))
 	return &events.ExecutionResult{
 		RequestID:      req.RequestID,
 		OrderID:        orderIDOf(state),
@@ -205,15 +227,16 @@ func (e *Executor) Place(ctx context.Context, req *events.ExecutionRequest) (*ev
 func (e *Executor) persistOrder(ctx context.Context, req *events.ExecutionRequest, order *orders.Order, state *orders.OrderState) error {
 	status := ordersStatusString(state)
 	o := &store.FinamOrder{
-		OrderID:        orderIDOf(state),
+		OrderID:        orderIDOf(state), // непустой ключ: OrderId, иначе фолбэк ExecId (orderIDOf)
+		ExecID:         state.ExecId,     // связка OrderId/ExecId (t-42, баг №2): атрибуция по любому ключу
 		RobotID:        strPtr(req.RobotID),
 		RunID:          strPtr(req.RunID),
 		PositionID:     req.PositionID,
 		Side:           sideString(req.Side),
 		Symbol:         req.Symbol,
 		Status:         &status,
-		Quantity:       gdecToInt64(order.Quantity),
-		FilledQuantity: gdecToInt64(state.ExecutedQuantity),
+		Quantity:       gdecToDecimal(order.Quantity),
+		FilledQuantity: gdecToDecimal(state.ExecutedQuantity),
 		TransactAt:     tsToTimePtr(state.TransactAt),
 	}
 	if _, err := e.orders.CreateOrder(ctx, o); err != nil {
@@ -268,7 +291,21 @@ func tsToTimePtr(ts *timestamppb.Timestamp) *time.Time {
 	return &t
 }
 
+// gdecToDecimal конвертирует google-type decimal (строка value) в shopspring decimal (t-34 §10:
+// дробные лоты персистятся в NUMERIC без потери). nil/пустая строка → decimal.Zero.
+func gdecToDecimal(d *decimalpb.Decimal) decimal.Decimal {
+	if d == nil || d.Value == "" {
+		return decimal.Zero
+	}
+	dec, err := decimal.NewFromString(d.Value)
+	if err != nil {
+		return decimal.Zero
+	}
+	return dec
+}
+
 // gdecToInt64 конвертирует google-type decimal (строка value) в int64 (ДЕС.часть отбрасывается).
+// Используется для ExecutionResult.FilledQuantity (int64-протокол результата размещения).
 func gdecToInt64(d *decimalpb.Decimal) int64 {
 	if d == nil || d.Value == "" {
 		return 0

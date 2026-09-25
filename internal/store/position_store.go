@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/pkg/errors"
-	"github.com/shopspring/decimal"
 )
 
 // PositionStore — репозиторий позиций робота (R3); двухфазное создание c enum status
@@ -57,21 +56,23 @@ func (s *PositionStore) inTx(ctx context.Context, fn func(tctx context.Context) 
 	return nil
 }
 
-const positionColumns = "id, robot_id, run_id, symbol, side, status, opened_at, closed_at, open_order_id, close_order_id, open_price, close_price, commission, pnl, exchange, created_at, updated_at"
+const positionColumns = "id, robot_id, run_id, symbol, side, status, opened_at, closed_at, open_order_id, close_order_id, open_price, close_price, commission, pnl, exchange, created_at, updated_at, size, signal_entry_price, signal_exit_price, entry_fill_price, exit_fill_price, profit, slippage_entry, slippage_exit"
 
 // positionScan сканирует строку в FinamPosition.
 func positionScan(scanner interface{ Scan(...interface{}) error }) (*FinamPosition, error) {
 	var p FinamPosition
 	// opened_at может быть NULL (draft-позиция до размещения заявки, треб. 12c/AC-HAPPY.2),
 	// поэтому сканируется через sql.NullTime (нельзя писать NULL в time.Time напрямую).
-	// Прочие nullable-поля (ClosedAt/order-id/цены) — одиночные указатели, database/sql
-	// сам проставляет NULL → nil.
+	// Прочие nullable-поля (ClosedAt/order-id/цены/size/агрегаты t-34) — одиночные указатели,
+	// database/sql сам проставляет NULL → nil (сканирование в **T).
 	var openedAt sql.NullTime
 	err := scanner.Scan(
 		&p.ID, &p.RobotID, &p.RunID, &p.Symbol, &p.Side, &p.Status,
 		&openedAt, &p.ClosedAt, &p.OpenOrderID, &p.CloseOrderID,
 		&p.OpenPrice, &p.ClosePrice, &p.Commission, &p.Pnl,
 		&p.Exchange, &p.CreatedAt, &p.UpdatedAt,
+		&p.Size, &p.SignalEntryPrice, &p.SignalExitPrice, &p.EntryFillPrice,
+		&p.ExitFillPrice, &p.Profit, &p.SlippageEntry, &p.SlippageExit,
 	)
 	if err != nil {
 		return nil, err
@@ -92,10 +93,11 @@ func (s *PositionStore) CreatePosition(ctx context.Context, p *FinamPosition) er
 
 		row := s.getDB(tctx).QueryRowContext(tctx, `
 			INSERT INTO finam_positions
-				(robot_id, run_id, symbol, side, status, opened_at, open_order_id, exchange)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+				(robot_id, run_id, symbol, side, status, opened_at, open_order_id, exchange, size, signal_entry_price)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 			RETURNING id`,
 			p.RobotID, p.RunID, p.Symbol, p.Side, p.Status, openedAt, p.OpenOrderID, p.Exchange,
+			p.Size, p.SignalEntryPrice,
 		)
 		if err := row.Scan(&p.ID); err != nil {
 			return errors.Wrapf(err, "failed to create position for robot %s", p.RobotID)
@@ -142,10 +144,11 @@ func (s *PositionStore) getPositionsByRobotStatus(ctx context.Context, robotID, 
 	return s.getPositionsByRobotStatusIn(ctx, robotID, status)
 }
 
-// GetClosingOrOpenPositionsByRobot возвращает позиции робота со статусом open ИЛИ closing
-// (t-27 треб. 5): единый набор для восстановления и сверки закрываемых позиций (AC-HAPPY.4/5/6).
-func (s *PositionStore) GetClosingOrOpenPositionsByRobot(ctx context.Context, robotID string) ([]*FinamPosition, error) {
-	return s.getPositionsByRobotStatusIn(ctx, robotID, PositionStatusOpen, PositionStatusClosing)
+// GetHeldPositionsByRobot возвращает позиции робота со статусом open | closing | opening (t-32):
+// единый набор held-позиций для восстановления и сверки (AC-HAPPY.4/5/6, AC-HAPPY-RESTORE.8).
+// opening — персистентный transient открытия, поднимается при восстановлении параллельно open/closing.
+func (s *PositionStore) GetHeldPositionsByRobot(ctx context.Context, robotID string) ([]*FinamPosition, error) {
+	return s.getPositionsByRobotStatusIn(ctx, robotID, PositionStatusOpen, PositionStatusClosing, PositionStatusOpening)
 }
 
 // getPositionsByRobotStatusIn выбирает позиции робота, чей статус входит в statuses.
@@ -193,9 +196,10 @@ func (s *PositionStore) CountByStatus(ctx context.Context, status string) (int64
 	return n, nil
 }
 
-// MarkOpen переводит draft → open, проставляет open_order_id и opened_at, атомарно с записью
-// аудита (треб. 12c/26, решение [D]). Идемпотентен (AC-EDGE.10): повторный вызов для уже
-// открытой позиции — no-op; переход не из draft — ошибка.
+// MarkOpen переводит draft|opening → open, проставляет open_order_id и opened_at, атомарно с записью
+// аудита (треб. 12c/26, решение [D]): opening фиксируется в подтверждённую open (single-author —
+// только по подтверждённому fill; t-32). Идемпотентен (AC-EDGE.10): повторный вызов для уже открытой
+// позиции — no-op; переход не из draft|opening — ошибка.
 func (s *PositionStore) MarkOpen(ctx context.Context, id, openOrderID string, openedAt time.Time) error {
 	return s.transition(ctx, id, PositionStatusOpen, func(tctx context.Context, p *FinamPosition) error {
 		res, err := s.getDB(tctx).ExecContext(tctx, `
@@ -211,12 +215,12 @@ func (s *PositionStore) MarkOpen(ctx context.Context, id, openOrderID string, op
 			return errors.Wrapf(ErrPositionNotFound, "position %s to open", id)
 		}
 		return nil
-	}, openOrderID, nil, PositionStatusDraft)
+	}, openOrderID, nil, PositionStatusDraft, PositionStatusOpening)
 }
 
-// MarkFailed переводит draft|open → failed (сбой исполнения, откат «зависшего» draft либо
+// MarkFailed переводит draft|opening|open → failed (сбой исполнения, откат «зависшего» draft либо
 // phantom-open open_not_confirmed, AC-ERR.1/26a, t-27 треб. 12), атомарно с записью аудита.
-// Идемпотентен для already-failed; переход не из draft|open — ошибка.
+// Идемпотентен для already-failed; переход не из draft|opening|open — ошибка.
 // reason используется только для логируемого/диагностируемого смысла, в БД не хранится.
 func (s *PositionStore) MarkFailed(ctx context.Context, id, reason string) error {
 	return s.transition(ctx, id, PositionStatusFailed, func(tctx context.Context, p *FinamPosition) error {
@@ -231,45 +235,46 @@ func (s *PositionStore) MarkFailed(ctx context.Context, id, reason string) error
 			return errors.Wrapf(ErrPositionNotFound, "position %s to fail", id)
 		}
 		return nil
-	}, "", ptrStr(reason), PositionStatusDraft, PositionStatusOpen)
+	}, "", ptrStr(reason), PositionStatusDraft, PositionStatusOpening, PositionStatusOpen)
 }
 
-// MarkPending переводит draft → pending (восстановление позиции по активной неисполненной
-// брокерской заявке NEW/PARTIALLY_FILLED, треб. 26a-iv/AC-EDGE.16): pending — персистентный
-// «открытый in-flight», ТС знает об открытой заявке и не открывает новую позицию (26g).
-// Проставляет open_order_id (биржевой id найденного ордера). Идемпотентен для already-pending;
+// MarkOpening переводит draft → opening (персистентный transient «открывающая заявка размещена/
+// размещается», t-32): фиксируется ДО размещения открывающего ордера (AC-HAPPY-OPEN.1). ТС знает об
+// открытой заявке и не открывает новую позицию (held). Проставляет open_order_id (биржевой id
+// найденного ордера при восстановлении либо пуст при live-размещении). Идемпотентен для already-opening;
 // переход не из draft — ошибка.
-func (s *PositionStore) MarkPending(ctx context.Context, id, openOrderID string) error {
-	return s.transition(ctx, id, PositionStatusPending, func(tctx context.Context, p *FinamPosition) error {
+func (s *PositionStore) MarkOpening(ctx context.Context, id, openOrderID string) error {
+	return s.transition(ctx, id, PositionStatusOpening, func(tctx context.Context, p *FinamPosition) error {
 		res, err := s.getDB(tctx).ExecContext(tctx, `
 			UPDATE finam_positions
 			SET status = $2, open_order_id = $3, updated_at = NOW()
 			WHERE id = $1`,
-			id, PositionStatusPending, openOrderID,
+			id, PositionStatusOpening, openOrderID,
 		)
 		if err != nil {
-			return errors.Wrapf(err, "failed to mark position %s pending", id)
+			return errors.Wrapf(err, "failed to mark position %s opening", id)
 		}
 		if n, _ := res.RowsAffected(); n != 1 {
-			return errors.Wrapf(ErrPositionNotFound, "position %s to pending", id)
+			return errors.Wrapf(ErrPositionNotFound, "position %s to opening", id)
 		}
 		return nil
 	}, openOrderID, nil, PositionStatusDraft)
 }
 
-// ClosePosition закрывает позицию (status = 'closed') с закрывающим ордером/временем и данными,
-// атомарно с записью аудита → closed (треб. 26, [F]; AC-HAPPY.5/AC-RACE.5; t-27 closing→closed).
-// Допустимые исходные статусы: draft|open|closing. Цена закрытия/комиссия/PnL передаются как
-// *decimal.Decimal (на реальном пути NULL). Идемпотентен для уже закрытой позиции.
-func (s *PositionStore) ClosePosition(ctx context.Context, id string, closeOrderID string, closedAt time.Time,
-	closePrice, commission, pnl *decimal.Decimal) error {
+// ClosePosition закрывает позицию (status = 'closed') с закрывающим ордером/временем, атомарно с
+// записью аудита → closed (треб. 26, [F]; AC-HAPPY.5/AC-RACE.5; t-27 closing→closed). Допустимые
+// исходные статусы: draft|open|closing. Идемпотентен для уже закрытой позиции.
+//
+// (t-34, task-1.3) ClosePosition НЕ пишет метричные показатели (close_price/commission/pnl): единым
+// автором исполнений/агрегатов становится трейд-лента (треб. 20). close_price/commission/pnl остаются
+// колонками для совместимости читателей (§10) — здесь просто не заполняются.
+func (s *PositionStore) ClosePosition(ctx context.Context, id string, closeOrderID string, closedAt time.Time) error {
 	return s.transition(ctx, id, PositionStatusClosed, func(tctx context.Context, p *FinamPosition) error {
 		res, err := s.getDB(tctx).ExecContext(tctx, `
 			UPDATE finam_positions
-			SET status = $2, closed_at = $3, close_order_id = $4,
-				close_price = $5, commission = $6, pnl = $7, updated_at = NOW()
+			SET status = $2, closed_at = $3, close_order_id = $4, updated_at = NOW()
 			WHERE id = $1`,
-			id, PositionStatusClosed, closedAt, closeOrderID, closePrice, commission, pnl,
+			id, PositionStatusClosed, closedAt, closeOrderID,
 		)
 		if err != nil {
 			return errors.Wrapf(err, "failed to close position %s", id)
@@ -279,6 +284,43 @@ func (s *PositionStore) ClosePosition(ctx context.Context, id string, closeOrder
 		}
 		return nil
 	}, closeOrderID, nil, PositionStatusDraft, PositionStatusOpen, PositionStatusClosing)
+}
+
+// SetSignalExitPrice проставляет signal_exit_price позиции (t-34, task-1.3/3.2): close-цена свечи
+// ПРИНЯТОГО close-сигнала. Вызывается на принятом сигнале (после гейтов), а НЕ в MarkClosing (§7):
+// RevertClosing не очищает сигнальную цену — расхождение с фактическим исполнением само по себе сигнал.
+// Не переход статуса → аудит не пишет. Идемпотентен (перезапись той же/новой ценой).
+func (s *PositionStore) SetSignalExitPrice(ctx context.Context, id string, price float64) error {
+	db := s.getDB(ctx)
+	_, err := db.ExecContext(ctx, `
+		UPDATE finam_positions
+		SET signal_exit_price = $2, updated_at = NOW()
+		WHERE id = $1`,
+		id, price,
+	)
+	if err != nil {
+		return errors.Wrapf(err, "failed to set signal exit price for position %s", id)
+	}
+	return nil
+}
+
+// UpdatePositionMetrics пишет агрегаты позиции (t-34, task-4.3; единый автор — трейд-лента, треб. 8/20):
+// entry_fill_price/exit_fill_price/profit/slippage_entry/slippage_exit. Вызывается на точках пересчёта
+// (переход в closed и догон). Не переход статуса → аудит не пишет. Идемпотентен (перезапись тех же значений
+// повторным пересчётом). NULL-поля записываются как SQL NULL (сброс при пересчёте без данных стороны).
+func (s *PositionStore) UpdatePositionMetrics(ctx context.Context, id string, m PositionMetrics) error {
+	db := s.getDB(ctx)
+	_, err := db.ExecContext(ctx, `
+		UPDATE finam_positions
+		SET entry_fill_price = $2, exit_fill_price = $3, profit = $4, slippage_entry = $5, slippage_exit = $6,
+		    updated_at = NOW()
+		WHERE id = $1`,
+		id, m.EntryFillPrice, m.ExitFillPrice, m.Profit, m.SlippageEntry, m.SlippageExit,
+	)
+	if err != nil {
+		return errors.Wrapf(err, "failed to update position metrics for %s", id)
+	}
+	return nil
 }
 
 // MarkClosing переводит open → closing (персистентный transient до размещения близ-ордера,

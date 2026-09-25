@@ -1,6 +1,10 @@
 package store
 
-import "time"
+import (
+	"time"
+
+	"github.com/shopspring/decimal"
+)
 
 // FinamOrder — запись о размещённом ордере (R3.3).
 //
@@ -12,14 +16,15 @@ import "time"
 type FinamOrder struct {
 	ID             string  // uuid
 	OrderID        string  // биржевой id ордера; ключ идемпотентности (AC-EDGE.5)
+	ExecID         string  // альтернативный биржевой id (исполнение); связка OrderId/ExecId одной заявки (t-42, баг №2)
 	RobotID        *string // связь на робота
 	RunID          *string // связь на запуск
 	PositionID     string  // связь на позицию (обязательно; "" — legacy, до пост-хок связки)
 	Side           string  // из orders.Order.Side
 	Symbol         string
-	Status         *string    // из OrderState.Status на момент размещения (AC-EDGE.3)
-	Quantity       int64      // запрошенный объём
-	FilledQuantity int64      // исполненный объём из OrderState.ExecutedQuantity на момент размещения
-	TransactAt     *time.Time // из OrderState.TransactAt
+	Status         *string          // из OrderState.Status на момент размещения (AC-EDGE.3)
+	Quantity       decimal.Decimal  // запрошенный объём (t-34 §10: дробные лоты, колонка NUMERIC)
+	FilledQuantity decimal.Decimal  // исполненный объём из OrderState.ExecutedQuantity на момент размещения
+	TransactAt     *time.Time       // из OrderState.TransactAt
 	CreatedAt      time.Time
 }

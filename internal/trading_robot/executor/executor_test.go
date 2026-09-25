@@ -10,6 +10,7 @@ import (
 	"github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/orders"
 	"github.com/google/uuid"
 	"github.com/pkg/errors"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
@@ -30,12 +31,13 @@ type fakePlacer struct {
 	err        error
 	gotSide    v1.Side
 	gotSymbol  string
-	gotSize    int
+	gotSize    decimal.Decimal
 	gotComment string
 }
 
 // PlaceOrderWithComment — единственная заявка Executor'а (12g): фиксирует параметры и comment.
-func (f *fakePlacer) PlaceOrderWithComment(_ context.Context, side v1.Side, symbol string, size int, comment string) (*orders.Order, *orders.OrderState, error) {
+// Размер — десятичный (t-34 §10): дробные лоты доходят до placer'а без потери дроби.
+func (f *fakePlacer) PlaceOrderWithComment(_ context.Context, side v1.Side, symbol string, size decimal.Decimal, comment string) (*orders.Order, *orders.OrderState, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
@@ -45,7 +47,7 @@ func (f *fakePlacer) PlaceOrderWithComment(_ context.Context, side v1.Side, symb
 
 // PlaceOrder — сохранён для совместимости с узким интерфейсом (не используется Executor'ом).
 func (f *fakePlacer) PlaceOrder(_ context.Context, side v1.Side, symbol string, size int) (*orders.Order, *orders.OrderState, error) {
-	return f.PlaceOrderWithComment(context.Background(), side, symbol, size, "")
+	return f.PlaceOrderWithComment(context.Background(), side, symbol, decimal.NewFromInt(int64(size)), "")
 }
 
 func (f *fakePlacer) callCount() int {
@@ -110,7 +112,7 @@ func executionRequest(id uuid.UUID) *events.ExecutionRequest {
 		Exchange:   "finam",
 		Symbol:     "CRU6@RTSX",
 		Side:       v1.Side_SIDE_BUY,
-		Size:       1,
+		Size:       decimal.NewFromInt(1),
 	}
 }
 
@@ -129,7 +131,7 @@ func TestExecutor_PlacesOrderAndPersists(t *testing.T) {
 	assert.Equal(t, 1, placer.callCount())
 	assert.Equal(t, v1.Side_SIDE_BUY, placer.gotSide)
 	assert.Equal(t, "CRU6@RTSX", placer.gotSymbol)
-	assert.Equal(t, 1, placer.gotSize)
+	assert.True(t, placer.gotSize.Equal(decimal.NewFromInt(1)))
 	// Метка comment = robotID:positionID:side (треб. 12g, восстановление 26a).
 	assert.Equal(t, "robot-1:pos-1:BUY", placer.gotComment)
 
@@ -145,8 +147,8 @@ func TestExecutor_PlacesOrderAndPersists(t *testing.T) {
 	assert.Equal(t, "run-1", *rec[0].RunID)
 	assert.Equal(t, "BUY", rec[0].Side)
 	assert.Equal(t, "CRU6@RTSX", rec[0].Symbol)
-	assert.Equal(t, int64(1), rec[0].Quantity)
-	assert.Equal(t, int64(2), rec[0].FilledQuantity)
+	assert.True(t, rec[0].Quantity.Equal(decimal.NewFromInt(1)))
+	assert.True(t, rec[0].FilledQuantity.Equal(decimal.NewFromInt(2)))
 	require.NotNil(t, rec[0].Status)
 	assert.Equal(t, orders.OrderStatus_ORDER_STATUS_FILLED.String(), *rec[0].Status)
 
@@ -195,6 +197,34 @@ func TestExecutor_DeduplicatesByRequestID(t *testing.T) {
 
 	assert.Equal(t, 1, placer.callCount(), "повторная доставка не создаёт второй ордер")
 	assert.Len(t, ord.records(), 1)
+}
+
+// TestPlaceRetry_BypassesDedup — AC-EDGE.6 (t-43, T-3): PlaceRetry размещает ПОВТОРНО, НЕ подавляясь
+// дедупом по RequestID (в отличие от Place, который для того же RequestID вернул бы (nil,nil)).
+func TestPlaceRetry_BypassesDedup(t *testing.T) {
+	placer := &fakePlacer{order: buyOrder(1), state: filledState("o1", 2)}
+	ord := &fakeOrders{}
+	e := newTestExecutor(placer, ord)
+	req := executionRequest(uuid.New())
+
+	res1, err := e.Place(context.Background(), req)
+	require.NoError(t, err)
+	require.NotNil(t, res1)
+	require.True(t, res1.Success)
+
+	// Повторный Place с тем же RequestID — дедуп (AC-RACE.1): второе размещение НЕ происходит.
+	dup, err := e.Place(context.Background(), req)
+	require.NoError(t, err)
+	require.Nil(t, dup, "дубль RequestID через Place подавляется дедупом")
+	require.Equal(t, 1, placer.callCount(), "Place-дедуп не даёт второй ордер")
+
+	// PlaceRetry с тем же RequestID — размещение реально повторяется (без дедупа).
+	res2, err := e.PlaceRetry(context.Background(), req)
+	require.NoError(t, err)
+	require.NotNil(t, res2)
+	require.True(t, res2.Success)
+	require.Equal(t, 2, placer.callCount(), "PlaceRetry обходит дедуп и реально размещает повторно")
+	require.Len(t, ord.records(), 2, "вторая заявка персистится (второй брокерский вызов)")
 }
 
 // TestExecutor_CreateOrderFailureCritical покрывает K1/AC-ERR.6/7 (критичность персиста ордера):
@@ -297,7 +327,7 @@ func TestExecutor_SellSideAndExecIDFallback(t *testing.T) {
 
 	req := executionRequest(uuid.New())
 	req.Side = v1.Side_SIDE_SELL
-	req.Size = 2
+	req.Size = decimal.NewFromInt(2)
 	res, err := e.Place(context.Background(), req)
 	require.NoError(t, err)
 
@@ -310,8 +340,35 @@ func TestExecutor_SellSideAndExecIDFallback(t *testing.T) {
 	require.Len(t, rec, 1)
 	assert.Equal(t, "exec-9", rec[0].OrderID)
 	assert.Equal(t, "SELL", rec[0].Side)
-	assert.Equal(t, int64(2), rec[0].Quantity)
-	assert.Equal(t, int64(3), rec[0].FilledQuantity)
+	assert.True(t, rec[0].Quantity.Equal(decimal.NewFromInt(2)))
+	assert.True(t, rec[0].FilledQuantity.Equal(decimal.NewFromInt(3)))
+	// t-42 (баг №2, task-1.4): persistOrder откладывает только-ExecId также и в exec_id (связка).
+	assert.Equal(t, "exec-9", rec[0].ExecID, "только-ExecId персистится и как order_id, и как exec_id")
+}
+
+// TestExecutor_PersistWritesExecIDWithBothIDs — t-42 (баг №2, task-1.4, AC-HAPPY.2): persistOrder пишет
+// непустой order_id (orderIDOf) и exec_id = state.ExecId, когда брокер отдал оба id заявки.
+func TestExecutor_PersistWritesExecIDWithBothIDs(t *testing.T) {
+	state := &orders.OrderState{
+		OrderId:          "order-7",
+		ExecId:           "exec-7",
+		Status:           orders.OrderStatus_ORDER_STATUS_FILLED,
+		ExecutedQuantity: &decimalpb.Decimal{Value: "2"},
+		TransactAt:       timestamppb.Now(),
+	}
+	placer := &fakePlacer{order: buyOrder(1), state: state}
+	ord := &fakeOrders{}
+	e := newTestExecutor(placer, ord)
+
+	res, err := e.Place(context.Background(), executionRequest(uuid.New()))
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	assert.True(t, res.Success)
+
+	rec := ord.records()
+	require.Len(t, rec, 1)
+	assert.Equal(t, "order-7", rec[0].OrderID, "непустой order_id сохраняется")
+	assert.Equal(t, "exec-7", rec[0].ExecID, "exec_id = state.ExecId сохраняется (связка)")
 }
 
 // TestExecutor_SetMetricsRecorder_NilGuard проверяет, что nil-аргумент не заменяет счётчик.
