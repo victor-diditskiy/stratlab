@@ -11,6 +11,7 @@ import (
 	v1 "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1"
 	orders "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/orders"
 	gomock "github.com/golang/mock/gomock"
+	decimal "github.com/shopspring/decimal"
 )
 
 // MockOrderPlacer is a mock of OrderPlacer interface.
@@ -36,6 +37,21 @@ func (m *MockOrderPlacer) EXPECT() *MockOrderPlacerMockRecorder {
 	return m.recorder
 }
 
+// GetOrders mocks base method.
+func (m *MockOrderPlacer) GetOrders(ctx context.Context, accountId string) (*orders.OrdersResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetOrders", ctx, accountId)
+	ret0, _ := ret[0].(*orders.OrdersResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetOrders indicates an expected call of GetOrders.
+func (mr *MockOrderPlacerMockRecorder) GetOrders(ctx, accountId interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetOrders", reflect.TypeOf((*MockOrderPlacer)(nil).GetOrders), ctx, accountId)
+}
+
 // PlaceOrder mocks base method.
 func (m *MockOrderPlacer) PlaceOrder(ctx context.Context, side v1.Side, symbol string, size int) (*orders.Order, *orders.OrderState, error) {
 	m.ctrl.T.Helper()
@@ -53,7 +69,7 @@ func (mr *MockOrderPlacerMockRecorder) PlaceOrder(ctx, side, symbol, size interf
 }
 
 // PlaceOrderWithComment mocks base method.
-func (m *MockOrderPlacer) PlaceOrderWithComment(ctx context.Context, side v1.Side, symbol string, size int, comment string) (*orders.Order, *orders.OrderState, error) {
+func (m *MockOrderPlacer) PlaceOrderWithComment(ctx context.Context, side v1.Side, symbol string, size decimal.Decimal, comment string) (*orders.Order, *orders.OrderState, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "PlaceOrderWithComment", ctx, side, symbol, size, comment)
 	ret0, _ := ret[0].(*orders.Order)
@@ -66,19 +82,4 @@ func (m *MockOrderPlacer) PlaceOrderWithComment(ctx context.Context, side v1.Sid
 func (mr *MockOrderPlacerMockRecorder) PlaceOrderWithComment(ctx, side, symbol, size, comment interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PlaceOrderWithComment", reflect.TypeOf((*MockOrderPlacer)(nil).PlaceOrderWithComment), ctx, side, symbol, size, comment)
-}
-
-// GetOrders mocks base method.
-func (m *MockOrderPlacer) GetOrders(ctx context.Context, accountId string) (*orders.OrdersResponse, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetOrders", ctx, accountId)
-	ret0, _ := ret[0].(*orders.OrdersResponse)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// GetOrders indicates an expected call of GetOrders.
-func (mr *MockOrderPlacerMockRecorder) GetOrders(ctx, accountId interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetOrders", reflect.TypeOf((*MockOrderPlacer)(nil).GetOrders), ctx, accountId)
 }
