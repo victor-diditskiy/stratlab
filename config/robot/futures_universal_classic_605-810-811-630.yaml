@@ -2,9 +2,9 @@
 # Верхний уровень — robot-метаданные; блок `config` — стратегическая конфигурация
 # FuturesSimpleConfig, которая хранится в robots.config (JSONB) и восстанавливается при перезапуске.
 
-name: "cny-classic-robot"
+name: "cny-fuc-605-810-811-630"
 strategy_type: "FuturesUniversalClassic"
-symbol: "CRU6@RTSX"
+symbol: "CRZ6@RTSX"
 exchange: "finam"
 
 config:
@@ -27,7 +27,7 @@ config:
     - take_profit
     - stop_loss
 
-  label: cny-classic-robot
+  label: cny-fuc-605-810-811-630
   version: 1
   instrument_type: "CNY"
   start_capital: 100000

@@ -4,7 +4,7 @@
 
 name: "cny-fuc-630/870/871/605"
 strategy_type: "FuturesUniversalClassic"
-symbol: "CRU6@RTSX"
+symbol: "CRZ6@RTSX"
 exchange: "finam"
 
 config:
@@ -27,7 +27,7 @@ config:
     - take_profit
     - stop_loss
 
-  label: cny-classic-robot
+  label: cny-fuc-630/870/871/605
   version: 1
   instrument_type: "CNY"
   start_capital: 100000
@@ -39,8 +39,8 @@ config:
   date_to: "2026-08-01T00:00:00Z"
 
   start_window_time: 630
-  end_window_time: 874
-  open_deal_time: 875
+  end_window_time: 870
+  open_deal_time: 871
   close_deal_time: 605
 
   long_threshold: 0.004 # 0.4 %

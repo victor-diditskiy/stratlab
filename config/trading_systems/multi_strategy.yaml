@@ -9,7 +9,12 @@ absolute_commission: 0.45 # 0.45 RUB per contract
 
 # Список executionIDs для объединения
 execution_ids:
-  - "dac0f276-5931-4a18-b315-ea70e473c5c8"
-  - "932dc0f7-0189-42ef-9ce2-1f2fa53e29d1"
-  - "31974ef0-c4c5-43db-bad4-1568d15d9801"
+  - "c5b6e89e-817b-4784-9124-e2eff6243624"
+  - "2fc30c27-5a1f-4d25-9478-38f309b7f416"
+  - "3ab29a5a-9c29-4e13-9d96-69e272717f7e"
+  - "b639071c-89d1-4ade-b885-1b813c1ecd01"
+  - "26128615-b7cd-46a1-b485-8d48d0284422"
+  - "94beece0-be73-42a6-845b-9680b70024f5"
+  - "ff5874dd-85a9-48e4-90fe-6aedac17f0d4"
+  - "6967cec9-7a68-4b1d-b719-76e2ff3a395c"
 
