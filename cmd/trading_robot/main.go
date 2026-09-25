@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -61,8 +64,14 @@ func main() {
 		logger.Warn("seed не завершился штатно (продолжаю реконсиляцию)", zap.Error(err))
 	}
 
-	// /metrics (R6.26) — тот же реестр, в который регистрируется TradingRecorder (AC-HAPPY.13).
-	startMetricsServer(logger, proc.Metrics, metricPort)
+	// /metrics + хелсчеки (R6.26/t-26 E.17) — тот же mux; HealthRegistry для /healthz/readyz/health/robots.
+	// t-30 (треб. 8, AC-ERR.3): порт занимается СИНХРОННО до старта супервизора; недоступен (занят дублем) →
+	// fail-fast (exit 1) вместо продолжения без метрик (защита от зависшего процесса-дубля).
+	if _, err := startMetricsServer(logger, proc.Metrics, proc.Health, metricPort); err != nil {
+		stdlog.Printf("fail-fast: метрический порт %s недоступен (возможно, жив дубль процесса): %v",
+			metricPort, err)
+		os.Exit(1)
+	}
 
 	// Первый сигнал → graceful; повторный → принудительный выход.
 	sigCh := make(chan os.Signal, 1)
@@ -76,10 +85,29 @@ func main() {
 		os.Exit(1)
 	}()
 
+	// t-26 (E.17): liveness супервизора для /healthz — флаг поднимаем перед стартом, снимаем после.
+	ph := proc.Health.ProcessSnapshot()
+	ph.SupervisorAlive = true
+	proc.Health.SetProcess(ph)
+
 	// Control-plane ЖЦ N роботов. Возврат после gracefulShutdown (по отмене ctx). Задача 5: внутри цикла —
 	// recover движка/воркера/наблюдателя (per-робот barrier); здесь last-resort main: если паника всё же
 	// выходит из цикла — «умри громко» (лог + os.Exit(1)), без continue/пересоздания супервизора.
-	runSupervisor(ctx, proc.Supervisor, logger)
+	runSupervisor(ctx, proc.Supervisor, logger, proc.Panics)
+
+	// Стрим заявок счёта живёт на уровне процесса (потребитель — PositionBook, см. BuildRobotProcess):
+	// гасим ПОСЛЕ завершения control-plane (position manager'а), а не по числу роботов.
+	if err := proc.OrderStream.Stop(); err != nil {
+		logger.Warn("order stream stop on process shutdown failed", zap.Error(err))
+	}
+	// t-34, task-6.1: поток сделок счёта — жизнь процесса; гасим вместе с потоком заявок.
+	if err := proc.TradeStream.Stop(); err != nil {
+		logger.Warn("trade stream stop on process shutdown failed", zap.Error(err))
+	}
+
+	ph2 := proc.Health.ProcessSnapshot()
+	ph2.SupervisorAlive = false
+	proc.Health.SetProcess(ph2)
 	logger.Info("процесс завершён штатно")
 }
 
@@ -87,10 +115,16 @@ func main() {
 // супервизора НЕ достаёт до роботных горутин (их изолируют recover движка/воркера/наблюдателя), поэтому
 // здесь не продолжаем и не пересоздаём супервизор (continue рискует двойным стартом) — логируем подробный
 // стек и выходим с ненулевым кодом; рестарт — зона ответственности process manager (k8s/systemd).
-func runSupervisor(ctx context.Context, s interface{ Run(context.Context) error }, logger *zap.Logger) {
+func runSupervisor(ctx context.Context, s interface{ Run(context.Context) error }, logger *zap.Logger, panics *monitoring.PanicMetrics) {
 	defer func() {
 		if r := recover(); r != nil {
+			// t-26 (D.12/D.13): паника, дошедшая до main — счётчик shared-компонента + лог со стеком.
+			if panics != nil {
+				panics.IncShared("main")
+			}
 			logger.Error("SUPERVISOR PANIC ESCAPED RUN LOOP — terminating (os.Exit, not silent)",
+				zap.Bool("panic", true),
+				zap.String("component", "main"),
 				zap.Any("panic", r),
 				zap.ByteString("stack", debug.Stack()))
 			stdlog.Printf("SUPERVISOR PANIC ESCAPED RUN LOOP: %v\n%s", r, debug.Stack())
@@ -112,19 +146,66 @@ func validateEnv() {
 	}
 }
 
-// startMetricsServer экспонирует /metrics, обновляя метрики перед каждой отдачей. Тот же экземпляр
-// *monitoring.Metrics, в который регистрируется рекордер торгового пути (треб. 30/AC-HAPPY.13).
-func startMetricsServer(logger *zap.Logger, m *monitoring.Metrics, metricPort string) {
+// startMetricsServer экспонирует /metrics И хелсчеки (t-26, E.17) в ТОТ ЖЕ mux:
+//   - /healthz — liveness процесса (supervisor-loop жив + процесс отвечает) → 200, иначе 503;
+//   - /readyz — readiness процесса: 200 только когда критичные singleton'ы в норме (reg.ProcessReady),
+//     иначе 503 (AC-HAPPY.6, AC-ERR.4);
+//   - /health/robots — per-робот сводка из HealthRegistry (JSON).
+//
+// t-30 (треб. 8, AC-ERR.3): порт занимается net.Listen СИНХРОННО ДО отдачи управления (до старта
+// супервизора). Ошибка bind (address already in use — зависший дубль) возвращается; вызывающий main
+// выполняет fail-fast (exit 1) вместо продолжения без метрик. На удачном bind — HTTP-сервер Serve'ит
+// на захваченном listener в горутине. Возвращает (*http.ServeMux, error); mux — для httptest.
+func startMetricsServer(logger *zap.Logger, m *monitoring.Metrics, reg *monitoring.HealthRegistry, metricPort string) (*http.ServeMux, error) {
+	ln, err := net.Listen("tcp", metricPort)
+	if err != nil {
+		return nil, fmt.Errorf("метрический порт %s недоступен: %w", metricPort, err)
+	}
+	mux := buildMetricsMux(m, reg)
+
+	go func() {
+		logger.Info("метрики и хелсчеки доступны", zap.String("addr", metricPort))
+		if err := http.Serve(ln, mux); err != nil && err != http.ErrServerClosed {
+			logger.Warn("HTTP-сервер метрик остановлен", zap.Error(err))
+		}
+	}()
+	return mux, nil
+}
+
+// buildMetricsMux собирает mux с /metrics + /healthz + /readyz + /health/robots (без сервера).
+func buildMetricsMux(m *monitoring.Metrics, reg *monitoring.HealthRegistry) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = m.Collect(r.Context())
 		m.Handler().ServeHTTP(w, r)
 	}))
 
-	go func() {
-		logger.Info("метрики доступны", zap.String("addr", metricPort))
-		if err := http.ListenAndServe(metricPort, mux); err != nil {
-			logger.Warn("HTTP-сервер метрик остановлен", zap.Error(err))
+	// /healthz: liveness процесса. Флаг SupervisorAlive выставляет main ДО старта супервизора
+	// (и снимает после возврата); сам ответ сервера означает, что процесс жив и отвечает.
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		if reg.ProcessSnapshot().SupervisorAlive {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("ok"))
+			return
 		}
-	}()
+		http.Error(w, "supervisor loop not alive", http.StatusServiceUnavailable)
+	})
+
+	// /readyz: readiness процесса — агрегат критичных singleton'ов (E.17/AC-ERR.4).
+	mux.HandleFunc("/readyz", func(w http.ResponseWriter, r *http.Request) {
+		if reg.ProcessReady() {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("ok"))
+			return
+		}
+		http.Error(w, "process not ready", http.StatusServiceUnavailable)
+	})
+
+	// /health/robots: per-робот сводка из HealthRegistry (E.17).
+	mux.HandleFunc("/health/robots", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(reg.Snapshot())
+	})
+
+	return mux
 }
