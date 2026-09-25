@@ -1,8 +1,11 @@
 # Domain skill: Консольное приложение (console-app)
-_Для AI-агента. Обновлено: 2026-04-20_
+_Для AI-агента. Обновлено: 2026-09-12_
 
 ## Суть домена
-Интерактивное TUI-приложение на BubbleTea для загрузки цен акций с MOEX через Finam API.
+Интерактивное TUI-приложение на BubbleTea (точка входа `cmd/app/matador`). Кроме загрузки цен
+акций с MOEX/Finam теперь объединяет и другие экраны: SMA, дивиденды, секции меню
+(`internal/console/{menu,matador,sma,dividends,momentum,trading_systems,common}`).
+При переезде экранов загрузки цен из `internal/console/price_loader` они теперь живут в `matador`.
 
 ## Ключевые сущности
 
@@ -55,9 +58,15 @@ ScreenManualTickers  ScreenManualDates
 ```
 
 ## Где живёт код
-- UI: internal/console/price_loader/*.go
+- Экраны загрузки цен (бывший `price_loader`, переехал при рефакторинге консоли T-6/t-14):
+  - `internal/console/matador/model.go` (Screen/Model/статусы), `tickers.go`, `manual_tickers.go`,
+    `dates.go`, `manual_dates.go`, `trading_dates.go`, `security_type_screen.go`, `progress.go`,
+    `result.go`, `confirm.go`
+  - Экран SMA: `internal/console/matador/sma_screen.go`
+- Меню приложения: `internal/console/menu/`
+- Дивиденды (TUI): `internal/console/dividends/screen.go`
 - Loader: internal/price/loader/loader.go
-- Точка входа: cmd/app/price_loader/main.go
+- Точка входа: cmd/app/matador/main.go
 
 ## Архитектура
 

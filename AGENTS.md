@@ -7,14 +7,21 @@
 ## Инициализация сессии
 
 ```
-1. ЧИТАЙ CLAUDE.md
-2. ЧИТАЙ spec/{JIRA-ID}/plan.yaml  ← JIRA-ID из spec/proposal.md
-3. ЧИТАЙ spec/{JIRA-ID}/status.md  ← если нет: создай с task-1.1 NOT_STARTED
-4. current_task = первая задача NOT_STARTED
-5. ЧИТАЙ skills из task.skills_to_load (только их, не все)
+1. ЧИТАЙ CLAUDE.md (структура, команды, карта skills)
+2. Определи активную задачу: spec/t-NN.<slug>/ (папка по t-NN; если работаешь новую — см. «Новая задача»)
+3. ЧИТАЙ spec/t-NN.<slug>/plan.yaml
+4. ЧИТАЙ spec/t-NN.<slug>/status.md  ← если нет: создай с task-1.1 NOT_STARTED
+5. current_task = первая задача NOT_STARTED
+6. ЧИТАЙ skills из task.skills_to_load (только их, не все) — живут в .claude/skills/{core,domain}/*.md
 ```
 
 Восстановление после сброса: CLAUDE.md → skills текущей задачи → plan.yaml → status.md
+
+## Новая задача
+
+- Источник: `spec/upcoming_backlog.md` (отложенные) или новая идея → оформляется как `spec/t-NN.<slug>/`
+  по флоу из `spec/howto.md` (proposal → requirements → acceptance_criteria → constraints → plan.yaml).
+- Имя каталога: `t-NN.<slug>` (напр. `t-33. active-risk-manager`), где NN — следующий свободный номер.
 
 ## Цикл выполнения
 
@@ -35,7 +42,7 @@
 ## Checkpoint
 
 ```
-1. Запиши spec/{JIRA-ID}/checkpoint-phase-{N}.md (формат ниже)
+1. Запиши spec/t-NN.<slug>/checkpoint_phase-{N}.{yaml,md} (формат ниже; в репо преобладает .yaml)
 2. Выведи в чат
 3. СТОП. Жди:
    АПРУВ → спроси: ПРОДОЛЖАЙ или НОВАЯ СЕССИЯ
@@ -48,10 +55,10 @@
 НОВАЯ СЕССИЯ → выведи напоминание и СТОП:
 "Открой новую сессию: Следуй протоколу из AGENTS.md. Начни с инициализации."
 
-## Формат checkpoint-phase-N.md
+## Формат checkpoint_phase-N.yaml / .md
 
 ```markdown
-# Чекпоинт: Фаза {N} — {название} ({JIRA-ID})
+# Чекпоинт: Фаза {N} — {название} (t-NN)
 Задач: {n}/{n}
 
 ## Задачи
@@ -77,7 +84,7 @@
 ## Формат блокера
 
 ```markdown
-# БЛОКЕР: task-{N}.{M} ({JIRA-ID})
+# БЛОКЕР: task-{N}.{M} (t-NN)
 Тип: НЕЯСНОСТЬ_СПЕКИ | КОНФЛИКТ_СПЕКИ | ТЕХНИЧЕСКИЙ | ПРОВАЛ_ВАЛИДАЦИИ
 Суть: {одно предложение}
 Детали: {объяснение + фрагменты кода или ошибки}
@@ -89,6 +96,16 @@
 
 ПРОДОЛЖАЙ С: {вариант или инструкции} / ОТМЕНИТЬ ЗАДАЧУ
 ```
+
+## Завершение всех фаз
+
+1. После последнего checkpoint и апрува — **обнови скилы** по флоу skill-builder:
+   `.claude/promts/skill-builder/sb-update.md` (новые доменные грабли → в `.claude/skills/domain/*.md`).
+2. Если задача полностью закрыта и отложенные пункты переносятся — зарегистрируй их в
+   `spec/upcoming_backlog.md` (источник, суть, объём, куда отнести), чтобы не терялись.
+
+> Примечание: каталог промптов флоу Спецификации — `.claude/promts/` (историч. опечатка, не
+> `.claude/prompts/`; `spec/howto.md` ссылается на `.claude/prompts/...` — учитывать фактический путь).
 
 ## Правила
 

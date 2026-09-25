@@ -1,18 +1,29 @@
 # Core skill: Project skeleton
-_Для AI-агента. Обновлено: 2026-04-08_
+_Для AI-агента. Обновлено: 2026-09-12_
 
 ## Точки входа (cmd/)
 
+Актуальная структура (после рефакторингов T-21…T-32; команды `finam/download_*` и
+`moex/download_*` удалены, экспорт переехал в export-команды):
+
 | Команда | Назначение |
 |---------|------------|
-| finam/download_ticker_history | Скачать историю тикера с Finam |
-| finam/download_all_shares_history | Скачать историю всех акций |
-| finam/export_* | Экспорт данных |
-| moex/download_shares_price_history | Скачать цены акций MOEX |
-| moex/download_futures_price_history | Скачать цены фьючерсов MOEX |
+| finam/export_target_ticker | Экспорт цен целевого тикера с Finam |
+| finam/export_daily_prices_for_target_ticker | Дневные цены целевого тикера |
+| finam/export_daily_prices_for_list_tickers | Дневные цены списка тикеров |
+| finam/export_list_tickers | Экспорт списка тикеров |
+| finam/check_shares_for_finam_code | Проверка соответствия тикеров EM-кодам Finam |
 | moex/candles_counter | Подсчёт свечей |
-| moex/export_contecanated_futures_history | Экспорт фьючерсов |
+| moex/export_contecanated_futures_history | Экспорт склеенных (union) фьючерсов |
 | momentum/classic | Расчёт momentum стратегии |
+| app/matador | Консольное TUI-приложение (загрузка цен, SMA, дивиденды) |
+| app/scenario | Прогон сценариев ТС |
+| app/trading_system/{momentum,futures/*, fund_index, div_farming*}| Запуск отдельных ТС |
+| app/feature_importance/{malaschitz,wlattner} | Анализ важности признаков |
+| api | HTTP API |
+| trading_robot | Мульти-робот с супервизором (реальная торговля) |
+| trading_robot_deprecated | Устаревший односимвольный вариант |
+| strategy_comparison_tests/* | Сверка бектестов со стратегией робота |
 
 ## Типичный паттерн cmd/*
 ```go
@@ -45,7 +56,9 @@ func (s *Store) SaveSomething(ctx context.Context, ...) error
 
 ## Запуск локально
 ```bash
-go run cmd/finam/download_ticker_history/main.go
+go run cmd/app/matador/main.go        # консольное TUI-приложение
+go run cmd/trading_robot/main.go      # торговый робот
+go run cmd/api/main.go                # HTTP API
 ```
 
 ## Аргументы

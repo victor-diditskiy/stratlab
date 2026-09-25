@@ -1,5 +1,5 @@
 # Domain skill: Trading strategy (стратегия робота)
-_Для AI-агента. Обновлено: 2026-09-03 (актуализировано под async-модель T-22)._
+_Для AI-агента. Обновлено: 2026-09-12 (актуализировано под async-модель T-22; путь конфига робота обновлён)._
 
 > ⚠️ Этот скил — про **доменную дисциплину стратегии** (решение = публикация сигнала, порядок,
 > decision-freshness). Исполнительная часть торгового пути вынесена в отдельные скилы:
@@ -60,7 +60,7 @@ type Strategy interface {
 | Книга позиций / фасад | internal/trading_robot/position/*; см. [[trading-position]] |
 | Исполнитель заявок | internal/trading_robot/executor/*; см. [[trading-executor]] |
 | Конфиг робота (StrategyType+config) | internal/trading_robot/robot_config.go |
-| Конфиг YAML робота | config/robot/futures_universal_classic_v1.yaml |
+| Конфиг YAML робота | config/robot/futures_universal_classic_*.yaml (реальные имена: `futures_universal_classic_605-810-811-630.yaml`, `futures_universal_classic_630-870-871-605.yaml`; тестовые — `config/robot/test_conf/`) |
 | Стратегическая конфигурация | internal/trading_system/ (FuturesSimpleConfig) |
 
 ## Как работает торговый путь (архитектура)
@@ -116,6 +116,20 @@ T-21 сознательно убирала:
    актуального снапшота позиции; внутреннее состояние не подменяет снапшот».
 3. **Для стратегий с внутренним состоянием** — потребуется явное упорядочивание по ключу робота
    (await-chain в движке до следующего решения, либо per-key seq в event-sourcing).
+
+## Последний день обращения (t-46)
+
+`FuturesUniversalClassic` штатно закрывает на `CloseDealTime`; в день `LastDayOfAppeal` движок **ждёт**
+этого закрытия (не килает робота в 11:00, см. [engine.md](../../docs/robot/engine.md#2b-последний-день-обращения-t-46)).
+Дополнительно в `HandleCandle` работает **форс-закрытие**: если к 15:00 MSK (`engine.LastDayForceCloseMinute
+= 900`, минуты от 00:00) позиция всё ещё открыта (штатный `CloseDealTime` позже или не сработал) — размещается
+`IntentClose` по рынку. Нюансы:
+- **one-shot** (`state.forceCloseSent`): ровно один `IntentClose`, без дублей на последующих свечах;
+- **игнорирует `cachedCandle`**: закрыть обязаны даже на переигранной свече (иначе позиция брошена
+  на экспирации);
+- лог `Warn` «force close placed on last day»; «last day of appeal matched» — один раз на запуск;
+- открытие в день экспирации отклоняет к тому же книжный предохранитель `lastDayGate`
+  ([position-book.md](../../docs/robot/position-book.md#5a-предохранитель-не-открывать-в-последний-день-обращения-t-46)).
 
 ## Грабли
 - `RequestID` утрачивать нельзя — без него корреляция сигнал→исполнение рвётся (A1).

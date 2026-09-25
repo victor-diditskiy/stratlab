@@ -79,3 +79,16 @@ swagger-ui: swagger-ui-init
 	@echo ""
 	@echo "Открой http://localhost:$(SWAGGER_UI_PORT)/?url=../docs/swagger.yaml в браузере"
 	@echo "Или вставь содержимое docs/swagger.yaml вручную через \"Paste swagger spec\""
+
+## Observability (Prometheus + Grafana), t-26
+.PHONY: observability-up observability-down observability-logs
+observability-up:
+	docker-compose -f deploy/observability/docker-compose.yml up -d
+	open http://localhost:9000
+	@echo "Prometheus: http://localhost:9091  Grafana: http://localhost:9000 (admin/admin)"
+
+observability-down:
+	docker-compose -f deploy/observability/docker-compose.yml down
+
+observability-logs:
+	docker-compose -f deploy/observability/docker-compose.yml logs

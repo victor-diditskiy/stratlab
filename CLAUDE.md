@@ -9,22 +9,38 @@
 
 ## Стек
 - Go 1.23.10
-- PostgreSQL (хранение цен, momentum-данных)
-- goose (миграции)
-- pkg/errors (обработка ошибок)
+- PostgreSQL (хранение цен, momentum-данных); **goose** (миграции); **lib/pq**, **squirrel** (БД)
+- **pkg/errors** (обработка ошибок)
+- **go.uber.org/zap** + **lumberjack.v2** (логирование, ротация); порядок полей — `orderedCore`
+- **github.com/Ruvad39/go-finam-grpc + github.com/FinamWeb/finam-trade-api** (gRPC Trade API)
+- **prometheus/client_golang** (метрики `/metrics`, схема `trading_*`)
+- **testify** + **gomock/mockgen** (тесты; моки — `make mock`), **bubbletea** (TUI), **shopspring/decimal**
 
 ## Структура
 ```
-/cmd/           — точки входа
+/cmd/                  — точки входа
+  /api/                — HTTP API (swagger)
+  /app/                — matador (TUI), scenario, запуск отдельных ТС
+  /moex/, /finam/, /momentum/ — экспорт/расчёты
+  /trading_robot/      — реальный торговый робот (требует FINAM_API_KEY)
+  /trading_robot_deprecated/ — устаревший односимвольный вариант
 /internal/
-  /collector/   — сбор данных с внешних сервисов
-  /consts/      — константы и маппинги
-  /finam/       — работа с Finam API
-  /moex/        — работа с MOEX API
-  /price/       — преобразование цен
-  /saver/       — сохранение в файлы
-  /store/       — работа с БД (сущности, repository)
-  /types/       — типы данных
+  /collector/          — сбор данных (Finam Export HTTP)
+  /consts/             — константы и маппинги
+  /finam/              — Finam API: Export HTTP (downloader/exporter/scanner) + gRPC client (services)
+  /moex/               — MOEX API (exporter/parser)
+  /price/              — loader, candle_calculator, gluer, cache, provider (realtime + история)
+  /trading_robot/      — робот: engine, strategies, position, executor, supervisor,
+                         order_management, order_stream, risk_management, run_manager, robot_service
+  /events/             — async-bus и события торгового пути
+  /monitoring/         — метрики Prometheus (Metrics/TradingRecorder/RunMetrics)
+  /di/                 — DI-контейнер и сборка процессов (factory.go, robot_process.go)
+  /store/              — БД (сущности, repository)
+  /trading_system/     — ТС и бектесты (+ report, deals, indicators, strategy)
+  /scenario/           — движок сценариев ТС
+  /sma/, /momentum/, /dividend/ — расчёты и загрузка данных
+  /console/            — TUI-экраны (matador: menu, sma, dividends, ...)
+  /saver/, /types/, /config/, /trading_dates/, /tools/, /debug/, /tariff/, /trengin/
 ```
 
 ## Skills
@@ -37,19 +53,52 @@
 | CI/деплой                 | .claude/skills/core/build-infra.md |
 | Анализ и исполнение задач | .claude/skills/core/task-analysis.md |
 | Хранение данных           | .claude/skills/domain/store.md |
-| Finam API                 | .claude/skills/domain/finam.md |
+| Finam Export API (HTTP)   | .claude/skills/domain/finam.md |
+| Finam gRPC Trade API      | .claude/skills/domain/finam-grpc-client.md |
 | MOEX API                  | .claude/skills/domain/moex.md |
 | Momentum стратегия        | .claude/skills/domain/momentum.md |
+| SMA                       | .claude/skills/domain/sma.md |
+| Бектест ТС (TradingSystem) | .claude/skills/trading_system_backtest.md |
+| Отчёты ТС                 | .claude/skills/domain/reports.md |
+| Дивиденды                 | .claude/skills/domain/dividends.md |
+| Консольное приложение (TUI) | .claude/skills/domain/console-app.md |
 | Стратегия робота (T-20/21) | .claude/skills/domain/trading-strategy.md |
 | Исполнитель заявок (T-22)  | .claude/skills/domain/trading-executor.md |
 | Книга позиций (T-22/23)    | .claude/skills/domain/trading-position.md |
 | Async-доставка (T-22)      | .claude/skills/domain/async-bus.md |
+| Провайдер цен (T-25/29)     | .claude/skills/domain/price-provider.md |
+| Супервизор/run-manager (T-24/28/30) | .claude/skills/domain/robot-supervisor.md |
+| Метрики/наблюдаемость (T-26) | .claude/skills/domain/robot-metrics.md |
+| Заявки/поток счёта (T-31/32) | .claude/skills/domain/order-management.md |
+| Риск-менеджер (T-33)        | .claude/skills/domain/risk-manager.md |
+
+## Рабочий процесс задач
+- Работой по задачам руководит **`AGENTS.md`** (протокол реализации: init сессии, цикл задач, checkpoint, блокеры).
+- Каждая задача — директория **`spec/t-NN.<slug>/`** c артефактами: `proposal.md`, `requirements.md`,
+  `acceptance_criteria.md`, `constraints.md`, `plan.yaml` (задачи с `skills_to_load`), `status.md`.
+- Сверить закрытые/отложенные пункты можно в `spec/upcoming_backlog.md`.
 
 ## Контекст: экономия
 Читай только skills нужные для текущей задачи.
-Сброс контекста: CLAUDE.md → skills задачи → plan.yaml → status.md
+Сброс контекста: CLAUDE.md → skills задачи → `spec/t-NN.<slug>/plan.yaml` → `spec/t-NN.<slug>/status.md`
+(если `status.md` нет — создать с первой задачей `task-1.1 NOT_STARTED`).
+
+## Разработка (команды)
+```bash
+go build ./...                                  # сборка
+go test ./internal/trading_robot/... ./internal/events/... ./internal/price/provider/...  # юнит (фейки)
+export TEST_DATABASE_URL="postgresql://localhost:5432/shares_analyzer_test?sslmode=disable"  # ⚠️ ТОЛЬКО тестовая БД, НИКОГДА shares_analyzer (данные бектестов!)
+go test ./internal/store/...                    # интеграционные (реальная БД)
+make mock                                       # генерация gomock-моков
+make migrate-up / make create-migration NAME=...   # миграции (goose)
+make observability-up                           # локальный observability-стек
+```
+⚠️ `cmd/trading_robot` совершает **реальные сделки** (live, `FINAM_API_KEY`); бектест — offline
+(`cmd/app/trading_system/*`, `cmd/strategy_comparison_tests/*`). Не «тестировать» на живой торговле.
 
 ## Внешние зависимости
-- Finam Export API — исторические данные акций
+- Finam Export API (HTTP) — исторические данные акций (бектест)
+- Finam Trade API (gRPC) — реальная торговля робота (ключ `FINAM_API_KEY` в env)
 - MOEX ISS API — данные акций и фьючерсов
+- smart-lab.ru — дивиденды (парсер)
 - PostgreSQL — хранение данных
