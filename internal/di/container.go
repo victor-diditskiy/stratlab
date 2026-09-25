@@ -10,6 +10,7 @@ import (
 	"github.com/pkg/errors"
 	finamclient "github.com/victor-diditskiy/finam-downloader/internal/finam/client"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/provider"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/order_stream"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
@@ -187,4 +188,14 @@ func (c *Container) RunManager() *trading_robot.RunManager {
 // RealtimePriceCandleProvider возвращает провайдер потоковых цен
 func (c *Container) RealtimePriceCandleProvider() *provider.RealtimePriceCandleProvider {
 	return c.MustResolve("realTimeCandlesProvider").(*provider.RealtimePriceCandleProvider)
+}
+
+// OrderStreamProvider возвращает провайдер потока заявок счёта (t-32, разд. 4).
+func (c *Container) OrderStreamProvider() *order_stream.OrderStreamProvider {
+	return c.MustResolve("orderStreamProvider").(*order_stream.OrderStreamProvider)
+}
+
+// TradeStreamProvider возвращает провайдер потока сделок счёта (t-34, фаза 6).
+func (c *Container) TradeStreamProvider() *order_stream.TradeStreamProvider {
+	return c.MustResolve("tradeStreamProvider").(*order_stream.TradeStreamProvider)
 }

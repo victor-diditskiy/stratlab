@@ -8,13 +8,13 @@ package position
 import (
 	"context"
 	"database/sql"
-	"os"
 	"testing"
 	"time"
 
 	v1 "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1"
 	"github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/orders"
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 	decimalpb "google.golang.org/genproto/googleapis/type/decimal"
@@ -24,6 +24,7 @@ import (
 
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/finam-downloader/internal/testdb"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/executor"
 )
 
@@ -34,10 +35,7 @@ func setupDBTestDB(t *testing.T) (*store.Store, *sql.DB) {
 	if testing.Short() {
 		t.Skip("skipping DB integration test in short mode")
 	}
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL environment variable is not set")
-	}
+	dsn := testdb.URL(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
 	db, err := sql.Open("postgres", dsn)
 	require.NoError(t, err)
 	require.NoError(t, db.Ping())
@@ -48,7 +46,7 @@ func setupDBTestDB(t *testing.T) (*store.Store, *sql.DB) {
 // dbPlacer — фейк брокера (orderPlacer Executor'а): немедленный FILLED-статус, фиксирует comment.
 type dbPlacer struct{}
 
-func (dbPlacer) PlaceOrderWithComment(_ context.Context, side v1.Side, symbol string, size int, comment string) (*orders.Order, *orders.OrderState, error) {
+func (dbPlacer) PlaceOrderWithComment(_ context.Context, side v1.Side, symbol string, size decimal.Decimal, comment string) (*orders.Order, *orders.OrderState, error) {
 	return &orders.Order{
 			Side:     side,
 			Symbol:   symbol,
@@ -97,31 +95,334 @@ func TestDB_AsyncWorker_OpenClosePersist(t *testing.T) {
 	defer asyncBus.Close(ctx, 3*time.Second)
 	ex, err := executor.NewExecutor(dbPlacer{}, st.Orders, zap.NewNop())
 	require.NoError(t, err)
-	book := NewPositionBook(st.Positions, st.Orders, dbOrdersReader{}, zap.NewNop())
-	f := NewRobotPositionFacade(book, asyncBus, ex, robot.ID, "acc-1", zap.NewNop())
+	book := NewPositionBook(st.Positions, st.Orders, dbOrdersReader{}, testRisk(), nil, zap.NewNop())
+	book.SetTradeStore(st.Trades) // подтверждение close запускает recalc из трейд-ленты (единый автор)
+	f := NewRobotPositionFacade(book, asyncBus, ex, robot.ID, robot.Name, "acc-1", zap.NewNop())
 	f.SetRunID(run.ID)
 	require.NoError(t, f.Start())
 
-	// (1) Open через воркера: публикуем сигнал, ожидаем применённую открытую позицию.
+	// (1) Open через воркера: публикуем сигнал, ожидаем применённую opening-позицию. Финальный open
+	// подтверждает СТРИМ заявок (single-author, t-32): воркер ставит только opening (МarkOpening в
+	// onOpenSignal; applyOpenResult успешного размещения не делает MarkOpen), подтверждение — ApplyOrderState.
 	require.NoError(t, asyncBus.Publish(ctx, robotOpenSignal(robot.ID, testSymbol, uuid.New())))
+	var openPos *store.FinamPosition
 	require.Eventually(t, func() bool {
-		p, err := st.Positions.GetOpenPositionsByRobot(ctx, robot.ID)
-		return err == nil && len(p) == 1
-	}, 3*time.Second, 20*time.Millisecond, "open должен быть персистнут в finam_positions (status open)")
-	openPos := f.GetPosition(testSymbol)
-	require.NotNil(t, openPos)
-	require.NotEmpty(t, openPos.OpenOrderID)
+		ps, err := st.Positions.GetHeldPositionsByRobot(ctx, robot.ID)
+		if err != nil || len(ps) != 1 {
+			return false
+		}
+		openPos = ps[0]
+		return true
+	}, 3*time.Second, 20*time.Millisecond, "воркер размещает заявку и ставит opening в finam_positions")
 
 	// (1a) Заявка в БД свазана с позицией (finam_orders.position_id).
 	ord, err := st.Orders.GetOrdersByPositionID(ctx, openPos.ID)
 	require.NoError(t, err)
 	require.Len(t, ord, 1, "размещённая заявка персистнута и привязана к позиции")
+	require.NoError(t, book.ApplyOrderState(ctx, events.OrderStateEvent{
+		AccountID: "acc-1", OrderID: ord[0].OrderID,
+		Comment: robot.ID + ":" + openPos.ID + ":BUY",
+		Status:  orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: openPos.Size.IntPart(),
+	}))
+	require.Eventually(t, func() bool {
+		p, err := st.Positions.GetOpenPositionsByRobot(ctx, robot.ID)
+		return err == nil && len(p) == 1
+	}, 3*time.Second, 20*time.Millisecond, "open должен быть персистнут в finam_positions (status open)")
+	openPos = f.GetPosition(testSymbol)
+	require.NotNil(t, openPos)
+	require.NotEmpty(t, openPos.OpenOrderID)
 
-	// (2) Close через воркера: публикуем закрытие с валидным PositionID (N5), ожидаем удаление из канона.
+	// (2) Close через воркера: публикуем закрытие с валидным PositionID (N5); воркер ставит closing,
+	// финальный closed подтверждает стрим заявок (single-author). Ожидаем удаление из канона.
 	require.NoError(t, asyncBus.Publish(ctx, robotCloseSignal(robot.ID, openPos.ID, testSymbol, uuid.New())))
+	var closing *store.FinamPosition
+	require.Eventually(t, func() bool {
+		p, err := st.Positions.GetPositionByID(ctx, openPos.ID)
+		if err != nil || p == nil || p.Status != store.PositionStatusClosing || p.CloseOrderID == nil {
+			return false
+		}
+		closing = p
+		return true
+	}, 3*time.Second, 20*time.Millisecond, "close-сигнал переводит позицию в closing с close_order_id")
+	closeSide := opposite(closing.Side)
+	require.NoError(t, book.ApplyOrderState(ctx, events.OrderStateEvent{
+		AccountID: "acc-1", OrderID: *closing.CloseOrderID,
+		Comment: robot.ID + ":" + openPos.ID + ":" + closeSide,
+		Status:  orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: closing.Size.IntPart(),
+	}))
 	require.Eventually(t, func() bool {
 		p, err := st.Positions.GetPositionByID(ctx, openPos.ID)
 		return err == nil && p != nil && p.Status == store.PositionStatusClosed
-	}, 3*time.Second, 20*time.Millisecond, "close должен перевести позицию в closed в БД")
+	}, 3*time.Second, 20*time.Millisecond, "close должен перевести позицию в closed в БД (стрим заявок)")
 	require.Nil(t, f.GetPosition(testSymbol), "позиция удалена из in-memory канона")
+}
+
+// TestDB_Restore_CloseOrderViaLocalFallback — AC-HAPPY.5 (рестарт-окно) на РЕАЛЬНОЙ БД: создана open-позиция,
+// в finam_orders есть НЕисполненная закрывающая заявка (сторона SELL, привязана position_id), но брокерский
+// срез GetOrders пуст/метка недоступна. На рестарте сегмент по fallback-атрибуции (GetOrdersByPositionID)
+// находит локальную закрывающую заявку → доводит позицию до closing (НЕ failed, НЕ оставляет open без
+// управления) (t-43, T-2).
+func TestDB_Restore_CloseOrderViaLocalFallback(t *testing.T) {
+	st, db := setupDBTestDB(t)
+	ctx := context.Background()
+
+	robot, err := st.Robots.CreateOrGetByName(ctx, &store.Robot{
+		Name: "db-restore-" + uuid.NewString()[:8], StrategyType: "FuturesUniversalClassic",
+		Symbol: testSymbol, Status: store.RobotStatusRunning,
+	})
+	require.NoError(t, err)
+	run, err := st.Runs.AcquireRun(ctx, robot.ID, "", 0, time.Now().UTC())
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = db.Exec(`DELETE FROM finam_orders WHERE robot_id = $1`, robot.ID)
+		_, _ = db.Exec(`DELETE FROM position_events WHERE position_id IN (SELECT id FROM finam_positions WHERE robot_id = $1)`, robot.ID)
+		_, _ = db.Exec(`DELETE FROM finam_positions WHERE robot_id = $1`, robot.ID)
+		_, _ = db.Exec(`DELETE FROM robot_runs WHERE id = $1`, run.ID)
+		_ = st.Robots.Delete(ctx, robot.ID)
+	})
+
+	// (1) Открытая позиция (сторона BUY) с реальной открывающей заявкой.
+	pos := &store.FinamPosition{RobotID: robot.ID, RunID: &run.ID, Symbol: testSymbol,
+		Side: "BUY", Status: store.PositionStatusDraft, Exchange: "finam"}
+	require.NoError(t, st.Positions.CreatePosition(ctx, pos))
+	openOrder := "open-" + pos.ID
+	require.NoError(t, st.Positions.MarkOpen(ctx, pos.ID, openOrder, time.Now().UTC()))
+
+	// (2) Локальная НЕисполненная закрывающая заявка (SELL), привязана позиции; брокерский срез пуст.
+	newStatus := orders.OrderStatus_ORDER_STATUS_NEW.String()
+	_, err = st.Orders.CreateOrder(ctx, &store.FinamOrder{
+		OrderID: "close-" + pos.ID, PositionID: pos.ID, RobotID: &robot.ID, RunID: &run.ID,
+		Symbol: testSymbol, Side: "SELL", Quantity: decimal.NewFromInt(10), Status: &newStatus,
+	})
+	require.NoError(t, err)
+
+	// (3) Свежий сегмент (имитация рестарта), брокерские заявки недоступны — только локальный fallback.
+	book := NewPositionBook(st.Positions, st.Orders, dbOrdersReader{}, testRisk(), nil, zap.NewNop())
+	seg := book.Segment(robot.ID)
+	require.NoError(t, seg.RestorePositions(ctx, run.ID, "acc-1", testSymbol))
+
+	stored, err := st.Positions.GetPositionByID(ctx, pos.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.PositionStatusClosing, stored.Status,
+		"рестарт-окно: локальная активная закрывающая заявка восстанавливает позицию в closing (не failed)")
+	require.NotNil(t, stored.CloseOrderID)
+	require.Equal(t, "close-"+pos.ID, *stored.CloseOrderID)
+}
+
+// ——— Фаза 7 (last-day t-46): D1/D4/D5 тесты-подтверждения (AC-LD.1/2/3) ———
+// (stubLastDayGate — общий фейк книжного gate из book_test.go.)
+
+// TestDB_LastDay_TradeFinalizedAfterRobotStop — AC-LD.1 (D1): финализация трейда ПОСЛЕ остановки воркера.
+// Открываем → closing (размещённое закрытие) → Facade.Stop (last-day терминация, движок гасит воркера) →
+// процессный order-стрим доводит closing→closed → трейд-лента пишет агрегаты (profit/slippage) на догоне.
+func TestDB_LastDay_TradeFinalizedAfterRobotStop(t *testing.T) {
+	st, db := setupDBTestDB(t)
+	ctx := context.Background()
+
+	robot, err := st.Robots.CreateOrGetByName(ctx, &store.Robot{
+		Name: "db-lastday-" + uuid.NewString()[:8], StrategyType: "FuturesUniversalClassic",
+		Symbol: testSymbol, Status: store.RobotStatusRunning,
+	})
+	require.NoError(t, err)
+	run, err := st.Runs.AcquireRun(ctx, robot.ID, "", 0, time.Now().UTC())
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = db.Exec(`DELETE FROM finam_trades WHERE position_id IN (SELECT id FROM finam_positions WHERE robot_id=$1)`, robot.ID)
+		_, _ = db.Exec(`DELETE FROM finam_orders WHERE robot_id=$1`, robot.ID)
+		_, _ = db.Exec(`DELETE FROM finam_positions WHERE robot_id=$1`, robot.ID)
+		_, _ = db.Exec(`DELETE FROM robot_runs WHERE id=$1`, run.ID)
+		_ = st.Robots.Delete(ctx, robot.ID)
+	})
+
+	asyncBus := events.NewAsyncBus(ctx, zap.NewNop())
+	t.Cleanup(func() { _ = asyncBus.Close(ctx, 3*time.Second) })
+	ex, err := executor.NewExecutor(e2ePlacer{}, st.Orders, zap.NewNop())
+	require.NoError(t, err)
+	book := NewPositionBook(st.Positions, st.Orders, dbOrdersReader{}, testRisk(), nil, zap.NewNop())
+	book.SetTradeStore(st.Trades)
+	f := NewRobotPositionFacade(book, asyncBus, ex, robot.ID, robot.Name, "acc-1", zap.NewNop())
+	f.SetRunID(run.ID)
+	require.NoError(t, f.Start())
+
+	// (1) Open через воркера + стрим подтверждает open (single-author).
+	require.NoError(t, asyncBus.Publish(ctx, e2eOpenSig(robot.ID, testSymbol, uuid.New(), 100)))
+	var openPos *store.FinamPosition
+	require.Eventually(t, func() bool {
+		ps, err := st.Positions.GetHeldPositionsByRobot(ctx, robot.ID)
+		if err != nil || len(ps) != 1 || ps[0].SignalEntryPrice == nil {
+			return false
+		}
+		openPos = ps[0]
+		return true
+	}, 5*time.Second, 20*time.Millisecond, "воркер размещает и ставит opening")
+	posOrders, err := st.Orders.GetOrdersByPositionID(ctx, openPos.ID)
+	require.NoError(t, err)
+	require.Len(t, posOrders, 1)
+	require.NoError(t, book.ApplyOrderState(ctx, events.OrderStateEvent{
+		AccountID: "acc-1", OrderID: posOrders[0].OrderID,
+		Comment: robot.ID + ":" + openPos.ID + ":BUY",
+		Status:  orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: openPos.Size.IntPart(),
+	}))
+	require.Eventually(t, func() bool {
+		p, err := st.Positions.GetPositionByID(ctx, openPos.ID)
+		return err == nil && p != nil && p.Status == store.PositionStatusOpen
+	}, 3*time.Second, 20*time.Millisecond, "open подтверждён стримом")
+	openPos, _ = st.Positions.GetPositionByID(ctx, openPos.ID)
+
+	// (2) Трейд входа — база для profit на закрытии.
+	require.NoError(t, book.ApplyTrade(ctx, tradeEvent("ld-e1", posOrders[0].OrderID, robot.ID+":"+openPos.ID+":BUY", 100, 4, v1.Side_SIDE_BUY)))
+
+	// (3) Close: воркер размещает закрытие → closing (close_order_id + signal_exit_price).
+	require.NoError(t, asyncBus.Publish(ctx, e2eCloseSig(robot.ID, openPos.ID, testSymbol, uuid.New(), 200)))
+	var closing *store.FinamPosition
+	require.Eventually(t, func() bool {
+		p, err := st.Positions.GetPositionByID(ctx, openPos.ID)
+		if err != nil || p == nil || p.Status != store.PositionStatusClosing || p.CloseOrderID == nil {
+			return false
+		}
+		closing = p
+		return true
+	}, 5*time.Second, 20*time.Millisecond, "close-сигнал переводит в closing")
+	require.NotNil(t, closing.SignalExitPrice)
+
+	// (4) Last-day терминация: движок гасит ВОРКЕРА (ордер-стрим процесса остаётся живым).
+	f.Stop()
+	require.False(t, f.isStarted(), "воркер остановлен")
+
+	// (5) Процессный order-стрим доводит closing→closed (минуя воркера) — филлы доливаются.
+	closeOrderID := *closing.CloseOrderID
+	require.NoError(t, book.ApplyOrderState(ctx, events.OrderStateEvent{
+		AccountID: "acc-1", OrderID: closeOrderID,
+		Comment: robot.ID + ":" + openPos.ID + ":" + opposite(closing.Side),
+		Status:  orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: closing.Size.IntPart(),
+	}))
+	require.Eventually(t, func() bool {
+		p, err := st.Positions.GetPositionByID(ctx, openPos.ID)
+		return err == nil && p != nil && p.Status == store.PositionStatusClosed
+	}, 3*time.Second, 20*time.Millisecond, "даже после Stop воркера позиция доходит до closed")
+
+	// (6) Трейд-лента пишет агрегаты НА ДОГОНЕ (трейд выхода по close_order_id), независимо от воркера.
+	require.NoError(t, book.ApplyTrade(ctx, tradeEvent("ld-x1", closeOrderID, robot.ID+":"+openPos.ID+":SELL", 200, 4, v1.Side_SIDE_SELL)))
+	final, _ := st.Positions.GetPositionByID(ctx, openPos.ID)
+	require.NotNil(t, final.EntryFillPrice)
+	require.InEpsilon(t, 100.0, *final.EntryFillPrice, 1e-9)
+	require.NotNil(t, final.ExitFillPrice)
+	require.InEpsilon(t, 200.0, *final.ExitFillPrice, 1e-9)
+	require.NotNil(t, final.Profit)
+	require.InEpsilon(t, (200.0-100.0)*4, *final.Profit, 1e-6, "profit финализируется после Stop робота")
+}
+
+// TestDB_ForceClose_WritesSignalExitPrice — AC-LD.2 (D4): форс-закрытие (15:00) пишет signal_exit_price
+// = close-цена свечи форс-решения (не 0/nil); расхождение с фактическим исполнением — норма, не сверка.
+func TestDB_ForceClose_WritesSignalExitPrice(t *testing.T) {
+	st, db := setupDBTestDB(t)
+	ctx := context.Background()
+
+	robot, err := st.Robots.CreateOrGetByName(ctx, &store.Robot{
+		Name: "db-force-" + uuid.NewString()[:8], StrategyType: "FuturesUniversalClassic",
+		Symbol: testSymbol, Status: store.RobotStatusRunning,
+	})
+	require.NoError(t, err)
+	run, err := st.Runs.AcquireRun(ctx, robot.ID, "", 0, time.Now().UTC())
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = db.Exec(`DELETE FROM finam_orders WHERE robot_id=$1`, robot.ID)
+		_, _ = db.Exec(`DELETE FROM finam_positions WHERE robot_id=$1`, robot.ID)
+		_, _ = db.Exec(`DELETE FROM robot_runs WHERE id=$1`, run.ID)
+		_ = st.Robots.Delete(ctx, robot.ID)
+	})
+
+	asyncBus := events.NewAsyncBus(ctx, zap.NewNop())
+	t.Cleanup(func() { _ = asyncBus.Close(ctx, 3*time.Second) })
+	ex, err := executor.NewExecutor(e2ePlacer{}, st.Orders, zap.NewNop())
+	require.NoError(t, err)
+	book := NewPositionBook(st.Positions, st.Orders, dbOrdersReader{}, testRisk(), nil, zap.NewNop())
+	book.SetTradeStore(st.Trades)
+	f := NewRobotPositionFacade(book, asyncBus, ex, robot.ID, robot.Name, "acc-1", zap.NewNop())
+	f.SetRunID(run.ID)
+	require.NoError(t, f.Start())
+
+	// (1) Open через воркера + стрим.
+	require.NoError(t, asyncBus.Publish(ctx, e2eOpenSig(robot.ID, testSymbol, uuid.New(), 100)))
+	var openPos *store.FinamPosition
+	require.Eventually(t, func() bool {
+		ps, err := st.Positions.GetHeldPositionsByRobot(ctx, robot.ID)
+		if err != nil || len(ps) != 1 {
+			return false
+		}
+		openPos = ps[0]
+		return true
+	}, 5*time.Second, 20*time.Millisecond, "opening")
+	posOrders, err := st.Orders.GetOrdersByPositionID(ctx, openPos.ID)
+	require.NoError(t, err)
+	require.Len(t, posOrders, 1)
+	require.NoError(t, book.ApplyOrderState(ctx, events.OrderStateEvent{
+		AccountID: "acc-1", OrderID: posOrders[0].OrderID,
+		Comment: robot.ID + ":" + openPos.ID + ":BUY",
+		Status:  orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: openPos.Size.IntPart(),
+	}))
+	require.Eventually(t, func() bool {
+		p, err := st.Positions.GetPositionByID(ctx, openPos.ID)
+		return err == nil && p != nil && p.Status == store.PositionStatusOpen
+	}, 3*time.Second, 20*time.Millisecond, "open")
+
+	// (2) Форс-закрытие по свече 15:00: цена форс-решения 1234.5 (НЕ 0/nil).
+	forcePrice := 1234.5
+	require.NoError(t, asyncBus.Publish(ctx, e2eCloseSig(robot.ID, openPos.ID, testSymbol, uuid.New(), forcePrice)))
+	var closing *store.FinamPosition
+	require.Eventually(t, func() bool {
+		p, err := st.Positions.GetPositionByID(ctx, openPos.ID)
+		if err != nil || p == nil || p.Status != store.PositionStatusClosing || p.SignalExitPrice == nil {
+			return false
+		}
+		closing = p
+		return true
+	}, 5*time.Second, 20*time.Millisecond, "closing с signal_exit_price")
+	require.InEpsilon(t, forcePrice, *closing.SignalExitPrice, 1e-9, "signal_exit_price = close-цена свечи форс-решения")
+}
+
+// TestDB_LastDayGate_NoOpOnLents — AC-LD.3 (D5): книжный lastDayGate отклоняет IntentOpen в последний день
+// ДО создания позиции/заявки → полный no-op лент: ни finam_positions, ни finam_orders, ни finam_trades.
+func TestDB_LastDayGate_NoOpOnLents(t *testing.T) {
+	st, db := setupDBTestDB(t)
+	ctx := context.Background()
+
+	robot, err := st.Robots.CreateOrGetByName(ctx, &store.Robot{
+		Name: "db-nogate-" + uuid.NewString()[:8], StrategyType: "FuturesUniversalClassic",
+		Symbol: testSymbol, Status: store.RobotStatusRunning,
+	})
+	require.NoError(t, err) // gate отказ does NOT create position/order, FK robot → robots нужен на всякий случай
+	t.Cleanup(func() {
+		_, _ = db.Exec(`DELETE FROM finam_orders WHERE robot_id=$1`, robot.ID)
+		_, _ = db.Exec(`DELETE FROM finam_positions WHERE robot_id=$1`, robot.ID)
+		_ = st.Robots.Delete(ctx, robot.ID)
+	})
+
+	asyncBus := events.NewAsyncBus(ctx, zap.NewNop())
+	t.Cleanup(func() { _ = asyncBus.Close(ctx, 3*time.Second) })
+	ex, err := executor.NewExecutor(e2ePlacer{}, st.Orders, zap.NewNop())
+	require.NoError(t, err)
+	// Книжный gate возвращает «последний день обращения» → open отклоняется ДО draft.
+	book := NewPositionBook(st.Positions, st.Orders, dbOrdersReader{}, testRisk(), &stubLastDayGate{lastDay: true}, zap.NewNop())
+	book.SetTradeStore(st.Trades)
+	f := NewRobotPositionFacade(book, asyncBus, ex, robot.ID, robot.Name, "acc-1", zap.NewNop())
+	f.SetRunID("")
+	require.NoError(t, f.Start())
+
+	require.NoError(t, asyncBus.Publish(ctx, robotOpenSignal(robot.ID, testSymbol, uuid.New())))
+	// Даём воркеру обработать отказ, затем проверяем полный no-op лент.
+	time.Sleep(300 * time.Millisecond)
+
+	drafts, err := st.Positions.GetDraftPositionsByRobot(ctx, robot.ID)
+	require.NoError(t, err)
+	require.Empty(t, drafts, "last_day_no_open не создаёт draft в finam_positions")
+	held, err := st.Positions.GetHeldPositionsByRobot(ctx, robot.ID)
+	require.NoError(t, err)
+	require.Empty(t, held, "нет held-позиций после отказа gate")
+
+	var nOrders, nTrades int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM finam_orders WHERE robot_id=$1`, robot.ID).Scan(&nOrders))
+	require.Zero(t, nOrders, "нет строк в finam_orders")
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM finam_trades WHERE robot_id=$1`, robot.ID).Scan(&nTrades))
+	require.Zero(t, nTrades, "нет строк в finam_trades")
 }

@@ -25,6 +25,56 @@ func TestDefaultRobotProcessConfig(t *testing.T) {
 	require.Equal(t, config.GracefulShutdownTimeout, cfg.Graceful)
 	require.NotNil(t, cfg.Supervisor)
 	require.NoError(t, cfg.Supervisor.Validate())
+	require.NotNil(t, cfg.Health)
+	require.NoError(t, cfg.Health.Validate())
+}
+
+// TestApplyProcessConfig_HealthBlock — блок `health:` из файла применяется к дефолтам (t-26, AC-HAPPY.9).
+func TestApplyProcessConfig_HealthBlock(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "process.yaml")
+	content := `supervisor:
+  interval_reconcile: "750ms"
+health:
+  price_staleness_threshold: "3m"
+  ready_fatal_window: 30
+  schedule_cache_ttl: "1m"
+  bootstrap_window: 45
+  health_interval: "1s"
+`
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+
+	cfg := DefaultRobotProcessConfig()
+	require.NoError(t, ApplyProcessConfig(cfg, path))
+
+	require.Equal(t, 3*time.Minute, cfg.Health.PriceStalenessThreshold)
+	require.Equal(t, 30*time.Second, cfg.Health.ReadyFatalWindow)
+	require.Equal(t, time.Minute, cfg.Health.ScheduleCacheTTL)
+	require.Equal(t, 45*time.Second, cfg.Health.BootstrapWindow)
+	require.Equal(t, time.Second, cfg.Health.HealthInterval)
+}
+
+// TestApplyProcessConfig_HealthInvalid — невалидный health (<=0) → ошибка старта (AC-EDGE.5), а не дефолт.
+// (0 трактуется rawDuration как «поле не задано» — дефолт, по соглашению supervisor-конфига; ветка
+// ошибки срабатывает на явно невалидном отрицательном значении, которое пропагируется в конфиг.)
+func TestApplyProcessConfig_HealthInvalid(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "process.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("health:\n  price_staleness_threshold: -1\n"), 0o644))
+
+	cfg := DefaultRobotProcessConfig()
+	require.Error(t, ApplyProcessConfig(cfg, path))
+}
+
+// TestApplyProcessConfig_HealthMissing — отсутствие блока `health:` — не ошибка, дефолты (AC-HAPPY.9).
+func TestApplyProcessConfig_HealthMissing(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "process.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("supervisor:\n  interval_reconcile: \"750ms\"\n"), 0o644))
+
+	cfg := DefaultRobotProcessConfig()
+	require.NoError(t, ApplyProcessConfig(cfg, path))
+	require.Equal(t, config.DefaultHealthConfig(), cfg.Health)
 }
 
 // TestApplyProcessConfig_SupervisorBlock — блок `supervisor:` из файла применяется к дефолтам (R7.31/32).

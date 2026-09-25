@@ -8,6 +8,7 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/futures/trends"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/multi_strategy"
 	"os"
+	"time"
 
 	finam "github.com/Ruvad39/go-finam-grpc"
 	_ "github.com/lib/pq"
@@ -16,6 +17,7 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/price/provider"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/order_stream"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/future_rtc"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/config"
@@ -220,7 +222,15 @@ func BuildContainer() (*Container, error) {
 	// Finam-зависимости trading-робота. Инициализируем только если задан API-ключ,
 	// чтобы остальные команды (без FINAM_API_KEY) не создавали клиент и не ходили в сеть.
 	if apiKey := os.Getenv("FINAM_API_KEY"); apiKey != "" {
-		finamClient, err := finam.NewClient(context.Background(), apiKey)
+		finamClient, err := finam.NewClient(context.Background(), apiKey,
+			// Токен доступа Finam живёт ограниченное время (~1,5-2 ч). Библиотечный фоновый
+			// рефрешер по умолчанию обновляет JWT лишь раз в 12 минут и не реагирует на
+			// Unauthenticated при реконнекте стрима/unary-RPC, из-за чего после обрыва
+			// соединения наступают «мёртвые окна» до 12 мин, когда стримы живы, а отдельные
+			// RPC (размещение/чтение заявок, история) падают с Invalid access key.
+			// Интервал 1 мин держит токен почти всегда свежим → окна сжимаются до секунд.
+			finam.WithJwtRefreshInterval(1*time.Minute),
+		)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create finam client: %w", err)
 		}
@@ -229,11 +239,20 @@ func BuildContainer() (*Container, error) {
 		clientAdapter := provider.NewRealClientAdapter(finamClient)
 		latestCandlesProvider := provider.NewLatestCandlesProvider(clientAdapter)
 		realTimeCandlesProvider := provider.NewRealtimePriceCandleProvider(clientAdapter)
+		orderStreamProvider := order_stream.NewOrderStreamProvider(
+			order_stream.NewRealOrderStreaming(finamClient, nil),
+		)
+		// t-34, фаза 6 (task-6.1): поток сделок счёта — трейд-лента (life = процесс), по образцу заявок.
+		tradeStreamProvider := order_stream.NewTradeStreamProvider(
+			order_stream.NewRealTradeStreaming(finamClient, nil),
+		)
 
 		c.Register("finamClient", finamClient)
 		c.Register("clientAdapter", clientAdapter)
 		c.Register("latestCandlesProvider", latestCandlesProvider)
 		c.Register("realTimeCandlesProvider", realTimeCandlesProvider)
+		c.Register("orderStreamProvider", orderStreamProvider)
+		c.Register("tradeStreamProvider", tradeStreamProvider)
 	}
 
 	return c, nil

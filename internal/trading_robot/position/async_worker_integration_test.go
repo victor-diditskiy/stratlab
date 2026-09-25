@@ -30,8 +30,8 @@ func newRig(t *testing.T, ex *fakeExecutor) (*events.AsyncBus, *RobotPositionFac
 	asyncBus := events.NewAsyncBus(context.Background(), zap.NewNop())
 	t.Cleanup(func() { _ = asyncBus.Close(context.Background(), 3*time.Second) })
 	positions := newFakePositions()
-	book := NewPositionBook(positions, newFakeLocalOrders(), newFakeOrders(), zap.NewNop())
-	f := NewRobotPositionFacade(book, asyncBus, ex, "robot-a", "acc-1", zap.NewNop())
+	book := NewPositionBook(positions, newFakeLocalOrders(), newFakeOrders(), testRisk(), nil, zap.NewNop())
+	f := NewRobotPositionFacade(book, asyncBus, ex, "robot-a", "robot-a", "acc-1", zap.NewNop())
 	f.SetRunID("run-x")
 	require.NoError(t, f.Start())
 	return asyncBus, f, positions
@@ -50,23 +50,27 @@ func failedCount(positions *fakePositions, robotID string) int {
 	return n
 }
 
-// TestAsyncWorker_OpenCloseThroughWorker — AC-HAPPY.6/7: полный путь open→close через воркера
-// (Signal→сегмент→Executor inline→apply) в порядке S1→e1→S2→e2 (одна горутина воркера).
+// TestAsyncWorker_OpenCloseThroughWorker — AC-HAPPY.6/7: путь через воркера (Signal→сегмент→Executor
+// inline→apply, одна горутина). По single-author: открытие воркер доводит до opening; закрытие (по
+// сидированной open) — до closing. Части на отдельных rig-ах, чтобы статический held-opening первого
+// walk не загрязнял символ для близ (в юнит-тесте без стрима open-позиция только сид).
 func TestAsyncWorker_OpenCloseThroughWorker(t *testing.T) {
+	// Часть 1 — открытие через воркер: до held-opening (single-author, open ставит стрим).
 	bus, f, _ := newRig(t, newSuccessExecutor())
-
-	// Открытие: публикуем сигнал, воркер доводит до открытой позиции.
 	require.NoError(t, bus.Publish(context.Background(), robotOpenSignal("robot-a", testSymbol, uuid.New())))
 	require.Eventually(t, func() bool {
 		p := f.GetPosition(testSymbol)
-		return p != nil && p.Status == store.PositionStatusOpen
-	}, time.Second, time.Millisecond, "воркер должен довести open до применённой позиции")
+		return p != nil && p.Status == store.PositionStatusOpening
+	}, time.Second, time.Millisecond, "воркер должен довести открытие до held-opening в каноне")
 
-	// Закрытие с валидным PositionID из снапшота (N5).
-	p := f.GetPosition(testSymbol)
-	require.NoError(t, bus.Publish(context.Background(), robotCloseSignal("robot-a", p.ID, testSymbol, uuid.New())))
-	require.Eventually(t, func() bool { return f.GetPosition(testSymbol) == nil }, time.Second, time.Millisecond,
-		"воркер должен довести close (позиция удалена из канона)")
+	// Часть 2 — закрытие через воркер по сидированной open (отдельный rig): close → closing (не closed).
+	bus2, f2, _ := newRig(t, newSuccessExecutor())
+	open := openHeldPosition(t, f2.seg)
+	require.NoError(t, bus2.Publish(context.Background(), robotCloseSignal("robot-a", open.ID, testSymbol, uuid.New())))
+	require.Eventually(t, func() bool {
+		p := f2.GetPosition(testSymbol)
+		return p != nil && p.Status == store.PositionStatusClosing
+	}, time.Second, time.Millisecond, "воркер должен довести close до closing (fill подтвердит стрим)")
 }
 
 // TestAsyncWorker_PlacementRejectDraftsFailed — AC-ERR.1: отказ размещения (выполнен Executor'ом как
@@ -122,8 +126,8 @@ func TestAsyncWorker_GracefulShutdownDrainsInFlight(t *testing.T) {
 	asyncBus := events.NewAsyncBus(context.Background(), zap.NewNop())
 	defer func() { _ = asyncBus.Close(context.Background(), 3*time.Second) }()
 	positions := newFakePositions()
-	book := NewPositionBook(positions, newFakeLocalOrders(), newFakeOrders(), zap.NewNop())
-	f := NewRobotPositionFacade(book, asyncBus, newSuccessExecutor(), "robot-a", "acc-1", zap.NewNop())
+	book := NewPositionBook(positions, newFakeLocalOrders(), newFakeOrders(), testRisk(), nil, zap.NewNop())
+	f := NewRobotPositionFacade(book, asyncBus, newSuccessExecutor(), "robot-a", "robot-a", "acc-1", zap.NewNop())
 	f.SetRunID("run-x")
 	require.NoError(t, f.Start())
 
@@ -133,5 +137,5 @@ func TestAsyncWorker_GracefulShutdownDrainsInFlight(t *testing.T) {
 
 	p := f.GetPosition(testSymbol)
 	require.NotNil(t, p, "in-flight open должен быть применён до возврата Close (drain)")
-	require.Equal(t, store.PositionStatusOpen, p.Status)
+	require.Equal(t, store.PositionStatusOpening, p.Status)
 }

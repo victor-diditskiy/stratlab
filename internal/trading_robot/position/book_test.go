@@ -3,31 +3,36 @@ package position
 import (
 	"context"
 	"testing"
+	"time"
 
 	v1 "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1"
 	"github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/orders"
 	"github.com/google/uuid"
 	"github.com/pkg/errors"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/risk_management"
 )
 
 // newTestBook собирает книгу с сегментом робота robot-1 и фейками store/localOrders/orders.
 // В T-22 книга не держит шину (T-22: сегмент отдаёт request воркеру, а не публикует).
 func newTestBook() (*bookSegment, *fakePositions) {
 	positions := newFakePositions()
-	book := NewPositionBook(positions, newFakeLocalOrders(), newFakeOrders(), zap.NewNop())
+	book := NewPositionBook(positions, newFakeLocalOrders(), newFakeOrders(), testRisk(), nil, zap.NewNop())
+	book.SetTradeStore(newFakeTrades())
 	seg := book.Segment("robot-1")
 	seg.SetRunID("run-1")
 	return seg, positions
 }
 
-// newTestBookFull собирает книгу с конкретными фейками (для restore-тестов).
+// newTestBookFull собирает книгу с конкретными фейками и трейд-лентой (для restore/apply-тестов).
 func newTestBookFull(positions *fakePositions, lo *fakeLocalOrders, fo *fakeOrders) *bookSegment {
-	book := NewPositionBook(positions, lo, fo, zap.NewNop())
+	book := NewPositionBook(positions, lo, fo, testRisk(), nil, zap.NewNop())
+	book.SetTradeStore(newFakeTrades())
 	seg := book.Segment("robot-1")
 	seg.SetRunID("run-1")
 	return seg
@@ -39,7 +44,6 @@ func closeSig(requestID uuid.UUID, positionID string) *events.StrategySignal {
 		Intent:     events.IntentClose,
 		Symbol:     testSymbol,
 		Side:       v1.Side_SIDE_SELL,
-		Size:       1,
 		RequestID:  requestID,
 		RobotID:    "robot-1",
 		PositionID: positionID,
@@ -48,109 +52,75 @@ func closeSig(requestID uuid.UUID, positionID string) *events.StrategySignal {
 
 // ——— Happy path ———
 
-// TestBook_OpenHappyPath — полная цепочка открытия в канон сегмента (AC-HAPPY.1).
-func TestBook_OpenHappyPath(t *testing.T) {
+// TestBook_OpenAcceptedLeavesOpening — полная цепочка открытия (t-32, AC-HAPPY-OPEN.1/4): сигнал →
+// draft → MarkOpening (до размещения) → риск-сайз → request; применённый success («принято») оставляет
+// позицию opening (held в каноне), open НЕ ставится (single-author: финальный open — стрим).
+func TestBook_OpenAcceptedLeavesOpening(t *testing.T) {
 	seg, positions := newTestBook()
 	ctx := context.Background()
 
 	reqID := uuid.New()
-	_, oc, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, reqID))
+	req, oc, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, reqID))
 	require.NoError(t, err)
 	require.True(t, oc.Published)
+	require.NotEmpty(t, req.PositionID)
 
-	// draft создан в БД, опубликован ExecutionRequest.
-	drafts, err := positions.GetDraftPositionsByRobot(ctx, "robot-1")
+	// draft уже переведён в opening на сигнале (MarkOpening ДО размещения, AC-HAPPY-OPEN.1).
+	stored, err := positions.GetPositionByID(ctx, req.PositionID)
 	require.NoError(t, err)
-	require.Len(t, drafts, 1)
+	require.NotNil(t, stored)
+	require.Equal(t, store.PositionStatusOpening, stored.Status, "MarkOpening до размещения")
 
-	// Применить успешный результат исполнения (draft → open в каноне сегмента).
+	// Применить «принятый» результат: позиция остаётся opening в каноне сегмента (не open).
 	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{
 		RequestID: reqID, OrderID: "o-1", Success: true,
 	}))
 	p := seg.GetPosition(testSymbol)
 	require.NotNil(t, p)
-	require.Equal(t, store.PositionStatusOpen, p.Status)
-	require.Equal(t, "o-1", *p.OpenOrderID)
+	require.Equal(t, store.PositionStatusOpening, p.Status, "success не ставит open (single-author, AC-ERR-OPEN.2)")
 }
 
-// TestBook_CloseHappyPath — закрытие с валидацией PositionID убирает позицию из канона (AC-HAPPY.2).
-func TestBook_CloseHappyPath(t *testing.T) {
+// TestBook_CloseByOpeningRejectedNoPosition — AC-EDGE-CLOSE.2: закрытие, пришедшее пока позиция ещё
+// opening (принято-не-подтверждено), отклоняется no_position ДО чтения размера закрытия из канона
+// (openOfLocked — только open); окно opening не closeable, чтение объёма по opening не происходит.
+func TestBook_CloseByOpeningRejectedNoPosition(t *testing.T) {
 	seg, _ := newTestBook()
 	ctx := context.Background()
 
+	// Открытие принято → позиция opening в каноне (не open, ещё не подтверждена стримом).
 	reqOpen := uuid.New()
 	_, _, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, reqOpen))
 	require.NoError(t, err)
 	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{
 		RequestID: reqOpen, OrderID: "o-1", Success: true,
 	}))
-	open := seg.GetPosition(testSymbol)
-	require.NotNil(t, open)
+	opening := seg.GetPosition(testSymbol)
+	require.NotNil(t, opening)
+	require.Equal(t, store.PositionStatusOpening, opening.Status)
+	// Stream-событие снимает гейт reconciled (AC-EDGE-RESTORE.1) — далее закрытие по opening проверяет
+	// частный гейт openOfLocked (opening != open) → no_position (AC-EDGE-CLOSE.2), а не not_reconciled.
+	seg.markReconciled(testSymbol)
 
-	reqClose := uuid.New()
-	_, oc, err := seg.HandleStrategySignal(ctx, closeSig(reqClose, open.ID))
+	// Закрытие по opening → no_position (без transitions, closeSizeOfLocked не вызывается).
+	_, oc, err := seg.HandleStrategySignal(ctx, closeSig(uuid.New(), opening.ID))
 	require.NoError(t, err)
-	require.True(t, oc.Published)
-	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{
-		RequestID: reqClose, OrderID: "o-2", Success: true,
-	}))
-	require.Nil(t, seg.GetPosition(testSymbol), "позиция должна исчезнуть из канона после закрытия")
-}
-
-// TestBook_CloseResultFailed — корнер applyCloseResult при Success=false (AC-ERR.4):
-// pending снимается, позиция ОСТАЁТСЯ открытой и в каноне, и в БД (ClosePosition не вызывается);
-// следующее закрытие уже не отклоняется как in_flight.
-func TestBook_CloseResultFailed(t *testing.T) {
-	seg, positions := newTestBook()
-	ctx := context.Background()
-
-	// Открыть позицию (draft → open).
-	reqOpen := uuid.New()
-	_, _, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, reqOpen))
-	require.NoError(t, err)
-	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{RequestID: reqOpen, OrderID: "o-1", Success: true}))
-	open := seg.GetPosition(testSymbol)
-	require.NotNil(t, open)
-
-	// Закрытие: сигнал опубликован, результат — отказ исполнения (Success=false).
-	reqClose := uuid.New()
-	_, oc, err := seg.HandleStrategySignal(ctx, closeSig(reqClose, open.ID))
-	require.NoError(t, err)
-	require.True(t, oc.Published)
-	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{
-		RequestID: reqClose, OrderID: "o-2", Success: false, Reason: "rejected_by_broker",
-	}))
-
-	// Позиция остаётся открытой в каноне сегмента и в БД (ClosePosition не вызывался).
-	require.NotNil(t, seg.GetPosition(testSymbol), "отказ закрытия не должен убрать позицию из канона")
-	stored, err := positions.GetOpenPositionsByRobot(ctx, "robot-1")
-	require.NoError(t, err)
-	require.Len(t, stored, 1, "позиция осталась open в БД")
-
-	// Pending после отказа снят: повторное закрытие не отклоняется как in_flight.
-	_, oc2, err := seg.HandleStrategySignal(ctx, closeSig(uuid.New(), stored[0].ID))
-	require.NoError(t, err)
-	require.True(t, oc2.Published, "после отказа pending снят → повторное закрытие валидно")
+	require.True(t, oc.Rejected)
+	require.Equal(t, "no_position", oc.Reason)
+	require.NotNil(t, seg.GetPosition(testSymbol), "opening остаётся в каноне (закрытие не применилось)")
 }
 
 // TestBook_IntraRobotOrder — порядок S1→e1→S2→e2 сохраняется (AC-HAPPY.7): закрытие после открытия
-// не отклоняется.
+// не отклоняется. Здесь после e1 позиция opening — закрытие по ней no_position (окно opening, AC-EDGE-CLOSE.2),
+// поэтому порядок закрытия тестируем по сидированной open-позиции (стрим подтвердил).
 func TestBook_IntraRobotOrder(t *testing.T) {
 	seg, _ := newTestBook()
 	ctx := context.Background()
+	open := openHeldPosition(t, seg)
 
-	reqOpen, reqClose := uuid.New(), uuid.New()
-	_, _, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, reqOpen))
-	require.NoError(t, err)
-	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{
-		RequestID: reqOpen, OrderID: "o-1", Success: true,
-	}))
-
-	open := seg.GetPosition(testSymbol)
-	require.NotNil(t, open, "после e1 открытие видно → закрытие S2 валидно")
+	reqClose := uuid.New()
 	_, oc, err := seg.HandleStrategySignal(ctx, closeSig(reqClose, open.ID))
 	require.NoError(t, err)
-	require.True(t, oc.Published, "закрытие не отклоняется как no_position")
+	require.True(t, oc.Published, "закрытие по open-позиции не отклоняется как no_position")
 }
 
 // ——— Edge cases ———
@@ -159,7 +129,7 @@ func TestBook_IntraRobotOrder(t *testing.T) {
 // (AC-EDGE.1): межроботного конфликта нет.
 func TestBook_TwoRobotsSameSymbol(t *testing.T) {
 	positions := newFakePositions()
-	book := NewPositionBook(positions, newFakeLocalOrders(), newFakeOrders(), zap.NewNop())
+	book := NewPositionBook(positions, newFakeLocalOrders(), newFakeOrders(), testRisk(), nil, zap.NewNop())
 	segA := book.Segment("robot-a")
 	segA.SetRunID("run-a")
 	segB := book.Segment("robot-b")
@@ -189,6 +159,8 @@ func TestBook_RejectDuplicateOpen(t *testing.T) {
 	_, _, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, reqOpen))
 	require.NoError(t, err)
 	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{RequestID: reqOpen, OrderID: "o-1", Success: true}))
+	// Stream-событие снимает гейт reconciled (AC-EDGE-RESTORE.1) — открытие блокируется частным гейтом held.
+	seg.markReconciled(testSymbol)
 
 	_, oc, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, uuid.New()))
 	require.NoError(t, err)
@@ -221,6 +193,8 @@ func TestBook_CloseRejectNoPositionAndMismatch(t *testing.T) {
 	_, _, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, reqOpen))
 	require.NoError(t, err)
 	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{RequestID: reqOpen, OrderID: "o-1", Success: true}))
+	// Stream-событие снимает гейт reconciled (AC-EDGE-RESTORE.1) — закрытие проверяет частный гейт no_position.
+	seg.markReconciled(testSymbol)
 	open := seg.GetPosition(testSymbol)
 	require.NotNil(t, open)
 
@@ -259,8 +233,8 @@ func TestBook_UnknownResultIgnored(t *testing.T) {
 // ——— Восстановление ———
 
 // TestBook_RestoreLoadsOpenIntoCanon — открытая позиция, подтверждённая открывающим FILLED-ордером,
-// поднимается в канон сегмента (t-27 треб. 12/AC-EDGE.12, AC-HAPPY.4/N3; без подтверждения была бы
-// откачена как phantom-open).
+// поднимается в канон сегмента (t-27 треб. 12/AC-EDGE.12, AC-HAPPY.4/N3: открывающая FILLED →
+// restoreOpenConfirmed → open).
 func TestBook_RestoreLoadsOpenIntoCanon(t *testing.T) {
 	positions := newFakePositions()
 	positions.pos["pos-open"] = &store.FinamPosition{
@@ -328,6 +302,9 @@ func TestBook_RestoreDraft_BrokerActiveToPending(t *testing.T) {
 	require.NoError(t, seg.RestorePositions(context.Background(), "run-1", "acc-1", testSymbol))
 	// GetPosition видит восстановленную pending-позицию (блокирует открытие).
 	require.NotNil(t, seg.GetPosition(testSymbol))
+	// Сходимость (успешная GetOrders-сверка, AC-EDGE-RESTORE.1) снимает гейт — далее открытие блокируется
+	// частным гейтом pendingPos (open_pending), а не общим not_reconciled.
+	seg.markReconciled(testSymbol)
 
 	_, oc, err := seg.HandleStrategySignal(context.Background(), openSignal(testSymbol, uuid.New()))
 	require.NoError(t, err)
@@ -421,14 +398,15 @@ func TestBook_CreateDraftErrorReturnsError(t *testing.T) {
 	require.Nil(t, seg.GetPosition(testSymbol))
 }
 
-// TestBook_MarkOpenErrorReturnsError — сбой MarkOpen при применении результата открытия (AC-ERR.5).
-func TestBook_MarkOpenErrorReturnsError(t *testing.T) {
+// TestBook_ApplyOpenReadErrorCritical — сбой GetPositionByID при применении принятого открытия
+// (applyOpenResult success) → критическая ошибка наверх (AC-ERR.4): воркер больше не вызывает MarkOpen.
+func TestBook_ApplyOpenReadErrorCritical(t *testing.T) {
 	seg, positions := newTestBook()
 	ctx := context.Background()
 	reqID := uuid.New()
 	_, _, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, reqID))
 	require.NoError(t, err)
-	positions.failMarkOpen = errors.New("db down")
+	positions.failGetByID = errors.New("db down")
 	require.Error(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{RequestID: reqID, OrderID: "o", Success: true}))
 }
 
@@ -454,4 +432,242 @@ func TestBook_UnknownIntentRejected(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, oc.Rejected)
 	require.Equal(t, "unknown_intent", oc.Reason)
+}
+
+// ——— Раздел 1: риск (T-32) ———
+
+// newTestBookRisk собирает книгу с произвольным риск-слоем сегмента робота robot-1.
+func newTestBookRisk(risk risk_management.RiskManager) (*bookSegment, *fakePositions) {
+	positions := newFakePositions()
+	book := NewPositionBook(positions, newFakeLocalOrders(), newFakeOrders(), risk, nil, zap.NewNop())
+	book.SetTradeStore(newFakeTrades())
+	seg := book.Segment("robot-1")
+	seg.SetRunID("run-1")
+	return seg, positions
+}
+
+// TestBook_RiskSizeInRequest — AC-HAPPY-RISK.2: req.Size открытия проставляется из риска (дефолт 4),
+// StrategySignal.Size не используется (AC-EDGE-RISK.2).
+func TestBook_RiskSizeInRequest(t *testing.T) {
+	seg, _ := newTestBook()
+	ctx := context.Background()
+	req, oc, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, uuid.New()))
+	require.NoError(t, err)
+	require.True(t, oc.Published)
+	require.True(t, req.Size.Equal(decimal.NewFromInt(4)), "req.Size == риск-сайз (дефолт 4)")
+}
+
+// TestBook_RiskSizeZeroRejected — AC-EDGE-RISK.1: size==0 → детерминированный отказ (режект, не
+// критическая эскалация); pending снят (символ разблокирован), заявка НЕ размещена и ДРАФТ НЕ создан
+// (t-34, task-3.2: size определяется до создания draft — при отказе размера позиция не появляется).
+func TestBook_RiskSizeZeroRejected(t *testing.T) {
+	seg, positions := newTestBookRisk(zeroRisk{})
+	ctx := context.Background()
+
+	_, oc, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, uuid.New()))
+	require.NoError(t, err)
+	require.True(t, oc.Rejected)
+	require.Equal(t, "risk_size_rejected", oc.Reason)
+	require.NoError(t, err, "отказ размера — детерминированный, не критическая ошибка")
+
+	// Заявка не размещена и draft не создан (size до draft, task-3.2).
+	require.Empty(t, positions.all(), "при отказе размера draft не создаётся")
+
+	// Pending снят: повторный open НЕ отклоняется как in_flight (тот же zeroRisk → риск-режект, не гейт).
+	_, oc2, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, uuid.New()))
+	require.NoError(t, err)
+	require.True(t, oc2.Rejected)
+	require.Equal(t, "risk_size_rejected", oc2.Reason, "символ разблокирован: причина — риск, а не in_flight")
+}
+
+// TestBook_RiskErrorRejected — AC-ERR-RISK.1: сбой ComputePositionSize → детерминированный отказ
+// (не критическая эскалация), pending снят, draft не создан, заявка не размещена.
+func TestBook_RiskErrorRejected(t *testing.T) {
+	seg, positions := newTestBookRisk(failingRisk{})
+	ctx := context.Background()
+
+	_, oc, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, uuid.New()))
+	require.NoError(t, err, "сбой риска не эскалируется как критический")
+	require.True(t, oc.Rejected)
+	require.Equal(t, "risk_size_rejected", oc.Reason)
+
+	require.Empty(t, positions.all(), "при сбое риска draft не создаётся (size до draft, task-3.2)")
+
+	_, oc2, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, uuid.New()))
+	require.NoError(t, err)
+	require.True(t, oc2.Rejected)
+	require.Equal(t, "risk_size_rejected", oc2.Reason, "символ разблокирован: причина — риск, а не in_flight")
+}
+
+// TestBook_CloseSizeFromCanon — AC-EDGE-CLOSE.1 / AC-EDGE-RISK.3: размер закрывающего request =
+// фактический fill открывающей заявки из канона (filled_quantity), НЕ пересчитывается риском и НЕ
+// из сигнала.
+func TestBook_CloseSizeFromCanon(t *testing.T) {
+	positions := newFakePositions()
+	lo := newFakeLocalOrders()
+	seg := newTestBookFull(positions, lo, newFakeOrders())
+	ctx := context.Background()
+
+	// Подтверждённая open-позиция (сид, как от стрима); открывающая заявка исполнена на 5 контрактов.
+	open := openHeldPosition(t, seg)
+	lo.addOrderFilled(open.ID, "o-1", "BUY", 5)
+
+	reqClose := uuid.New()
+	closeReq, oc, err := seg.HandleStrategySignal(ctx, closeSig(reqClose, open.ID))
+	require.NoError(t, err)
+	require.True(t, oc.Published)
+	require.True(t, closeReq.Size.Equal(decimal.NewFromInt(5)), "размер закрытия = filled открывающей из канона")
+}
+
+// ——— Фаза 3: живой путь opening (t-32) ———
+
+// TestBook_ApplyOpenFailureMarksFailed — AC-ERR-OPEN.3/AC-ERR.4: отказ размещения (Success=false) →
+// opening→failed (MarkFailed), pending снят, заявка не held в каноне; символ разблокирован.
+func TestBook_ApplyOpenFailureMarksFailed(t *testing.T) {
+	seg, positions := newTestBook()
+	ctx := context.Background()
+
+	reqID := uuid.New()
+	_, _, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, reqID))
+	require.NoError(t, err)
+	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{
+		RequestID: reqID, Success: false, Reason: "rejected",
+	}))
+
+	all := positions.all()
+	require.Len(t, all, 1)
+	require.Equal(t, store.PositionStatusFailed, all[0].Status, "opening → failed при отказе размещения")
+	require.Nil(t, seg.GetPosition(testSymbol), "failed не held в каноне")
+
+	_, oc2, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, uuid.New()))
+	require.NoError(t, err)
+	require.True(t, oc2.Published, "pending снят после отказа → повторное открытие валидно")
+}
+
+// TestBook_MarkOpeningFailureRollsBack — AC-ERR-OPEN.1: сбой MarkOpening (draft→opening) → критическая
+// ошибка, заявка НЕ размещается, позиция откатывается draft→failed (по факту), pending снят.
+func TestBook_MarkOpeningFailureRollsBack(t *testing.T) {
+	seg, positions := newTestBook()
+	ctx := context.Background()
+
+	positions.failMarkPend = errors.New("db down")
+	_, oc, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, uuid.New()))
+	require.Error(t, err, "сбой MarkOpening должен эскалироваться (AC-ERR-OPEN.1)")
+	require.False(t, oc.Published, "заявка не размещается при сбое MarkOpening")
+
+	all := positions.all()
+	require.Len(t, all, 1)
+	require.Equal(t, store.PositionStatusFailed, all[0].Status, "откат по факту: draft → failed")
+
+	positions.failMarkPend = nil
+	_, oc2, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, uuid.New()))
+	require.NoError(t, err)
+	require.True(t, oc2.Published, "после rollback pending снят → повторное открытие валидно")
+}
+
+// TestBook_OpeningHeldBlocksOpen — AC-EDGE-OPEN.4: opening в каноне (held) блокирует повторный open.
+func TestBook_OpeningHeldBlocksOpen(t *testing.T) {
+	seg, _ := newTestBook()
+	ctx := context.Background()
+
+	reqOpen := uuid.New()
+	_, _, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, reqOpen))
+	require.NoError(t, err)
+	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{RequestID: reqOpen, OrderID: "o-1", Success: true}))
+	require.Equal(t, store.PositionStatusOpening, seg.GetPosition(testSymbol).Status)
+
+	// Stream-событие по метке робота снимает гейт reconciled (AC-EDGE-RESTORE.1) — далее открытие
+	// блокируется ЧАСТНЫМ гейтом held (duplicate_open), а не общим not_reconciled (AC-EDGE-RESTORE.9).
+	seg.markReconciled(testSymbol)
+
+	_, oc, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, uuid.New()))
+	require.NoError(t, err)
+	require.True(t, oc.Rejected)
+	require.Equal(t, "duplicate_open", oc.Reason)
+}
+
+// TestBook_SingleAuthorWorkerNoFill — AC-ERR-OPEN.2: воркер (apply-путь) НЕ вызывает MarkOpen/ClosePosition
+// — fill-подтверждаемые open/closed пишет только OrderStreamHandler; воркер — команды и rejection-переходы.
+func TestBook_SingleAuthorWorkerNoFill(t *testing.T) {
+	seg, positions := newTestBook()
+	ctx := context.Background()
+
+	// Открытие: success («принято») НЕ вызывает MarkOpen.
+	reqOpen := uuid.New()
+	_, _, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, reqOpen))
+	require.NoError(t, err)
+	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{RequestID: reqOpen, OrderID: "o-1", Success: true}))
+	require.Zero(t, positions.countMarkOpen, "воркер не пишет open (single-author, AC-ERR-OPEN.2)")
+
+	// Закрытие: success («принято») НЕ вызывает ClosePosition.
+	open := openHeldPosition(t, seg)
+	reqClose := uuid.New()
+	_, _, err = seg.HandleStrategySignal(ctx, closeSig(reqClose, open.ID))
+	require.NoError(t, err)
+	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{RequestID: reqClose, OrderID: "o-2", Success: true}))
+	require.Zero(t, positions.countClose, "воркер не пишет closed (single-author, AC-ERR-OPEN.2)")
+	require.Zero(t, positions.countMarkOpen)
+}
+
+// ——— Предохранитель: не открывать в последний день обращения (t-46) ———
+
+// stubLastDayGate — управляемый фейк книжного lastDayGate.
+type stubLastDayGate struct {
+	lastDay bool
+	err     error
+	gotSym  string
+}
+
+func (g *stubLastDayGate) IsLastDayOfAppeal(symbol string, _ time.Time) (bool, error) {
+	g.gotSym = symbol
+	return g.lastDay, g.err
+}
+
+func TestBook_OpenRejectedOnLastDay(t *testing.T) {
+	positions := newFakePositions()
+	gate := &stubLastDayGate{lastDay: true}
+	book := NewPositionBook(positions, newFakeLocalOrders(), newFakeOrders(), testRisk(), gate, zap.NewNop())
+	seg := book.Segment("robot-1")
+
+	req, oc, err := seg.HandleStrategySignal(context.Background(), openSignal(testSymbol, uuid.New()))
+	require.NoError(t, err)
+	require.Nil(t, req, "в последний день обращения open не размещается")
+	require.True(t, oc.Rejected)
+	require.Equal(t, "last_day_no_open", oc.Reason)
+	require.Empty(t, positions.pos, "добавочная позиция (draft/pending) не создаётся при предохранителе")
+	require.Equal(t, testSymbol, gate.gotSym, "гейт спрашивается по символу книги")
+}
+
+func TestBook_OpenAllowedNotLastDay(t *testing.T) {
+	positions := newFakePositions()
+	gate := &stubLastDayGate{lastDay: false}
+	book := NewPositionBook(positions, newFakeLocalOrders(), newFakeOrders(), testRisk(), gate, zap.NewNop())
+	seg := book.Segment("robot-1")
+
+	req, oc, err := seg.HandleStrategySignal(context.Background(), openSignal(testSymbol, uuid.New()))
+	require.NoError(t, err)
+	require.NotNil(t, req, "не в последний день открытие проходит")
+	require.True(t, oc.Published)
+}
+
+func TestBook_OpenFailOpenWhenGateError(t *testing.T) {
+	positions := newFakePositions()
+	gate := &stubLastDayGate{err: errors.New("securities db down")}
+	book := NewPositionBook(positions, newFakeLocalOrders(), newFakeOrders(), testRisk(), gate, zap.NewNop())
+	seg := book.Segment("robot-1")
+
+	req, oc, err := seg.HandleStrategySignal(context.Background(), openSignal(testSymbol, uuid.New()))
+	require.NoError(t, err)
+	require.NotNil(t, req, "ошибка предохранителя — fail-open, торговлю не блокируем")
+	require.True(t, oc.Published)
+}
+
+func TestBook_LastDayGateNil(t *testing.T) {
+	seg, positions := newTestBook() // NewPositionBook(..., nil, ...) — предохранитель отключён
+
+	req, oc, err := seg.HandleStrategySignal(context.Background(), openSignal(testSymbol, uuid.New()))
+	require.NoError(t, err)
+	require.NotNil(t, req, "nil-гейт — предохранитель отключён, открытие проходит")
+	require.True(t, oc.Published)
+	require.NotEmpty(t, positions.pos, "draft создаётся (предохранитель не блокирует)")
 }

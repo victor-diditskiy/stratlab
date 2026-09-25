@@ -28,6 +28,7 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/executor"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/position"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/risk_management"
 )
 
 // benchPositionStore — in-memory фейк positionStore (PM): держит созданные позиции в памяти, чтобы
@@ -58,7 +59,7 @@ func (s *benchPositionStore) MarkOpen(ctx context.Context, id, openOrderID strin
 	}
 	return nil
 }
-func (benchPositionStore) MarkPending(ctx context.Context, id, openOrderID string) error { return nil }
+func (benchPositionStore) MarkOpening(ctx context.Context, id, openOrderID string) error { return nil }
 func (benchPositionStore) MarkFailed(ctx context.Context, id, reason string) error       { return nil }
 func (benchPositionStore) MarkClosing(ctx context.Context, id, closeOrderID string, requestedAt time.Time) error {
 	return nil
@@ -67,13 +68,17 @@ func (benchPositionStore) RevertClosing(ctx context.Context, id string) error { 
 func (benchPositionStore) SetCloseOrderID(ctx context.Context, id, closeOrderID string) error {
 	return nil
 }
-func (benchPositionStore) ClosePosition(ctx context.Context, id, closeOrderID string, closedAt time.Time, closePrice, commission, pnl *decimal.Decimal) error {
+func (benchPositionStore) ClosePosition(ctx context.Context, id, closeOrderID string, closedAt time.Time) error {
+	return nil
+}
+func (benchPositionStore) SetSignalExitPrice(ctx context.Context, id string, price float64) error { return nil }
+func (benchPositionStore) UpdatePositionMetrics(ctx context.Context, id string, m store.PositionMetrics) error {
 	return nil
 }
 func (benchPositionStore) GetOpenPositionsByRobot(ctx context.Context, robotID string) ([]*store.FinamPosition, error) {
 	return nil, nil
 }
-func (benchPositionStore) GetClosingOrOpenPositionsByRobot(ctx context.Context, robotID string) ([]*store.FinamPosition, error) {
+func (benchPositionStore) GetHeldPositionsByRobot(ctx context.Context, robotID string) ([]*store.FinamPosition, error) {
 	return nil, nil
 }
 func (benchPositionStore) GetDraftPositionsByRobot(ctx context.Context, robotID string) ([]*store.FinamPosition, error) {
@@ -101,6 +106,17 @@ func (benchLocalOrders) GetOrdersByPositionID(ctx context.Context, positionID st
 	return nil, nil
 }
 
+// UpdateOrderFilledQuantity — no-op (бенч не пишет fill; t-32 интерфейс localOrders, t-42 dual-key;
+// t-34 §10 filled — десятичный).
+func (benchLocalOrders) UpdateOrderFilledQuantity(ctx context.Context, orderID, execID string, filled decimal.Decimal) error {
+	return nil
+}
+
+// GetOrderByID — no-op (бенч не читает локальные заявки; t-42 интерфейс localOrders, dual-key).
+func (benchLocalOrders) GetOrderByID(ctx context.Context, orderID, execID string) (*store.FinamOrder, error) {
+	return nil, nil
+}
+
 // benchOrderStore — in-memory фейк orderStore (Executor): CreateOrder без I/O.
 type benchOrderStore struct{}
 
@@ -112,14 +128,14 @@ func (benchOrderStore) CreateOrder(ctx context.Context, o *store.FinamOrder) (bo
 // stubPlacer — фейк OrderPlacer (интерфейс Executor): немедленный возврат валидного состояния.
 type stubPlacer struct{}
 
-func (stubPlacer) PlaceOrderWithComment(_ context.Context, side v1.Side, symbol string, size int, comment string) (*orders.Order, *orders.OrderState, error) {
+func (stubPlacer) PlaceOrderWithComment(_ context.Context, side v1.Side, symbol string, size decimal.Decimal, comment string) (*orders.Order, *orders.OrderState, error) {
 	return &orders.Order{}, &orders.OrderState{OrderId: "bench-order", Status: orders.OrderStatus_ORDER_STATUS_FILLED}, nil
 }
 
 // sleepPlacer — фейк OrderPlacer с фиксированной «брокерской» задержкой (~5ms).
 type sleepPlacer struct{ d time.Duration }
 
-func (p sleepPlacer) PlaceOrderWithComment(_ context.Context, side v1.Side, symbol string, size int, comment string) (*orders.Order, *orders.OrderState, error) {
+func (p sleepPlacer) PlaceOrderWithComment(_ context.Context, side v1.Side, symbol string, size decimal.Decimal, comment string) (*orders.Order, *orders.OrderState, error) {
 	time.Sleep(p.d)
 	return &orders.Order{}, &orders.OrderState{OrderId: "bench-order", Status: orders.OrderStatus_ORDER_STATUS_FILLED}, nil
 }
@@ -132,12 +148,12 @@ func harness(tb testing.TB, placer executorOrderPlacer) (*events.AsyncBus, *posi
 	tb.Helper()
 	asyncBus := events.NewAsyncBus(context.Background(), zap.NewNop())
 	tb.Cleanup(func() { _ = asyncBus.Close(context.Background(), 5*time.Second) })
-	book := position.NewPositionBook(newBenchPositionStore(), benchLocalOrders{}, benchOrdersReader{}, zap.NewNop())
+	book := position.NewPositionBook(newBenchPositionStore(), benchLocalOrders{}, benchOrdersReader{}, risk_management.NewFixedAllocationRisk(), nil, zap.NewNop())
 	ex, err := executor.NewExecutor(placer, benchOrderStore{}, zap.NewNop())
 	if err != nil {
 		tb.Fatalf("NewExecutor: %v", err)
 	}
-	facade := position.NewRobotPositionFacade(book, asyncBus, ex, "bench-robot", "", zap.NewNop())
+	facade := position.NewRobotPositionFacade(book, asyncBus, ex, "bench-robot", "bench-robot", "", zap.NewNop())
 	facade.SetRunID("run")
 	facade.SetExchange("finam")
 	if err := facade.Start(); err != nil {
@@ -146,9 +162,10 @@ func harness(tb testing.TB, placer executorOrderPlacer) (*events.AsyncBus, *posi
 	return asyncBus, facade
 }
 
-// executorOrderPlacer — узкий интерфейс placer'а, совместимый с Executor'ом (12g).
+// executorOrderPlacer — узкий интерфейс placer'а, совместимый с Executor'ом (12g). Размер —
+// десятичный (t-34 §10).
 type executorOrderPlacer interface {
-	PlaceOrderWithComment(ctx context.Context, side v1.Side, symbol string, size int, comment string) (*orders.Order, *orders.OrderState, error)
+	PlaceOrderWithComment(ctx context.Context, side v1.Side, symbol string, size decimal.Decimal, comment string) (*orders.Order, *orders.OrderState, error)
 }
 
 // p95 возвращает 95-й перцентиль отсортированных длительностей (ms).
@@ -174,7 +191,6 @@ func runOpenPath(b *testing.B, bus *events.AsyncBus) {
 			Intent:    events.IntentOpen,
 			Symbol:    fmt.Sprintf("B%06d", i),
 			Side:      v1.Side_SIDE_BUY,
-			Size:      1,
 			RequestID: uuid.New(),
 			RobotID:   "bench-robot",
 		}

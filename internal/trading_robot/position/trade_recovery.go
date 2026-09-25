@@ -1,0 +1,108 @@
+// trade_recovery.go — восстановление исполнений счёта после рестарта (t-34, task-5.1/AC-HAPPY.9/10,
+// AC-ERR.2; треб. 9, §9). Аналог fallback GetOrders (ReconcileFromOrders) для трейд-ленты: когда позиция
+// открыта/закрыта, а исполнения не были обработаны (сделки пришли/потерялись между реконнектами), мы
+// ОДИН раз на процесс (sync.Once) тянем трейды счёта (GetTrades) и применяем их ТОЙ ЖЕ идемпотентной
+// логикой live-пути (ApplyTrade): атрибуция отсеивает сторонние, дедуп по trade_id не дублирует,
+// агрегаты закрытых позиций пересчитываются на точке «сохранение трейда при закрытой позиции».
+//
+// Прод-провязка источника (адаптер над client.AccountService.GetTrades + конвертация AccountTrade →
+// TradeEvent) — фаза 6 (DI); без неё метод — no-op (нефатально).
+package position
+
+import (
+	"context"
+	"sync/atomic"
+	"time"
+
+	"go.uber.org/zap"
+
+	"github.com/victor-diditskiy/finam-downloader/internal/events"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/brokerretry"
+)
+
+// Окно терпения восстановления исполнений: bounded-ретрай GetTrades ~4 попытки, base 300ms→×2, cap 8s
+// (Доработка 3): recovery_retry_budget ≤ grace, где grace — бюджет догона позиционной сверки (T-38/T-39,
+// ещё не реализован). Сейчас бюджет — константы-единственный-источник; при T-38/T-39 вынести в конфиг
+// раздела recovery и связать с grace.
+const (
+	tradeRecoveryMaxAttempts = 4
+	tradeRecoveryBackoffBase = 300 * time.Millisecond
+	tradeRecoveryBackoffCap  = 8 * time.Second
+)
+
+// ReconcileFromTrades восстанавливает исполнения счёта (t-34, task-5.1, AC-HAPPY.9): одноразовый pull
+// трейдов счёта (GetTrades, обёрнут в общий brokerretry.Retry — bounded-окно, AC-HAPPY.10), применение
+// через ApplyTrade (отсев сторонних, дедуп по trade_id, пересчёт закрытых — тот же путь, что live),
+// атрибуция ретраируемых попыток в торговую наблюдаемость (trading_trade_recovery_{retried_total,
+// duration_seconds}, AC-HAPPY.10).
+//
+// Поведение при сбое НЕ фатально (AC-ERR.2): транзиентный флап ретраится в окне; после исчерпания окна
+// метод возвращает последнюю ошибку — вызывающий ЛОГирует и продолжает live-обработку (деградация до
+// частичных/NULL агрегатов через позиционную сверку T-38/T-39, робот НЕ останавливается). Ошибку
+// применённого трейда (AC-ERR.1/6) возвращает как есть — выше по цепочке решается о критичности.
+func (b *PositionBook) ReconcileFromTrades(ctx context.Context, accountID string) error {
+	reader, rec := b.tradesBrokerOrNil()
+	if reader == nil {
+		// Источник не провязан (фаза 6) — восстановление не запущено, нефатально.
+		return nil
+	}
+	var err error
+	b.tradeRecoveryOnce.Do(func() {
+		err = b.reconcileFromTradesOnce(ctx, accountID, reader, rec)
+	})
+	return err
+}
+
+// reconcileFromTradesOnce — реализация одноразового восстановления (см. ReconcileFromTrades).
+func (b *PositionBook) reconcileFromTradesOnce(ctx context.Context, accountID string, reader tradesReader, rec tradeRecoveryMetrics) error {
+	logger := b.logger
+	if logger == nil {
+		logger = zap.NewNop()
+	}
+
+	// Ретрай GetTrades в bounded-окне (AC-HAPPY.10). Счётчик попыток — для метрики retried_total
+	// (ретраируемые попытки = вызовы сверх первого, выполненные после транзиентного сбоя).
+	start := time.Now()
+	var calls int32
+	trades, err := brokerretry.Retry(ctx, logger, nil, "reconcile trades", tradeRecoveryMaxAttempts,
+		tradeRecoveryBackoffBase, tradeRecoveryBackoffCap,
+		func(c context.Context) ([]*events.TradeEvent, error) {
+			atomic.AddInt32(&calls, 1)
+			return reader.GetTrades(c, accountID)
+		})
+	rec.TradeRecoveryObserve(time.Since(start).Seconds())
+	if retried := int(atomic.LoadInt32(&calls)) - 1; retried > 0 {
+		rec.TradeRecoveryRetried(retried)
+	}
+	if err != nil {
+		// AC-ERR.2: персистентный флап после bounded-ретрая — нефатальная деградация (ERROR, НЕ критическая
+		// остановка). Ошибка возвращается вызывающему для лога; live-обработка продолжается. Фиксируем
+		// failed-проход (trading_trade_recovery_errors_total, §7).
+		rec.TradeRecoveryFailed()
+		logger.Error("trade recovery failed after retry budget; degraded until position convergence (T-38/T-39)",
+			zap.String("account_id", accountID), zap.Error(err))
+		return err
+	}
+
+	// Применение тем же путём, что live-стрим сделок (AC-HAPPY.9): атрибуция отсеивает трейды не наших
+	// позиций, идемпотентность по trade_id исключает дубли, агрегаты закрытых позиций пересчитываются
+	// внутри ApplyTrade (точка «сохранение трейда при закрытой позиции»). Никакой отдельной записи/агрегации
+	// при recovery нет — результат сходится к live-эквиваленту. Каждый применённый трейд здесь — «догон
+	// после рестарта» (trading_trade_recovery_replayed_total, §7).
+	applied := 0
+	for _, ev := range trades {
+		if ev == nil {
+			continue
+		}
+		if aerr := b.ApplyTrade(ctx, ev); aerr != nil {
+			rec.TradeRecoveryFailed()
+			return aerr // критический персист трейда (AC-ERR.1) / рассинхрон после сходимости (AC-ERR.6)
+		}
+		applied++
+		rec.TradeRecoveryReplayed()
+	}
+	logger.Info("trade recovery applied", zap.String("account_id", accountID),
+		zap.Int("fetched", len(trades)), zap.Int("applied", applied))
+	rec.TradeRecoveryFinished()
+	return nil
+}

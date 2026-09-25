@@ -21,6 +21,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 	"gopkg.in/yaml.v3"
 
+	"github.com/shopspring/decimal"
 	"github.com/victor-diditskiy/finam-downloader/internal/config"
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
 	finamclient "github.com/victor-diditskiy/finam-downloader/internal/finam/client"
@@ -31,7 +32,9 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/executor"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/helper"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/order_management"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/order_stream"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/position"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/risk_management"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/supervisor"
 )
 
@@ -45,6 +48,9 @@ type RobotProcessConfig struct {
 	Timeframe marketdata.TimeFrame
 	// Supervisor — конфиг супервизора (interval_reconcile + backoff), уже дефолтный/применённый.
 	Supervisor *config.SupervisorConfig
+	// Health — конфиг наблюдаемости/здоровья (пороги staleness/ready, TTL расписания, окна),
+	// уже дефолтный/применённый из блока `health:` процесса (t-26).
+	Health *config.HealthConfig
 	// Glob — seed-глоб желаемого состояния (default "config/robot/*.yaml").
 	Glob string
 	// Graceful — единый (процессный) бюджет graceful shutdown (default config.GracefulShutdownTimeout).
@@ -58,6 +64,7 @@ func DefaultRobotProcessConfig() *RobotProcessConfig {
 		LogFile:    "process.log",
 		Timeframe:  marketdata.TimeFrame_TIME_FRAME_M1,
 		Supervisor: config.DefaultSupervisorConfig(),
+		Health:     config.DefaultHealthConfig(),
 		Glob:       "config/robot/*.yaml",
 		Graceful:   config.GracefulShutdownTimeout,
 	}
@@ -91,6 +98,9 @@ func ApplyProcessConfig(cfg *RobotProcessConfig, configPath string) error {
 			if err := applySupervisorBlock(cfg.Supervisor, data); err != nil {
 				return err
 			}
+			if err := applyHealthBlock(cfg.Health, data); err != nil {
+				return err
+			}
 		} else if !os.IsNotExist(err) {
 			return errors.Wrapf(err, "failed to read process config %q", configPath)
 		}
@@ -109,55 +119,86 @@ func ApplyProcessConfig(cfg *RobotProcessConfig, configPath string) error {
 	if err := cfg.Supervisor.Validate(); err != nil {
 		return errors.Wrap(err, "invalid supervisor config")
 	}
+	// Валидация health-блока (t-26): невалидные значения (<=0) — ошибка старта (AC-HAPPY.9/AC-EDGE.5).
+	if err := cfg.Health.Validate(); err != nil {
+		return errors.Wrap(err, "invalid health config")
+	}
 	return nil
 }
 
 // applySupervisorBlock извлекает из полного YAML-документа процесса подузел `supervisor:` и
-// применяет его к конфигу (остальные блоки процесса игнорируются; health: — вне scope, t-26).
+// применяет его к конфигу (остальные блоки процесса игнорируются).
 func applySupervisorBlock(c *config.SupervisorConfig, data []byte) error {
+	block, err := yamlBlock(data, "supervisor")
+	if err != nil || block == nil {
+		return err
+	}
+	return c.ApplyYAML(block)
+}
+
+// applyHealthBlock извлекает из полного YAML-документа процесса подузел `health:` и применяет его
+// к конфигу (t-26; отсутствие блока — не ошибка, остаются дефолты; валидация — в ApplyProcessConfig).
+func applyHealthBlock(c *config.HealthConfig, data []byte) error {
+	block, err := yamlBlock(data, "health")
+	if err != nil || block == nil {
+		return err
+	}
+	return c.ApplyYAML(block)
+}
+
+// yamlBlock возвращает содержимое подузла `key` корневого YAML-маппинга документа процесса
+// (nil, nil — если блока нет либо документ не маппинг).
+func yamlBlock(data []byte, key string) ([]byte, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return errors.Wrap(err, "failed to parse process config yaml")
+		return nil, errors.Wrap(err, "failed to parse process config yaml")
 	}
 	if len(doc.Content) == 0 {
-		return nil
+		return nil, nil
 	}
 	root := doc.Content[0]
 	if root.Kind != yaml.MappingNode {
-		return nil
+		return nil, nil
 	}
 	for i := 0; i+1 < len(root.Content); i += 2 {
-		if root.Content[i].Value != "supervisor" {
+		if root.Content[i].Value != key {
 			continue
 		}
 		block, err := yaml.Marshal(root.Content[i+1])
 		if err != nil {
-			return errors.Wrap(err, "failed to marshal supervisor block")
+			return nil, errors.Wrap(err, "failed to marshal "+key+" block")
 		}
-		return c.ApplyYAML(block)
+		return block, nil
 	}
-	return nil
+	return nil, nil
 }
 
 // RobotProcess — собранный один раз общий слой процесса. Bootstrap владеет этими ресурсами;
 // Runner/супервизор получают ссылки. Supervisor повторно используется в main.RobotService/RunManager —
 // доступны через Container (RobotProcess.Container).
 type RobotProcess struct {
-	Container   *Container
-	Logger      *zap.Logger
-	AsyncBus    *events.AsyncBus
-	Executor    *executor.Executor
-	Book        *position.PositionBook
-	Provider    *provider.RealtimePriceCandleProvider
-	Securities  *store.SecuritiesStore
-	Asset       finamclient.AssetService
-	Latest      finamclient.LatestCandlesProvider
-	AccountID   string
-	Timeframe   marketdata.TimeFrame
-	Metrics     *monitoring.Metrics
-	Recorder    *monitoring.TradingRecorder
-	Supervisor  *supervisor.Supervisor
-	OrderPlacer order_management.OrderPlacer
+	Container    *Container
+	Logger       *zap.Logger
+	AsyncBus     *events.AsyncBus
+	Executor     *executor.Executor
+	Book         *position.PositionBook
+	Provider     *provider.RealtimePriceCandleProvider
+	Securities   *store.SecuritiesStore
+	Asset        finamclient.AssetService
+	Latest       finamclient.LatestCandlesProvider
+	AccountID    string
+	Timeframe    marketdata.TimeFrame
+	Metrics      *monitoring.Metrics
+	Recorder     *monitoring.TradingRecorder
+	Panics       *monitoring.PanicMetrics   // t-26 (D.11/D.12): last-resort main + per-робот
+	Health       *monitoring.HealthRegistry // t-26 (E.14): для /healthz/readyz/health/robots (фаза 8)
+	Supervisor   *supervisor.Supervisor
+	OrderPlacer  order_management.OrderPlacer
+	OrderStream  *order_stream.OrderStreamProvider // t-32 разд. 4: общий stream заявок счёта
+	OrderHandler *order_stream.OrderStreamHandler  // t-32 разд. 4: обработчик стрима → книга
+	// t-34, фаза 6 (task-6.1): поток сделок счёта → трейд-лента (жизнь = процесс), по образцу заявок.
+	TradeStream  *order_stream.TradeStreamProvider
+	TradeHandler *order_stream.TradeStreamHandler
 }
 
 // BuildRobotProcess собирает ОДИН общий слой процесса из контейнера (R1.1, AC-HAPPY.1). Учитывает,
@@ -187,10 +228,28 @@ func (c *Container) BuildRobotProcess(ctx context.Context, cfg *RobotProcessConf
 	// async-слой (AC-HAPPY.13). Новые коллекторы/хелсчеки не добавляются (t-26).
 	metricsM := monitoring.NewMetrics(c.Store())
 	rec := metricsM.NewTradingRecorder()
+	supMetrics := metricsM.NewSupervisorMetrics()          // control-plane (t-26, AC-HAPPY.3)
+	priceStreamMetrics := metricsM.NewPriceStreamMetrics() // ценовые метрики (t-26, AC-HAPPY.4)
+	orderStreamMetrics := metricsM.NewOrderStreamMetrics() // метрики стрима заявок (t-32, AC-HAPPY-STREAM.9)
+	tradeStreamMetrics := metricsM.NewTradeStreamMetrics() // метрики потока сделок (t-34, task-6.1, AC-HAPPY.9)
+	tradeLensMetrics := metricsM.NewTradeLensMetrics() // метрики трейд-ленты (t-34, task-6.4, треб. 21)
+	panicMetrics := metricsM.NewPanicMetrics()             // паник-счётчики (t-26, D.11/D.12)
+	runMetrics := metricsM.NewRunMetrics()                 // учёт запусков (t-26, J.29/AC-HAPPY.14)
+	c.RunManager().SetRunsMetrics(runMetrics)
+	healthReg := metricsM.NewHealthRegistry() // общий реестр здоровья (t-26, E.14)
+	// t-26 (E.17): статические singleton-флаги процесса для /readyz. Динамические — у процесса:
+	// SupervisorAlive выставляет main вокруг supervisor.Run (liveness).
+	healthReg.SetProcess(monitoring.ProcessHealth{
+		DBUp: true, BrokerOK: true, AsyncAlive: true, BookOK: true, ProviderOK: true,
+		// t-34, task-6.4: трейд-лента в норме по умолчанию; деградацию (exhausted/unconverged) отражаем
+		// через SetTradeStreamOK/SetTradeLensOK (T-38/T-39 — grace-граница).
+		TradeStreamOK: true, TradeLensOK: true,
+	})
 
 	// Асинхронная in-memory шина торгового пути: общий воркер-слой; recorder/метрики (AC-HAPPY.13).
 	asyncBus := events.NewAsyncBus(ctx, logger)
 	asyncBus.SetAsyncMetrics(rec)
+	asyncBus.SetPanicCounter(panicMetrics) // t-26 (D.11): паника chain — per-робот счётчик
 
 	orderPlacer := order_management.NewOrderPlacer(c.FinamClient(), accountID)
 
@@ -202,11 +261,87 @@ func (c *Container) BuildRobotProcess(ctx context.Context, cfg *RobotProcessConf
 	ex.SetMetricsRecorder(rec)
 
 	// Позиционная книга + per-робот фасады (фасады создаёт Runner через BuildFacade). ОДНА книга на процесс.
-	book := position.NewPositionBook(c.Store().Positions, c.Store().Orders, brokerOrderReader{placer: orderPlacer}, logger)
+	// lastDayGate — предохранитель «не открывать в последний день обращения» (t-46): книга отклоняет
+	// IntentOpen в день LastDayOfAppeal независимо от стратегии (fail-open при сбое/отсутствии security).
+	book := position.NewPositionBook(c.Store().Positions, c.Store().Orders, brokerOrderReader{placer: orderPlacer}, risk_management.NewFixedAllocationRisk(), &lastDayNoOpenGate{securities: c.SecuritiesStore(), logger: logger}, logger)
+	// Трейд-лента (t-34, провязка → фаза 6): стор, источник восстановления исполнений, наблюдаемость.
+	// Единый автор агрегатов позиции — трейд-лента (треб. 8/20); без стора ApplyTrade фатальны.
+	book.SetTradeStore(c.Store().Trades) // finam_trades (task-4.1; AC-ERR.1: персист трейда обязателен)
+	// Восстановление исполнений счёта (task-5.1, AC-HAPPY.9): адаптер AccountService.GetTrades →
+	// []*events.TradeEvent через ToTradeEvent; окно ~24 ч best-effort (треб. 16), лимит 0 (брокерский дефолт).
+	book.SetTradesReader(brokerTradesReader{
+		svc:    c.FinamClient().NewAccountServiceClient(),
+		window: tradesRecoveryWindow(),
+	})
+	book.SetTradeRecoveryMetrics(rec) // AC-HAPPY.10: retried_total / duration_seconds
+	book.SetTradeLensMetrics(tradeLensMetrics) // task-6.4, треб. 21
+	// Эскалация критического сбоя трейд-ленты (AC-ERR.1/6, Доработка 4): фатальный персист трейда или
+	// рассинхрон объёмов после сходимости → деградация readiness (TradeLensOK=false) + CRITICAL-лог.
+	// liveness/healthz НЕ трогаем (робот жив, продолжает live-обработку). Реальная grace-граница —
+	// T-38/T-39; флаг-деградация заложена уже сейчас.
+	book.SetOnCriticalTrade(func(err error) {
+		healthReg.SetTradeLensOK(false)
+		logger.Error("CRITICAL trade lens escalation: readiness degraded (TradeLensOK=false)",
+			zap.Error(err), zap.String("account", accountID))
+	})
 
 	// Ценовой провайдер — общий мультисимвольный слой (shared-stream per-symbol); переведён на zap (R6.29).
 	priceProvider := c.RealtimePriceCandleProvider()
 	priceProvider.SetLogger(logger)
+	priceProvider.SetPriceStreamMetrics(priceStreamMetrics) // t-26, AC-HAPPY.4
+
+	// Стрим заявок счёта (t-32, разд. 4): общий поток на счёт + обработчик → книгу. Потребитель заявок —
+	// PositionBook (position manager), а не робот, поэтому жизнь стрима = жизнь ПРОЦЕССА: Start один раз
+	// здесь (установление стрима + подписка process-level хендлера), Stop — при остановке процесса (main).
+	// Обработчик (OrderStreamHandler) — account-wide (слушает заявки ВСЕХ роботов счёта и маршрутизирует
+	// по метке) и подписывается ОДИН раз на процесс (SetOrderHandler, НЕ из per-робот Runner).
+	orderStreamProvider := c.OrderStreamProvider()
+	orderStreamProvider.SetLogger(logger)
+	orderStreamProvider.SetOrderStreamMetrics(orderStreamMetrics) // t-32, AC-HAPPY-STREAM.9
+	orderStreamHandler := order_stream.NewOrderStreamHandler(book, logger)
+	orderStreamProvider.SetOrderHandler(orderStreamHandler)
+	// Process-level Start: подъём стрима счёта на жизнь процесса. onLost — единый process-wide колбэк
+	// потери потока (AC-ERR-STREAM.1): ре-арм гейтов reconciled ВСЕХ роботов счёта + GetOrders-сверка
+	// счёта (GetOrders-fallback вернёт сведённость, AC-EDGE-RESTORE.1/3). Сверка фоновая, не фатальна.
+	// context.WithoutCancel — сверка доигрывает даже на отменённом при остановке ctx.
+	if err := orderStreamProvider.Start(accountID, func() {
+		book.ResetAllGates()
+		go func() {
+			if rerr := book.ReconcileFromOrders(context.WithoutCancel(ctx), accountID); rerr != nil {
+				logger.Warn("account order stream lost: post-loss reconcile failed", zap.Error(rerr))
+			}
+		}()
+	}); err != nil {
+		return nil, errors.Wrap(err, "failed to start account order stream")
+	}
+
+	// Поток сделок счёта (трейд-лента, t-34, фаза 6 / task-6.1): общий поток отправки на счёт + обработчик
+	// → книгу (ApplyTrade). Потребитель сделок — PositionBook (единый автор метрик позиции), поэтому жизнь
+	// стрима = жизнь ПРОЦЕССА: Start один раз здесь, Stop — при остановке процесса (main). onLost — потеря
+	// потока сделок: трактуется метриками (trade_stream exhausted) и, при исчерпании, НЕ фатальна (деградация
+	// через позиционную сверку T-38/T-39; live-обработка продолжается по другим путям).
+	tradeStreamProvider := c.TradeStreamProvider()
+	tradeStreamProvider.SetLogger(logger)
+	tradeStreamProvider.SetTradeStreamMetrics(tradeStreamMetrics) // t-34, task-6.1, AC-HAPPY.9
+	tradeStreamHandler := order_stream.NewTradeStreamHandler(book, logger)
+	tradeStreamProvider.SetTradeHandler(tradeStreamHandler)
+	// onLost — колбэк потери потока сделок: исчерпание reconnect (trade_stream exhausted) → деградация
+	// РЕADINESS (TradeStreamOK=false, Доработка 4; liveness/healthz остаётся зелёным — робот жив, не крашится).
+	if err := tradeStreamProvider.Start(accountID, func() {
+		healthReg.SetTradeStreamOK(false)
+		logger.Warn("account trade stream lost: trade feed degraded until position convergence (T-38/T-39)",
+			zap.String("account", accountID))
+	}); err != nil {
+		return nil, errors.Wrap(err, "failed to start account trade stream")
+	}
+
+	// Восстановление исполнений счёта при старте процесса (task-5.1, AC-HAPPY.9): одноразовый
+	// GetTrades-pull (sync.Once) с bounded-ретраем brokerretry; нефатально (AC-ERR.2) — при сбое
+	// роботы продолжают live-обработку, агрегаты догоняются позиционной сверкой (T-38/T-39).
+	if rerr := book.ReconcileFromTrades(context.WithoutCancel(ctx), accountID); rerr != nil {
+		logger.Warn("startup trade recovery incomplete (non-fatal); live feed continues",
+			zap.String("account", accountID), zap.Error(rerr))
+	}
 
 	pd := supervisor.RunnerProcessDeps{
 		Book:       book,
@@ -220,29 +355,74 @@ func (c *Container) BuildRobotProcess(ctx context.Context, cfg *RobotProcessConf
 		Timeframe:  cfg.Timeframe,
 		Logger:     logger,
 		Recorder:   rec,
+		Panics:     panicMetrics, // t-26 (D.11/D.12): движок/наблюдатель/супервизор/main
+		// t-32: стрим заявок счёта Runner НЕ использует (потребитель — книга, жизнь стрима = процесс:
+		// Start/Stop в DI/main). Здесь только период фоновой символьной GetOrders-сверки (fallback).
+		ConvergeInterval: 30 * time.Second,
 	}
 
 	sup := supervisor.NewSupervisorWithProcessDeps(
 		cfg.Supervisor, c.RobotService(), c.RunManager(), asyncBus, pd, cfg.Graceful, logger,
-		newInstanceID())
+		newInstanceID(), supMetrics, cfg.Health, healthReg, assetSchedule{asset: c.FinamClient().NewAssetServiceClient()})
 
 	return &RobotProcess{
-		Container:   c,
-		Logger:      logger,
-		AsyncBus:    asyncBus,
-		Executor:    ex,
-		Book:        book,
-		Provider:    priceProvider,
-		Securities:  c.SecuritiesStore(),
-		Asset:       pd.Asset,
-		Latest:      pd.Latest,
-		AccountID:   accountID,
-		Timeframe:   cfg.Timeframe,
-		Metrics:     metricsM,
-		Recorder:    rec,
-		Supervisor:  sup,
-		OrderPlacer: orderPlacer,
+		Container:    c,
+		Logger:       logger,
+		AsyncBus:     asyncBus,
+		Executor:     ex,
+		Book:         book,
+		Provider:     priceProvider,
+		Securities:   c.SecuritiesStore(),
+		Asset:        pd.Asset,
+		Latest:       pd.Latest,
+		AccountID:    accountID,
+		Timeframe:    cfg.Timeframe,
+		Metrics:      metricsM,
+		Recorder:     rec,
+		Panics:       panicMetrics,
+		Health:       healthReg,
+		Supervisor:   sup,
+		OrderPlacer:  orderPlacer,
+		OrderStream:  orderStreamProvider,
+		OrderHandler: orderStreamHandler,
+		TradeStream:  tradeStreamProvider,
+		TradeHandler: tradeStreamHandler,
 	}, nil
+}
+
+// assetSchedule — адаптер finamclient.AssetService.GetSchedule → supervisor.Session (для staleness F.18).
+// Приводит gRPC-расписание к узкому срезу (Type/Start/End), не таща proto-типы в supervisor.
+type assetSchedule struct {
+	asset finamclient.AssetService
+}
+
+// Sessions возвращает сессии символа в срезе supervisor (OPEN/CLOSED с интервалами).
+func (a assetSchedule) Sessions(ctx context.Context, symbol string) ([]supervisor.Session, error) {
+	resp, err := a.asset.GetSchedule(ctx, symbol)
+	if err != nil {
+		return nil, err
+	}
+	ss := resp.GetSessions()
+	if len(ss) == 0 {
+		return nil, nil
+	}
+	out := make([]supervisor.Session, 0, len(ss))
+	for _, s := range ss {
+		if s == nil {
+			continue
+		}
+		sess := supervisor.Session{Type: s.GetType()}
+		if iv := s.GetInterval(); iv != nil {
+			if st := iv.GetStartTime(); st != nil {
+				sess.Start = st.AsTime()
+			}
+			if et := iv.GetEndTime(); et != nil {
+				sess.End = et.AsTime()
+			}
+		}
+		out = append(out, sess)
+	}
+	return out, nil
 }
 
 // NewProcessLogger — единый журнал процесса (R6.29): ОДИН файл с ротацией, имя из LOG_DIR/флага (НЕ из
@@ -305,13 +485,13 @@ func (p *RobotProcess) SeedRobots(ctx context.Context, glob string) error {
 		// running внутри EnsureRunning, сюда попадания нет.)
 		if robot.Status != store.RobotStatusRunning {
 			p.Logger.Warn("seed: робот НЕ будет запущен — желаемый статус не running (ручной стоп/ошибка)",
-				zap.String("file", f), zap.String("robot_id", robot.ID), zap.String("name", robot.Name),
+				zap.String("file", f), zap.String("robot_id", robot.ID), zap.String("robot_name", robot.Name),
 				zap.String("symbol", robot.Symbol), zap.String("status", string(robot.Status)),
 				zap.String("hint", "stopped/error/pending_stop не воскрешаются seed'ом; для запуска переведите желаемое состояние в running через backoffice/БД"))
 			continue
 		}
 		p.Logger.Info("seed: робот желаемого состояния зарегистрирован",
-			zap.String("robot_id", robot.ID), zap.String("name", robot.Name),
+			zap.String("robot_id", robot.ID), zap.String("robot_name", robot.Name),
 			zap.String("symbol", robot.Symbol), zap.String("status", string(robot.Status)))
 	}
 	return nil
@@ -337,12 +517,20 @@ func (b brokerOrderReader) GetOrders(ctx context.Context, accountID string) ([]p
 	for _, st := range resp.GetOrders() {
 		bo := position.BrokerOrder{
 			ID:         st.OrderId,
+			ExecID:     st.ExecId, // связка OrderId/ExecId одной заявки (t-42, баг №2): атрибуция по любому ключу
 			Status:     st.Status,
 			TransactAt: protoTsTime(st.TransactAt),
 			AcceptAt:   protoTsTime(st.AcceptAt),
 		}
 		if st.Order != nil {
 			bo.Comment = st.Order.Comment // метка robotID:positionID:side (12g)
+		}
+		// t-32 (разд. 4, треб. 15): исполненный объём заявки из OrderState.ExecutedQuantity — авторитет
+		// остатка после частичного закрытия (write-through) и fallback GetOrders.
+		if v := st.ExecutedQuantity; v != nil && v.GetValue() != "" {
+			if d, err := decimal.NewFromString(v.GetValue()); err == nil {
+				bo.FilledQuantity = d.IntPart()
+			}
 		}
 		out = append(out, bo)
 	}
@@ -355,4 +543,43 @@ func protoTsTime(ts *timestamppb.Timestamp) time.Time {
 		return time.Time{}
 	}
 	return ts.AsTime().UTC()
+}
+
+// brokerTradesReader — адаптер finamclient.AccountService → position.tradesReader (t-34, task-5.1/6.4):
+// восстанавливает исполнения счёта через GetTrades за окно и приводит вендорные AccountTrade к
+// []*events.TradeEvent единой конвертацией ToTradeEvent. Живёт у композитного корня, чтобы пакет
+// position не зависел от grpc-контейнера (по образцу brokerOrderReader).
+type brokerTradesReader struct {
+	svc    finamclient.AccountService
+	window [2]time.Time // start/end окна восстановления (best-effort ~24 ч, треб. 16)
+}
+
+// GetTrades читает исполнения счёта за окно и приводит их к событиям трейд-ленты.
+func (b brokerTradesReader) GetTrades(ctx context.Context, accountID string) ([]*events.TradeEvent, error) {
+	resp, err := b.svc.GetTrades(ctx, accountID, b.window[0], b.window[1], tradesRecoveryLimit)
+	if err != nil {
+		return nil, err
+	}
+	if resp == nil {
+		return nil, nil
+	}
+	trades := resp.GetTrades()
+	out := make([]*events.TradeEvent, 0, len(trades))
+	for _, t := range trades {
+		if ev := order_stream.ToTradeEvent(accountID, t); ev != nil {
+			out = append(out, ev)
+		}
+	}
+	return out, nil
+}
+
+// tradesRecoveryLimit — лимит строк восстановления исполнений по умолчанию (AC-HAPPY.9; параметризуется
+// конфигом recovery в T-38/T-39).
+const tradesRecoveryLimit int32 = 1000
+
+// tradesRecoveryWindow — окно восстановления исполнений по умолчанию: последние 24 ч (best-effort,
+// треб. 16/AC-HAPPY.9 — брокер не гарантирует окно; повторы дедуплицируются по trade_id).
+func tradesRecoveryWindow() [2]time.Time {
+	now := time.Now().UTC()
+	return [2]time.Time{now.Add(-24 * time.Hour), now}
 }
