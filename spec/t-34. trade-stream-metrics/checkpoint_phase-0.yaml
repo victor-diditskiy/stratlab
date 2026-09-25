@@ -1,0 +1,118 @@
+# checkpoint_phase-0.yaml — spec/t-34. trade-stream-metrics
+# Фаза 0: «Дробный контракт размера (сквозь конвейер исполнения)»
+# Фаза 1: «Миграция и store-слой finam_trades / колонок позиции»
+# Прогресс по задачам и сделанные изменения (см. plan.yaml).
+
+## Прогресс по фазе в целом
+Статус: DONE (задачи 0.1, 0.2, 0.3, 1.1, 1.2, 1.3 — выполнены).
+
+Критерии чекпойнта фаз 0+1:
+- [x] дробный size доходит до брокера и обратно без потери (decimal → google.type.Decimal; exec/place путь)
+- [x] finam_orders.quantity/filled_quantity NUMERIC; write-through не теряет дробь (task-0.3 + миграция task-1.1)
+- [x] цены не гоняются через decimal (float64 остаётся)
+- [x] миграция finam_trades + колонки позиции (close_price/commission/pnl сохраняются, §10)
+- [x] сущность и repo finam_trades (Insert idempotent по trade_id, FindByPositionID/OrderID)
+- [x] positionStore-интерфейс: CreatePosition(+size,+signal_entry_price), SetSignalExitPrice, ClosePosition упрощена
+
+Order:
+- task-0.1 и task-0.2 выполнялись блоком: смена типа ExecutionRequest.Size ломала сборку между ними.
+- task-0.3 разблокирована миграцией task-1.1 и выполнена сразу после неё.
+
+## Задача task-0.1 — RiskManager + ExecutionRequest на decimal (DONE)
+Артефакт: internal/trading_robot/risk_management/risk.go; internal/events/types.go;
+         internal/trading_robot/position/*.go
+Изменения:
+- risk.go: RiskManager.ComputePositionSize → (decimal.Decimal, error); FixedAllocationRisk.Size → decimal.Decimal;
+  defaultSize → decimal.NewFromInt(4). Значение <=0 доходит до ядра «как есть» (AC-EDGE-RISK.1).
+- events/types.go: ExecutionRequest.Size → decimal.Decimal.
+- book.go onOpenSignal: валидация через size.Sign() <= 0 (R4.7); req.Size = size; лог zap.String(size.String()).
+
+Проверка: go test -race risk_management/position (зелёные).
+AC: AC-EDGE-RISK.1, AC-HAPPY-RISK.2 — сохранены.
+
+## Задача task-0.2 — Executor/placer/клиент: размер decimal → google.type.Decimal (DONE)
+Артефакт: executor.go; order_management/order_placer.go; internal/finam/client/services.go(+mock)
+Изменения:
+- executor.go: orderPlacer.PlaceOrderWithComment(size decimal.Decimal); persistOrder — gdecToInt64 (перевод на
+  decimal персиста — task-0.3); добавлены gdecToInt64/gdecToDecimal хелперы.
+- order_placer.go: PlaceOrderWithComment(size decimal.Decimal); buildOrder Quantity = decToGdec(size)
+  (единственная точка decimal → google.type.Decimal); PlaceOrder(int) сохранён.
+- client/services.go: OrderService NewBuy*/NewSell*(quantity decimal.Decimal); мок перегенерирован.
+
+Проверка: go build ./cmd/trading_robot; go test -race executor/position (зелёные).
+AC: AC-HAPPY.3/AC-EDGE.7 — сохранены.
+
+## Задача task-0.3 — Персист и write-through объёмов на decimal (finam_orders) (DONE)
+Разблокирована миграцией task-1.1 (finam_orders.quantity/filled_quantity → NUMERIC).
+Изменения:
+- store/finam_order.go: Quantity/FilledQuantity → decimal.Decimal.
+- store/order_store.go: UpdateOrderFilledQuantity(orderID, execID string, filled decimal.Decimal) монотонный
+  по decimal; GetOrderByID dual-key (order_id/exec_id).
+- position/order_apply.go: write-through decimal.NewFromInt(ev.FilledQuantity); applyCloseFilled на decimal;
+  fillBreakdown → (decimal, decimal, error).
+- position/book.go: remainingOfLocked/closeSizeOfLocked → decimal; onCloseSignal req.Size = decimal.
+- position/book_recovery.go: localOrderToBrokerOrder .IntPart()/.Sign(); confirmChanged .IntPart();
+  restoreOpeningToOpen decimal.NewFromInt.
+- position/shared.go: localOrders.UpdateOrderFilledQuantity(+decimal), GetOrderByID dual-key.
+
+Проверка: интеграционные тесты write-through на дробных объёмах (зелёные).
+AC: AC-EDGE-STREAM.2, AC-HAPPY-STREAM.4.
+
+## Задача task-1.1 — goose-миграция (DONE)
+Артефакт: migrations/20260917000001_t34_trades_positions.sql
+Изменения:
+- finam_orders.quantity/filled_quantity → NUMERIC(20,6).
+- finam_positions += size NUMERIC, signal_entry_price/signal_exit_price/entry_fill_price/exit_fill_price/
+  profit/slippage_entry/slippage_exit DOUBLE PRECISION. close_price/commission сохраняются (§10), pnl аддитивно.
+- finam_trades: trade_id UNIQUE NOT NULL, order_id, position_id NOT NULL (без FK), comment, robot_id/run_id,
+  symbol, side, price DOUBLE PRECISION, size NUMERIC, transact_at.
+
+Проверка: make migrate-up к shares_analyzer_test; schema сверена (SELECT из information_schema).
+
+## Задача task-1.2 — Сущность и repo finam_trades (DONE)
+Артефакт: internal/store/finam_trade.go; internal/store/store.go
+Изменения:
+- FinamTrade: Price float64, Size decimal.Decimal (R4.1, §10).
+- TradeStore.Insert: INSERT ... ON CONFLICT (trade_id) DO NOTHING → (inserted bool, error).
+- FindByPositionID (упорядоченно), FindByOrderID.
+- store.go: Trades *TradeStore инициализируется в NewStore.
+
+Проверка: finam_trade_store_test.go (реальный интеграционный: вставка/дубль DO NOTHING/выборка по
+position_id/order_id) — зелёные.
+AC: AC-HAPPY.3, AC-EDGE.12, AC-EDGE.10.
+
+## Задача task-1.3 — positionStore-интерфейс и position_store.go (DONE)
+Артефакт: internal/store/position_store.go; internal/trading_robot/position/shared.go
+Изменения:
+- position_store.go: +8 колонок в positionColumns/positionScan; CreatePosition пишет size/signal_entry_price;
+  ClosePosition(ctx, id, closeOrderID, closedAt) — упрощена (статус/closed_at/close_order_id, без
+  close_price/commission/pnl — единый автор агрегатов трейд-лента, треб. 20); NEW SetSignalExitPrice(ctx,id,price).
+- shared.go: positionStore-интерфейс — CreatePosition(+size,+signal_entry_price), ClosePosition упрощена,
+  + SetSignalExitPrice.
+
+Проверка: position_store_scan_test.go (+8 nil, **float64); robot_infra_store_test.go (ClosePosition не пишет
+close_price); TestPositionStore_TwoPhaseDraftToOpenAndAudit — зелёные.
+AC: AC-HAPPY.1/2/7, AC-RACE.5.
+
+## Статус тестов (факт на 2026-09-17)
+Зелёные по t-34:
+- go build ./cmd/trading_robot — ok
+- go test ./internal/store/ -run 'Trade|PositionScan|PositionStore|OrderStore|RobotStore|RunStore_Lifecycle' — ok
+- go test ./internal/trading_robot/risk_management ./internal/trading_robot/executor ./internal/events
+  ./internal/trading_robot/position (юнит-путь) — ok
+- go test ./internal/price/provider ./internal/trading_robot/engine ./internal/trading_robot/supervisor — ok
+
+НЕ являются регрессом t-34 (предсуществующий/незакоммиченный WIP смежных задач T-26/28/30/31; часть — интеграционные,
+зависят от single-author статусов opening/closing, против фазы 0/1 t-34 не направлены):
+- store: TestAcquireRun_ExtremeLeaseUntil, TestRenewLeases_ExtendAndPartial, TestSweepExpiredLeases,
+  TestAmIOwner (новый; конфликт с robot_runs_one_live_per_robot partial index), TestExecutionStore_CreateExecutionWithLabels.
+  Подтверждено: lease-тесты падают и на чистом HEAD (без правок t-34) — не мой регресс.
+- trading_robot: TestRunManager_RunsMetrics_Emitted, TestRunManager_MultiInstance_OwnershipOnSharedDB (t-26 метрики).
+- position: TestDB_AsyncWorker_OpenClosePersist (WIP single-author, ждёт статусов).
+
+## Комментарии
+- Предсуществующие красные сборки в репо НЕ связаны с t-34: cmd/app/feature_importance/wlattner
+  (SaveFeatureImportance), cmd/app/trading_system/fund_index (FundIndexOutsidersTS),
+  internal/trengin/filtered_trend_v1 (BarEvent), internal/trading_system/backtests/fund/index_outsiders (deals),
+  cmd/strategy_comparison_tests/filtered_trend_v1 (ForPreviousPeriod). Это чужой WIP — не трогал.
+- risk_management/ пакет — untracked (WIP из T-33): не коммитил.

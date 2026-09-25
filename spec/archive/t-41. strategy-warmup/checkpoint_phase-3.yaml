@@ -1,0 +1,15 @@
+# Checkpoint phase-3 — Реализация WarmUp в FuturesUniversalClassic
+
+## Прогресс фазы
+✅ Завершена. `WarmUp` стратегии реализован и покрыт юнитами + интеграционным (движок + реальная стратегия).
+
+## Прогресс по задачам
+
+### task-3.1 — WarmUp: фильтр дня, security, окна SMA, koef/частичный прогрев ✅
+Изменения (`universal_classic.go`, stub → реализация):
+- `WarmUp`: (4.1) nil/пустая история → nil; (4.2) целевой день = дата последней свечи, `!= дата(now)` (UTC-Truncate) → nil, иначе только свечи дня; (4.3) state.security==nil → setSecurityBy по ticker (ошибка → return); (4.4/4.5) индексы Start/EndWindow + SMA(CalculateSMA, period 5); (4.6) koef при обеих ненулевых SMA, иначе частичный прогрев (koef=nil).
+- Тесты `TestWarmUp_*`: FullWindows (AC-HAPPY.2 — koef предвычислен), PartialStartOnly (AC-HAPPY.1 — koef nil), EmptyHistory (AC-EDGE.2), OtherDaySkips (AC-EDGE.1/утро), MixedDays (AC-EDGE.7), SecurityByTicker (треб. 4.3), Idempotent (AC-EDGE.6), DeadZone (AC-EDGE.8).
+- Интеграция (движок + реальная стратегия): `TestEngineIntegration_PartialWarmupOpens` (AC-HAPPY.1 — mid-session → partial → live-EndWindow досчитал koef → open на OpenDeal), `TestEngineIntegration_OpenDealInHistorySkipped` (AC-EDGE.5), `TestEngine_Run_DedupeHistoryToNow` (AC-EDGE.4), `TestEngine_Run_ClampWarnStillProcesses` (AC-EDGE.9).
+Валидация: `go test ./internal/trading_robot/strategies/...` зелёный.
+Соответствие: треб. 4.1-4.7, треб. 8; AC-HAPPY.1/2, AC-EDGE.1/2/5/6/7/8/4/9; constraints — ок; кодстайл (pkg/errors wrap) ок.
+Примечание (тест-деталь): движок не добавляет в историю первую live-свечу после старта (prevPrice==nil), поэтому для получения 5 предшествующих EndWindow тест шлёт 6 живых свечей — учтено комментарием.

@@ -1,0 +1,102 @@
+phase: phase-3
+name: "opening: живой путь (book.go)"
+status: DONE
+
+tasks:
+  - id: task-3.1
+    name: "onOpenSignal: MarkOpening до размещения + cleanup"
+    status: DONE
+    changes:
+      - internal/trading_robot/position/book.go (onOpenSignal):
+          - "Шаг (2.5) MarkOpening(draft.ID, '') сразу после CreatePosition и ДО размещения: позиция в
+             БД открывающая (draft→opening). Сбой MarkOpening → MarkFailed откат по факту (БД осталась
+             draft → failed), in-memory pending снят, критическая ошибка, заявка НЕ размещается."
+          - "Риск-сайз (phase-1 RiskManager) остаётся ПОСЛЕ MarkOpening и ДО связи воркера: err||size<=0
+             → MarkFailed(draft.ID, risk_size_rejected), pending снят, reject 'risk_size_rejected'."
+          - "Связка positionID/opening с pending (корреляция requestID) — до ExecutionRequest."
+    ac_coverage:
+      - "AC-HAPPY-OPEN.1"
+      - "AC-ERR-OPEN.1"
+    validation: "go test ./internal/trading_robot/position/... -run OpenSignal — PASS"
+
+  - id: task-3.2
+    name: "applyOpenResult: success→остаётся opening, failure→MarkFailed"
+    status: DONE
+    changes:
+      - internal/trading_robot/position/book.go (applyOpenResult, single-author):
+          - "success («принято», fill partial/0) → позиция ОСТАЁТСЯ opening, открытая-held кладётся в
+             канон (byPos/bySymbol), open НЕ ставится; in-memory pending снят (символ разблокирован);
+             лог 'position opening (accepted, awaiting fill confirmation)'."
+          - "failure (отказ) → MarkFailed (opening→failed), pending снят, open НЕ ставится."
+          - "персист-ошибка (GetPositionByID после success → read-fail) → error наверх (критическая
+             эскалация), pending не снимается до успешного персиста."
+    ac_coverage:
+      - "AC-HAPPY-OPEN.2"
+      - "AC-HAPPY-OPEN.4"
+      - "AC-ERR-OPEN.3"
+    validation: "go test ./internal/trading_robot/position/... -run 'ApplyOpen|Apply' — PASS"
+
+  - id: task-3.3
+    name: "applyCloseResult: success→остаётся closing, failure→RevertClosing"
+    status: DONE
+    changes:
+      - internal/trading_robot/position/book.go (applyCloseResult, single-author):
+          - "success («принято», fill partial/0) → closed НЕ ставится (fill-подтверждение в зоне
+             стрима, single-author), позиция остаётся closing, in-memory pending снят; лог 'position
+             closing (accepted, awaiting close fill confirmation)'."
+          - "failure (отказ без сделок) → RevertClosing (closing→open), close_order_id очищен, позиция
+             остаётся open в каноне и БД; pending снят."
+    ac_coverage:
+      - "AC-HAPPY-OPEN.5"
+      - "AC-EDGE-STREAM.3"
+    validation: "go test ./internal/trading_robot/position/... -run 'ApplyClose|Revert' — PASS"
+
+  - id: task-3.4
+    name: "held-гейт по opening + близ по opening → no_position"
+    status: DONE
+    changes:
+      - internal/trading_robot/position/book.go (heldOfLocked):
+          - "++ Status==Opening к open|closing: opening видится held (GetPosition возвращает его как
+             held), блокирует повторный open (duplicate_open)."
+      - internal/trading_robot/position/book.go (onCloseSignal / closeSizeOfLocked):
+          - "Близ по opening отсекается no_position (AC-EDGE-CLOSE.2) ДО чтения closeSizeOfLocked:
+             closeSizeOfLocked вызывается строго после openOfLocked (Status==Open) — структурная
+             гарантия, объём по opening не читается."
+      - internal/trading_robot/position/book.go (GetPosition):
+          - "Возвращает первый held-элемент по символу (heldOfLocked с opening)."
+    ac_coverage:
+      - "AC-EDGE-OPEN.4"
+      - "AC-EDGE-OPEN.5"
+      - "AC-EDGE-OPEN.6"
+      - "AC-EDGE-CLOSE.2"
+    validation: "go test ./internal/trading_robot/position/... -run 'Opening|NoPosition' — PASS"
+
+  - id: task-3.5
+    name: "single-author: воркер не пишет fill-open/closed"
+    status: DONE
+    changes:
+      - Воркер (apply-путь onOpenSignal/onCloseSignal/applyOpenResult/applyCloseResult) НЕ вызывает
+        MarkOpen/ClosePosition по ExecutionResult.Success — пишет только команды/rejection
+        (MarkOpening/MarkFailed/RevertClosing). open/closed пишет только подтверждающий путь
+        (стрим/GetOrders/restore, phase-4/5).
+      - fakePositions: счётчики countMarkOpen/countClose (helpers_test.go) — ассерт отсутствия
+        fill-записи воркером.
+    ac_coverage:
+      - "AC-ERR-OPEN.2"
+    validation: "TestBook_SingleAuthorWorkerNoFill — воркерский путь не счёт MarkOpen/ClosePosition; go test ./internal/trading_robot/position/... -run Author — PASS"
+
+checkpoint:
+  description: "Живой путь opening готов: монотонные идемпотентные переходы до финального статуса; воркер не пишет fill-open/closed."
+  criteria:
+    - "все transition store-тесты + book-тесты зелёные — PASS (go test ./internal/store/... -run PositionStore с TEST_DATABASE_URL; go test ./internal/trading_robot/position/...)"
+    - "близ по opening → no_position без чтения объёма (spy-проверка) — PASS (TestBook_CloseByOpeningRejectedNoPosition, closeSizeOfLocked только после openOfLocked)"
+    - "single-author соблюдён (воркер не пишет open/closed) — PASS (TestBook_SingleAuthorWorkerNoFill: countMarkOpen==0 && countClose==0)"
+
+validation: "go test -race ./internal/trading_robot/... — PASS; go vet ./internal/trading_robot/... — clean"
+notes: >
+  Вне-скоуп (предсуществующие падения, НЕ фаза 3, НЕ изменялись) при фол-прогоне ./...:
+  - internal/trading_system/strategies/filtered_trend_v1 и internal/trengin/filtered_trend_v1 —
+    сломанный API провайдера (BarEvent/ForLastDays), к t-32 отношения не имеют.
+  - cmd/app/feature_importance, cmd/app/trading_system/fund_index, cmd/strategy_comparison_tests,
+    cmd/trading_robot_deprecated, internal/trading_system/backtests/fund/index_outsiders — несовместимые
+    сигнатуры в deprecated путях.

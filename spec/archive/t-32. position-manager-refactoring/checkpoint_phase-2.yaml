@@ -1,0 +1,85 @@
+phase: phase-2
+name: "opening: инфраструктура переходов (store/миграция/заявки)"
+status: DONE
+
+tasks:
+  - id: task-2.1
+    name: "Enum PositionStatusOpening + переходы position_store"
+    status: DONE
+    changes:
+      - internal/store/finam_position.go:
+          - "PositionStatusPending → PositionStatusOpening (='opening'); обновлён doc-comment (статус
+             открывающей заявки ТОЛЬКО opening, req 15)."
+      - internal/store/position_store.go:
+          - "MarkOpen: fromStatuses Draft → Draft|Opening (opening→open подтверждение fill)."
+          - "MarkFailed: fromStatuses Draft|Open → Draft|Opening|Open."
+          - "MarkPending → MarkOpening (draft→opening, идемпотентен для already-opening)."
+          - "GetClosingOrOpenPositionsByRobot → GetHeldPositionsByRobot: open|closing|opening."
+          - "ClosePosition не трогал (opening в fromStatuses НЕ добавлено — AC-EDGE-OPEN.3)."
+      - internal/trading_robot/position/shared.go:
+          - "Интерфейс positionStore: MarkPending→MarkOpening, GetClosingOrOpenPositionsByRobot→
+             GetHeldPositionsByRobot."
+      - internal/trading_robot/position/book_recovery.go:
+          - "Механическая замена: MarkOpening, GetHeldPositionsByRobot, PositionStatusOpening +
+             терминология в restorePending (документация)."
+      - внутренние тесты/фейки: helpers_test.go (fakePositions MarkOpening/GetHeld...), bench,
+        universal_classic_test (NoCloseForPending→NoCloseForOpening), position_store_closing_test
+        (GetHeld тест теперь включает opening).
+      - internal/store/position_store_opening_test.go: MarkOpening идемпотентен/недопустимый from,
+        MarkOpen-from-opening, MarkFailed-from-opening, ClosePosition-from-opening→ошибка.
+    ac_coverage:
+      - "AC-HAPPY-OPEN.1"
+      - "AC-EDGE-OPEN.1/2/3"
+      - "AC-HAPPY-RESTORE.8"
+    validation: "go test ./internal/store/... -run 'PositionStore' с TEST_DATABASE_URL — PASS (все новые + существующие position-переходы)"
+
+  - id: task-2.2
+    name: "Data-миграция pending→opening"
+    status: DONE
+    changes:
+      - migrations/20260912000001_position_pending_to_opening.sql:
+          - "UPDATE finam_positions SET status='opening' WHERE status='pending' (Up) + обратный Down.
+             Без DDL-изменений колонки (VARCHAR(20) без CHECK)."
+    ac_coverage:
+      - "AC-EDGE-OPEN.2"
+    validation: "make test-db-reset (goose up) — миграция 20260912000001 применилась успешно."
+
+  - id: task-2.3
+    name: "Write-through filled_quantity + BrokerOrder.FilledQuantity"
+    status: DONE
+    changes:
+      - internal/store/order_store.go:
+          - "UpdateOrderFilledQuantity(ctx, orderID, filled) — монотонное обновление filled_quantity
+             (пишет только при росте), идемпотентно; несуществующий order_id — no-op без ошибки."
+      - internal/trading_robot/position/shared.go:
+          - "BrokerOrder + поле FilledQuantity int64 (авторитет для размера закрытия)."
+      - internal/store/order_store_filled_test.go:
+          - "Монотонность (рост), идемпотентность, неоткат назад, no-op missing order_id."
+    ac_coverage:
+      - "AC-EDGE-STREAM.2"
+      - "AC-EDGE-CLOSE.1"
+    validation: "go test ./internal/store/ -run OrderStore с TEST_DATABASE_URL — PASS"
+
+build: "go build ./internal/store/... ./internal/trading_robot/... ./internal/events/... ./internal/di/... — 0 ошибок.
+        go test ./internal/trading_robot/... ./internal/events/... ./internal/di/... — все зелёные.
+        go test ./internal/store/... -run 'PositionStore|OrderStore' с TEST_DATABASE_URL — PASS.
+        Интеграционные БД-тесты прогнаны на локальном Postgres (goose up применён).
+
+        Известное ПРЕДСУЩЕСТВУЮЩЕЕ падение вне скоупа t-32: TestAmIOwner (t-28 lease) падает с
+        'run lease is held by another instance' — я не трогал robot_run_store/lease; это не регрессия фазы 2.
+        Дополнительно исправлены два некорректных предсуществующих t-27 store-теста (вскрылись только при
+        реальном БД-прогоне, т.к. ранее были гейтнуты отсутствием TEST_DATABASE_URL):
+          * MarkClosingAndRevert — ждал 3 события при создании сразу-Open (факт: 2);
+          * InvalidTransitionsClosing — ждал ошибку от RevertClosing из open (факт: идемпотентный no-op)."
+
+checkpoint:
+  description: "Инфраструктура opening готова: enum, переходы position_store, data-миграция pending→opening, write-through UpdateOrderFilledQuantity + BrokerOrder.FilledQuantity."
+  criteria:
+    - "store-тесты (DB) зелёные: MarkOpening идемпотентен, fromStatuses расширены, ClosePosition из opening — ошибка — PASS"
+    - "GetHeldPositionsByRobot возвращает open|closing|opening — PASS"
+    - "UpdateOrderFilledQuantity монотонно/идемпотентно — PASS"
+    - "goose up применил миграцию 20260912000001 — PASS"
+  blockers: []
+  out_of_scope:
+    - "TestAmIOwner (t-28 lease) — предсуществующее падение, вне скоупа t-32"
+    - "Интеграционный прогон фазы 4/стрим (write-through фактической записи fills) — в phase-4"

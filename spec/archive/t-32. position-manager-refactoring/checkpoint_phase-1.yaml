@@ -1,0 +1,105 @@
+phase: phase-1
+name: "RiskManager — сайз вынесен из стратегии"
+status: DONE
+
+tasks:
+  - id: task-1.1
+    name: "Пакет risk_management + FixedAllocationRisk"
+    status: DONE
+    changes:
+      - internal/trading_robot/risk_management/risk.go:
+          - "Уже существовал как задел (интерфейс RiskManager, SizeRequest{RobotID,Symbol,Side,Price,PriceStep},
+             FixedAllocationRisk, NewFixedAllocationRisk)."
+          - "ComputePositionSize переписан на `return r.Size, nil` — значение «как есть», БЕЗ подмены нуля
+             дефолтом (AC-EDGE-RISK.1: size<=0 доходит до ядра как детерминированный отказ)."
+      - internal/trading_robot/risk_management/risk_test.go:
+          - "validReq() хелпер; TestFixedAllocationRisk_DefaultSize (AC-HAPPY-RISK.1),
+             TestFixedAllocationRisk_ConfiguredSize, TestFixedAllocationRisk_ZeroReachesCore (AC-EDGE-RISK.1)."
+    ac_coverage:
+      - "AC-HAPPY-RISK.1"
+      - "AC-EDGE-RISK.1"
+
+  - id: task-1.2
+    name: "NewPositionBook + risk: сигнатура и все вызовы"
+    status: DONE
+    changes:
+      - internal/trading_robot/position/book.go:
+          - "PositionBook получил поле `risk risk_management.RiskManager`; сигнатура NewPositionBook
+             дополнена аргументом risk."
+      - helpers_test.go / book_test.go / facade_test.go / async_worker_integration_test.go /
+        db_integration_test.go / bench/tradepath_bench_test.go / internal/di/robot_process.go:
+          - "Обновлены ВСЕ вызовы NewPositionBook (~11): тесты/бенчи/хелперы — testRisk() (либо
+             risk_management.NewFixedAllocationRisk() в bench/DI); DI — реальный риск."
+          - "helpers_test.go: добавлены testRisk(), failingRisk{}; импорт pkg/errors."
+    ac_coverage:
+      - "AC-EDGE-RISK.4"
+    build: "go test ./internal/trading_robot/... ./internal/di/... ок; vet чист по торговому пути."
+
+  - id: task-1.3
+    name: "onOpenSignal: риск-сайз + cleanup при отказе"
+    status: DONE
+    changes:
+      - internal/trading_robot/position/book.go:
+          - "После гейтов + CreatePosition(draft) + связки positionID, ДО построения request:
+             size,err := risk.ComputePositionSize(SizeRequest{RobotID,Symbol,Side})."
+          - "err!=nil || size<=0 → детерминированный отказ: MarkFailed(draft, 'risk_size_rejected'),
+             снять pending, заявку НЕ размещать, эскалации нет (Rejected=true)."
+          - "req.Size = int(size) (int64→int, явное приведение)."
+      - internal/trading_robot/position/book_test.go + helpers_test.go:
+          - "newTestBookRisk(risk); zeroRisk{}; TestBook_RiskSizeInRequest (AC-HAPPY-RISK.2),
+             TestBook_RiskSizeZeroRejected (AC-EDGE-RISK.1), TestBook_RiskErrorRejected (AC-ERR-RISK.1)."
+    ac_coverage:
+      - "AC-HAPPY-RISK.2"
+      - "AC-EDGE-RISK.1"
+      - "AC-ERR-RISK.1"
+    note: "Реальный store.MarkFailed допускает переход из draft (fromStatuses=Draft|Open) — cleanup корректен."
+
+  - id: task-1.4
+    name: "onCloseSignal: размер закрытия из канона (closeSizeOfLocked)"
+    status: DONE
+    changes:
+      - internal/trading_robot/position/book.go:
+          - "Новый единый метод closeSizeOfLocked(ctx, p) ← filled_quantity открывающей заявки позиции
+             (localOrders.GetOrdersByPositionID; o.Side==p.Side); риск НЕ пересчитывает (AC-EDGE-RISK.3)."
+          - "onCloseSignal: размер читается СРАЗУ после валидации openOfLocked (до MarkClosing) — только по
+             подтверждённой open; сбой чтения → критическая ошибка без перевода статуса; req.Size = closeSize."
+      - internal/trading_robot/position/helpers_test.go:
+          - "fakeLocalOrders.addOrderFilled(positionID, orderID, side, filled). Исправлен addOrder
+             (OrderID был ошибочно = positionID)."
+      - internal/trading_robot/position/book_test.go:
+          - "TestBook_CloseSizeFromCanon (AC-EDGE-CLOSE.1 / AC-EDGE-RISK.3)."
+    ac_coverage:
+      - "AC-EDGE-RISK.3"
+      - "AC-EDGE-CLOSE.1"
+      - "AC-EDGE-CLOSE.2 (порядок обеспечен структурно: чтение только для подтверждённой open; строгий
+        spy-тест по opening — в phase-3, когда появится статус opening)"
+    note: "Write-through UpdateOrderFilledQuantity (task-2.3) не входит в фазу 1 — чтение использует
+           уже существующее поле store.FinamOrder.FilledQuantity; фактическая запись fills — phase-4/стрим."
+
+  - id: task-1.5
+    name: "Удалить StrategySignal.Size"
+    status: DONE
+    changes:
+      - internal/events/types.go:
+          - "Удалено поле Size из StrategySignal. ExecutionRequest.Size остаётся (заполняется ядром)."
+      - internal/trading_robot/strategies/futures/universal_classic/universal_classic.go (и _test.go):
+          - "Убрана простановка Size: size в publishSignal; убрана проверка openSig.Size (константа size
+             остаётся — используется в логе)."
+      - internal/trading_robot/bench/tradepath_bench_test.go; position/handlers (openSignal/closeSig):
+          - "Убран Size из всех StrategySignal-литералов тестов."
+    ac_coverage:
+      - "AC-EDGE-RISK.2"
+    build: "Сборка/тесты по торговому пути зелёные; остаточных ссылок на StrategySignal.Size нет."
+
+build: "go build ./internal/trading_robot/... ./internal/events/... ./internal/di/... ./cmd/trading_robot/... — 0 ошибок.
+        go test ./internal/trading_robot/... ./internal/events/... ./internal/di/... — все зелёные.
+        Предсуществующие ошибки сборки только вне скоупа t-32 (trengin/filtered_trend_v1, trading_system/backtests,
+        легаси cmd/*) — их не трогали."
+
+checkpoint:
+  description: "Раздел 1 готов: риск-слой собран, сайз в request проставляется из риска, размер закрытия — из канона (filled_quantity открывающей), StrategySignal.Size удалён."
+  criteria:
+    - "AC-HAPPY-RISK.1/2, AC-EDGE-RISK.1-4, AC-ERR-RISK.1, AC-EDGE-CLOSE.1 покрыты тестами — PASS"
+    - "Сборка торгового пути зелёная — PASS"
+    - "AC-EDGE-CLOSE.2 закрыт структурно (чтение только по подтверждённой open); полный spy-тест — в phase-3 — ОК"
+  blockers: []

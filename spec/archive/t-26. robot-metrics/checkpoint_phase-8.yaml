@@ -1,0 +1,25 @@
+phase:
+  id: phase-8
+  name: "HTTP-хелсчеки в том же mux, что и /metrics"
+  status: DONE
+  description: "Эндпоинты /healthz (liveness), /readyz (readiness, 503 при деградации singleton'ов), /health/robots (per-робот сводка) в том же mux, что и /metrics."
+  notes: "main.go разбит на startMetricsServer (обёртка ListenAndServe) и чистый buildMetricsMux (маршруты, тестируем без порта). liveness — флаг SupervisorAlive вокруг supervisor.Run; readiness — агрегат ProcessReady() критических singleton'ов; /health/robots — JSON из HealthRegistry.Snapshot()."
+  tasks:
+    - id: task-8.1
+      name: "Добавить /healthz /readyz /health/robots в startMetricsServer"
+      status: DONE
+      ac_coverage: ["AC-HAPPY.6","AC-HAPPY.13","AC-ERR.4"]
+      changes:
+        - "cmd/trading_robot/main.go: buildMetricsMux — /metrics (Collect+Handler), /healthz (200/503 по SupervisorAlive), /readyz (200/503 по ProcessReady), /health/robots (JSON). SupervisorAlive=истина до runSupervisor, снятие после. startMetricsServer — go ListenAndServe(mux)."
+        - "internal/di/robot_process.go: статические ProcessHealth-флаги singleton'ов (DBUp/BrokerOK/AsyncAlive/BookOK/ProviderOK) при сборке процесса."
+        - "internal/monitoring/health_registry.go: +ProcessSnapshot() ProcessHealth."
+    - id: task-8.2
+      name: "Интеграционные тесты хелсчеков"
+      status: DONE
+      ac_coverage: ["AC-HAPPY.6","AC-HAPPY.13","AC-ERR.4"]
+      changes:
+        - "cmd/trading_robot/main_test.go (НОВЫЙ): TestHealthz_OK; TestReadyz_OK_Then503OnDegradation (деградация AsyncAlive → /readyz 503, /healthz жив); TestHealthz_503WhenLoopDown; TestHealthRobots_JSON (JSON из регистри и Content-Type)."
+  checkpoint:
+    description: "Хелсчеки доступны там же, где /metrics; readyz раздельно реагирует на деградацию готовности при живом liveness."
+    criteria:
+      - "httptest зелёные (200/503/JSON): go test ./cmd/trading_robot/... — OK"

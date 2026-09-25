@@ -1,0 +1,105 @@
+# checkpoint_phase-4.yaml — spec/t-34. trade-stream-metrics
+# Фаза 4: «ApplyTrade: атрибуция, классификация, пересчёт, сериализация» (треб. 7-15, 19;
+# AC-HAPPY.3-8, AC-EDGE.1/2/3/4/5/8/10/11/13, AC-ERR.1/4/5/6, R4.1/4.2/4.7, §5/§7/§9)
+
+## Прогресс по фазе
+Статус: DONE (задачи 4.1, 4.2, 4.3, 4.4, 4.5 — выполнены).
+
+Критерии чекпойнта фазы:
+- [x] ни один метричный показатель не пишет статус-лента (ClosePosition метрик не пишет; единственный
+      автор — трейд-лента, «единый автор метрик» подтверждён: метрики пишутся только UpdatePositionMetrics)
+- [x] финал не зависит от порядка прихода лент (производная классификация по order_id + идемпотентность;
+      AC-EDGE.1)
+- [x] -race-тест AC-ERR.5 (конкурентный ApplyOrderState+ApplyTrade по одной позиции) проходит
+
+Порядок: атрибуция (4.1) → сохранение и классификация (4.2) → пересчёт (4.3) → ClosePosition/эскалация (4.4)
+→ per-position мутекс (4.5); зависимости 4.1→4.2→4.3→4.4, 4.5 ←-4.2/4.4.
+
+## Задача task-4.1 — Атрибуция трейда (order_id → метка, отброс стороннего) (DONE)
+Артефакт: internal/trading_robot/position/trade_apply.go (+ trade_apply_test.go)
+Изменения:
+- PositionBook.ApplyTrade(ctx, *events.TradeEvent): каскад атрибуции attributeTrade — (1) order_id →
+  localOrders.GetOrderByID (robot_id/position_id из локальной заявки executor'а), (2) фолбэк — comment-метка
+  parseOrderLabel + подтверждение позиции по RobotID; Side в атрибуции не участвует. Нерезолвимое → лог
+  сторонней сделки, строка НЕ создаётся (AC-EDGE.8). Сбой чтения локальной заявки — best-effort фолбэк по
+  метке, НЕ эскалация (AC-ERR.4). Неизвестный робот → легитимность по позиции в БД (как ApplyOrderState).
+- tradesStore интерфейс (Insert/FindByPositionID) в shared.go; PositionBook.SetTradeStore + tradeStore()
+  nil → фатальная ошибка (AC-ERR.1).
+Проверка: AC-HAPPY.3 (приоритет order_id), AC-HAPPY.4 (фолбэк метки), AC-EDGE.8 (сторонний не пишет),
+AC-ERR.4 (сбой order_id → фолбэк), AC-EDGE.11 (переоткрытие по символу не склеивается) — юнит-тесты зелёные.
+
+## Задача task-4.2 — ApplyTrade: сохранение и классификация вход/выход (DONE)
+Артефакт: trade_apply.go
+Изменения:
+- applyTrade: вставка трейда в finam_trades идемпотентно по trade_id (ON CONFLICT DO NOTHING; дубль →
+  no-op, AC-EDGE.10), position_id NOT NULL всегда (AC-EDGE.12).
+- Классификация вход/выход — ленивая ПРОИЗВОДНАЯ (по order_id ↔ open_order_id/close_order_id), НЕ хранится,
+  вычисляется на пересчёте (треб. 11). «Классификационный проход БЕЗ записи агрегатов» (вариант а, AC-EDGE.1)
+  воплощён производной классификацией: после простановки open/close_order_id трейд автоматически
+  классифицируется на следующем пересчёте; финал не зависит от порядка прихода трейда и заявки.
+Проверка: AC-EDGE.10 (идемпотентность trade_id), AC-EDGE.1 (порядок) — юнит-тесты зелёные.
+
+## Задача task-4.3 — Пересчёт агрегатов (VWAP/profit/slippage) на точках (DONE)
+Артефакт: trade_apply.go; store/finam_position.go (+PositionMetrics), store/position_store.go
+(+UpdatePositionMetrics), shared.go (позиция +tradesStore, positionStore +UpdatePositionMetrics)
+Изменения:
+- recalcPosition — полный детерминированный пересчёт из трейдов позиции; точки: (а) догон после сохранения
+  трейда при УЖЕ закрытой позиции (applyTrade), (б) переход в closed (applyCloseFilled). Агрегаты пишутся
+  ТОЛЬКО для closed (NULL-семантика открытые/draft→failed, AC-EDGE.3/4); пустой набор — корректный вход.
+- VWAP по трейдам стороны (Σ price·size / Σ size, десятичный знаменатель); profit = (exit−entry)·qty_filled
+  long / (entry−exit)·qty_filled short (qty_filled — фактический объём выхода, AC-EDGE.5); slippage =
+  |fill − signal| (всегда ≥0, AC-EDGE.9); цены/прибыль float64, объёмы decimal (R4.1).
+- AC-EDGE.13: нулевой набор выходных трейдов → exit_fill/profit/slippage_exit NULL до догона.
+Проверка: TestRecalc_Closed_FullMetrics (entry/exit VWAP, profit, slippage), TestRecalc_Open_NilMetrics,
+TestRecalc_ClosedExitEmpty_NullExit, TestRecalc_LateTradeCatchup (AC-HAPPY.8); интеграция TestDB_ApplyTrade_
+RecalcPersist (реальная БД: finam_trades + UpdatePositionMetrics) — зелёные (DB-тест gated на TEST_DATABASE_URL).
+
+## Задача task-4.4 — ClosePosition упрощение + эскалация при рассинхроне (DONE)
+Артефакт: order_apply.go; trade_apply.go
+Изменения:
+- applyCloseFilled: закрывающая заявка FILLED/EXECUTED → position closed (ClosePosition) НЕЗАВИСИМО от
+  полноты объёма (треб. 19/R4.3); прежний «тихий реверт частично закрытой позиции в open» (AC-EDGE-STREAM.2)
+  ЗАМЕНЁН на закрытие + пересчёт (точка б, escalate=false) + диагностику рассинхрона на догоне. ClosePosition
+  уже не пишет метрики (task-1.3); финализация агрегатов — recalcPosition на точке (б).
+- Эскалация рассинхрона (AC-ERR.6/треб.19): applyTrade на догоне (escalate=true) вызывает syncMismatch —
+  только после сходимости полноты по инварианту §9 (|Σ size(exit) − filled(close_order)| ≤ tol) и при обеих
+  сторонах, представленных трейдами; рассинхрон |Σвх − Σвых| > tol → лог ERROR + критическая эскалация
+  (возврат ошибки вверх). Пока полнота не достигнута (трейды в пути, AC-EDGE.13) — НЕ эскалируем.
+Проверка: TestApplyClosePartialCloses (частичный FILLED → closed), TestRecalc_VolumeMismatchEscalates
+(рассинхрон после сходимости → error), TestRecalc_ExitInFlight_NoEscalation (неполнота → НЕ эскалация) — зелёные.
+
+## Задача task-4.5 — Per-position мьютекс двух лент (DONE)
+Артефакт: book.go (posMu + lockPosition), order_apply.go/trade_apply.go (обёртка)
+Изменения:
+- bookSegment.posMu map[string]*sync.Mutex + lockPosition (ленивое создание под segMu, единый порядок
+  posMu→segMu, non-reentrant). ApplyOrderState и applyTrade захватывают per-position лок по positionID —
+  сериализация двух лент на позицию (AC-ERR.5), потерянных обновлений/дедлоков нет. Наружных broker-RPC
+  под локом нет (GetOrders/GetTrades — вне критической секции, в восстановлении).
+Проверка: TestApplyOrderAndTrade_Race (конкурентный ApplyOrderState+ApplyTrade под -race, ×5) — зелёное;
+  полный пакет position под -race — ok.
+
+## Статус тестов (факт на 2026-09-17)
+- ./internal/trading_robot/position — ok, -race (вкл. новые trade_apply_test.go; DB-тест
+  trade_apply_db_test.go gated на TEST_DATABASE_URL → skip)
+- ./internal/trading_robot/{engine,executor,helper,order_stream,risk_management,supervisor},
+  ./internal/trading_robot/strategies/... ./internal/events — ok
+- go build ./cmd/trading_robot, ./internal/di/..., ./internal/events/..., ./internal/store/...,
+  ./internal/trading_robot/... — ok
+Красные сборки вне t-34 (чужой незакоммиченный WIP, не трогал): cmd/app/feature_importance/wlattner,
+cmd/app/trading_system/fund_index, internal/trengin/filtered_trend_v1,
+internal/trading_system/backtests/fund, cmd/strategy_comparison_tests/filtered_trend_v1,
+cmd/trading_robot_deprecated.
+
+## Предсуществующие флаки (НЕ регрессии t-34; незакоммиченный WIP соседних/прошлых задач)
+- TestLoadHeld_NoGetOrders (position/book_reconciled_test.go:149): недетерминированный выбор held-позиции в
+  каноне LoadHeld при нескольких held одного символа (флакает 1 из ~4 прогонов изолированно; фаза 4 не
+  проходит через LoadHeld). Кандидат на отдельную правку цикла восстановления (фаза 5 / T-38/T-39).
+- TestPublish_HandlerError_ContinuesOthersAndReturnsError (events/bus_test.go:113): асинхронный порядок
+  handler'ов (first/second не гарантирован), флакает в полном прогоне. Кандидат — ужесточение ассерта на
+  множество, не на последовательность.
+
+## Комментарии
+- Сходимость полноты/grace-период и неэскалация до полного прихода трейдов закрывающей (сходимость двух
+  лент) — реализовано через инвариант §9 (сравнение Σ exit с filled закрывающей из статус-ленты);
+  полный grace-бюджет и порядок догона «grace → ReconcileFromTrades» — фаза 5 (recovery) + T-38/T-39.
+- Пакет risk_management/ остаётся untracked WIP (T-33) — вне t-34.

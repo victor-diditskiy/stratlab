@@ -1,0 +1,46 @@
+phase: phase-1
+name: "Примитив AmIOwner (слой хранения владения)"
+status: DONE
+
+tasks:
+  - id: task-1.1
+    name: "RobotRunStore.AmIOwner + интеграционные(БД) тесты"
+    status: DONE
+    changes:
+      - internal/store/robot_run_store.go:
+          - "Добавлен AmIOwner(ctx, id, ownerInstance) (bool, error): EXISTS по id+owner_instance+status IN (started,running)+(lease_until IS NULL OR lease_until > now()).
+             Чистое чтение без мутаций; lease_until IS NULL валиден (lease-off). Сбой БД -> (false, wrapped err)."
+      - internal/store/robot_run_store_test.go:
+          - "TestAmIOwner: владелец живого run'а true (HAPPY.3); чужой owner false; владелец running-run'а true;
+             истёкший lease false (EDGE.2); перехват сменой владельца false у старого/true у нового (EDGE.3);
+             после FinishRun (не live) false."
+    ac_coverage:
+      - "AC-HAPPY.3 (владелец живого run'а -> true)"
+      - "AC-EDGE.2 (истёкший lease -> false)"
+      - "AC-EDGE.3 (смена владельца/перехват -> false у старого)"
+      - "AC-ERR.5 (сбой -> (false, error), консервативная обработка закладывается в фейке)"
+
+  - id: task-1.2
+    name: "Проводка AmIOwner: RunManager + RunLifecycle + фейки"
+    status: DONE
+    changes:
+      - internal/trading_robot/run_manager.go:
+          - "Добавлен RunManager.AmIOwner(ctx, runID, ownerInstance) — тонкая обёртка над store (ctx.Err()-проверка,
+             errors.Wrap, sentinel-не-меняет)."
+      - internal/trading_robot/supervisor/supervisor.go:
+          - "Интерфейс RunLifecycle расширен методом AmIOwner(ctx, runID, ownerInstance) (bool, error)
+             с комментарием про проверку ДО финализации (Q5/A5)."
+      - internal/trading_robot/supervisor/supervisor_test.go:
+          - "fakeRuns: добавлены ownersByRun (runID->owner), amIOwnerErr/amIOwnerResult (принудительное управление),
+             amIOwnerCalls (счётчик); StartRun записывает ownersByRun; реализован честный AmIOwner по runID."
+    ac_coverage:
+      - "AC-HAPPY.3 (проводка сквозь слои)"
+    build: "go build ./internal/trading_robot/... exit 0; go vet ./internal/trading_robot/... (кроме предсущ. report.go) exit 0"
+
+checkpoint:
+  description: "AmIOwner введён сквозь все слои; поведение супервизора не менялось."
+  criteria:
+    - "Юнит/интеграция store AmIOwner покрывает владелец/не-владелец/истёк/снят-статус/перехват (HAPPY.3, EDGE.2/3, ERR.5)."
+    - "RunManager.AmIOwner провязывает store без собственной логики."
+    - "RunLifecycle.AmIOwner в интерфейсе; go build ./... + vet зелёные (фейк обновлён)."
+  all_done: true

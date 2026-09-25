@@ -1,0 +1,27 @@
+phase: phase-4
+name: "fail-fast на метрический порт (точка: cmd)"
+status: DONE
+
+tasks:
+  - id: task-4.1
+    name: "Бинд порта метрик до старта; ошибка -> exit(1)"
+    status: DONE
+    changes:
+      - cmd/trading_robot/main.go:
+          - "startMetricsServer теперь возвращает (*http.ServeMux, error): порт занимается net.Listen
+             СИНХРОННО ДО старта супервизора (t-30 треб. 8, AC-ERR.3). Ошибка bind (address already in
+             use — зависший дубль) возвращается; HTTP-сервер Serve'ит на захваченном listener в горутине."
+          - "main: при ошибке старта метрик-сервера — внятное сообщение + os.Exit(1) (fail-fast) вместо
+             продолжения без метрик. Пакетные рантаймы с собственным портом (env METRIC_PORT) не затронуты."
+      - cmd/trading_robot/main_test.go:
+          - "TestStartMetricsServer_OccupiedPort_FailsFast (ERR.3): занятый порт → ошибка, mux nil."
+          - "TestStartMetricsServer_FreePort_Starts (ERR.3): свободный порт → mux, без ошибки."
+    ac_coverage: ["AC-ERR.3"]
+    build: "go build ./cmd/trading_robot/ exit 0; go test ./cmd/trading_robot/ exit 0"
+
+checkpoint:
+  description: "Занятый метрический порт останавливает процесс fail-fast."
+  criteria:
+    - "Bind-ошибка -> явная ошибка + exit(1), без продолжения без метрик (ERR.3)."
+    - "Свободный порт -> сервер метрик стартует штатно; супервизор не задет."
+  all_done: true

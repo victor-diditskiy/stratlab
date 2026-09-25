@@ -1,0 +1,30 @@
+phase:
+  id: phase-2
+  name: "Тесты восстановления под новую семантику"
+  status: done
+
+tasks:
+  task-2.1:
+    status: done
+    name: "tests: переписать phantom/foreign под доверие open"
+    changes:
+      - "book_recovery_closing_test.go: TestBook_RecoverOpen_PhantomWithoutOrders → TestBook_RecoverOpen_KeptHeldWhenNoTodayOrders (open без дневных заявок → остаётся open (held), НЕ failed; AC-HAPPY.1)."
+      - "book_recovery_closing_test.go: TestBook_RecoverForeignRobotIgnored — ожидание failed → open + комментарий (AC-EDGE.8/12)."
+  task-2.2:
+    status: done
+    name: "tests: регресс-тесты бага и closing-рассинхрона"
+    changes:
+      - "TestBook_RecoverOpen_YesterdayOpenKeptHeld — open + OpenOrderID + пустой дневной срез → остаётся open, held, нет MarkFailed (регресс бага, AC-HAPPY.1)."
+      - "TestBook_RecoverClosing_TerminalCloseFails — closing + терминальная закрывающая (CANCELED) сегодня → MarkFailed + ошибка (AC-EDGE.2)."
+      - "TestBook_RecoverClosing_NoEvidenceFails — closing без близ- и открывающих сегодня → MarkFailed + ошибка; контраст с open (AC-EDGE.1)."
+      - "TestBook_RecoverClosing_InconsistentFailMarkedError — closing-рассинхрон + failMarkFail → обёрнутая ошибка наверх (AC-ERR.2)."
+  task-2.3:
+    status: done
+    name: "tests: правка комментария TestBook_RestoreLoadsOpenIntoCanon"
+    changes:
+      - "book_test.go: комментарий обновлён (открывающая FILLED → restoreOpenConfirmed → open; убрано «была бы откачена как phantom-open»)."
+
+verification:
+  build: "go build ./internal/trading_robot/... — OK (exit=0)"
+  tests: "go test ./internal/trading_robot/position/... — ok (все зелёные)"
+  ac_coverage_phase: "AC-HAPPY.1, AC-EDGE.1, AC-EDGE.2, AC-ERR.2 покрыты новыми/изменёнными unit-тестами"

@@ -1,0 +1,37 @@
+phase:
+  id: phase-5
+  name: "Счётчики паник/recovery"
+  status: DONE
+  description: "Счётчики паник на per-робот границах и в общем ядре с логом стека под zap.Bool('panic', true)."
+  notes: "Интерфейсно-инъектируемый паник-счётчик (nil-tolerant) везде, где есть recover: per-робот (движок/наблюдатель Runner/async safeSignal/forwarder терминации) и shared (supervisor runSafe / main last-resort). Поведение recover НЕ изменилось — только метрика+лог. Дедупликация сборки: единый *monitoring.PanicMetrics создаётся один раз в di, распределяется через RunnerProcessDeps.Panics / AsyncBus.SetPanicCounter / SupervisorDeps.Panics / main."
+  tasks:
+    - id: task-5.1
+      name: "Паник-счётчики и инкременты в recover-точках"
+      status: DONE
+      ac_coverage:
+        - "AC-HAPPY.7"
+        - "AC-ERR.4"
+      changes:
+        - "internal/monitoring/panic_metrics.go (НОВЫЙ): PanicMetrics (trading_robot_panic_total{robot}, trading_shared_panic_total{component}) + Metrics.NewPanicMetrics(); IncRobot/IncShared nil-tolerant; пустые лейблы отбрасываются."
+        - "internal/trading_robot/engine/engine.go: поле panicCounter+robotID, SetPanicMetrics; recover в engine.run → IncRobot(robotID) + zap.Bool('panic',true)+stack."
+        - "internal/trading_robot/supervisor/runner.go: interface panicCounter + RunnerDeps.PanicCounter; recover observer → IncRobot + zap.Bool('panic',true)+stack."
+        - "internal/trading_robot/supervisor/runner_wiring.go: RunnerProcessDeps.Panics; BuildEngine вызывает eng.SetPanicMetrics(pd.Panics, pm.RobotID()) (геттер RobotID добавлен в фасад)."
+        - "internal/trading_robot/supervisor/supervisor.go: panicMetrics interface + nopPanicMetrics + SupervisorDeps.Panics + поле panics; runSafe → IncShared('supervisor.<step>'); forwarder терминации → IncRobot(robot.ID)."
+        - "internal/trading_robot/supervisor/supervisor_wiring.go: Panics: pd.Panics."
+        - "internal/events/async_bus.go: panicCounter + AsyncBus.SetPanicCounter; safeSignal(h, onPanic); run() call-site инкрементирует IncRobot(r.robotID)+лог со стеком (D.13)."
+        - "cmd/trading_robot/main.go: runSupervisor(+panics) → IncShared('main') в last-resort recover + zap.Bool('panic',true)."
+        - "internal/di/robot_process.go: panicMetrics (один раз), pd.Panics, bus.SetPanicCounter, RobotProcess.Panics."
+    - id: task-5.2
+      name: "Тесты счётчиков паник"
+      status: DONE
+      ac_coverage:
+        - "AC-HAPPY.7"
+      changes:
+        - "internal/monitoring/panic_metrics_test.go (НОВЫЙ): /metrics содержит robot_panic_total{robot} и shared_panic_total{component}; nil/пустые лейблы безопасны (AC-EDGE.7)."
+        - "internal/events/async_bus_test.go: spyPanicCounter; TestAsyncBus_PanicCounter_Incremented — паника обработчика → IncRobot('robot-a') ровно 1 раз."
+        - "internal/trading_robot/supervisor/supervisor_test.go: spyPanicMetrics; TestSupervisor_RunSafe_PanicCounterIncrements — паника runSafe → IncShared('supervisor.reconcile'/'onTerm'), per-робот не трогается."
+  checkpoint:
+    description: "Паники считаются и логируются со стеком под zap.Bool('panic', true); recover-механизм не изменён; инъекция паники увеличивает соответствующий счётчик."
+    criteria:
+      - "go test events/supervisor/monitoring/engine/position/di/config — зелёные; go build ./cmd/trading_robot — OK"
+      - "инъекция паники (async-обработчик, runSafe) увеличивает robot/shared-счётчик (спай-шпионы)"

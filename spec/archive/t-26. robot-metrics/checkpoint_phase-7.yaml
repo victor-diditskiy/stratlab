@@ -1,0 +1,40 @@
+phase:
+  id: phase-7
+  name: "HealthRegistry + robot_up/robot_ready + staleness по календарю"
+  status: DONE
+  description: "Общий HealthRegistry процесса, двухплоскостная модель up/ready, агрегация в супервизоре и staleness цен по торговому календарю."
+  notes: "HealthRegistry — конкретный *monitoring.HealthRegistry (внедряется в SupervisorDeps напрямую; циклов импортов нет). Staleness по календарю (F.18–21): OPEN-сессия по AssetsService/Schedule с кэшем TTL (sessionizer), вне сессии/в bootstrap-окне — не sick (AC-EDGE.2/3/6), ошибка расписания → деградация к wall-clock (F.19). Готовность (E.16/F.21): running + ErrChOpen + без backoff/errored + ценовая свежесть."
+  tasks:
+    - id: task-7.1
+      name: "HealthRegistry процесса + контракт /health/robots"
+      status: DONE
+      ac_coverage: ["AC-HAPPY.5","AC-HAPPY.6"]
+      changes:
+        - "internal/monitoring/health_registry.go (НОВЫЙ): HealthRegistry (trading_robot_up{robot}, trading_robot_ready{robot}, trading_robot_price_staleness_seconds{robot,symbol}); HealthRecord/ProcessHealth для /health/robots и /readyz; RegisterRobot/UpdateRobot/ClearRobot/SetProcess/Snapshot; ClearRobot чистит и staleness-лейбл (J.30)."
+        - "internal/trading_robot/supervisor/supervisor.go: type healthRegistry = *monitoring.HealthRegistry; SupervisorDeps.Health/HealthRegistry/Schedule; register/clear в startRobot/onTerm."
+    - id: task-7.2
+      name: "Staleness по торговому календарю"
+      status: DONE
+      ac_coverage: ["AC-HAPPY.8","AC-EDGE.2","AC-EDGE.3","AC-EDGE.6"]
+      changes:
+        - "internal/trading_robot/supervisor/health.go (НОВЫЙ): Session/scheduleProvider; sessionizer (кэш TTL, деградация к wall-clock); inSessionAt; stalenessSeconds (bootstrap-окно, вне сессии → 0); emitHealth."
+        - "internal/di/robot_process.go: assetSchedule — адаптер finamclient.AssetService.GetSchedule → []supervisor.Session."
+    - id: task-7.3
+      name: "Агрегация up/ready в супервизоре"
+      status: DONE
+      ac_coverage: ["AC-HAPPY.5","AC-HAPPY.12"]
+      changes:
+        - "supervisor.go: вызов emitHealth после reconcile (runSafe 'health'); runnerHandle.startedAt; RobotRunner.HealthSnapshot() + Runner.HealthSnapshot() (движок жив/бар). ready=running&&ErrChOpen&&!errored&&Consecutive()==0&&staleness<threshold."
+        - "supervisor_wiring.go: NewSupervisorWithProcessDeps + healthCfg/healthReg/schedule; di собирает healthReg := metricsM.NewHealthRegistry() и адаптер расписания."
+    - id: task-7.4
+      name: "Тесты HealthRegistry/ready/staleness"
+      status: DONE
+      ac_coverage: ["AC-HAPPY.5","AC-HAPPY.8","AC-HAPPY.12","AC-EDGE.2","AC-EDGE.3","AC-EDGE.6"]
+      changes:
+        - "internal/monitoring/health_registry_test.go (НОВЫЙ): gauges up/ready/staleness; ClearRobot чистит лейблы; ProcessReady агрегат; Snapshot — копия."
+        - "internal/trading_robot/supervisor/health_test.go (НОВЫЙ): inSessionAt (OPEN/CLOSED/вне/открытый конец); sessionizer (кэш TTL, деградация); stalenessSeconds (bootstrap, вне сессии, в сессии); emitHealth up vs ready (свежий/«слепой» бар)."
+  checkpoint:
+    description: "up/ready различимы и синхронизированы с реестром/движком; staleness корректно считает по календарю и в бутстрапе/вне сессии не «слепит» робота."
+    criteria:
+      - "go test supervisor/monitoring/di/engine — зелёные; go build ./cmd/trading_robot — OK"
+      - "AC-EDGE.2/3/6 покрыты юнитами (фейк-расписание и фейк-часы)"

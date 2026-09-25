@@ -1,0 +1,39 @@
+phase:
+  id: phase-1
+  name: "Health-конфиг (пороги/интервалы) + DI"
+  status: DONE
+  description: "Блок health: в конфиге процесса с дефолтами и валидацией — фундамент для staleness и robot_ready (последующие фазы)."
+  tasks:
+    - id: task-1.1
+      name: "HealthConfig: тип + дефолты + ApplyYAML + Validate"
+      status: DONE
+      ac_coverage:
+        - "AC-HAPPY.9"
+        - "AC-EDGE.5"
+      changes:
+        - "internal/config/health.go (НОВЫЙ): HealthConfig (price_staleness_threshold, ready_fatal_window, schedule_cache_ttl, bootstrap_window, health_interval), DefaultHealthConfig/ApplyYAML/Validate. Паттерн — как config/supervisor.go; переиспользован rawDuration. Validate: любое поле <=0 → ошибка."
+        - "go build + go vet ./internal/config/... — зелёные."
+    - id: task-1.2
+      name: "Провязка health в RobotProcessConfig/ApplyProcessConfig"
+      status: DONE
+      ac_coverage:
+        - "AC-HAPPY.9"
+      changes:
+        - "internal/di/robot_process.go: поле Health в RobotProcessConfig (дефолт DefaultHealthConfig); ApplyProcessConfig применяет applyHealthBlock + cfg.Health.Validate(); общий хелпер yamlBlock(data,key) — applySupervisorBlock и applyHealthBlock без дублирования. Невалидный health (<=0) → ошибка старта."
+        - "go build/vet config+di, существующие тесты config/di — зелёные."
+    - id: task-1.3
+      name: "Тесты health-конфига"
+      status: DONE
+      ac_coverage:
+        - "AC-HAPPY.9"
+        - "AC-EDGE.5"
+      changes:
+        - "internal/config/health_test.go (НОВЫЙ): дефолты, ApplyYAML (числа/строки/частичные), Validate_Invalid (все поля <=0), InvalidDuration."
+        - "internal/di/robot_process_test.go: +TestDefaultRobotProcessConfig проверка Health; +HealthBlock (применение из yaml), +HealthInvalid (ошибка старта; 0 трактуется rawDuration как «не задано» — консистентно с supervisor, ошибка на отрицательном), +HealthMissing (дефолты)."
+        - "go test ./internal/config/... ./internal/di/... — зелёные."
+  checkpoint:
+    description: "health-блок парсится/валидируется; дефолты корректны; фаза готова под фазы 6–7 (staleness/ready)."
+    criteria:
+      - "go test ./internal/config/... ./internal/di/... — зелёные"
+      - "DefaultHealthConfig + ApplyYAML/Validate покрыты юнитами"
+      - "невалидный health → ошибка старта (не тихий дефолт)"

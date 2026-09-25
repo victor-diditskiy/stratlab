@@ -1,0 +1,28 @@
+# Checkpoint phase-1 — Интерфейс WarmUp и обязательная зависимость securities
+
+## Прогресс фазы
+✅ Завершена. Проект (затрагиваемые пакеты) собирается, интерфейс расширен, обязательная зависимость закрыта.
+
+## Прогресс по задачам
+
+### task-1.1 — WarmUp в интерфейс Strategy + каркас + no-op в фейках ✅
+Изменения:
+- `engine/strategy.go`: в интерфейс `Strategy` добавлен `WarmUp(ctx, history *PriceHistory, now time.Time) error` (+ импорт `time`, документ-комментарий).
+- `strategies/futures/universal_classic/universal_classic.go`: stub `WarmUp` (return nil) для компиляции — логика в task-3.1.
+- `engine/engine_test.go` fakeStrategy: no-op `WarmUp`.
+- `supervisor/strategy_factory_test.go` fakeStrategy: no-op `WarmUp` (+ импорт `time`).
+Валидация: `go build ./internal/trading_robot/...` чисто; `go test` engine+supervisor зелёные.
+Соответствие: треб. 1, 7; AC-HAPPY.3 (контракт); constraints «структура» — ок; кодстайл ок.
+
+### task-1.2 — securities обязателен + упрощение setSecurityBy ✅
+Изменения:
+- Конструктор `NewFuturesUniversalClassic` → `(*FuturesUniversalClassic, error)`; `securities == nil` → ошибка `"securities store is mandatory"`. Документация обновлена.
+- `setSecurityBy`: убрана fail-open ветка `if f.securities == nil`.
+- `supervisor/runner_wiring.go:111`: разворачивание error конструктора.
+- `cmd/strategy_comparison_tests/futures_simple/main.go:135`: разворачивание error, `logger.Fatal` при сбое.
+- `universal_classic_test.go`: добавлены хелперы `newSecurities()`/`newUC(...)`; `newUniversalClassic` переведён с nil на benign-стор; 10 прямых call-сайтов → `newUC`; + unit `TestNewFuturesUniversalClassic_NilSecurities`.
+Валидация: `go build` + `go test` strategies/supervisor зелёные; `go vet` чисто.
+Соответствие: треб. 4.3 + Уточнения; AC-EDGE.3; constraints компоненты/тесты/радиус — ок. `HandleCandle` не изменён.
+
+## Замечания
+- Полный `go build ./...` падает на ПРЕДСУЩЕСТВУЮЩИХ ошибках в не связанных пакетах (cmd/app/feature_importance, fund_index, filtered_trend_v1, trading_robot_deprecated, internal/trengin) — вне зоны t-41, не трогаем.

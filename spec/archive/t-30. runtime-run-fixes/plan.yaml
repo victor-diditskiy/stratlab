@@ -1,0 +1,286 @@
+plan:
+  name: "runtime-run-fixes — owner-guard владения run'ом, retry восстановления, fail-fast на порт метрик"
+  jira_id: "t-30"
+  service: "finam-downloader"
+  spec_dir: "spec/t-30. runtime-run-fixes"
+
+  # Декомпозиция по ТОЧКАМ ИЗМЕНЕНИЙ: каждая фаза = один модуль/группу файлов (один откатываемый коммит).
+  # Порядок: слой данных (примитив AmIOwner) → супервизор (все owner-guard'ы) → position (retry) →
+  # cmd (fail-fast) → интеграционные тесты мульти-рантайм.
+  phases:
+    - id: phase-1
+      name: "Примитив AmIOwner (слой хранения владения)"
+      description: >
+        Точка изменения: internal/store + internal/trading_robot/run_manager.go.
+        Ввод проверки владения живым run'ом как базового примитива, включая проводку через
+        RunLifecycle и фейки (тривиальная аддитивная проводка в интерфейсе). Без него невозможны
+        owner-guard'ы фазы 2.
+      tasks:
+        - id: task-1.1
+          name: "RobotRunStore.AmIOwner + юнит-тесты"
+          description: >
+            В internal/store/robot_run_store.go добавить AmIOwner(ctx, runID, ownerInstance)
+            (bool, error) — чистое чтение (EXISTS): robot_runs WHERE id=$1 AND owner_instance=$2
+            AND status IN ('started','running') AND (lease_until IS NULL OR lease_until > now()).
+            lease_until IS NULL валиден (lease-off, AC-EDGE.2). Сбой БД -> (false, wrapped err).
+          artifact: "internal/store/robot_run_store.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.3"
+            - "AC-EDGE.2"
+            - "AC-EDGE.3"
+            - "AC-ERR.5"
+          validation: >
+            Юнит: владелец -> true; чужой owner_instance -> false; истёкший lease -> false;
+            снятый статус (не live) -> false; сбой запроса -> (false, err).
+            go test ./internal/store/...
+        - id: task-1.2
+          name: "Проводка AmIOwner: RunManager + RunLifecycle + фейки"
+          description: >
+            В internal/trading_robot/run_manager.go — тонкая обёртка AmIOwner(runID, ownerInstance)
+            над store (ctx первым параметром, как у прочих методов). Расширить интерфейс
+            RunLifecycle (internal/trading_robot/supervisor/supervisor.go) методом AmIOwner; обновить
+            ВСЕ фейки RunLifecycle в supervisor/*_test.go (заглушки с флагом владения), иначе не
+            соберётся. Это аддитивное подключение примитива, поведение супервизора не меняется
+            (owner-guard'ы — фаза 2).
+          artifact: "internal/trading_robot/run_manager.go|internal/trading_robot/supervisor/supervisor.go|internal/trading_robot/supervisor/*_test.go"
+          depends_on: ["task-1.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading-strategy"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.3"
+          validation: "go build ./... + go vet ./internal/trading_robot/... — фейки компенсированы."
+      checkpoint:
+        description: "AmIOwner введён сквозь все слои; поведение супервизора не менялось."
+        criteria:
+          - "Юнит store AmIOwner покрывает владелец/не-владелец/истёк/снят-статус/сбой (HAPPY.3, EDGE.2/3, ERR.5)."
+          - "RunManager.AmIOwner провязывает store без собственной логики."
+          - "RunLifecycle.AmIOwner в интерфейсе; go build ./... зелёный (все фейки обновлены)."
+
+    - id: phase-2
+      name: "Owner-guard в супервизоре (точка: supervisor.go)"
+      description: >
+        Точка изменения: internal/trading_robot/supervisor/supervisor.go (+ его юнит-тесты).
+        Все guard'ы владения: failStart, onTerm, STOP-цикл reconcile, путь старта. Проверка
+        AmIOwner — ВСЕГДА ДО финализации (после FinishRun статус run не live, и AmIOwner у
+        настоящего владельца дал бы false — Q5/A5). Все ветки независимо откатываются.
+      tasks:
+        - id: task-2.1
+          name: "failStart: краш-эскалация только владельцем"
+          description: >
+            В failStart перед finishRun+MarkError вызвать Runs.AmIOwner(runID, leaseOwnerInstance).
+            Невладелец -> Warn + return БЕЗ finishRun (не обнулять lease_until чужого run) и БЕЗ
+            MarkError (финализацию довершает новый владелец). Сбой AmIOwner -> консервативно: не
+            писать чужой статус, Warn, не ронять процесс (AC-ERR.5). scheduleRestart — только для
+            владельца.
+          artifact: "internal/trading_robot/supervisor/supervisor.go"
+          depends_on: ["phase-1"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading-strategy"
+          context_budget: medium
+          ac_coverage:
+            - "AC-EDGE.5"
+            - "AC-HAPPY.4"
+            - "AC-ERR.5"
+          validation: >
+            Юнит: невладелец в failStart НЕ вызывает Finish/MarkError; владелец — Finish(crashed)+
+            MarkError+scheduleRestart; сбой AmIOwner -> Warn без записи статуса. go test
+            ./internal/trading_robot/supervisor/...
+        - id: task-2.2
+          name: "onTerm: финализация стопа/краша только владельцем"
+          description: >
+            В onTerm перед каждой веткой (ReasonLastDay/ReasonStopped -> Finish(stopped)+MarkStopped;
+            ReasonLost/ReasonCrash -> Finish(crashed)+MarkError+scheduleRestart) добавить
+            Runs.AmIOwner(h.runID, leaseOwnerInstance). Невладелец -> Warn, НЕ Finish, НЕ Mark*;
+            handle из active уже снят (существующий delete), финализацию довершает владелец.
+            Owner-guard по runID (не robotID).
+          artifact: "internal/trading_robot/supervisor/supervisor.go"
+          depends_on: ["phase-1"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading-strategy"
+          context_budget: medium
+          ac_coverage:
+            - "AC-EDGE.5"
+            - "AC-HAPPY.6"
+          validation: >
+            Юнит: невладелец в onTerm (стоп/краш) НЕ вызывает Finish/Mark*; владелец штатного
+            стопа — Finish(stopped)+MarkStopped без backoff (HAPPY.6); владелец краша —
+            Finish(crashed)+MarkError+scheduleRestart. go test ./internal/trading_robot/supervisor/...
+        - id: task-2.3
+          name: "STOP-цикл reconcile: невладелец не гасит чужого runner'а"
+          description: >
+            В STOP-цикле reconcile (желаемый != running): перед Stop(ReasonStopped)+MarkStopped для
+            активного handle проверить Runs.AmIOwner(h.runID, leaseOwnerInstance). Невладелец ->
+            снять handle из active (убрать из карты, очистить metrics/HealthRegistry) НЕ вызывая
+            runner.Stop(ReasonStopped) и НЕ MarkStopped; teardown довершает владелец/heartbeat/
+            onTerm(LeaseLost). Дополнительно AC-ERR.2: сбой ListRunning -> прервать тик, лог, без
+            записи статуса.
+          artifact: "internal/trading_robot/supervisor/supervisor.go"
+          depends_on: ["phase-1"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading-strategy"
+          context_budget: high
+          ac_coverage:
+            - "AC-EDGE.4"
+            - "AC-ERR.2"
+          validation: >
+            Юнит: невладелец в STOP-цикле НЕ вызывает Stop(ReasonStopped)/MarkStopped, handle снят
+            из active; сбой ListRunning прерывает тик без записи статуса. go test
+            ./internal/trading_robot/supervisor/...
+        - id: task-2.4
+          name: "Путь старта: закрыть окно бесхозного движка (подход EDGE.9)"
+          description: >
+            Выбор AC-EDGE.9/ERR.4 (verification MINOR #3): ПОДТВЕРЖДАТЬ владение (owner-guarded
+            MarkRunning: started->running) ДО создания движка/стрима, чтобы состояние «движок
+            торгует без подтверждённого владения» было невозможно в принципе. В startRobot перенести
+            MarkRunning(runID, leaseOwnerInstance) на позицию сразу после успешного StartRun/
+            AcquireRun (ДО NewRunner/runner.Start). Если MarkRunning -> ErrLeaseLost (перезахват до
+            подтверждения) — finishRun(lease_lost) БЕЗ MarkError/backoff, движок ещё не создан ->
+            бесхозный торгующий движок невозможен; робот остаётся в желаемом running для следующего
+            тика. ErrLeaseHeld-ветка остаётся как есть (движок не создаётся, active пуст, статус не
+            пишется) — закрепить тестом AC-EDGE.11.
+          artifact: "internal/trading_robot/supervisor/supervisor.go"
+          depends_on: ["phase-1"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading-strategy"
+          context_budget: high
+          ac_coverage:
+            - "AC-EDGE.9"
+            - "AC-ERR.4"
+            - "AC-EDGE.11"
+          validation: >
+            Юнит: MarkRunning->ErrLeaseLost до создания движка -> finishRun(lease_lost) без
+            MarkError/backoff, движок не создан (EDGE.9/ERR.4); ErrLeaseHeld на старте -> движок не
+            создан, active пуст, статус не тронут (EDGE.11). go test ./internal/trading_robot/supervisor/...
+      checkpoint:
+        description: "Все owner-guard'ы супервизора реализованы; окно бесхозного движка закрыто."
+        criteria:
+          - "Невладелец не Finish'ит чужой run и не пишет MarkError/MarkStopped (EDGE.5, failStart/onTerm/STOP-цикл)."
+          - "Владелец доводит краш до Finish(crashed)+MarkError+backoff (HAPPY.4) и штатный стоп до stopped без backoff (HAPPY.6)."
+          - "STOP-цикл невладельца не зовёт Stop(ReasonStopped)/MarkStopped (EDGE.4); ERR.2 закрыт."
+          - "Владение подтверждается (started->running) ДО создания движка; teardown lease_lost без MarkError/backoff (EDGE.9/ERR.4); ErrLeaseHeld-путь протестирован (EDGE.11)."
+          - "Сбой AmIOwner консервативен, процесс не роняется (ERR.5)."
+
+    - id: phase-3
+      name: "Устойчивое восстановление позиций (точка: position)"
+      description: >
+        Точка изменения: internal/trading_robot/position/book_recovery.go (+ фейки) и, при выборе
+        конфига, internal/di/robot_process.go. Ограниченный retry+backoff вокруг GetOrders;
+        транзиентные таймауты Finam не роняют старт в CRITICAL; эскалация — только после исчерпания.
+      tasks:
+        - id: task-3.1
+          name: "Retry GetOrders в RestorePositions + параметры"
+          description: >
+            Обернуть s.book.orders.GetOrders(ctx, accountID) в RestorePositions в ограниченный retry
+            с backoff. Retryable — по gRPC codes.Status: DeadlineExceeded/Unavailable/ResourceExhausted;
+            статус не извлекается -> одна попытка; прочие ошибки -> одна попытка. Семантика (resolved
+            MINOR #2), единый источник — константы пакета position: RestoreOrdersMaxAttempts = 4
+            (первый вызов + до 3 ретраев), RestoreOrdersBackoff = [200ms,400ms,800ms]; на каждой
+            итерации проверять ctx.Err() (не растягивать graceful-shutdown). CRITICAL-сообщение и
+            эскалация (фасад.Restore) — только после исчерпания. Если решено выносить в конфиг —
+            параметры в RobotProcessConfig (internal/di/robot_process.go) с теми же дефолтами.
+          artifact: "internal/trading_robot/position/book_recovery.go|internal/trading_robot/position/*_test.go|internal/di/robot_process.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/trading-position"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.5"
+            - "AC-EDGE.6"
+            - "AC-ERR.1"
+          validation: >
+            Юнит с фейком ordersReader: N транзиентных сбоев -> успех после 1–2 попыток (HAPPY.5);
+            не-retryable -> одна попытка (EDGE.6); устойчивый retryable -> исчерпание -> ошибка для
+            эскалации (ERR.1); ctx-отмена прерывает. go test ./internal/trading_robot/position/...
+      checkpoint:
+        description: "GetOrders ретраится по backoff; CRITICAL только после исчерпания."
+        criteria:
+          - "Транзиентный DeadlineExceeded ретраится, успех через 1–2 попытки (HAPPY.5)."
+          - "Не-retryable — одна попытка (EDGE.6); устойчивый — ошибка после исчерпания + эскалация (ERR.1)."
+          - "Семантика счётчика/задержек retry зафиксирована в едином источнике (resolved MINOR #2)."
+
+    - id: phase-4
+      name: "fail-fast на метрический порт (точка: cmd)"
+      description: >
+        Точка изменения: cmd/trading_robot/main.go (+ main_test.go). Занять метрический порт
+        синхронно до старта супервизора; при недоступности — явная ошибка и выход (exit 1) вместо
+        продолжения без метрик (защита от зависшего процесса-дубля).
+      tasks:
+        - id: task-4.1
+          name: "Бинд порта метрик до старта; ошибка -> exit(1)"
+          description: >
+            В startMetricsServer: сначала net.Listen("tcp", metricPort) до старта супервизор-цикла;
+            ошибка (address already in use) -> явное сообщение + os.Exit(1) (не продолжать без
+            метрик). Serve на захваченном listener (goroutine). Хелпер сделать тестируемым
+            (возврат listener/err); юнит/интеграция: занятый порт -> ошибка + ненулевой код; свободный
+            -> метрики стартуют.
+          artifact: "cmd/trading_robot/main.go|cmd/trading_robot/main_test.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-ERR.3"
+          validation: >
+            Юнит/интеграция (запуск процесса на занятом порту): явная ошибка + exit(1) и внятное
+            сообщение; на свободном порту метрики стартуют. go test ./cmd/trading_robot/...
+      checkpoint:
+        description: "Занятый метрический порт останавливает процесс fail-fast."
+        criteria:
+          - "Bind-ошибка -> явная ошибка + exit(1), без продолжения без метрик (ERR.3)."
+          - "Свободный порт -> сервер метрик стартует штатно; супервизор не задет."
+
+    - id: phase-5
+      name: "Интеграционная верификация мульти-рантайм (точка: интеграционные тесты)"
+      description: >
+        Точка изменения: интеграционные тесты на реальной БД (TEST_DATABASE_URL) в store/супервизор/
+        run_manager. Сквозные проверки инвариантов владения: сосуществование рантаймов, единственный
+        владелец при конкурентном захвате, take-over не трогает живого владельца и перехватывает после
+        истечения lease, стейл-run не торгует, lease-off не в проде.
+      tasks:
+        - id: task-5.1
+          name: "Интеграционные тесты мульти-рантайм инвариантов"
+          description: >
+            Добавить integration-тесты (реальная БД TEST_DATABASE_URL, как принято в репо): два
+            рантайма на одной БД с разными роботами работают независимо (HAPPY.1/2); конкурентный
+            AcquireRun -> ровно один владелец, второй ErrLeaseHeld (EDGE.1); no-op по живому lease,
+            перехват после истечения (EDGE.7/8); стейл-active runner -> teardown Stop(ReasonLeaseLost)
+            без MarkError/backoff/MarkStopped (HAPPY.7); NULL-lease не в мульти-рантайм проде,
+            документировано/защищено (EDGE.10). Совместить с существующей integration-инфраструктурой.
+          artifact: "internal/store/*_integ_test.go|internal/trading_robot/supervisor/*_integ_test.go|internal/trading_robot/run_manager*_integ_test.go"
+          depends_on: ["phase-2"]
+          skills_to_load:
+            - "core/testing"
+            - "domain/store"
+            - "domain/trading-strategy"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.7"
+            - "AC-EDGE.1"
+            - "AC-EDGE.7"
+            - "AC-EDGE.8"
+            - "AC-EDGE.10"
+          validation: >
+            go test -tags=integration ./... (или принятая интеграционная команда репо) с
+            TEST_DATABASE_URL; все перечисленные AC зелёные.
+      checkpoint:
+        description: "Мульти-рантайм инварианты владения подтверждены на реальной БД."
+        criteria:
+          - "Рантаймы сосуществуют; единственный владелец при конкурентном захвате (HAPPY.1/2, EDGE.1)."
+          - "Take-over не трогает живого владельца и перехватывает после истечения (EDGE.7/8)."
+          - "Стейл-run не торгует: teardown ReasonLeaseLost без MarkError/MarkStopped (HAPPY.7)."
+          - "Lease-off не в мульти-рантайм проде (EDGE.10)."

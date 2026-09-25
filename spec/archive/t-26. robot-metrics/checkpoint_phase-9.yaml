@@ -1,0 +1,33 @@
+phase:
+  id: phase-9
+  name: "Observability-артефакты as-code (алерты + метрики-каталог)"
+  status: DONE
+  description: "Alert-правила и справочник метрик в репо; контроль compose/dashboards."
+  notes: "Артефакты уже существовали как черновики — в этой фазе верифицировано их соответствие фактическим метрикам кода (двусторонняя сверка каталог↔код) и K.31 (все 7 ключевых правил + паник-группа). Валидность всех YAML подтверждена gopkg.in/yaml.v3; JSON-бордов — python json."
+  tasks:
+    - id: task-9.1
+      name: "Alert-правила Prometheus (alerts.yml)"
+      status: DONE
+      ac_coverage: ["AC-HAPPY.17"]
+      changes:
+        - "deploy/observability/prometheus/alerts.yml: группы trading-robots (RobotNotReady=ready==0, ActiveVsDesiredMismatch=active<desired, RobotPriceStale=staleness>300s, RobotReadyFlapping=changes>3/15m, ReconcileErrors, PriceStreamLost, DBUnavailable=db_up==0, ScrapeTargetDown=up==0) + panics (RobotPanic, SharedPanic). Все правила K.31 присутствуют. Монтируется compose (docker-compose.yml:22 → /etc/prometheus/alerts.yml:ro) и подключен rule_files в prometheus.yml."
+      validation: "gopkg.in/yaml.v3 — валиден (OK)"
+    - id: task-9.2
+      name: "Каталог метрик METRICS.md"
+      status: DONE
+      ac_coverage: ["AC-HAPPY.17"]
+      changes:
+        - "deploy/observability/METRICS.md: двусторонняя сверка — comm(код) ⊆ каталог и каталог ⊆ код (для литеральных Name:). 4 duration-метрики (order_place/position_restore/reconcile/async_worker) строятся динамически через fmt — в коде нет литерала Name:, охват подтверждён grep-рефами (≥2 в internal/)."
+      validation: "каталог ≙ фактическим метрикам кода"
+    - id: task-9.3
+      name: "Контроль compose/dashboards (уже созданы)"
+      status: DONE
+      ac_coverage: ["AC-HAPPY.11","AC-ERR.3"]
+      changes:
+        - "review deploy/observability/docker-compose.yml (Prometheus 9091→9090, Grafana 3000), prometheus.yml (rule_files + скрейп host.docker.internal:9090), grafana dashboards (robots-overview/robots-health — ссылаются только на реальные trading_* метрики), provisioning (datasources/dashboards). Все YAML/JSON валидны."
+  checkpoint:
+    description: "Артефакты observability соответствуют фактическим метрикам; стек поднимается compose'ом."
+    criteria:
+      - "alerts.yml валиден и монтируется (compose:22, rule_files) — OK (yaml-вариант)"
+      - "METRICS.md покрывает все trading_* метрики — OK (двусторонняя сверка)"
+      - "manual compose smoke — НЕ выполнен (нужен docker на хосте): docker compose up -d → /metrics 9091, скрейп 9090, Grafana 3000"

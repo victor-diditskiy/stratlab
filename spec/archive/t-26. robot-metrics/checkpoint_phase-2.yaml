@@ -1,0 +1,51 @@
+phase:
+  id: phase-2
+  name: "M2 — robotID-атрибуция пути сделки + унификация нейминга (trading_*)"
+  status: DONE
+  description: "Переименование уже эмиттящихся метрик пути сделки к схеме trading_* (блок M) и добавление робота-атрибуции во все сигнальные/исполнительные/длительностные/async-метрики с провазкой robotID на call-site (фасад/исполнитель)."
+  notes: "Задачи 2.1–2.3 атомарно связаны (смена сигнатур рекордера ломает компиляцию facade/executor до обновления их интерфейсов) — реализованы единым связным изменением; 2.4 — отдельно."
+  tasks:
+    - id: task-2.1
+      name: "Ренейм коллекторов TradingRecorder к trading_*"
+      status: DONE
+      ac_coverage:
+        - "AC-HAPPY.1"
+        - "AC-HAPPY.2"
+      changes:
+        - "internal/monitoring/metrics.go: signals_*/execution_*/async_robot_* → trading_signal_*/trading_execution_*/trading_async_*; durations → trading_order_place_duration_seconds/trading_position_restore_duration_seconds (только {robot})."
+        - "Векторы сигнала/исполнения получили лейбл robot (первый) + symbol; гистограммы — только robot."
+        - "DB-gauge: trading_robots_total→trading_robots; trading_robot_runs_status→trading_runs_status; trading_robot_errors_total→trading_runs_errored; plain-gauge trading_robot_runs_total снят (место занимает trading_runs_active{status} из RunManager, phase-6, M.34)."
+        - "Методы рекордера получили robotID: SignalPublished(robotID,symbol), SignalRejected(robotID,symbol,reason) — robotID теперь фактический лейбл, PositionRestoreObserve(robotID,sec), OrderPlaceObserve(robotID,sec), Execution*(robotID,symbol)."
+    - id: task-2.2
+      name: "Call-site фасада: провазка robotID"
+      status: DONE
+      ac_coverage:
+        - "AC-HAPPY.1"
+        - "AC-EDGE.1"
+      changes:
+        - "internal/trading_robot/position/shared.go: интерфейс metricsRecorder — SignalPublished(robotID,symbol), PositionRestoreObserve(robotID,sec), SignalRejected(robotID,symbol,reason); nopMetrics обновлён."
+        - "internal/trading_robot/position/facade.go: recordSignalPublished/SignalRejected форсируют f.robotID; Restore передаёт f.robotID в PositionRestoreObserve."
+        - "facade_test.go: fakeMetrics.SignalPublished(robotID, symbol) приведён к интерфейсу."
+    - id: task-2.3
+      name: "Call-site исполнителя: robotID"
+      status: DONE
+      ac_coverage:
+        - "AC-HAPPY.1"
+      changes:
+        - "internal/trading_robot/executor/executor.go: интерфейс metricsRecorder — Execution*(robotID,symbol), OrderPlaceObserve(robotID,sec); Place использует req.RobotID (Executor общий на процесс, robotID из ExecutionRequest, треб. A.3)."
+    - id: task-2.4
+      name: "Тесты M2-атрибуции + шаблона"
+      status: DONE
+      ac_coverage:
+        - "AC-HAPPY.1"
+        - "AC-HAPPY.2"
+        - "AC-EDGE.1"
+      changes:
+        - "internal/monitoring/metrics_test.go: переписаны имена/лейблы; assertAbsentMetric (проверка отсутствия старых имён по началу строки-ряда, т.к. новое имя содержит старое подстрокой); +TestTradingRecorder_M2_SharedStreamRobotAttribution (два робота/один символ → раздельные ряды, AC-EDGE.1)."
+        - "go test -short ./internal/monitoring/... ./internal/trading_robot/... — зелёные; vet чист; cmd/trading_robot собирается."
+  checkpoint:
+    description: "Все метрики пути сделки несут robot; старые имена на /metrics отсутствуют; shared-stream не сливает ряды."
+    criteria:
+      - "go test ./internal/monitoring/... ./internal/trading_robot/... — зелёные"
+      - "греп по стар. именам (signals_*/execution_*/async_robot_*/trading_robot_runs_*/errors_total) в коде — пусто"
+      - "go build ./cmd/trading_robot/... — OK"

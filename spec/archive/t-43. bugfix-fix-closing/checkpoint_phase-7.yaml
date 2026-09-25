@@ -1,0 +1,17 @@
+checkpoint:
+  phase: phase-7
+  name: "Правки по финальной верификации (F.1/F.2)"
+  status: DONE
+  summary: "Закрыты 2 минорных замечания final-verification: Warn-лог близ-retry получает поле backoff (AC-EDGE.8); placeCloseWithRetry снимает pending[symbol] перед критической эскалацией (AC-ERR.1/7)."
+  tasks:
+    - id: task-7.1
+      status: DONE
+      changes:
+        - "facade.go logCloseRetry: добавлено zap.Duration(""backoff"", backoff) (closePlaceBackoff0/1 по номеру попытки, согласовано с waitCloseBackoff); расширен TestFacade_CloseRetry_WarnLogOnRetry проверкой поля backoff"
+      verification: "go test ./internal/trading_robot/position/ -run 'CloseRetry_WarnLog' — ok"
+    - id: task-7.2
+      status: DONE
+      changes:
+        - "facade.go placeCloseWithRetry: перед каждым критическим return (исчерпание по err / по !Success, и !Success && Critical) снятие pending[symbol] через clearPending (helper на фасаде; не конфликтует с AC-EDGE.4 — снятие после исчерпания); расширен TestFacade_CloseRetry_ExhaustEscalates проверкой снятия pending"
+      verification: "go test ./internal/trading_robot/position/ -run 'CloseRetry_Exhaust|CloseCritical' — ok"
+  note: "requirements/AC не менялись (правки реализуют уже существующие AC-EDGE.8/AC-ERR.1/7). Регресс position: только pre-existing TestBook_RiskSizeInRequest (вне скоупа)."

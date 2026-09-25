@@ -1,0 +1,22 @@
+checkpoint:
+  phase: phase-4
+  name: "Терминальная близ → RevertClosing + эскалация (T-4)"
+  status: DONE
+  summary: "Единая семантика терминальной-неисполненной близ-заявки на обеих ветках: RevertClosing → open + критическая эскалация. Прямой переход closing→failed не вводится (T-4.2): fix бага №1 (невалидный closing→failed)."
+  tasks:
+    - id: task-4.1
+      status: DONE
+      changes:
+        - "order_apply.go applyCloseRejected: RevertClosing → open + КРИТИЧЕСКАЯ эскалация (возврат ошибки вместо тихого nil); close_order_id чистится, позиция остаётся held-open (T-4.1, баг (c))"
+      verification: "TestApplyCloseRejectedReverts — require.Error + статус open + CloseOrderID nil"
+    - id: task-4.2
+      status: DONE
+      changes:
+        - "book_recovery.go: failInconsistentClosing (MarkFailed, closing→failed) УДАЛЁН; новые вызовы restoreCloseTerminal (RevertClosing → open + критическая ошибка; held-open) в reconcileOpenClosing (терминальная близ для closing) и restoreKeptHeld (closing без свидетельств)"
+      verification: "TestRecoverClosing_TerminalCloseEscalatesToOpen, NoEvidenceEscalatesToOpen, RevertFailureNotMasked"
+    - id: task-4.3
+      status: DONE
+      changes:
+        - "T-4.2: MarkFailed НЕ вызывается на closing нигде в recovery/apply-пути (только draft|opening|open); выход из closing — только RevertClosing (валидный closing→open)"
+      verification: "go build; go test position — только pre-existing RiskSizeInRequest"
+  note: "Flaky (pre-existing, вне скоупа t-43): TestLoadHeld_NoGetOrders зависит от порядка итерации мап в fake GetHeldPositionsByRobot (GetPosition вернёт open|closing недетерминированно); LoadHeld не затронут изменениями T-4."

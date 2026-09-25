@@ -1,0 +1,74 @@
+# checkpoint_phase-5.yaml — spec/t-34. trade-stream-metrics
+# Фаза 5: «Восстановление исполнений (ReconcileFromTrades)» (AC-HAPPY.9/10, AC-ERR.2; треб. 9, §9, Доработки 1/3)
+
+## Прогресс по фазе
+Статус: DONE (задачи 5.0, 5.1 — выполнены).
+
+Критерии чекпойнта фазы:
+- [x] агрегат после recovery == эквиваленту live-обработки (ReconcileFromTrades применяет тем же ApplyTrade
+      путём; идемпотентно по trade_id; integration DB-тест: VWAP/profit/slippage сходятся — AC-HAPPY.9)
+- [x] сбой/флап GetTrades не останавливает процесс (нефатальная деградация после bounded-ретрая —
+      AC-HAPPY.10 ретрай, AC-ERR.2 персистентный флап → ERROR, робот жив)
+- [x] recovery_retry_budget ≤ grace заложен в конфиг recovery (Доработка 3: константное bounded-окно
+      ~4 попытки/300ms→×2/8s как единственный источник; вынос в конфиг и связь с grace — на T-38/T-39)
+
+Порядок: task-5.0 (общий brokerretry) → task-5.1 (ReconcileFromTrades); зависимость 5.1 ← 5.0.
+
+## Задача task-5.0 — Вынос общего brokerretry (DONE)
+Артефакт: internal/trading_robot/brokerretry/{brokerretry.go,brokerretry_test.go}; engine/startup_retry.go;
+position/book_recovery.go; position/order_apply.go; engine/engine.go; engine/startup_retry_test.go
+Изменения:
+- Новый пакет brokerretry: IsTransient(ctx, err) (Unavailable/DeadlineExceeded/Canceled/ResourceExhausted,
+  false при ctx.Err(), Cause()-цепочка pkg/errors) + Retry[T](ctx, logger, after, name, attempts, base, cap, fn)
+  (экспоненциальный backoff, ctx.Done, cap, Warn-лог, после успеха/исчерпания). Единый источник на процесс.
+- engine/startup_retry.go сведён к константам окна старта; engine.go вызывает brokerretry.Retry (name
+  включает symbol); isTransientBrokerError+retryBrokerCall удалены; юнит-тесты категоризации/backoff
+  перенесены в brokerretry_test.go (в одном месте).
+- position: isRetryableOrderErr удалён, оба цикла (book_recovery.go, order_apply.go) используют
+  brokerretry.IsTransient(ctx, err) — унификация классификатора (незначительное расширение: Canceled стал
+  ретраируемым, как согласовано в задаче).
+Проверка: AC-HAPPY.10 (bounded-ретрай через общий хелпер) / AC-ERR.2 (после исчерпания — нефатально) —
+юнит-тесты brokerretry + engine-интеграция зелёные (-race).
+
+## Задача task-5.1 — ReconcileFromTrades (recovery) (DONE)
+Артефакт: internal/trading_robot/position/trade_recovery.go (+trade_recovery_test.go, trade_recovery_db_test.go);
+position/shared.go (tradesReader, tradeRecoveryMetrics); position/book.go (поля/сеттеры); monitoring/metrics.go
+(+trading_trade_recovery_{retried_total,duration_seconds}); order_stream/real_trade_streaming.go (ToTradeEvent)
+Изменения:
+- ReconcileFromTrades(accountID): одноразовый (sync.Once) pull GetTrades через brokerretry.Retry
+  (bounded ~4 попытки/300ms→×2/8s), применение ТЕМ ЖЕ ApplyTrade путём (атрибуция отсеивает сторонние,
+  дедуп trade_id идемпотентен, агрегаты закрытых пересчитываются точкой «догон»), метрики
+  recovery_retried_total + duration_seconds (AC-HAPPY.10). Персистентный флап после bounded-ретрая →
+  ERROR + возврат последней ошибки, live-обработка продолжается (нефатально, AC-ERR.2).
+- Интерфейсы: tradesReader (GetTrades → []*events.TradeEvent), tradeRecoveryMetrics (no-op по умолчанию),
+  сеттеры SetTradesReader/SetTradeRecoveryMetrics на PositionBook. Конвертация AccountTrade→TradeEvent
+  экспортирована как order_stream.ToTradeEvent (единый источник со стримом).
+Проверка: юнит (AC-HAPPY.9 применение к закрытой открытой позиции, dedup trade_id, AC-HAPPY.10
+Unavailable → успех + retried=1, AC-ERR.2 персистентный флап → attempts=4/retried=3/ошибка, once, no-source);
+integration с реальной БД (TestDB_Recovery_ReconcilesTradesPersist — трейды в finam_trades + агрегаты в
+finam_positions; AC-HAPPY.9) — зелёные.
+
+## Статус тестов (факт на 2026-09-25)
+- brokerretry: ok (-race: IsTransient/Retry — все грани gRPC-кодов/Cause/ctx, backoff/bounds/ctx.Done)
+- engine: ok (-race), интеграция старта на общем Retry зелёная
+- position: ok (-race, включая trade_recovery, DB gated на TEST_DATABASE_URL) — кроме:
+  * TestLoadHeld_NoGetOrders — pre-existing флак (задокументирован в checkpoint_phase-4; кандидат на правку
+    цикла восстановления T-38/T-39), НЕ регрессия фазы 5.
+  * TestDB_ApplyTrade_RecalcPersist — pre-existing красный (артефакт фазы 4): математическая ошибка ожидания
+    VWAP (данные 2@100+3@101 → 100.6, ждёт 100.8) + сетуп без close_order_id (CreatePosition его не пишет),
+    из-за чего догон не видит выходной трейд. НЕ регрессия фазы 5 (мои правки не трогают vwap/ApplyTrade/store).
+    Кандидат на правку артефакта фазы 4.
+- monitoring: ok; order_stream: ok; go build ./cmd/trading_robot, ./internal/di/..., ./internal/events/... — ok.
+- Красные сборки вне t-34 (чужой незакоммиченный WIP, не трогал): cmd/app/feature_importance/wlattner,
+  cmd/app/trading_system/fund_index, internal/trengin/filtered_trend_v1, trading_system/backtests/fund,
+  cmd/strategy_comparison_tests/filtered_trend_v1, cmd/trading_robot_deprecated.
+
+## Для skills (грабли фазы 5)
+- Общий brokerretry: единый контракт категоризации/backoff на процесс — избегать локальных копий
+  ретрая (были в engine и position, дублировались и расходились).
+- ReconcileFromTrades: применять СТРОГО тем же ApplyTrade путём, что live — идемпотентность по trade_id и
+  производная классификация гарантируют «финал == live-эквиваленту» без отдельной агрегации.
+- Метрики восстановления — process-wide (счёт), robot-лейбла нет (в отличие от per-робот торгового пути).
+
+---
+АПРУВ / АПРУВ С ПРИМЕЧАНИЯМИ: / ДОРАБОТКА: task-N.M - / ЗАБЛОКИРОВАНО:

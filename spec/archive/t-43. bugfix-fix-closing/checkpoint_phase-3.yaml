@@ -1,0 +1,28 @@
+checkpoint:
+  phase: phase-3
+  name: "Fallback-атрибуция по локальным заявкам (T-2)"
+  status: DONE
+  summary: "book_recovery.go: слияние GetOrdersByPositionID в byPos после брокерской сверки; синтез BrokerOrder из локальной записи (сторона — локальная, статус по исполненности, никогда терминальная); дедуп twins по order_id; best-effort при сбое чтения локальных заявок."
+  tasks:
+    - id: task-3.1
+      status: DONE
+      changes:
+        - "book_recovery.go RestorePositions: после (e) для открытых/open|closing позиций (target) — mergeLocalOrdersByPositionID; остаётся авторитетом брокерская сверка по comment, локальная — fallback при пустой/непарсимой метке или оконе рестарта (близ создан, позиция ещё open)"
+        - "добавлены mergeLocalOrdersByPositionID + localOrderToBrokerOrder (Comment=robotID:positionID:localSide, Status по Filled>=Qty → FILLED, >0 → PARTIALLY, иначе NEW; TransactAt→CreatedAt)"
+      verification: "AC-HAPPY.4/5, AC-EDGE.3"
+    - id: task-3.2
+      status: DONE
+      changes:
+        - "book_recovery_fallback_test.go: TestBook_Restore_CloseOrderViaLocalFallback_ActiveToClosing (пустая метка → closing), FilledToClosed (→ closed), FallbackDedupeAgainstBroker (твин не дублируется), LocalFallbackReadFailIgnored (best-effort без эскалации)"
+      verification: "go test ./internal/trading_robot/position/ -run 'TestBook_Restore' -race — ok"
+    - id: task-3.3
+      status: DONE
+      changes:
+        - "book_reconciled_test.go: TestRestoreOpening_NoOrderFails обновлён (локальную заявку убрали — истинный «нет открывающей вовсе» → failed); TestRestoreOpening_LocalOrderFallbackTrusted (T-2: opening с локальной открывающей заявкой не фейлится, held-opening)"
+      verification: "go test ./internal/trading_robot/position/ -run 'TestRestoreOpening' -race — ok"
+    - id: task-3.4
+      status: DONE
+      changes:
+        - "db_integration_test.go: TestDB_Restore_CloseOrderViaLocalFallback (AC-HAPPY.5) на реальной БД: open-позиция + неисполненная SELL-заявка, пустой брокерский срез → closing; gated по TEST_DATABASE_URL (компилируется, скипается без БД)"
+      verification: "go vet ok; компиляция ok (gated-тест)"
+  note: "Единственный failure пакета — pre-existing TestBook_RiskSizeInRequest (вне скоупа t-43)."

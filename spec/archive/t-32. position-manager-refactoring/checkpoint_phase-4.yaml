@@ -1,0 +1,132 @@
+phase: phase-4
+name: "Реальный стрим заявок счёта (OrderStreamHandler)"
+status: DONE
+
+tasks:
+  - id: task-4.1
+    name: "OrderStreamProvider (по образцу RealtimePriceCandleProvider)"
+    status: DONE
+    changes:
+      - internal/trading_robot/order_stream/order_stream_provider.go:
+          - "Shared-stream по счёту (refcount владельцев, первый Run создаёт, последний Release гасит —
+             AC-HAPPY-STREAM.1), per-счёт ctx/cancel, reconnect/backoff ≤ MaxAttempts, потеря → onLost ВСЕМ
+             владельцам (AC-ERR-STREAM.1), Release/Stop/IsRunning, Subscribe/Unsubscribe с очередью/воркером
+             на подписчика (треб. 25)."
+          - "ReconnectConfig/WithReconnect/WithClock/WithLogger/SetOrderStreamMetrics по образцу ценового слоя."
+      - internal/trading_robot/order_stream/real_order_streaming.go:
+          - "RealOrderStreaming над finam.Client.NewOrderStreamWithCallback (Ruvad39): callback → канал
+             OrderStateEvent (по образцу RealClientAdapter баров); конвертация OrderState (comment/status/
+             ExecutedQuantity→FilledQuantity/TransactAt/AcceptAt). Граница reconnect — у провайдера."
+      - Тесты: refcount/одна-стрим на счёт, reconnect без исчерпания, исчерпание→onLost+гашение,
+        подписка/очередь/повторная-подписка-идемпотентна."""
+    ac_coverage:
+      - "AC-HAPPY-STREAM.1"
+      - "AC-HAPPY-STREAM.2"
+      - "AC-ERR-STREAM.1"
+    validation: "go test ./internal/trading_robot/order_stream/... -run Provider — PASS (-race)"
+
+  - id: task-4.2
+    name: "AccountOrderSubscriber + очередь/воркер подписчика"
+    status: DONE
+    changes:
+      - internal/events/types.go:
+          - "OrderStateEvent (AccountID/OrderID/Comment/Status/FilledQuantity/TransactAt/AcceptAt) — источник
+             истины заявки брокера (треб. 24)."
+          - "AccountOrderSubscriber{ SendOrderState(ctx, ev) } — аналог RealtimePriceSubscriber (треб. 25).
+             Очередь/воркер на подписчика — в OrderStreamProvider (orderSubQueue)."
+    ac_coverage:
+      - "AC-HAPPY-STREAM.3"
+    validation: "go build ./internal/events/ — OK"
+
+  - id: task-4.3
+    name: "OrderStreamHandler: атрибуция, маршрут, ignore, первая сходимость"
+    status: DONE
+    changes:
+      - internal/trading_robot/order_stream/order_stream_handler.go:
+          - "OrderStreamHandler (OrderApplier → position.PositionBook.ApplyOrderState), реализует
+             AccountOrderSubscriber; nil/ошибки ядра логируются, обработка не падает."
+      - internal/trading_robot/position/order_apply.go (ApplyOrderState):
+          - "Разбор метки comment=robotID:positionID:side (reuse parseOrderLabel), маршрут в сегмент известного
+             робота; неизвестная/чужой/непарсящаяся метка/позиция → log + ignore без создания (AC-EDGE-STREAM.1);
+             segmentOf не плодит сегменты."
+          - "Монотонное/идемпотентное применение (см. task-4.4); реплей не создаёт вторую позицию
+             (AC-HAPPY-STREAM.6). Снятие гейта reconciled — фаза 5 (гейт в коде отсутствует)."
+    ac_coverage:
+      - "AC-HAPPY-STREAM.3"
+      - "AC-EDGE-STREAM.1"
+    validation: "go test ./internal/trading_robot/order_stream/... -run Handler — PASS; position order_apply_test — PASS"
+
+  - id: task-4.4
+    name: "Монотонное применение, stale ignored, single-author"
+    status: DONE
+    changes:
+      - internal/trading_robot/position/order_apply.go:
+          - "opening→open при settled fill>0 (MarkOpen + upsertHeld), opening→failed при terminal-0-fill
+             (phantom), closing→closed при полном fill закрытия; stale/replay не регрессируют подтверждённый
+             статус (треб. 29), терминальные (closed/failed) и draft — no-op; вторая позиция не создаётся."
+          - "single-author: стрим — владелец open/closed; воркер (apply-путь) их не пишет (ADR)."
+          - "upsertHeld обновляет канон ПО МЕСТУ (byPos/bySymbol — один объект) при opening→open."
+    ac_coverage:
+      - "AC-HAPPY-STREAM.4"
+      - "AC-HAPPY-STREAM.5"
+    validation: "go test ./internal/trading_robot/position/... -run 'TestApply' — PASS"
+
+  - id: task-4.5
+    name: "Частичное закрытие: остаток в open; полное → closed; RevertClosing"
+    status: DONE
+    changes:
+      - internal/trading_robot/position/order_apply.go (applyCloseFilled):
+          - "Полное (Σfill закрывающих ≥ fill открывающей) → ClosePosition + removeFromHeld (AC-HAPPY-STREAM.5);
+             частичное → RevertClosing (closing→open) с остатком = filled(открывающей) − Σfilled(закрывающих)
+             (AC-EDGE-STREAM.2); терминальная закрывающая без сделок → RevertClosing (AC-EDGE-STREAM.3)."
+          - "Единый источник объёма closeSizeOfLocked/remainingOfLocked/fillBreakdown (write-through filled)."
+      - internal/trading_robot/position/shared.go:
+          - "localOrders + UpdateOrderFilledQuantity (монотонный write-through fill со стрима); фейк и бенч дополнены."
+    ac_coverage:
+      - "AC-EDGE-STREAM.2"
+      - "AC-EDGE-STREAM.3"
+    validation: "go test ./internal/trading_robot/position/... -run 'TestApplyClose' — PASS"
+
+  - id: task-4.6
+    name: "Fallback GetOrders + сверка независимо от даты"
+    status: DONE
+    changes:
+      - internal/trading_robot/position/order_apply.go (ReconcileFromOrders):
+          - "fallback GetOrders (треб. 20/28, AC-HAPPY-STREAM.8) с ограниченным retry (как restore);
+             каждая заявка применяется ТОЙ ЖЕ монотонной логикой (brokerOrderToEvent → ApplyOrderState);
+             восстанавливает пропущенные между реконнектами события."
+          - "Классификация только по фактическому статусу заявки; дата (в т.ч. вчерашние) не участвует
+             (треб. 29, AC-HAPPY-STREAM.7); регресс подтверждённого статуса недопустим."
+      - internal/di/robot_process.go (brokerOrderReader): FilledQuantity из OrderState.ExecutedQuantity.
+    ac_coverage:
+      - "AC-HAPPY-STREAM.8"
+      - "AC-HAPPY-STREAM.7"
+    validation: "go test ./internal/trading_robot/position/... -run Reconcile — PASS"
+
+  - id: task-4.7
+    name: "Метрики стрима заявок"
+    status: DONE
+    changes:
+      - internal/monitoring/order_stream_metrics.go:
+          - "trading_order_stream_lost/reconnected/reconnect_exhausted_total{robot} (атрибуция robotID,
+             образец PriceStreamMetrics — AC-HAPPY-STREAM.9) + тест order_stream_metrics_test.go."
+      - Проводка: provider.SetOrderStreamMetrics + NewOrderStreamMetrics в DI.
+    ac_coverage:
+      - "AC-HAPPY-STREAM.9"
+    validation: "go test ./internal/monitoring/... -run Stream — PASS"
+
+checkpoint:
+  description: "Стрим заявок готов: shared-stream, атрибуция, монотонное применение, реплей/fallback, метрики."
+  criteria:
+    - "order_stream-пакет собран, unit-тесты зелёные — PASS (go test -race ./internal/trading_robot/order_stream/...; position order_apply/order_test)"
+    - "single-author соблюдён (стрим — владелец open/closed) — PASS (TestApplyOpenFilledConfirmed: open ставит стрим, не воркер; apply-путь воркера open/closed не пишет)"
+    - "реплей и fallback GetOrders не регрессируют и не создают вторую позицию — PASS (TestApplyReplayNoSecondPosition, TestApplyOpenStaleNoRegress, TestReconcileFromOrdersFallback)"
+
+validation: "go vet — clean; go test -race ./internal/trading_robot/... ./internal/events/ ./internal/monitoring/ — PASS; go build ./internal/di/ — OK"
+notes: >
+  - Гейт reconciled (AC/«первая сходимость» снимает его) — фаза 5 (task-5.2): сам флаг в коде ещё не введён,
+    OrderStreamHandler в этой фазе отвечает за монотонное применение фактов стрима; снятие гейта и
+    background-конвергенция Runner'а — фаза 5.
+  - Владельцы (Run/onLost per-робот) и подписка обработчика на счёт — фаза 5 (Runner.Start/BackgroundConverge);
+    в этой фазе Provider+Handler+метрики собраны и провязаны в DI (RobotProcess.OrderStream/OrderHandler).
+  - Вне-скоуп предсуществующие падения ./... (filtered_trend_v1/trengin/deprecated cmd) — не фаза 4.

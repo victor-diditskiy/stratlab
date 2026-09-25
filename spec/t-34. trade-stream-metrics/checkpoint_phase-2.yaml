@@ -1,0 +1,77 @@
+# checkpoint_phase-2.yaml — spec/t-34. trade-stream-metrics
+# Фаза 2: «Трейд-лента: события и стрим-провайдер» (треб. 8/13, AC-HAPPY.3/9, AC-HAPPY-STREAM.9, AC-ERR-STREAM.1)
+
+## Прогресс по фазе
+Статус: DONE (задачи 2.1, 2.2, 2.3, 2.4 — выполнены).
+
+Критерии чекпойнта фазы:
+- [x] TradeEvent создан и конвертируется из брокерской сделки (R4.1: цена float, размер decimal)
+- [x] TradeStreamProvider переподключается и эскалирует onLost (reconnect ≤ MaxAttempts, withClock)
+- [x] реальный адаптер поверх вендорного стрима сделок счёта (мост callback→канал)
+
+Порядок: тип (2.1) → провайдер (2.2) → вендор-адаптер (2.3); клиентская декларация SubscribeTrades (2.4)
+параллельно, зависит только от 2.1.
+
+## Задача task-2.1 — Тип TradeEvent (DONE)
+Артефакт: internal/events/trade_event.go (+ trade_event_test.go)
+Изменения:
+- TradeEvent{AccountID, TradeID, OrderID, Comment, Symbol, Side, Price float64, Size decimal.Decimal,
+  TransactAt} (R4.1: цена float, размер decimal; Side — только хранение, Ревизия 3).
+- AccountTradeSubscriber интерфейс (SendTrade) — аналог AccountOrderSubscriber, для будущего обработчика
+  трейд-ленты (фаза 4).
+Проверка: юнит-тесты полей/дробного размера (зелёные).
+AC: AC-HAPPY.3 (транспорт), R4.1/§10.
+
+## Задача task-2.2 — TradeStreaming interface + TradeStreamProvider (DONE)
+Артефакт: internal/trading_robot/order_stream/trade_stream_provider.go (+ test)
+Изменения:
+- TradeStreaming{NewTradeStream(ctx, accountID)(TradeStreamHandle, <-chan *events.TradeEvent)};
+  TradeStreamHandle{Start, Close}; TradeStreamMetrics (StreamLost/Reconnected/ReconnectExhausted, no-op по
+  умолчанию); TradeStreamProvider per-аккаунт (reconnect/backoff ≤ MaxAttempts, WithTradeReconnect/Clock/
+  Logger, onLost-эскалация, жизнь=процесс, Subscribe/Unsubscribe/SetTradeHandler/Stop/IsRunning) — точный
+  образец OrderStreamProvider.
+Проверка: юнит-тесты (идемпотентный Start+подписка хендлера, reconnect исчерпание→onLost,
+reconnect без исчерпания, доставка через очередь) по образцу order_stream_provider_test.go, -race (зелёные).
+AC: AC-HAPPY-STREAM.9, AC-ERR-STREAM.1.
+
+## Задача task-2.3 — RealTradeStreaming — вендорный адаптер (DONE)
+Артефакт: internal/trading_robot/order_stream/real_trade_streaming.go (+ test)
+Изменения:
+- RealTradeStreaming поверх finam.Client.NewTradeStreamWithCallback(ctx, accountID, func(*v1.AccountTrade));
+  мост callback→канал (по образцу RealOrderStreaming); convertTrade: TradeId/OrderId/Comment/Symbol/Side,
+  цена decimal→float64, размер decimal→decimal.Decimal (без потери дроби), timestamp; nil-защита
+  (nil Size→decimal.Zero, nil Timestamp→zero, nil-сделка→nil).
+- Открытый пункт verification (МИНОР-допущение §6) ЗАКРЫТ при реализации: вендор-метод стрима трейдов
+  СУЩЕСТВУЕТ (Ruvad39 v0.8.1, NewTradeStreamWithCallback); стрим-путь собран, fallback на pull GetTrades
+  не требуем.
+Проверка: юнит-тесты конвертации (полная/минимальная/nil/дробный размер), -race (зелёные).
+AC: AC-HAPPY.3/9 (транспорт).
+
+## Задача task-2.4 — Клиент SubscribeTrades + mock (DONE)
+Артефакт: internal/finam/client/services.go; mock/services_mock.go
+Изменения:
+- OrderService += SubscribeTrades(ctx, *orders.SubscribeTradesRequest, opts...) (grpc.ServerStreamingClient
+  [orders.SubscribeTradesResponse], error).
+- РАСХОЖДЕНИЕ С ПЛАНОМ (закрыто подтверждением §6): план предполагал метод на AccountsService; по вендорному
+  proto метод принадлежит OrdersService (accounts: только GetAccount/Trades/Transactions/SubscribeAccount; orders:
+  SubscribeTrades → server-streaming SubscribeTradesResponse{Trades []*v1.AccountTrade}). Решение соответствует
+  verification (источник live-ленты = NewTradeStreamWithCallback, локальный интерфейс от имени метода не зависит).
+- mock: SubscribeTrades дописан вручную — mockgen v1.6.0 не парсит generic grpc.ServerStreamingClient[T];
+  комментарий об этом в services.go (go:generate) и в mock.
+- Реальный стрим идёт через Client.NewTradeStreamWithCallback (как RealOrderStreaming через NewOrderStreamWithCallback),
+  интерфейс — декларация/мок для тестов recovery (фаза 5).
+Проверка: сборка ./cmd/trading_robot, ./internal/finam/..., vet (зелёные).
+
+## Статус тестов (факт на 2026-09-17)
+- ./internal/events (вкл. TestTradeEvent*) — ok, -race
+- ./internal/trading_robot/order_stream (вкл. TestTradeProvider*, TestConvertTrade*) — ok, -race
+- go build ./cmd/trading_robot, ./internal/events/..., ./internal/trading_robot/order_stream/...,
+  ./internal/finam/client/... — ok
+Красные сборки вне t-34 (чужой незакоммиченный WIP, не трогал): cmd/app/feature_importance/wlattner,
+cmd/app/trading_system/fund_index, internal/trengin/filtered_trend_v1, internal/trading_system/backtests/fund,
+cmd/strategy_comparison_tests/filtered_trend_v1, cmd/trading_robot_deprecated.
+
+## Комментарии
+- Открытые пункты verification (D1/D2/МИНОР §6) закрыты на impl-этапе: стрим-метод существует; ответ
+  SubscribeTradesResponse{Trades []*AccountTrade} совпадает с ожиданием в §6.
+- Пакет risk_management/ остаётся untracked WIP (T-33) — вне этой фазы.

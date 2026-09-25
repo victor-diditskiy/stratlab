@@ -1,0 +1,31 @@
+# Checkpoint phase-4 — Интеграционные тесты движка и регрессия
+
+## Прогресс фазы
+✅ Завершена. Фича провязана end-to-end в движке (реальная стратегия) и не сломала существующее поведение.
+
+## Прогресс по задачам
+
+### task-4.1 — интеграционные тесты движка ✅
+- `engine_test.go` (fakeStrategy, дедуп/кламп): `TestEngine_Run_DedupeHistoryToNow` (AC-EDGE.4 — свеча в
+  истории не зовёт HandleCandle), `TestEngine_Run_ClampWarnStillProcesses` (AC-EDGE.9 — кламп → Warn, не
+  роняет; движок продолжает).
+- `universal_classic_test.go` (реальная стратегия в движке; пакет вне цикла с engine): `drag` +
+  `recordingBus` сделан потокобезопасным (sync.Mutex + snapshot; устранён -race на сигналах);
+  `TestEngineIntegration_PartialWarmupOpens` (AC-HAPPY.1 — partial warmup → live-EndWindow досчитал koef →
+  open на OpenDeal), `TestEngineIntegration_OpenDealInHistorySkipped` (AC-EDGE.5 — свеча открытия в истории
+  → открытия нет).
+Валидация: `go test -race` на engine/strategies/supervisor — зелёный, без гонок.
+Соответствие: AC-HAPPY.1, AC-EDGE.4/5/9; constraints (фейк провайдер to≈now, без БД, -race) — ок.
+
+### task-4.2 — регрессия и полный прогон ✅
+- `go vet`, `go build`, `go test -race ./internal/trading_robot/...` по пакетам зоны t-41 (engine,
+  strategies/futures/universal_classic, supervisor) — зелёные.
+- Существующие `HandleCandle`-тесты стратегии не изменены и проходят (AC-HAPPY.4 — регрессия).
+- cmd/strategy_comparison_tests/futures_simple собирается.
+
+## ЗАМЕЧАНИЕ (вне зоны t-41)
+Полный `go test -race ./internal/trading_robot/...` падает в `position` (TestBook_RiskSizeInRequest:
+expected 1 actual 4) и `risk_management` (TestFixedAllocationRisk_DefaultSize: expected 1 actual 4),
+а также `go vet` — в `bench` (tradepath_bench_test.go: benchLocalOrders не реализует position.localOrders).
+Это ПРЕДСУЩЕСТУЩИЕ ошибки рабочего дерева (файлы изменены до t-41, я их не трогал; мои правки — только
+engine/strategies/supervisor/cmd). Вне скоупа t-41, не чинил.

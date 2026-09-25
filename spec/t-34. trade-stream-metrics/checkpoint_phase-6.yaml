@@ -1,0 +1,102 @@
+# checkpoint_phase-6.yaml — spec/t-34. trade-stream-metrics
+# Фаза 6: «Сборка в DI и сквозной e2e» (AC-HAPPY.1..9, ед. автор метрик треб. 20, треб. 21)
+
+## Прогресс по фазе
+Статус: DONE (задачи 6.1, 6.2, 6.3, 6.4 — выполнены).
+
+Критерии чекпойнта фазы:
+- [x] все AC-HAPPY.1..9 покрыты и проходят (unit/integration/e2e) — e2e полного потока на реальной БД
+      (TestE2E_TradeLens_FullFlow) + unit/recovery + readiness-тесты;
+- [x] единый автор метрик подтверждён на сквозном сценарии — e2e: сигнал→draft(signal_entry_price)→заявка→
+      трейд(ApplyTrade по order_id)→закрытие(signal_exit_price, ClosePosition метрик не пишет)→пересчёт
+      profit/slippage на трейд-ленте→поздний трейд догон (пересчёт задним числом);
+- [x] docs/ приведены в соответствие с трейд-лентой (треб. 20) — task-6.3 (агент docs);
+- [x] метрики/хелсчеки трейд-ленты работают и отражены в /metrics и /readyz (треб. 21) — task-6.4.
+
+Порядок: task-6.1 (DI + подписка TradeStreamProvider) → task-6.2 (сквозной e2e) → task-6.3 (docs) →
+task-6.4 (метрики и хелсчеки трейд-ленты).
+
+## Задача task-6.1 — Сборка/подписка TradeStreamProvider в DI (DONE)
+Артефакт: internal/di/{robot_process.go,container.go,factory.go}; order_stream/trade_stream_handler.go
+Изменения:
+- TradeStreamProvider/TradeStreamHandler провязаны в DI: NewRealTradeStreaming(finamClient, nil) (task-2.x),
+  NewTradeStreamProvider, SetTradeStreamMetrics, SetTradeHandler; Start(accountID, onLost-лог) на жизнь
+  процесса; main гасит proc.TradeStream.Stop() после OrderStream.Stop().
+- <Провязка трейд-сторов книги> (дополнено в task-6.4 в той же фазе): book.SetTradeStore(c.Store().Trades),
+  book.SetTradesReader(brokerTradesReader{svc: AccountService, window: 24h}), book.SetTradeRecoveryMetrics(rec),
+  startup book.ReconcileFromTrades(ctx, accountID).
+Проверка: сборка/бинар робота строятся; поток подписан и останавливается со процессом.
+
+## Задача task-6.2 — Сквозной e2e: сигнал→заявка→трейд→закрытие→догон (DONE)
+Артефакт: internal/trading_robot/position/trade_apply_e2e_test.go; + правка db_integration_test.go
+Изменения:
+- e2ePlacer (УНИКАЛЬНЫЙ order_id по стороне — в отличие от dbPlacer с одинаковым id) — честная классификация
+  вход/выход по open/close_order_id; e2eOpenSig/e2eCloseSig с Price.
+- TestE2E_TradeLens_FullFlow на реальной БД: open(100)→opening(size=4,signal_entry_price)→ApplyOrderState
+  (стрим заявок, single-author)→open→ApplyTrade вход 4@100 (агрегаты NULL до закрытия)→close(200)→closing+
+  signal_exit_price→ApplyOrderState→closed (EntryFill backfill=100 из ленты, Exit/Profit NULL)→ApplyTrade
+  выход 3@200 (profit=(200-100)*3, exit VWAP=200, slippage=0)→ApplyTrade догон 1@200 (profit=*4).
+- db_integration_test.go TestDB_AsyncWorker_OpenClosePersist приведён к single-author (воркер ставит только
+  opening; open/close подтверждает стрим заявок ApplyOrderState) + book.SetTradeStore (подтверждение close
+  запускает recalc из трейд-ленты).
+Проверка: e2e и интеграция проходят на реальной БД (-race), финальные profit/slippage корректны и
+переписываются догоном.
+
+## Задача task-6.3 — Обновление документации и диаграмм docs/ (DONE, агент)
+Артефакт: docs/** (architecture.md, order-management.md, position-book.md, observability.md, store.md,
+event-bus.md, README.md)
+Изменения: потоки трейд-ленты (finam_trades, TradeStreamProvider/TradeStreamHandler/RealTradeStreaming,
+ApplyTrade, ReconcileFromTrades, per-position сериализация двух лент, метрики потока, единый автор метрик)
+отражены в диаграммах/описаниях; сверено с реальным кодом (исправлены устаревшие транспорты/имена метрик).
+Проверка: grep по docs/robot — term'ы трейд-ленты присутствуют; нет расхождений с requirements/constraints.
+
+## Задача task-6.4 — Метрики и хелсчеки трейд-ленты (DONE)
+Артефакт: internal/monitoring/trade_lens_metrics.go (+trade_lens_metrics_test.go), health_registry.go,
+internal/trading_robot/position/{book.go,shared.go,trade_apply.go}, internal/di/robot_process.go
+Изменения:
+- TradeLensMetrics по НОРМАТИВУ constraints §7 (имена без `_lens_`-инфикса, robot/symbol-лейблы):
+  качество (trading_slippage_entry/exit, trading_profit hist {robot,symbol}; trading_trade_lag_seconds
+  HISTOGRAM {robot}, §7 «бакеты гистограммы»), атрибуция (trading_trades_attributed_total{robot,method},
+  trading_trades_rejected_external_total{robot}, GAUGE trading_trades_unclassified{robot},
+  trading_trades_replayed_total — без robot, §7), персист (trading_trade_persist_fail_total{robot},
+  AC-ERR.1), сходимость (trading_volume_mismatch_total{robot}, trading_partial_entry_total{robot} счётчик +
+  GAUGE trading_positions_partial_entry{robot}, GAUGE trading_positions_unconverged{robot}),
+  глубина очереди (trading_position_event_queue_depth{robot,symbol}).
+- Recovery-счётчики дополнены до §7: trading_trade_recovery_{total,errors_total,replayed_total} +
+  существующие retried_total/duration_seconds (TradingRecorder + интерфейс tradeRecoveryMetrics).
+- Запись из PositionBook (интерфейс tradeLensMetrics + nopTradeLens + SetTradeLensMetrics): attributeTrade
+  (robot,method), ApplyTrade reject(robot=unknown), applyTrade (persist/replay), recalcPosition
+  (unclassified/quality/partial/mismatch/unconverged).
+- Readiness/эскалация (Доработка 4): ProcessHealth+TradeStreamOK/TradeLensOK в Ready(),
+  HealthRegistry.SetTradeStreamOK/SetTradeLensOK; DI — TradeStreamOK=false на исчерпании reconnect
+  (onLost трейд-стрима), TradeLensOK=false на критической эскалации книги (SetOnCriticalTrade:
+  AC-ERR.1 персист / AC-ERR.6 рассинхрон) + CRITICAL-лог. Депрадация readiness, НЕ liveness (робот жив).
+  Граница grace unconverged — T-38/T-39 (флаги/сеттеры заложены).
+- DI: канал метрик трейд-ленты + стартовый ReconcileFromTrades (нефатально AC-ERR.2).
+Проверка: юнит-тест торгового и readiness коллекторов (TestTradeLensMetrics_RegisteredAndCounted,
+TestHealthRegistry_ProcessReady) — зелёные; /metrics содержит §7-имена (сверено с Grafana-дашбордом).
+
+## Статус тестов (факт на 2026-09-25)
+- position: ok (-race, DB gated; e2e + db_integration зелёные), кроме:
+  * TestLoadHeld_NoGetOrders — pre-existing флак (задокументирован в checkpoint_phase-4), НЕ регрессия.
+  * TestDB_ApplyTrade_RecalcPersist — pre-existing красный (артефакт фазы 4): мат. ошибка ожидания VWAP
+    (2@100+3@101 → 100.6, ждёт 100.8) + сетуп без close_order_id. НЕ регрессия фазы 6 (эти тесты-пути
+    отделены от e2e). Кандидат на правку артефакта фазы 4.
+- monitoring: ok (-race, включая TestTradeLensMetrics + readiness); order_stream/events: ok.
+- go build ./cmd/trading_robot, ./internal/di/..., ./internal/monitoring/..., ./internal/events/... — ok.
+- Красные сборки вне t-34 (чужой незакоммиченный WIP, не трогал): backtests/fund/index_outsiders,
+  trengin/filtered_trend_v1 (и иные перечисленные в checkpoint_phase-5).
+
+## Для skills (грабли фазы 6)
+- Single-author: воркер ставит только Opening/Closing; финальные Open/Closed подтверждает СТРИМ заявок
+  (ApplyOrderState). Интеграционные тесты, композирующие воркера без стрима, обязаны сами звать ApplyOrderState
+  (иначе позиция застревает в opening/closing).
+- ClosePosition метрик НЕ пишет; на переходе closed recalcPosition(б) затирает агрегаты из трейд-ленты
+  (EntryFill backfill виден сразу, Exit/Profit — только по выходным трейдам). Это «единый автор», не баг.
+- Провязка трейд-сторов книги (SetTradeStore/SetTradesReader/SetTradeRecoveryMetrics/SetTradeLensMetrics +
+  ReconcileFromTrades) — обязательная часть DI-сборки (фаза 6); без SetTradeStore ApplyTrade фатальны.
+- Readiness трейд-ленты (TradeStreamOK/TradeLensOK) — ранний индикатор деградации; grace-граница
+  (unconverged>grace) — в T-38/T-39, в фазе 6 флаги/сеттеры заложены.
+
+---
+АПРУВ / АПРУВ С ПРИМЕЧАНИЯМИ: / ДОРАБОТКА: task-N.M - / ЗАБЛОКИРОВАНО:

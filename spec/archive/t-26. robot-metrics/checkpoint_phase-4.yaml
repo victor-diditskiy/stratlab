@@ -1,0 +1,30 @@
+phase:
+  id: phase-4
+  name: "Ценовые метрики провайдера"
+  status: DONE
+  description: "Метрики ценового слоя на хуках onLost/reconnect/MaxAttempts с robot-атрибуцией владельцев символа (shared-stream)."
+  notes: "Владелец стрима расширен robotID (streamOwner{ctx,robotID,onLost}); первый владелец включает robotID. Атрибуция per-робот (C.10): потеря/реконнект/исчерпание раздаётся ВСЕМ владельцам символа (emitLost/emitReconnected/emitExhausted), как уже делает onLost-рассылка. Метрики зарегистрированы в общий реестр один раз (Metrics.NewPriceStreamMetrics)."
+  tasks:
+    - id: task-4.1
+      name: "Эмиссия ценовых метрик (onLost/reconnect/MaxAttempts)"
+      status: DONE
+      ac_coverage:
+        - "AC-HAPPY.4"
+      changes:
+        - "internal/monitoring/price_stream_metrics.go (НОВЫЙ): PriceStreamMetrics (trading_price_stream_lost_total / reconnected_total / reconnect_exhausted_total, все {robot,symbol}) + Metrics.NewPriceStreamMetrics(), nil-tolerant методы."
+        - "internal/price/provider/realtime_provider.go: интерфейс PriceStreamMetrics + nopPriceStreamMetrics; поле metrics (nop по умолч.); SetPriceStreamMetrics; streamOwner+robotID; Run(...robotID, onLost) — подпись с robotID; первый владелец включает robotID; reconnect(): emitLost(ownersAll) при разрыве, emitExhausted(owners) при исчерпании, emitReconnected(ownersAll) при успехе."
+        - "internal/trading_robot/supervisor/runner.go: PriceStreamer.Run(+robotID param); runner.Start передаёт robot.ID."
+        - "di/robot_process.go: metricsM.NewPriceStreamMetrics() + priceProvider.SetPriceStreamMetrics(...); проверка Has(finamClient) уже есть."
+    - id: task-4.2
+      name: "Тесты ценовых метрик"
+      status: DONE
+      ac_coverage:
+        - "AC-HAPPY.4"
+      changes:
+        - "internal/monitoring/price_stream_metrics_test.go (НОВЫЙ): /metrics содержит lost/reconnected/exhausted с {robot,symbol}; реестр жив с пустым состоянием (AC-EDGE.7)."
+        - "internal/price/provider/realtime_provider_test.go: spyPriceStreamMetrics; TestProviderMetrics_LostReconnected (разрыв → lost+reconnected обоим владельцам), TestProviderMetrics_Exhausted (исчерпание → exhausted всем владельцам + onLost ровно 1 раз)."
+  checkpoint:
+    description: "Ценовой слой эмиттит lost/reconnected/exhausted с robot-атрибуцией на хуках failsafe; событие раздаётся всем владельцам символа; поведение провайдера не изменено."
+    criteria:
+      - "go test -short provider/supervisor/monitoring — зелёные; go build ./cmd/trading_robot — OK"
+      - "shared-stream: два владельца на один символ получают события (спай-метрики); exhausted идемпотентен (onLost 1 раз)"

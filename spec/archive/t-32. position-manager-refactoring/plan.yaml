@@ -1,0 +1,401 @@
+plan:
+  name: "Независимый position manager — риск, opening, restore, стрим заявок"
+  jira_id: "t-32"
+  service: "finam-downloader"
+  spec_dir: "spec/t-32. position-manager-refactoring"
+  phases:
+    - id: phase-1
+      name: "RiskManager — сайз вынесен из стратегии"
+      description: "Раздел 1 требований. Новый пакет риск-слоя, провязка в ядро и удаление StrategySignal.Size. Независим от opening → может идти параллельно с phase-2/3."
+      tasks:
+        - id: task-1.1
+          name: "Пакет risk_management + FixedAllocationRisk"
+          description: "Создать internal/trading_robot/risk_management/risk.go: интерфейс RiskManager.ComputePositionSize(ctx,*SizeRequest)(int64,error), SizeRequest{RobotID,Symbol,Side,Price,PriceStep}, имплементация FixedAllocationRisk (захардкоженный сайз, дефолт 1; цену/equity пока игнорирует). Unit-тесты: дефолтный сайз, отказ/ошибка/0/отрицательный."
+          artifact: "internal/trading_robot/risk_management/risk.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY-RISK.1"
+            - "AC-EDGE-RISK.1"
+            - "AC-ERR-RISK.1"
+          validation: "go test ./internal/trading_robot/risk_management/... -run Risk"
+        - id: task-1.2
+          name: "NewPositionBook + risk: сигнатура и все вызовы"
+          description: "PositionBook получает поле risk RiskManager; сигнатура NewPositionBook меняется → обновить ≈14 вызовов (internal/di/robot_process.go + тесты/бенчи/хелперы book_test, db_integration, async_worker_integration, tradepath_bench). Собраться и зелёные существующие тесты."
+          artifact: "internal/trading_robot/position/book.go"
+          depends_on: ["task-1.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading-position"
+          context_budget: medium
+          ac_coverage:
+            - "AC-EDGE-RISK.4"
+          validation: "go build ./... && go test ./internal/trading_robot/..."
+        - id: task-1.3
+          name: "onOpenSignal: риск-сайз + cleanup при отказе"
+          description: "В onOpenSignal после гейтов и постановки in-memory pending, до построения request: size,err := risk.ComputePositionSize; err||size<=0 → детерминированный отказ (reject, не критическая), снять pending и opening→failed (MarkFailed), заявку НЕ размещать; req.Size = size."
+          artifact: "internal/trading_robot/position/book.go"
+          depends_on: ["task-1.2"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/trading-position"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY-RISK.2"
+            - "AC-EDGE-RISK.1"
+            - "AC-ERR-RISK.1"
+          validation: "go test ./internal/trading_robot/position/... -run Size"
+        - id: task-1.4
+          name: "onCloseSignal: размер закрытия из канона (closeSizeOfLocked)"
+          description: "Размер закрывающего ExecutionRequest = filled отрывающей из канона сегмента; единый метод closeSizeOfLocked(positionID), вызывается строго после openOfLocked (Status==Open) — opening отсекается no_position до чтения объёма (структурная гарантия AC-EDGE-CLOSE.2); рисk НЕ пересчитывает; req.Size = int(filled)."
+          artifact: "internal/trading_robot/position/book.go"
+          depends_on: ["task-1.3", "task-2.3"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/trading-position"
+            - "domain/trading-executor"
+          context_budget: medium
+          ac_coverage:
+            - "AC-EDGE-RISK.3"
+            - "AC-EDGE-CLOSE.1"
+            - "AC-EDGE-CLOSE.2"
+          validation: "go test ./internal/trading_robot/position/... -run 'Close|Size'"
+        - id: task-1.5
+          name: "Удалить StrategySignal.Size"
+          description: "Убрать поле Size из events.StrategySignal; удалить простановки в filtered_trend_v1/research и чтения в тестах стратегий. ExecutionRequest.Size остаётся (заполняется ядром)."
+          artifact: "internal/events/types.go"
+          depends_on: ["task-1.4"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading-strategy"
+          context_budget: low
+          ac_coverage:
+            - "AC-EDGE-RISK.2"
+          validation: "go build ./... && go test ./internal/..."
+      checkpoint:
+        description: "Раздел 1 готов: риск-слой собран, сайз в request проставляется из риска, размер закрытия — из канона, StrategySignal.Size удалён."
+        criteria:
+          - "go build ./... зелёный"
+          - "AC-HAPPY-RISK.1/2, AC-EDGE-RISK.1-4, AC-ERR-RISK.1, AC-EDGE-CLOSE.1/2 покрыты тестами"
+
+    - id: phase-2
+      name: "opening: инфраструктура переходов (store/миграция/заявки)"
+      description: "Раздел 2, персистентный слой: enum/переходы, data-миграция pending→opening, write-through filled_quantity. Фундамент монотонных идемпотентных переходов для стрима."
+      tasks:
+        - id: task-2.1
+          name: "Enum PositionStatusOpening + переходы position_store"
+          description: "finam_position.go: PositionStatusPending→PositionStatusOpening; position_store.go: MarkPending→MarkOpening (draft→opening, идемпотентен для already-opening), MarkOpen from draft|opening, MarkFailed from draft|opening|open, ClosePosition без opening в fromStatuses, GetClosingOrOpenPositionsByRobot→GetHeldPositionsByRobot (open|closing|opening). Тесты position_store_test."
+          artifact: "internal/store/position_store.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY-OPEN.1"
+            - "AC-EDGE-OPEN.1"
+            - "AC-EDGE-OPEN.2"
+            - "AC-EDGE-OPEN.3"
+            - "AC-HAPPY-RESTORE.8"
+          validation: "go test ./internal/store/... -run Position"
+        - id: task-2.2
+          name: "Data-миграция pending→opening"
+          description: "Новая миграция migrations/<ts>_position_pending_to_opening.sql: UPDATE finam_positions SET status='opening' WHERE status='pending'. Без DDL-изменений колонки (VARCHAR(20) без CHECK)."
+          artifact: "migrations/<ts>_position_pending_to_opening.sql"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-EDGE-OPEN.2"
+          validation: "goose up на TEST_DATABASE_URL; select status из легаси-pending строк"
+        - id: task-2.3
+          name: "Write-through filled_quantity + BrokerOrder.FilledQuantity"
+          description: "order_store.go: метод UpdateOrderFilledQuantity(ctx, orderID, filled) (обновление filled_quantity подтверждённым fill, идемпотентно); BrokerOrder (DTO) + поле FilledQuantity int64 для чтения из GetOrders/стрима. Тесты order_store."
+          artifact: "internal/store/order_store.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage:
+            - "AC-EDGE-STREAM.2"
+            - "AC-EDGE-CLOSE.1"
+          validation: "go test ./internal/store/... -run Order"
+      checkpoint:
+        description: "Инфраструктура opening готова: enum, переходы, миграция, write-through заявок."
+        criteria:
+          - "store-тесты зелёные (MarkOpening идемпотентен, fromStatuses расширены, ClosePosition из opening — ошибка)"
+          - "GetHeldPositionsByRobot возвращает open|closing|opening"
+          - "UpdateOrderFilledQuantity читается/пишется идемпотентно"
+
+    - id: phase-3
+      name: "opening: живой путь (book.go)"
+      description: "Раздел 2, ядро книги: контракт onOpenSignal/onCloseSignal/apply, held-гейт по opening, близ по opening → no_position, single-author. Даёт монотонные идемпотентные переходы, на которые опирается стрим."
+      tasks:
+        - id: task-3.1
+          name: "onOpenSignal: MarkOpening до размещения + cleanup"
+          description: "Контракт: гейты → CreatePosition(draft) → MarkOpening (вне лока, до размещения; сбой → снять in-memory pending + откат по факту (БД осталась draft → MarkFailed из draft) + критическая + не размещать) → связать positionID с pending → ComputePositionSize → request. Сломать воркер-путь согласно single-author (CreatPosition/MarkOpening)."
+          artifact: "internal/trading_robot/position/book.go"
+          depends_on: ["task-2.1", "task-1.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/trading-position"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY-OPEN.1"
+            - "AC-ERR-OPEN.1"
+          validation: "go test ./internal/trading_robot/position/... -run OpenSignal"
+        - id: task-3.2
+          name: "applyOpenResult: success→остаётся opening, failure→MarkFailed"
+          description: "applyOpenResult: success («принято», fill partial/0) → позиция остаётся opening (held, кладём в канон), open НЕ ставится; in-memory pending снят (символ разблокирован); failure → MarkFailed (opening→failed), pending снят, open не ставится; персист-ошибка → error наверх, pending не снимается до успешного персиста."
+          artifact: "internal/trading_robot/position/book.go"
+          depends_on: ["task-3.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/trading-position"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY-OPEN.2"
+            - "AC-HAPPY-OPEN.4"
+            - "AC-ERR-OPEN.3"
+          validation: "go test ./internal/trading_robot/position/... -run 'ApplyOpen|Apply'"
+        - id: task-3.3
+          name: "applyCloseResult: success→остаётся closing, failure→RevertClosing"
+          description: "applyCloseResult: success («принято», fill partial/0) → closed НЕ ставится (fill-подтверждение не в зоне воркера, single-author), позиция остаётся closing, in-memory pending снят; failure (отказ без сделок) → RevertClosing (closing→open), close_order_id очищен."
+          artifact: "internal/trading_robot/position/book.go"
+          depends_on: ["task-3.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/trading-position"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY-OPEN.5"
+            - "AC-EDGE-STREAM.3"
+          validation: "go test ./internal/trading_robot/position/... -run 'ApplyClose|Revert'"
+        - id: task-3.4
+          name: "held-гейт по opening + близ по opening → no_position"
+          description: "heldOfLocked +|| Status==Opening (GetPosition вернёт opening как held, блокирует повторный open); pendingPos (восстановленная opening) блокирует open_pending; близ по opening отсекается no_position ДО чтения closeSizeOfLocked (структурная гарантия, при этом чтение объёма по opening не происходит — spy-driven тест)."
+          artifact: "internal/trading_robot/position/book.go"
+          depends_on: ["task-3.2"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/trading-position"
+          context_budget: medium
+          ac_coverage:
+            - "AC-EDGE-OPEN.4"
+            - "AC-EDGE-OPEN.5"
+            - "AC-EDGE-OPEN.6"
+            - "AC-EDGE-CLOSE.2"
+          validation: "go test ./internal/trading_robot/position/... -run 'Opening|NoPosition'"
+        - id: task-3.5
+          name: "single-author: воркер не пишет fill-open/closed"
+          description: "Убедиться, что воркер (apply-путь) НЕ вызывает MarkOpen/ClosePosition по ExecutionResult.Success — пишет только команды/rejection (MarkOpening/MarkFailed/RevertClosing); open/closed пишет только подтверждающий путь (стрим/GetOrders/restore). Тест-ассерт на отсутствие fill-записи воркером."
+          artifact: "internal/trading_robot/position/book.go"
+          depends_on: ["task-3.3"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/trading-position"
+            - "domain/trading-executor"
+          context_budget: medium
+          ac_coverage:
+            - "AC-ERR-OPEN.2"
+          validation: "go test ./internal/trading_robot/position/... -run Author"
+      checkpoint:
+        description: "Живой путь opening готов: монотонные идемпотентные переходы до финального статуса; воркер не пишет fill-open/closed."
+        criteria:
+          - "все transition store-тесты + book-тесты зелёные"
+          - "близ по opening → no_position без чтения объёма (spy-проверка)"
+          - "single-author соблюдён (воркер не пишет open/closed)"
+
+    - id: phase-4
+      name: "Реальный стрим заявок счёта (Раздел 4)"
+      description: "OrderStreamProvider + AccountOrderSubscriber + OrderStreamHandler: shared-stream по счёту, атрибуция по метке, идемпотентно/монотонно, реплей/сверка независимо от даты, fallback GetOrders, метрики. Самый крупный/рискованный; опирается на переходы opening из phase-2/3."
+      tasks:
+        - id: task-4.1
+          name: "OrderStreamProvider (по образцу RealtimePriceCandleProvider)"
+          description: "Новый пакет internal/trading_robot/order_stream/: shared-stream по счёту (один поток, N владельцев, refcount), per-счёт ctx/cancel, reconnect/backoff ≤ MaxAttempts, потеря → onLost всем владельцам, Release/Stop/IsRunning. Unit-тесты: refcount, backoff, onLost."
+          artifact: "internal/trading_robot/order_stream/order_stream_provider.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/async-bus"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY-STREAM.1"
+            - "AC-HAPPY-STREAM.2"
+            - "AC-ERR-STREAM.1"
+          validation: "go test ./internal/trading_robot/order_stream/... -run Provider"
+        - id: task-4.2
+          name: "AccountOrderSubscriber + очередь/воркер подписчика"
+          description: "events/types.go: интерфейс AccountOrderSubscriber (аналог RealtimePriceSubscriber), очередь/воркер на подписчика (per async-bus). Единый тип события заявки с меткой comment."
+          artifact: "internal/events/types.go"
+          depends_on: ["task-4.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/async-bus"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY-STREAM.3"
+          validation: "go build ./..."
+        - id: task-4.3
+          name: "OrderStreamHandler: атрибуция, маршрут, ignore, первая сходимость"
+          description: "OrderStreamHandler: для события определить (robotID,positionID,side) по метке comment=robotID:positionID:side; маршрут в сегмент нужного робота; неизвестная/чужой/непарсящаяся метка → log+ignore; снять гейт reconciled по символу (первая сходимость, по метке конкретного робота); реплей применяется тем же путём, вторая позиция не создаётся."
+          artifact: "internal/trading_robot/order_stream/order_stream_handler.go"
+          depends_on: ["task-4.2"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/trading-position"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY-STREAM.3"
+            - "AC-EDGE-STREAM.1"
+            - "AC-HAPPY-STREAM.6"
+            - "AC-HAPPY-STREAM.7"
+          validation: "go test ./internal/trading_robot/order_stream/... -run Handler"
+        - id: task-4.4
+          name: "Монотонное применение, stale ignored, single-author"
+          description: "Применение статуса из стрима идемпотентно/монотонно: opening→open при settled fill>0, opening→failed при terminal-0-fill, closing→closed при полном fill закрытия; stale ignored (регресс недопустим); стрим — владелец финального статуса (open/closed), воркер командами не конфликтует."
+          artifact: "internal/trading_robot/order_stream/order_stream_handler.go"
+          depends_on: ["task-4.3"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/trading-position"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY-STREAM.4"
+            - "AC-HAPPY-STREAM.5"
+          validation: "go test ./internal/trading_robot/order_stream/... -run Monotonic"
+        - id: task-4.5
+          name: "Частичное закрытие: остаток в open; полное → closed; RevertClosing"
+          description: "closing→closed только при полном fill закрытия (ClosePosition); частичное → open с обновлённым остатком (filled(открывающей) − Σfilled(закрывающих), write-through); отказ без сделок → RevertClosing (closing→open)."
+          artifact: "internal/trading_robot/order_stream/order_stream_handler.go"
+          depends_on: ["task-4.4"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/trading-position"
+          context_budget: high
+          ac_coverage:
+            - "AC-EDGE-STREAM.2"
+            - "AC-EDGE-STREAM.3"
+          validation: "go test ./internal/trading_robot/order_stream/... -run 'Partial|Close'"
+        - id: task-4.6
+          name: "Fallback GetOrders + сверка независимо от даты"
+          description: "Регулярная и по-потере сверка GetOrders восстанавливает пропущенные между реконнектами события (та же идемпотентная логика); классификация по фактическому статусу заявки, дата (в т.ч. вчерашние) не участвует; регресс подтверждённого статуса недопустим."
+          artifact: "internal/trading_robot/order_stream/order_stream_handler.go"
+          depends_on: ["task-4.4"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/trading-executor"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY-STREAM.8"
+            - "AC-HAPPY-STREAM.7"
+          validation: "go test ./internal/trading_robot/order_stream/... -run Fallback"
+        - id: task-4.7
+          name: "Метрики стрима заявок"
+          description: "monitoring/metrics.go: StreamLost/Reconnected/ReconnectExhausted по образцу PriceStreamMetrics (атрибуция robotID)."
+          artifact: "internal/monitoring/metrics.go"
+          depends_on: ["task-4.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY-STREAM.9"
+          validation: "go test ./internal/monitoring/... -run Stream"
+      checkpoint:
+        description: "Стрим заявок готов: shared-stream, атрибуция, монотонное применение, реплей/fallback, метрики."
+        criteria:
+          - "order_stream-пакет собран, unit-тесты зелёные"
+          - "single-author соблюдён (стрим — владелец open/closed)"
+          - "реплей и fallback GetOrders не регрессируют и не создают вторую позицию"
+
+    - id: phase-5
+      name: "Восстановление не при развёртывании + гейт reconciled (Раздел 3)"
+      description: "Лёгкая загрузка без GetOrders на старте, фоновая конвергенция, гейт reconciled per-(robotID,symbol), восстановление opening-ветки. После стрима (стрим — источник истины)."
+      tasks:
+        - id: task-5.1
+          name: "Runner.Start — лёгкая загрузка held без GetOrders"
+          description: "В Runner.Start — неблокирующая загрузка draft/open/closing/opening для символа в сегмент (GetHeldPositionsByRobot); никаких GetOrders/стрим-запросов на пути старта. Интеграционный тест: старт не блокируется брокером."
+          artifact: "internal/trading_robot/supervisor/runner.go"
+          depends_on: ["task-2.1", "task-4.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/trading-position"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY-RESTORE.1"
+          validation: "go test ./internal/trading_robot/supervisor/... -run Start"
+        - id: task-5.2
+          name: "Гейт reconciled per-(robotID,symbol) в onOpenSignal и onCloseSignal"
+          description: "Флаг reconciled per-(robotID,symbol) в bookSegment (не персистится); гейт единым guard'ом перед обоими путями размещения (open и close, режект not_reconciled); пустой активный инвентарь (нет held/draft/pendingPos) → сведён сразу; рестарт процесса → флаг сброшен (гейт перевооружается); робот-рестарт → гейт открыт пока жив стрим (onLost → закрыт)."
+          artifact: "internal/trading_robot/position/book.go"
+          depends_on: ["task-5.1", "task-4.3"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/trading-position"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY-RESTORE.2"
+            - "AC-EDGE-RESTORE.1"
+            - "AC-EDGE-RESTORE.2"
+            - "AC-EDGE-RESTORE.3"
+            - "AC-EDGE-RESTORE.9"
+          validation: "go test ./internal/trading_robot/position/... -run Reconciled"
+        - id: task-5.3
+          name: "Восстановление opening-ветки (FILLED/ACTIVE/settled-partial/terminal)"
+          description: "book_recovery.go: ветка p.Status==opening — открывающий FILLED→open (объём=полный fill); ACTIVE→restorePending→restoreOpening (остаётся opening, held-блок); settled-partial (PARTIALLY_FILLED terminal)→open с фактич.fill; terminal-неисполненная/нет→opening→failed + ошибка; для open — keep, для closing — closing→failed. Объём восстановленного open из filled_quantity открывающего ордера."
+          artifact: "internal/trading_robot/position/book_recovery.go"
+          depends_on: ["task-5.1", "task-2.3"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/trading-position"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY-RESTORE.4"
+            - "AC-HAPPY-RESTORE.5"
+            - "AC-HAPPY-RESTORE.6"
+            - "AC-EDGE-RESTORE.7"
+          validation: "go test ./internal/trading_robot/position/... -run Recover -v"
+        - id: task-5.4
+          name: "Фоновая конвергенция (стрим primary / GetOrders fallback)"
+          description: "PM запускает фоновую сверку: primary — события реального стрима (снимают гейт по метке робота); fallback — периодический GetOrders (и по потере стрима); эскалация по политике (холод во гейте), не фатально."
+          artifact: "internal/trading_robot/supervisor/runner.go"
+          depends_on: ["task-5.2", "task-4.6"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/trading-position"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY-STREAM.8"
+            - "AC-EDGE-RESTORE.1"
+          validation: "go test ./internal/trading_robot/..."
+      checkpoint:
+        description: "Restore готов: лёгкий старт, гейт reconciled, восстановление opening, фоновая сходимость."
+        criteria:
+          - "на пути Runner.Start нет GetOrders (интеграционный тест)"
+          - "открытие и закрытие блокируются not_reconciled на несведённом символе (AC-EDGE-RESTORE.9)"
+          - "восстановление opening покрывает FILLED/ACTIVE/settled-partial/terminal"
+          - "go build ./... && go test ./... зелёные"

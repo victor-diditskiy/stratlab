@@ -1,0 +1,96 @@
+plan:
+  name: "Фикс фантомного перевода open|closing позиции в failed на рестарте"
+  jira_id: "T-31"
+  service: "finam-downloader"
+  spec_dir: "spec/t-31. order-restoration-refactoring"
+  phases:
+    - id: phase-1
+      name: "Семантика восстановления open|closing"
+      description: "Переработать reconcileOpenClosing: доверие персист-состоянию для open без дневных заявок, рассинхрон closing → failed + эскалация, единый failInconsistentClosing."
+      tasks:
+        - id: task-1.1
+          name: "refactor: reconcileOpenClosing — фикс open/close семантики"
+          description: >
+            В internal/trading_robot/position/book_recovery.go:
+            1) заменить финальный fall-through «открывающей нет → phantom-open» (:214-215) на restoreKeptHeld;
+            2) в близ-ветке default (:197-199) добавить: для closing → failInconsistentClosing, для open → сверка открывающей (шаг 2);
+            3) добавить методы restoreKeptHeld и failInconsistentClosing (по образцу restoreOpenActiveWarn/restoreCloseActive);
+            4) обновить doc-комментарии reconcileOpenClosing, RestorePositions, restorePhantomOpen.
+            reader=aктуальная позиция через readPosition; failInconsistentClosing = MarkFailed("closing_inconsistent") + removeFromHeld + errors.Errorf.
+          artifact: "internal/trading_robot/position/book_recovery.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-EDGE.1"
+            - "AC-EDGE.2"
+            - "AC-EDGE.3"
+            - "AC-EDGE.4"
+            - "AC-ERR.2"
+          validation: >
+            go build ./internal/trading_robot/position/... ; reconciliation-ветки соответствуют constraint-таблице
+            (open пустой срез → keep; closing пустой/терминальный близ → failed+ошибка; open терминальный близ → шаг 2).
+    - id: phase-2
+      name: "Тесты восстановления под новую семантику"
+      description: "Обновить существующие и добавить регресс-тесты open|closing восстановления (фейки, без БД), покрывающие все AC фикса."
+      tasks:
+        - id: task-2.1
+          name: "tests: переписать phantom/foreign под доверие open"
+          description: >
+            В internal/trading_robot/position/book_recovery_closing_test.go:
+            - TestBook_RecoverOpen_PhantomWithoutOrders → переписать в «open без дневных заявок → остаётся open (held), НЕ failed» (AC-HAPPY.1);
+            - TestBook_RecoverForeignRobotIgnored → ожидание с failed на open + уточнить комментарий (AC-EDGE.6).
+          artifact: "internal/trading_robot/position/book_recovery_closing_test.go"
+          depends_on: ["task-1.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-EDGE.6"
+          validation: "go test ./internal/trading_robot/position/ -run 'TestBook_RecoverOpen_PhantomWithoutOrders|TestBook_RecoverForeignRobotIgnored'"
+        - id: task-2.2
+          name: "tests: регресс-тесты бага и closing-рассинхрона"
+          description: >
+            Добавить в book_recovery_closing_test.go:
+            - open + OpenOrderID + пустой дневной срез → остаётся open, held, нет MarkFailed (регресс бага, AC-HAPPY.1);
+            - closing + терминальный близ REJECTED сегодня → MarkFailed + RestorePositions возвращает ошибку (AC-EDGE.2);
+            - closing без близ- и открывающих сегодня → MarkFailed + ошибка (AC-EDGE.1); контраст: open при том же срезе остаётся open;
+            - closing-рассинхрон + failMarkFail → обёрнутая ошибка наверх (AC-ERR.2).
+            При необходимости хелпер/прямая простановка OpenOrderID.
+          artifact: "internal/trading_robot/position/book_recovery_closing_test.go"
+          depends_on: ["task-1.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-EDGE.1"
+            - "AC-EDGE.2"
+            - "AC-ERR.2"
+          validation: "go test ./internal/trading_robot/position/... -run 'Recover' -v — все зелёные"
+        - id: task-2.3
+          name: "tests: правка комментария TestBook_RestoreLoadsOpenIntoCanon"
+          description: >
+            В internal/trading_robot/position/book_test.go:262-263 обновить заголовок/комментарий
+            TestBook_RestoreLoadsOpenIntoCanon («без подтверждения была бы откачена как phantom-open» —
+            уже неверно: там открывающая FILLED → restoreOpenConfirmed). Только комментарий, семантику не менять.
+          artifact: "internal/trading_robot/position/book_test.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.4"
+          validation: "go build ./internal/trading_robot/position/..."
+      checkpoint:
+        description: "Пакет position компилируется; все AC HAPPY/EDGE/ERR фикса покрыты unit-тестами; идемпотентность повторного Restore сохранена; связанные файлы (тесты, комментарии) доработаны."
+        criteria:
+          - "go test ./internal/trading_robot/position/... — зелёные"
+          - "go build ./... — без изменений API"
+          - "AC-HAPPY.1/EDGE.1-4/ERR.1-3 покрыты"
+          - "регресс бага (вчерашняя open остаётся open) присутствует"

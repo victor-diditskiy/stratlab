@@ -1,0 +1,49 @@
+phase:
+  id: phase-3
+  name: "Control-plane метрики супервизора"
+  status: DONE
+  description: "Метрики реконсиляции и ЖЦ роботов супервизора с атрибуцией robot, включая желаемое vs фактическое и чистку лейблов при удалении (J.30)."
+  notes: "c4_rejected (B.8): счётчик зарегистрирован в наборе + метод C4Rejected на *SupervisorMetrics; НЕ включён в интерфейс supervisorMetrics — у супервизора нет его call-site (точка эмиссии — слой сигналов/фасада, расхождение владения символом). Отмечено как открытый пункт для фазы 7/фасада."
+  tasks:
+    - id: task-3.1
+      name: "Набор коллекторов супервизора"
+      status: DONE
+      ac_coverage:
+        - "AC-HAPPY.3"
+      changes:
+        - "internal/monitoring/supervisor_metrics.go (НОВЫЙ): SupervisorMetrics (reconcile_runs/duration/errors, robot_active, robot_desired_running, start_attempts/errors, stop/crash/restart, restart_backoff, c4_rejected) + Metrics.NewSupervisorMetrics(), регистрация в общий reg один раз."
+    - id: task-3.2
+      name: "Эмиссия control-plane из цикла/ЖЦ"
+      status: DONE
+      ac_coverage:
+        - "AC-HAPPY.3"
+        - "AC-ERR.2"
+        - "AC-EDGE.4"
+      changes:
+        - "internal/trading_robot/supervisor/supervisor.go: интерфейс supervisorMetrics + nopSupervisorMetrics (ByLogи: поле deps.Metrics + поле s.metrics, nop по умолчанию)."
+        - "reconcile: тайминг тика (Reconcile(result,sec)), ReconcileError на сбое ListRunning (AC-ERR.2), пересчёт active/desired gauge'ов после diff (B.6)."
+        - "startRobot: StartAttempt + Restart (fresh=false); failStart: StartError; scheduleRestart: SetRestartBackoff(delay / 0 при errored); onTerm: Stop (stopped/last_day), Crash (crash/lost), ClearRobot (J.30)."
+        - "Проводка: supervisor_wiring.go NewSupervisorWithProcessDeps + metrics-параметр; di/robot_process.go собирает metricsM.NewSupervisorMetrics() и передаёт."
+    - id: task-3.3
+      name: "Чистка лейблов in-memory при удалении (J.30)"
+      status: DONE
+      ac_coverage:
+        - "AC-HAPPY.16"
+      changes:
+        - "onTerm → ClearRobot(robotID): DeleteLabelValues для active/desired/backoff. ResetActiveDesired в reconcile сбрасывает и пересчитывает (удалённые не воскрешаются)."
+    - id: task-3.4
+      name: "Тесты control-plane"
+      status: DONE
+      ac_coverage:
+        - "AC-HAPPY.3"
+        - "AC-HAPPY.16"
+        - "AC-ERR.2"
+        - "AC-EDGE.4"
+      changes:
+        - "internal/trading_robot/supervisor/controlplane_metrics_test.go (НОВЫЙ): spyMetrics; reconcile-ok (active/desired/start), reconcile-error (AC-ERR.2), empty-set (AC-EDGE.4), onTerm crash (crash+backoff+cleanup), onTerm stopped (stop+cleanup, без crash)."
+        - "internal/monitoring/supervisor_metrics_test.go (НОВЫЙ): /metrics содержит все control-plane метрики; ClearRobot убирает label-сет (AC-HAPPY.16); C4Rejected эмитится."
+  checkpoint:
+    description: "Control-plane метрики эмиттятся корректно; ошибка ListRunning не роняет процесс; пустое желаемое состояние — 0 без паники; label-сеты удалённых роботов чистятся."
+    criteria:
+      - "go test -short supervisor/monitoring/di — зелёные; go build ./cmd/trading_robot — OK"
+      - "покрытие reconcile/ЖЦ/чистки лейблов unit-тестами (spy)"

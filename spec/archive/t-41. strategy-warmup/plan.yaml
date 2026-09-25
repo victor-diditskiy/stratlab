@@ -1,0 +1,211 @@
+plan:
+  name: "WarmUp — прогрев стейта стратегии при старте"
+  jira_id: "t-41"
+  service: "finam-downloader"
+  spec_dir: "spec/t-41. strategy-warmup"
+
+  phases:
+    # ------------------------------------------------------------------
+    - id: phase-1
+      name: "Интерфейс WarmUp и обязательная зависимость securities"
+      description: >
+        Добавить WarmUp в engine.Strategy, каркас-заглушку реализации и no-op в тестовых фейках, чтобы
+        проект компилировался. Сделать securities обязательной зависимостью (nil-check в конструкторе,
+        сигнатура с error) и упростить setSecurityBy (убрать fail-open ветку nil-стора). Под этим — шаг
+        «инфраструктура/интерфейсы → реализации»: сначала контракт, потом логика.
+      tasks:
+        - id: task-1.1
+          name: "WarmUp в интерфейс Strategy + каркас + no-op в фейках"
+          description: >
+            Добавить `WarmUp(ctx context.Context, history *PriceHistory, now time.Time) error` в интерфейс
+            `engine.Strategy` (strategy.go). Добавить stub-заглушку `WarmUp` в FuturesUniversalClassic
+            (реализация — phase-3) для компиляции. Добавить no-op `WarmUp` в fakeStrategy: engine_test.go
+            и supervisor/strategy_factory_test.go. Сигнатуру HandleCandle не менять.
+          artifact: "internal/trading_robot/engine/strategy.go, internal/trading_robot/engine/engine_test.go, internal/trading_robot/supervisor/strategy_factory_test.go, internal/trading_robot/strategies/futures/universal_classic/universal_classic.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading-strategy"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.3"
+          validation: "go build ./... ; go vet ./internal/trading_robot/..."
+
+        - id: task-1.2
+          name: "securities — обязательная зависимость + упрощение setSecurityBy"
+          description: >
+            Сменить сигнатуру `NewFuturesUniversalClassic(...)` на `(*FuturesUniversalClassic, error)`;
+            при `securities == nil` вернуть ошибку сборки. Убрать fail-open ветку `if f.securities == nil`
+            в setSecurityBy (universal_classic.go:272-291). Адаптировать вызовы: runner_wiring.go:111,
+            cmd/strategy_comparison_tests/futures_simple/main.go:135, а также тест-вызовы с nil-securities
+            в universal_classic_test.go (helper:91 и 564/585/602 — перевести на benign-фейк-стор). Добавить
+            unit-тест конструктора: `securities == nil → error`.
+          artifact: "internal/trading_robot/strategies/futures/universal_classic/universal_classic.go, internal/trading_robot/strategies/futures/universal_classic/universal_classic_test.go, internal/trading_robot/supervisor/runner_wiring.go, cmd/strategy_comparison_tests/futures_simple/main.go"
+          depends_on: ["task-1.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/trading-strategy"
+          context_budget: high
+          ac_coverage:
+            - "AC-EDGE.3"
+          validation: "go test ./internal/trading_robot/strategies/... ./internal/trading_robot/supervisor/..."
+
+      checkpoint:
+        description: "Проект компилируется, контракт интерфейса и обязательной зависимости закрыт."
+        criteria:
+          - "go build ./... проходит"
+          - "FuturesUniversalClassic и тестовые fakeStrategy реализуют (no-op) WarmUp"
+          - "NewFuturesUniversalClassic возвращает error при securities == nil; unit-тест конструктора"
+          - "setSecurityBy без fail-open ветки; адаптированы все call-сайты (2 prod + тесты с nil)"
+
+    # ------------------------------------------------------------------
+    - id: phase-2
+      name: "Движок: горизонт истории, кламп-дефенс и вызов WarmUp на старте"
+      description: >
+        Изменить горизонт getHistory на `to := tm`; добавить дефенс-Warn на подозрение клампа to=now;
+        вставить нефатальный вызов WarmUp после getHistory+GetTime, до цикла решений.
+      tasks:
+        - id: task-2.1
+          name: "Горизонт getHistory (to=now) + дефенс клампа"
+          description: >
+            В `getHistory` (engine.go:458) заменить `to := tm.Add(-3 * time.Hour)` на `to := tm` с комментарием
+            (брокер может не вернуть свечи последних 1-2 мин — допустимо). Добавить дефенс: если при старте
+            непустая история и последняя свеча старее now-3h (системное время; getHistory до GetTime) —
+            logger.Warn о подозрении на кламп, не ошибка.
+          artifact: "internal/trading_robot/engine/engine.go"
+          depends_on: ["task-1.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/price-provider"
+          context_budget: medium
+          ac_coverage:
+            - "AC-EDGE.9"
+          validation: "go test ./internal/trading_robot/engine/... (моки ForPreviousPeriod на gomock.Any() — горизонт не ломает тесты)"
+
+        - id: task-2.2
+          name: "Вызов WarmUp в engine.run (нефатален) + спай-тест"
+          description: >
+            В run() (engine.go:231-235) после getHistory и GetTime(brokerTime), до цикла решений, при
+            `priceHistory != nil && !brokerTime.IsZero()` вызвать `e.strategy.WarmUp(ctx, priceHistory, brokerTime)`
+            ровно один раз. Ошибка — только logger.Warn («strategy warm-up failed, will recompute on live
+            candles») и продолжение; сразу после вызова resetStrategyErrors, чтобы ошибка WarmUp не влияла на
+            порог. Добавить спай-проверку вызова WarmUp и кейсы: нулевой brokerTime (AC-ERR.2), ошибка WarmUp
+            не роняет робота (AC-ERR.1).
+          artifact: "internal/trading_robot/engine/engine.go, internal/trading_robot/engine/engine_test.go"
+          depends_on: ["task-2.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/trading-strategy"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.3"
+            - "AC-ERR.1"
+            - "AC-ERR.2"
+          validation: "go test ./internal/trading_robot/engine/... — спай-фейк фиксирует одиночный вызов WarmUp(ctx, history, brokerTime)"
+
+      checkpoint:
+        description: "Движок запрашивает историю до now, деградирует-Warn на кламп, зовёт WarmUp один раз нефатально."
+        criteria:
+          - "getHistory c to=now; go test ./internal/trading_robot/engine/... зелёный"
+          - "WarmUp вызывается после GetTime, до цикла решений, с brokerTime"
+          - "Ошибка WarmUp → Warn + продолжение (AC-ERR.1); zero brokerTime → без вызова (AC-ERR.2)"
+          - "Дефенс-кламп: Warn без ошибки (AC-EDGE.9)"
+
+    # ------------------------------------------------------------------
+    - id: phase-3
+      name: "Реализация WarmUp в FuturesUniversalClassic"
+      description: >
+        Реализовать саму логику прогрева: фильтр актуального дня, установка security, окна SMA + индексы,
+        koef / частичный прогрев. Бизнес-ядро фичи.
+      tasks:
+        - id: task-3.1
+          name: "WarmUp: фильтр дня, security, окна SMA, koef/частичный прогрев"
+          description: >
+            Реализовать WarmUp по треб. 4.1-4.7: (4.1) пустая история/nil → return nil; (4.2) целевой день
+            = дата последней свечи, при дате != дата(now) (обе через UTC().Truncate(24h)) → return nil,
+            иначе работать только со свечами этого дня; (4.3) если state.security == nil → setSecurityBy
+            по ticker первой свечи отфильтрованного слайса (ошибку вернуть); (4.4) индекс i StartWindow →
+            startWindowSMA=CalculateSMA(filtered, i, 5), startWindowIdx=i; (4.5) индекс j EndWindow →
+            endWindowSMA, endWindowIdx=j; (4.6) если обе SMA найдены и ненулевые → koef=(end-start)/start,
+            иначе koef=nil (частичный прогрев). Значения совпадают с on-arrival (та же 5-ка пред. свечей).
+            Сопроводить unit-тестом TestWarmUp: оба окна, частичный, вчерашняя, утро без даты now, пустая,
+            вчера+сегодня, security, идемпотентность, мёртвая зона (StartWindow ни в истории, ни в будущем).
+          artifact: "internal/trading_robot/strategies/futures/universal_classic/universal_classic.go, internal/trading_robot/strategies/futures/universal_classic/universal_classic_test.go"
+          depends_on: ["task-1.2", "task-2.2"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/trading-strategy"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.4"
+            - "AC-EDGE.1"
+            - "AC-EDGE.2"
+            - "AC-EDGE.6"
+            - "AC-EDGE.7"
+            - "AC-EDGE.8"
+          validation: "go test ./internal/trading_robot/strategies/futures/universal_classic/... (TestWarmUp все ветки)"
+
+      checkpoint:
+        description: "WarmUp стратегии реализован и покрыт юнитами по всем веткам фильтра/окон/koef."
+        criteria:
+          - "Полные окна → start/end SMA + индексы + koef; только StartWindow → partial (koef=nil)"
+          - "Фильтр дня: вчерашняя/смесь/утро без now — окна не заполняются"
+          - "Пустая история → nil; идемпотентность повторного вызова"
+          - "Мёртвая зона (StartWindow в будущем/отсутствует) → start/koef остаются nil без ошибки"
+
+    # ------------------------------------------------------------------
+    - id: phase-4
+      name: "Интеграционные тесты движка и регрессия"
+      description: >
+        Провязать фичу в движке интеграционными тестами через фейк LatestCandlesProvider с to≈now: частичный
+        прогрев, дедуп to=now, край OpenDealTime, утренний старт, кламп-Warn. Финальный регрессионный прогон.
+      tasks:
+        - id: task-4.1
+          name: "Интеграционные тесты движка (WarmUp путь)"
+          description: >
+            В engine_test.go добавить интеграционные кейсы через фейк LatestCandlesProvider с горизонтом
+            to≈now (без реальной БД): (а) mid-session after StartWindow до OpenDeal → startWindowSMA
+            предвычислен, open на OpenDealTime, на cached-свече не открывается (AC-HAPPY.1); (б) дедуп при
+            to=now — live-свеча уже в истории не зовёт HandleCandle (AC-EDGE.4); (в) край OpenDealTime —
+            свеча открытия в истории, открытие пропускается (AC-EDGE.5); (г) утренний старт — история вчера,
+            WarmUp no-op, open на live как сейчас (AC-EDGE.1); (д) кламп-дефенс Warn (AC-EDGE.9).
+          artifact: "internal/trading_robot/engine/engine_test.go"
+          depends_on: ["task-2.2", "task-3.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/price-provider"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-EDGE.1"
+            - "AC-EDGE.4"
+            - "AC-EDGE.5"
+            - "AC-EDGE.9"
+          validation: "go test ./internal/trading_robot/engine/... — все интеграционные кейсы зелёные; go test -race ./internal/trading_robot/engine/... без гонок"
+
+        - id: task-4.2
+          name: "Регрессия и полный прогон робота"
+          description: >
+            Финальная регрессия: существующие HandleCandle-тесты остаются зелёными (AC-HAPPY.4), сборка всех
+            пакетов проходит. Полный `go test ./internal/trading_robot/...`.
+          artifact: "— (прогон)"
+          depends_on: ["task-4.1"]
+          skills_to_load:
+            - "core/testing"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.4"
+          validation: "go build ./... ; go test -race ./internal/trading_robot/... (юнит на фейках, без БД)"
+
+      checkpoint:
+        description: "Фича провязана end-to-end в движке и не сломала существующее поведение."
+        criteria:
+          - "Все интеграционные кейсы (частичный прогрев, дедуп, край OpenDeal, утро, кламп) зелёные"
+          - "go build ./... и go test -race ./internal/trading_robot/... без ошибок/гонок"
+          - "Регрессия: HandleCandle-тесты не изменили ожиданий"

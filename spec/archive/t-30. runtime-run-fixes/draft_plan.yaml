@@ -1,0 +1,106 @@
+task_id: t-29
+name: runtime-fixes
+type: feature
+proposal: proposal.md
+
+# Сброс контекста: CLAUDE.md → skills задачи → plan.yaml → status.md
+
+goal: >
+  Устранить «прерывание работы робота»: исключить конкуренцию двух живых инстансов,
+  защитыть разделяемые записи желаемого статуса роботов владением (owner-guard),
+  сделать восстановление позиций устойчивым к транзиентным таймаутам Finam.
+
+layers:
+  - id: L1
+    name: fail-fast один процесс
+    target: cmd/trading_robot/main.go
+  - id: L2
+    name: owner-guard статус-записей
+    target: supervisor + store + run_manager
+  - id: L3
+    name: устойчивое восстановление позиций
+    target: position/book_recovery.go
+
+# Порядок внедрения: сначала L2 (ядро, чинит логи), затем L3 (независим, убирает триггер),
+# затем L1 (финальный защитный барьер). Каждый шаг — отдельный коммит, откатываемый независимо.
+tasks:
+  - id: "2.0"
+    title: "Примитив AmIOwner"
+    layer: L2
+    deps: []
+    commit: "[trading_system] feat: AmIOwner — проверка владения живым run'ом супервизором"
+    files:
+      - internal/store/robot_run_store.go
+      - internal/trading_robot/run_manager.go
+      - internal/trading_robot/supervisor/supervisor.go   # интерфейс RunLifecycle
+      - internal/trading_robot/supervisor/*_test.go        # фейки RunLifecycle
+    details:
+      - "RobotRunStore.AmIOwner(ctx, runID, ownerInstance): EXISTS по owner_instance + status IN (started,running) + (lease_until IS NULL OR lease_until > now())."
+      - "Прокинуть через RunManager и интерфейс RunLifecycle."
+    tests:
+      - "Юнит RobotRunStore.AmIOwner (владелец/не-владелец/истёк/снят статус)."
+  - id: "2a"
+    title: "failStart не пишет MarkError без владения"
+    layer: L2
+    deps: ["2.0"]
+    commit: "[trading_system] fix: failStart не эскалирует MarkError при потере владения"
+    files:
+      - internal/trading_robot/supervisor/supervisor.go
+    details:
+      - "В failStart перед MarkError — AmIOwner(runID); не владелец → лог + пропуск записи статуса (финализирует новый владелец), как в ReasonLeaseLost."
+    tests:
+      - "Юнит: failStart невладельца не вызывает MarkError."
+  - id: "2b"
+    title: "onTerm не пишет статус без владения"
+    layer: L2
+    deps: ["2.0"]
+    commit: "[trading_system] fix: onTerm не делает MarkStopped/MarkError чужого run'а"
+    files:
+      - internal/trading_robot/supervisor/supervisor.go
+    details:
+      - "Во всех ветках onTerm перед MarkStopped/MarkError — AmIOwner; не владелец → только Finish(run crashed) + лог, желаемый статус не трогаем."
+    tests:
+      - "Юнит: onTerm невладельца не вызывает MarkStopped/MarkError."
+  - id: "2c"
+    title: "STOP-цикл не гасит чужого runner'а"
+    layer: L2
+    deps: ["2.0", "2b"]
+    commit: "[trading_system] fix: reconcile не останавливает runner без владения run'ом"
+    files:
+      - internal/trading_robot/supervisor/supervisor.go
+    details:
+      - "В STOP-цикле reconcile при AmIOwner=false — убрать handle из active (отдать финализацию владельцу), не вызывать Stop(ReasonStopped), не ронять до MarkStopped."
+      - "heartbeat/onTerm(LeaseLost) довершают teardown."
+    tests:
+      - "Юнит: STOP-цикл при потере владения убирает handle без runner.Stop(ReasonStopped)."
+  - id: "3"
+    title: "Retry/backoff на GetOrders при восстановлении"
+    layer: L3
+    deps: []
+    commit: "[position] feat: retry+backoff на GetOrders при восстановлении, DeadlineExceeded — retryable"
+    files:
+      - internal/trading_robot/position/book_recovery.go
+      - internal/trading_robot/position/facade.go
+      - internal/di/robot_process.go        # параметры ретрая в RobotProcessConfig (или константы пакета)
+    details:
+      - "Обернуть GetOrders (book_recovery.go:130) в ограниченный retry (3 попытки, 200/400/800ms, ctx-учёт)."
+      - "Retryable: DeadlineExceeded/Unavailable/ResourceExhausted; прочие — одна попытка."
+      - "CRITICAL-эскалация (facade.Restore) — только после исчерпания попыток."
+    tests:
+      - "Юнит с фейком OrdersReader: N транзиентных сбоев → успех; устойчивый → ошибка после исчерпания; не-retryable не ретраится."
+  - id: "1"
+    title: "Инстанс-лок на старте (pg_advisory_lock)"
+    layer: L1
+    deps: []
+    commit: "[trading_system] feat: fail-fast инстанс-лок (pg_advisory_lock) при старте процесса"
+    files:
+      - cmd/trading_robot/main.go
+      - internal/di/robot_process.go         # ключ лока/конфиг (по желанию)
+    details:
+      - "После BuildContainer: выделенная *sql.Conn + pg_try_advisory_lock(hashtext('finam-downloader-instance')); false → явная ошибка + exit(1)."
+      - "Держать сессию весь срок жизни процесса; снять через Close()."
+      - "Ключ-константа (напр. internal/consts) + флаг/env отключения на время миграции."
+    tests:
+      - "Интеграционный (нужна БД): вторая сессия не берёт лок; после Close() — берёт."
+
+# Готовность: go build ./... + go test ./affected/... на каждый коммит.

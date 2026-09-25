@@ -1,0 +1,124 @@
+phase: phase-5
+name: "Восстановление не при развёртывании + гейт reconciled + фоновая конвергенция (Раздел 3)"
+status: DONE
+
+tasks:
+  - id: task-5.1
+    name: "Runner.Start — лёгкая загрузка held без GetOrders"
+    status: DONE
+    changes:
+      - internal/trading_robot/position/book_recovery.go:
+          - "bookSegment.LoadHeld(ctx, symbol): ЛЁГКАЯ неблокирующая загрузка held (open|closing|opening)
+             в канон (addOpen/addClosing/addOpening) + draft в pendingPos (блок открытия, 26g). Без
+             GetOrders/стрима на пути старта (AC-HAPPY-RESTORE.1)."
+      - internal/trading_robot/position/facade.go:
+          - "RobotPositionFacade.LoadHeld(ctx, symbol) (обвязка seg.LoadHeld + метрика длительности +
+             критическая эскалация при сбое загрузки) и ResetGate() (ре-арм гейта)."
+      - internal/trading_robot/supervisor/runner.go:
+          - "Runner.Start вызывает facade.LoadHeld вместо heavy Restore (AC-HAPPY-RESTORE.1); тяжёлое
+             GetOrders-восстановление ушло в фоновую сверку (Restore) + события стрима (task-5.4)."
+      - internal/trading_robot/position/addOpening: "opening-позиция кладётся в held-канон (open|closing|опening)."
+    ac_coverage:
+      - "AC-HAPPY-RESTORE.1"
+    validation: "go test ./internal/trading_robot/position/... -run LoadHeld; supervisor Start — PASS (-race)"
+
+  - id: task-5.2
+    name: "Гейт reconciled per-(robotID,symbol) в onOpenSignal и onCloseSignal"
+    status: DONE
+    changes:
+      - internal/trading_robot/position/book.go:
+          - "Поле bookSegment.reconciled map[string]bool (НЕ персистится) + инициализация в newBookSegment.
+             Свежий сегмент (рестарт процесса) — empty → гейт перевооружается (AC-EDGE-RESTORE.2);
+             переживающий (рестарт робота) — флаг сохраняется (AC-EDGE-RESTORE.3)."
+          - "reconciledGateLocked(symbol) — ЕДИНЫЙ guard (AC-EDGE-RESTORE.9): блокирует и open, и close
+             (режект not_reconciled), если есть активный инвентарь (held open|closing|opening ИЛИ
+             pendingPos) и символ не сведён; пустой инвентарь → false (сведён сразу, AC-HAPPY-RESTORE.2).
+             Вставлен ПЕРВЫМ в onOpenSignal и onCloseSignal (частные гейты in_flight/duplicate_open/
+             no_position — ПОСЛЕ)."
+          - "markReconciled / markAllReconciled / resetReconciled + addOpening."
+      - internal/trading_robot/position/order_apply.go:
+          - "applyOrderState: событие стрима по метке робота — markReconciled(p.Symbol) (сходимость снимает
+             гейт per-(robotID,symbol), AC-EDGE-RESTORE.1/9)."
+          - "ReconcileFromOrders: успешная GetOrders-сверка → markAllReconciled (fallback сходимость всех)."
+    ac_coverage:
+      - "AC-HAPPY-RESTORE.2"
+      - "AC-EDGE-RESTORE.1"
+      - "AC-EDGE-RESTORE.2"
+      - "AC-EDGE-RESTORE.3"
+      - "AC-EDGE-RESTORE.9"
+    validation: "go test ./internal/trading_robot/position/... -run Reconciled — PASS; порядок гейтов подтверждён"
+
+  - id: task-5.3
+    name: "Восстановление opening-ветки (FILLED/ACTIVE/settled-partial/terminal)"
+    status: DONE
+    changes:
+      - internal/trading_robot/position/book_recovery.go:
+          - "reconcileOpenClosing: диспатч p.Status==opening → reconcileOpening (ДО прежней open|closing логики)."
+          - "reconcileOpening: открывающий FILLED/EXECUTED → restoreOpeningToOpen (open, объём=filled,
+             AC-HAPPY-RESTORE.4); PARTIALLY_FILLED fill>0 (settled-partial) → restoreOpeningToOpen
+             (open с факт.fill, AC-HAPPY-RESTORE.6); NEW (fill=0) → restoreOpening (остаётся opening held,
+             AC-HAPPY-RESTORE.5); терминальная fill=0 / нет вовсе → failOpeningUnconfirmed (opening→failed
+             + критическая ошибка, AC-EDGE-RESTORE.7)."
+          - "restoreOpeningToOpen: write-through filled открывающей (UpdateOrderFilledQuantity) + MarkOpen +
+             addOpen; restoreOpening: readPosition + addOpening (held-блок). helper addOpening в book.go."
+      - internal/trading_robot/position/order_apply.go:
+          - "brokerActive-ветка: opening + PARTIALLY_FILLED fill>0 → applyOpenFilled (opening→open с факт.
+             fill по стриму/f альтфолку)."
+    ac_coverage:
+      - "AC-HAPPY-RESTORE.4"
+      - "AC-HAPPY-RESTORE.5"
+      - "AC-HAPPY-RESTORE.6"
+      - "AC-EDGE-RESTORE.7"
+    validation: "go test ./internal/trading_robot/position/... -run RestoreOpening — PASS"
+
+  - id: task-5.4
+    name: "Фоновая конвергенция (стрим primary / GetOrders fallback)"
+    status: DONE
+    changes:
+      - internal/trading_robot/position/order_apply.go:
+          - "PositionBook.ReconcileSymbol(ctx, robotID, accountID, symbol): тяжёлое GetOrders-восстановление
+             (RestorePositions с opening-веткой) БЕЗ эскалации (convergence не фатальна); успех → markReconciled."
+          - "PositionBook.ResetGate(robotID): ре-арм гейта (потеря стрима, AC-EDGE-RESTORE.3)."
+          - "PositionBook.markAllReconciled: успешная GetOrders-сверка снимает гейт у всех роботов."
+      - internal/trading_robot/supervisor/runner.go:
+          - "RunnerDeps += OrderStream OrderStreamer, OrderSubscriber, Reconcile, ResetGate, ConvergeInterval."
+          - "Start: (8) OrderStream.Run (владелец-робот) + Subscribe(OrderStreamHandler) — PRIMARY конвергенции;
+             (9) обработчик observe/reconcile: go r.converge(childCtx) — периодический fallback ReconcileSymbol
+             (default 30s), не фатален."
+          - "onLostOrder: потеря стрима заявок → ResetGate(ре-арм) + немедленная сверка; робот НЕ останавливается."
+          - "Type OrderStreamer + events.AccountOrderSubscriber (supervisor)."
+      - internal/trading_robot/supervisor/runner_wiring.go:
+          - "RunnerProcessDeps += OrderStream, OrderHandler, ConvergeInterval; проводка Reconcile/ResetGate из
+             Book; OrderStream/OrderSubscriber из provider/handler."
+      - internal/di/robot_process.go:
+          - "pd.OrderStream = orderStreamProvider, pd.OrderHandler = orderStreamHandler, ConvergeInterval=30s."
+      - Тесты: runner (wiring стрима, onLost → ResetGate+Reconcile, run-error rollback), position (гейт,
+        LoadHeld, opening-ветка, applyOrderState сходит).
+    ac_coverage:
+      - "AC-HAPPY-STREAM.8"
+      - "AC-EDGE-RESTORE.1"
+    validation: "go test -race ./internal/trading_robot/... ./internal/events/ ./internal/monitoring/ ./internal/di/ — PASS"
+
+checkpoint:
+  description: "Восстановление готово: лёгкий старт без GetOrders, гейт reconciled per-(robotID,symbol),
+    восстановление opening-ветки, фоновая конвергенция (стрим primary / GetOrders fallback)."
+  criteria:
+    - "На пути Runner.Start нет GetOrders (интеграционный тест TestRunner_Start_Order: load_held без restore;
+      position TestLoadHeld_NoGetOrders: calls==0)"
+    - "Открытие И закрытие блокируются not_reconciled на несведённом символе — PASS (TestBook_ReconciledGateBlocksOpenAndClose)"
+    - "Восстановление opening покрывает FILLED/ACTIVE/settled-partial/terminal — PASS (TestRestoreOpening_*)"
+    - "go build ./internal/trading_robot/... ./internal/events/ ./internal/monitoring/ ./internal/di/ — OK;
+      go test -race ./... (затронутые пакеты) — PASS"
+    - "Предсуществующие вне-скоупа падения ./... (filtered_trend_v1/trengin/deprecated cmd/fund_index) — не фаза 5"
+
+validation: "go vet ./internal/trading_robot/... ./internal/events/ ./internal/monitoring/ ./internal/di/ — clean;
+  go test -race ./internal/trading_robot/... ./internal/events/ ./internal/monitoring/ ./internal/di/ — PASS"
+notes: >
+  - Гейт reconciled НЕ персистится (in-memory): рестарт процесса → новый сегмент, гейт перевооружается
+    (AC-EDGE-RESTORE.2); рестарт робота в переживающем сегменте → флаг сохраняется (AC-EDGE-RESTORE.3).
+  - onLost ценового стрима останавливает робота (изоляция per-символ); onLost стрима ЗАЯВОК только ре-армит
+    гейт и запускает фонованную сверку — робот продолжает работать (конвергенция не фатальна).
+  - «в-процессе» vs «settled-partial» PARTIALLY_FILLED по одному статусу заявки неразличимы — принято:
+    открывающий fill>0 (FILLED или PARTIALLY_FILLED) → open с фактич. fill; fill=0 (NEW) → остаётся opening.
+  - Вне-скоуп предсуществующие падения ./... (filtered_trend_v1/trengin/deprecated cmd/fund_index/
+    feature_importance) — не фаза 5, не изменялись.

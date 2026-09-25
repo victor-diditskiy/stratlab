@@ -1,0 +1,36 @@
+# Checkpoint phase-3 (t-42, баг №4 — подавление reconcile-спама)
+
+## Прогресс фазы
+- [x] task-3.1 book_recovery: info только при изменении status/filled
+- [x] task-3.2 runner: интервал 1 мин + детерминированный пер-роботный джиттер
+
+## task-3.1 (ГОТОВО)
+Изменения:
+- `internal/trading_robot/position/book.go` — в `bookSegment` добавлено поле `confirmLast map[string]restoreConfirmState`
+  (last подтверждённое status|filled per-position, НЕ персистится) и тип `restoreConfirmState{Status string; Filled int64}`;
+  инициализация в `newBookSegment`.
+- `internal/trading_robot/position/book_recovery.go` — helper `confirmChanged(id, status string, filled int64) bool`
+  (true только при изменении статуса ИЛИ filled с прошлого тика, фиксирует новое состояние);
+  `restoreKeptHeld` выдаёт info только при `confirmChanged` (filled = объём открывающей через `fillBreakdown`);
+  повтор того же состояния — тихо (AC-EDGE.5).
+  Замечание: `restoreOpenConfirmed` уже подавлял info при no-op (только при closing→open); `restoreOpenActiveWarn` — Warn (не info) — не затронуты.
+- Тесты: `book_recovery_confirm_test.go` с counting-spy-core:
+  `TestRestoreKeptHeld_InfoSuppressedOnRepeat` (AC-EDGE.5), `TestRestoreKeptHeld_InfoOnFilledChanged` (AC-EDGE.4).
+
+Проверки: go build + 2 юнит-теста PASS.
+
+## task-3.2 (ГОТОВО)
+Изменения:
+- `internal/trading_robot/supervisor/runner.go` — `defaultConvergeInterval` 30 c → `time.Minute`;
+  `converge` переведён на `time.NewTimer` с первым тиком через `convergeStartJitter(r.robotID, interval)`,
+  далее `timer.Reset(interval)`; новый helper `convergeStartJitter` — детерминированный fnv32а-hash
+  robotID по модулю интервала (НЕ от time.Now(), стабильный тест); импорт `hash/fnv`.
+- Тесты (`runner_test.go`): `TestConverge_DefaultInterval` (константа = 1 мин), `TestConverge_JitterOffsetsStart`
+  (различимые+стабильные смещения).
+
+Проверки: go build + 2 юнит-теста PASS.
+
+## Checkpoint phase-3 (критерии)
+- [x] повторное подтверждение held не пишет info при неизменном состоянии.
+- [x] converge сверяется по умолчанию раз в 1 мин со стартовым джиттером.
+F A S E - 3  D O N E

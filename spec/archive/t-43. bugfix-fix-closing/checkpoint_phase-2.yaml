@@ -1,0 +1,26 @@
+checkpoint:
+  phase: phase-2
+  name: "Retry размещения близ-ордера + эскалация (T-3)"
+  status: DONE
+  summary: "Executor.PlaceRetry (без RequestID-дедупа); интерфейс orderExecutor/supervisor.Executor +PlaceRetry; retry-петля в onStrategySignal с Warn-логом/backoff/удержанием pending; эскалации по N и Critical."
+  tasks:
+    - id: task-2.1
+      status: DONE
+      changes:
+        - "executor/executor.go: Place → внутренний place(); добавлен PlaceRetry (обход e.seen); Place-дедуп и persistOrder не менялись"
+      verification: "TestPlaceRetry_BypassesDedup; TestExecutor_DeduplicatesByRequestID сохранён"
+    - id: task-2.2
+      status: DONE
+      changes:
+        - "orderExecutor (facade.go) + PlaceRetry; supervisor.Executor (runner_wiring.go) + PlaceRetry; fakeExecutor (facade_test.go) + PlaceRetry/outcome со счётчиками rejectN/criticalN/failN"
+      verification: "go build ./internal/trading_robot/... ./internal/trading_robot/supervisor/..."
+    - id: task-2.3
+      status: DONE
+      changes:
+        - "facade.go: константы closePlaceMaxAttempts/backoff0/1; onStrategySignal ветвит open (applyPlaceResult, без retry) / close (placeCloseWithRetry); retry-петля: 1-я Place, далее PlaceRetry, критерий «заявка не создана» (err!=nil || !Success&&!Critical), !Success&&Critical → без retry эскалация, исчерпание → критическая эскалация; Warn-лог logCloseRetry; waitCloseBackoff уважает ctx"
+      verification: "AC-EDGE.6/4/8, AC-ERR.1/2/6"
+    - id: task-2.4
+      status: DONE
+      changes:
+        - "facade_test.go: TestFacade_CloseRetry_ReplacesOnce, TestFacade_CloseRetry_ExhaustEscalates, TestFacade_CloseCriticalNotRetried, TestFacade_CloseRetry_WarnLogOnRetry; logBuf WriteSyncer"
+      verification: "go test -race ./internal/trading_robot/position/ -run 'CloseRetry|CloseCritical|WarnLog' — ok"

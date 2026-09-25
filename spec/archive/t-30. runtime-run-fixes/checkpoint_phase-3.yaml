@@ -1,0 +1,36 @@
+phase: phase-3
+name: "Устойчивое восстановление позиций (точка: position)"
+status: DONE
+
+tasks:
+  - id: task-3.1
+    name: "Retry GetOrders в RestorePositions + параметры"
+    status: DONE
+    changes:
+      - internal/trading_robot/position/book_recovery.go:
+          - "Retry вокруг s.book.orders.GetOrders(ctx, accountID) в RestorePositions (d):
+             ограниченный loop с backoff; CRITICAL-эскалация (фасад) — только после исчерпания попыток."
+          - "Константы (единый источник): restoreOrdersMaxAttempts = 4 (первый вызов + до 3 ретраев),
+             restoreOrdersBackoff = [200,400,800]ms — resolved MINOR #2."
+          - "isRetryableOrderErr: по gRPC codes.Status — DeadlineExceeded/Unavailable/ResourceExhausted;
+             статус не извлекается → одна попытка (AC-EDGE.6). Проходит и по pkg/errors Cause()-цепочке
+             (pkg/errors не даёт Unwrap — ручной обход)."
+          - "ctx-отмена прерывает ретраи (select <-ctx.Done()) — не растягивают graceful-shutdown (req 9)."
+      - internal/trading_robot/position/helpers_test.go:
+          - "fakeOrders: добавлены failSeq (последовательные ошибки), calls (счётчик)."
+      - internal/trading_robot/position/book_recovery_retry_test.go (новый):
+          - "TestBook_RecoverGetOrders_RetryTransientThenSuccess (HAPPY.5): DeadlineExceeded → retry → успех, calls=2."
+          - "TestBook_RecoverGetOrders_NonRetryableSingleAttempt (EDGE.6): не-retryable → 1 вызов → ошибка."
+          - "TestBook_RecoverGetOrders_ExhaustedRetriesError (ERR.1): устойчивый Unavailable → MaxAttempts вызовов → ошибка."
+          - "TestBook_RecoverGetOrders_CtxCancelInterrupts: отменённый ctx → прерывание после 1 вызова."
+    ac_coverage: ["AC-HAPPY.5", "AC-EDGE.6", "AC-ERR.1"]
+    build: "go test ./internal/trading_robot/position/ exit 0"
+
+checkpoint:
+  description: "GetOrders ретраится по backoff; CRITICAL только после исчерпания."
+  criteria:
+    - "Транзиентный DeadlineExceeded ретраится, успех через 1–2 попытки (HAPPY.5)."
+    - "Не-retryable — одна попытка (EDGE.6); устойчивый — ошибка после исчерпания + эскалация (ERR.1)."
+    - "Семантика счётчика/задержек retry зафиксирована в едином источнике (resolved MINOR #2)."
+    - "ctx-отмена прерывает ретраи (не растягивают graceful-shutdown)."
+  all_done: true

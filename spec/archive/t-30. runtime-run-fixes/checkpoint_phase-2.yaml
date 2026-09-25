@@ -1,0 +1,71 @@
+phase: phase-2
+name: "Owner-guard в супервизоре (точка: supervisor.go)"
+status: DONE
+
+tasks:
+  - id: task-2.1
+    name: "failStart: краш-эскалация только владельцем"
+    status: DONE
+    changes:
+      - internal/trading_robot/supervisor/supervisor.go:
+          - "failStart: Runs.AmIOwner(runID, leaseOwnerInstance) ДО finishRun+MarkError (Q5/A5).
+             Невладелец → Warn + return (не Finish, не MarkError, не backoff) — финализирует новый владелец.
+             Сбой AmIOwner → консервативный Warn (AC-ERR.5)."
+      - internal/trading_robot/supervisor/supervisor_test.go:
+          - "TestSupervisor_Reconcile_StartFailure_NonOwner_SkipsFinalization (EDGE.5)."
+          - "TestSupervisor_Reconcile_StartFailure_AmIOwnerError_Conservative (ERR.5)."
+    ac_coverage: ["AC-EDGE.5", "AC-HAPPY.4", "AC-ERR.5"]
+
+  - id: task-2.2
+    name: "onTerm: финализация стопа/краша только владельцем"
+    status: DONE
+    changes:
+      - internal/trading_robot/supervisor/supervisor.go:
+          - "onTerm: AmIOwner-guard в начале (после снятия стейл-handle, ДО switch) для ВСЕХ веток
+             (last_day/stopped, lost/crash, lease_lost). Невладелец/sбой → Warn + return: run/статус не
+             финализируются (треб. 4: не затираем lease_until нового владельца)."
+      - internal/trading_robot/supervisor/supervisor_test.go:
+          - "TestSupervisor_OnTerm_NonOwner_SkipsFinalization (EDGE.5)."
+    ac_coverage: ["AC-EDGE.5", "AC-HAPPY.6"]
+
+  - id: task-2.3
+    name: "STOP-цикл reconcile: невладелец не гасит чужого runner'а"
+    status: DONE
+    changes:
+      - internal/trading_robot/supervisor/supervisor.go:
+          - "reconcile STOP-цикл: при AmIOwner=false/sбой невладелец снимает стейл-handle из active
+             (ClearRobot/HealthRegistry) БЕЗ runner.Stop(ReasonStopped) и БЕЗ MarkStopped — финализацию
+             довершает владелец/путь lease-lost (AC-EDGE.4)."
+      - internal/trading_robot/supervisor/supervisor_test.go:
+          - "TestSupervisor_StopCycle_NonOwner_NoStop (EDGE.4)."
+      - note: "AC-ERR.2 (сбой ListRunning) уже был реализован (reconcile прерывает тик без записи
+               статуса) и покрыт существующим TestSupervisor_Reconcile_ReadErrorSkipTick — изменений не требовалось."
+    ac_coverage: ["AC-EDGE.4", "AC-ERR.2"]
+
+  - id: task-2.4
+    name: "Путь старта: закрыть окно бесхозного движка (подход EDGE.9 — подтверждать владение до движка)"
+    status: DONE
+    changes:
+      - internal/trading_robot/supervisor/supervisor.go:
+          - "startRobot: MarkRunning (started→running owner-guarded) перенесён ДО NewRunner/Start.
+             ErrLeaseLost → finishRun(lease_lost) БЕЗ MarkError/backoff; движок ещё не создан →
+             бесхозный торгующий движок невозможен (AC-EDGE.9/ERR.4). Транзиентная (не-leaselost) ошибка
+             MarkRunning → Warn и продолжение (робот остаётся active, владение сохранено). ErrLeaseHeld →
+             движок не создаётся, active пуст, статус не пишется (AC-EDGE.11)."
+      - internal/trading_robot/supervisor/supervisor_lease_test.go:
+          - "TestSupervisor_Lease_MarkRunning_ErrLeaseLost_NotActive адаптирован: теперь движок НЕ
+             создаётся (NewRunner=0), Stop не нужен; finish lease_lost без MarkError."
+      - internal/trading_robot/supervisor/supervisor_test.go:
+          - "TestSupervisor_Start_ErrLeaseHeld_NoEngineNoStatus (EDGE.11)."
+    ac_coverage: ["AC-EDGE.9", "AC-ERR.4", "AC-EDGE.11"]
+    build: "go build ./internal/trading_robot/... ./cmd/trading_robot/ exit 0; go test ./internal/trading_robot/... зелёные"
+
+checkpoint:
+  description: "Все owner-guard'ы супервизора реализованы; окно бесхозного движка закрыто."
+  criteria:
+    - "Невладелец не Finish'ит чужой run и не пишет MarkError/MarkStopped (EDGE.5, failStart/onTerm/STOP-цикл)."
+    - "Владелец доводит краш до Finish(crashed)+MarkError+backoff (HAPPY.4) и штатный стоп до stopped без backoff (HAPPY.6)."
+    - "STOP-цикл невладельца не зовёт Stop(ReasonStopped)/MarkStopped (EDGE.4); ERR.2 закрыт (уже был)."
+    - "Владение подтверждается (started→running) ДО создания движка; промах → teardown lease_lost без MarkError/backoff (EDGE.9/ERR.4); ErrLeaseHeld-путь протестирован, active пуст, статус не пишется (EDGE.11)."
+    - "Сбой AmIOwner консервативен, процесс не роняется (ERR.5)."
+  all_done: true

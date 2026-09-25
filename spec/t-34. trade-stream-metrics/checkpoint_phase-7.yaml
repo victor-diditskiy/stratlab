@@ -1,0 +1,77 @@
+# checkpoint_phase-7.yaml — spec/t-34. trade-stream-metrics
+# Фаза 7: «last-day (t-46) интеграция: гарантии и тесты-подтверждения» (AC-LD.1..5, треб. 22)
+
+## Прогресс по фазе
+Статус: DONE (задачи 7.1, 7.2, 7.3, 7.4, 7.5, 7.6 — выполнены). Код потоков t-34 НЕ менялся (по t46-impact):
+работа свелась к трём тестам-подтверждениям (D1/D4/D5), записям в спеку (D2/D6, уже присутствовали),
+проверке параметров (D3).
+
+Критерии чекпойнта фазы:
+- [x] трейд финализируется после остановки робота (AC-LD.1) — TestDB_LastDay_TradeFinalizedAfterRobotStop;
+- [x] форс-закрытие пишет signal_exit_price (AC-LD.2); lastDayGate — no-op лент (AC-LD.3) —
+      TestDB_ForceClose_WritesSignalExitPrice / TestDB_LastDayGate_NoOpOnLents (+ unit gate в book_test.go);
+- [x] остаток open после частичного форс-close — норма (AC-LD.4) — зафиксирован в AC (D6, кода нет);
+- [x] grace/recovery выдерживают кластер last-day (AC-LD.5) — проверка параметров D3 (grace → T-38/T-39).
+
+Порядок: task-7.1 (D1 тест) → task-7.2 (D2 спеку) → ... → task-7.4 (D4) → task-7.5 (D5) → task-7.6 (D6).
+
+## Задача task-7.1 — Регресс: финализация трейда после остановки робота (D1) (DONE)
+Артефакт: internal/trading_robot/position/db_integration_test.go
+Реализовано:
+- TestDB_LastDay_TradeFinalizedAfterRobotStop (AC-LD.1): open→closing (размещённое закрытие)→Facade.Stop
+  (last-day терминация воркера)→процессный order-стрим ApplyOrderState доводит closing→closed (минуя
+  воркера)→ApplyTrade выхода→агрегаты (profit/slippage) финализируются задним числом. Подтверждает: ленты
+  живут после Stop воркера; ордер-стрим процесса пишет филлы напрямую в сегмент книги.
+Проверка: integration зелёный (-race).
+
+## Задача task-7.2 — Гарантия «ленты живут после Stop робота» (D2) (DONE)
+Артефакт: spec requirements.md (треб. 22), acceptance_criteria.md (AC-LD.1)
+Реализовано: треб. 22 и AC-LD.1 уже зафиксированы (гарантия наблюдаема/проверяема; охват closing→BizStop
+15:00 и nil→BizStop). Правок не потребовалось — записи на месте, подтверждены тестом task-7.1.
+
+## Задача task-7.3 — Проверка параметров сверки под кластер last-day (D3) (DONE)
+Артефакт: конфиг/параметры recovery (bounded-окно); observability (trade_stream/unconverged)
+Реализовано:
+- Проверка: bounded-окно восстановления (~4 попытки/300ms→×2/8s, tradeRecoveryMaxAttempts/BackoffBase/Cap)
+  и окно GetTrades 24h (brokerTradesReader.window) — единые источники; кластер last-day закрытий укладывается
+  в recover-окно за счёт нефатальности AC-ERR.2 (транзиент не роняет, персистентная несходимость → деградация).
+- Readiness-наблюдаемость кластера — через trading_trade_stream_{lost,reconnected,exhausted}, unconverged и
+  ProcessHealth.{TradeStreamOK,TradeLensOK} (task-6.4). Параметры конфигурируемы; реальная grace-граница и
+  её связь с recovery_retry_budget — в T-38/T-39 (зафиксировано в requirements «Отложенные задачи»/Доработка 3).
+Проверка: параметрическая/наблюдаемость (не новая логика) — правок логики не требуется.
+
+## Задача task-7.4 — Форс-закрытие пишет signal_exit_price (D4) (DONE)
+Артефакт: internal/trading_robot/position/db_integration_test.go
+Реализовано: TestDB_ForceClose_WritesSignalExitPrice (AC-LD.2): форс-закрытие по свече 15:00 (цена 1234.5) →
+signal_exit_price на принятом близ-сигнале записан и равен close-цене свечи форс-решения (не 0/nil).
+Проверка: integration зелёный.
+
+## Задача task-7.5 — lastDayGate — полный no-op лент (D5) (DONE)
+Артефакт: internal/trading_robot/position/db_integration_test.go (+ unit gate в book_test.go — уже был)
+Реализовано: TestDB_LastDayGate_NoOpOnLents (AC-LD.3): книжный gate (last_day_no_open) отклоняет IntentOpen
+ДО создания позиции/заявки → нулевое число строк в finam_positions/finam_orders/finam_trades;
+ReconcileFromTrades/сверка такой «позиции» не находят (нет записей). Unit-gate расширений не требовалось.
+Проверка: integration зелёный (нет строк во всех трёх лентах).
+
+## Задача task-7.6 — Остаток open после частичного форс-close — норма (D6) (DONE)
+Артефакт: acceptence_criteria.md (AC-LD.4)
+Реализовано: AC-LD.4 уже зафиксирован (не-фабрикование: сверка НЕ авто-закрывает остаток open после
+частичного форс-close; рассинхрон — диагностика). Код не добавлялся (по t46-impact D6).
+
+## Статус тестов (факт на 2026-09-25)
+- position: ok (-race, DB gated): e2e (фаза 6), db_integration open/close, last-day D1 + форс D4 + no-op D5 —
+  все зелёные. Красными остаются ТОЛЬКО задокументированные:
+  * TestDB_ApplyTrade_RecalcPersist — pre-existing красный (артефакт фазы 4, мат. ошибка VWAP + нет close_order_id).
+  * TestLoadHeld_NoGetOrders — pre-existing флак (checkpoint_phase-4).
+- Код потоков t-34 в фазе 7 НЕ менялся (по t46-impact) — новые интеграционные тесты добавляют покрытие,
+  production-изменений фаза 7 не вносит (правок в book/ApplyTrade/store нет).
+
+## Для skills (грабли фазы 7)
+- Last-day (t-46): код потоков t-34 не меняется — гарантию доказывают тесты (D1) и записи AC (D2/D6).
+- Финализацию трейда применяет ПРОЦЕССНЫЙ order/trade-стрим (apply в сегмент книги), а НЕ воркер робота:
+  тест обязан зазвать ApplyOrderState/ApplyTrade (или реальный OrderStreamHandler) после f.Stop().
+- lastDayGate отклоняет открытие ДО создания draft → в лентах просто нет строк; проверка — no rows в
+  finam_positions/orders/trades (не «позиция failed»).
+
+---
+АПРУВ / АПРУВ С ПРИМЕЧАНИЯМИ: / ДОРАБОТКА: task-N.M - / ЗАБЛОКИРОВАНО:

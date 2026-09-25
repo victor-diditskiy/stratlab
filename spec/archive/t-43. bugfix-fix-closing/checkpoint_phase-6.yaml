@@ -1,0 +1,19 @@
+checkpoint:
+  phase: phase-6
+  name: "Сверка тестов + сборка"
+  status: DONE
+  summary: "Сборка и тесты всех t-43-затронутых пакетов зелёные; остаточные failure — pre-existing/вне скоупа."
+  tasks:
+    - id: task-6.1
+      status: DONE
+      changes:
+        - "go build ./internal/trading_robot/... ./internal/events/... ./internal/price/... ./internal/store/... ./internal/monitoring/... ./internal/di/... — BUILD_OK"
+      verification: "сборка"
+    - id: task-6.2
+      status: DONE
+      changes:
+        - "go test -race ./internal/trading_robot/... — ok (position/executor/supervisor/engine/order_stream/helper/strategies); остальное: bench[build], position Ris kSizeInRequest, risk_management FixedAllocationRisk_DefaultSize — pre-existing/вне скоупа"
+        - "go test -race ./internal/events/... ./internal/price/provider/... — ok"
+        - "store T-5 инварианты (реальная БД): PASS"
+      verification: "полный прогон"
+  note: "Pre-existing, не трогали (документированы ранее): bench пакет (тест-только, не хватает GetOrderByID), TestBook_RiskSizeInRequest (риск-дефолт 1 vs 4), TestFixedAllocationRisk_DefaultSize. Flaky TestLoadHeld_NoGetOrders — порядок итерации мап в fake."

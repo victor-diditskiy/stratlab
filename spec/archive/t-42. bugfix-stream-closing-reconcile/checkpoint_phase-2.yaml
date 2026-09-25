@@ -1,0 +1,26 @@
+# Checkpoint phase-2 (t-42, баг №3 — создание сегмента по валидной метке)
+
+## Прогресс фазы
+- [x] task-2.1 order_apply.ApplyOrderState: ветка !known → подтверждение позиции по БД
+
+## task-2.1 (ГОТОВО)
+Изменения:
+- `internal/trading_robot/position/order_apply.go` `ApplyOrderState` — ветка `!known`-сегмента:
+  читать `GetPositionByID(ctx, positionID)`; позиция найдена и `RobotID == robotID` (string, не pointer)
+  → `Segment(robotID)` (идемпотентен, фасад переиспользует) + `applyOrderState` (монотонно, баг №3);
+  отсутствующая/чужая/пустой-`RobotID` позиция → прежний `ignored` (AC-EDGE-STREAM.1 / AC-EDGE.3);
+  сбой `GetPositionByID` → возврат ошибки (AC-ERR.1, событие не теряется тихо).
+- Тесты (`order_apply_test.go`): `TestApplyOrderState_UnknownRobotCreatesSegmentForRealPosition` (AC-HAPPY.5),
+  `_IgnoredForMissingPosition`, `_IgnoredForForeignRobot` (AC-EDGE.3), `_RaceSegmentPrecreatedByFacade` (AC-HAPPY.6),
+  `_UnknownRobotGetByIDFailure` (AC-ERR.1). Импорт `errors`.
+
+Проверки: go build + 5 юнит-тестов PASS.
+
+Соответствие:
+- requirements треб. 7 (сегмент по подтверждённой позиции) ✅, треб. 8 (ignored для чужой/отсутствующей) ✅,
+  треб. 9 (сбой чтения → ошибка) ✅.
+- acceptance: AC-HAPPY.5, AC-HAPPY.6 ✅; AC-EDGE.3 ✅; AC-ERR.1 ✅.
+- constraints: order_apply ветка !known ✅; Segment идемпотентен (переиспользование фасадом) ✅.
+- code-style ✅.
+
+F A S E - 2  D O N E

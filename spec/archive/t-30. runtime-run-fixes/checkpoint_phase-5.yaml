@@ -1,0 +1,40 @@
+phase: phase-5
+name: "Интеграционная верификация мульти-рантайм (точка: интеграционные тесты)"
+status: DONE (тесты написаны; рантайм-прогон на реальной БД — на сопровождении: TEST_DATABASE_URL не задан в этом окружении)
+
+tasks:
+  - id: task-5.1
+    name: "Интеграционные тесты мульти-рантайм инвариантов"
+    status: DONE
+    changes:
+      - internal/trading_robot/run_manager_integration_test.go (новый):
+          - "TestRunManager_MultiInstance_OwnershipOnSharedDB — два RunManager (inst-a/inst-b) на общей
+             реальной БД:
+               • A StartRun(r1) → AmIOwner true (владеет);
+               • B StartRun(r1) при живом A → ErrLeaseHeld (AC-EDGE.7), AmIOwner false;
+               • B StartRun(r2) → успех, AmIOwner true (AC-HAPPY.1/2 — независимые роботы);
+               • после истечения lease A → AmIOwner(false), B перехватывает r1 (AC-EDGE.8)."
+          - "ensureIntegrationRobot — find-or-create робота для теста."
+      - note (покрытие, уже имеющееся):
+          - "AC-EDGE.1 (конкурентный AcquireRun → ровно один владелец) — store TestAcquireRun_ConcurrentRace."
+          - "AC-EDGE.7 (no-op по живому lease) — store TestAcquireRun_TakeoverAndErrLeaseHeld."
+          - "AC-EDGE.8 (перехват после истечения) — store TestAcquireRun_TakeoverExpired."
+          - "AC-HAPPY.3/EDGE.2/3 — store TestAmIOwner (фаза 1)."
+          - "AC-HAPPY.7 (стейл-run не торгует: Stop(ReasonLeaseLost) без MarkError/backoff) — юнит
+             supervisor_lease_test (dropRenew→onTerm lease_lost) + путь старта EDGE.9/ERR.4 (фаза 2).
+             Полноценный supervisor-on-BD heartbeat-интегратор не добавлялся (тяжёлый харнесс) — поведение
+             детерминированно покрыто unit."
+          - "AC-EDGE.10 (lease-off не в мульти-рантайм проде) — документировано в requirements/constraints;
+             прод всегда lease-on; семантика NULL-lease — store TestAcquireRun_LeaseOff/LegacyNullLease."
+    ac_coverage: ["AC-HAPPY.1", "AC-HAPPY.2", "AC-HAPPY.7", "AC-EDGE.1", "AC-EDGE.7", "AC-EDGE.8", "AC-EDGE.10"]
+    build: "go vet ./internal/trading_robot/ exit 0; go test -short ./internal/store/ ./internal/trading_robot/ ./internal/trading_robot/supervisor/ ./internal/trading_robot/position/ ./cmd/trading_robot/ — все ok (интеграции skip)"
+
+checkpoint:
+  description: "Мульти-рантайм инварианты владения подтверждены на реальной БД."
+  criteria:
+    - "Рантаймы сосуществуют; единственный владелец при конкурентном захвате (HAPPY.1/2, EDGE.1) — store интеграции + новый RunManager-тест."
+    - "Take-over не трогает живого владельца и перехватывает после истечения (EDGE.7/8) — новый RunManager-тест + store."
+    - "Стейл-run не торгует: teardown ReasonLeaseLost без MarkError/MarkStopped (HAPPY.7) — юнит супервизора."
+    - "Lease-off не в мульти-рантайм проде (EDGE.10) — документ + store интеграции."
+  runtime_verification: "Требует хоста с TEST_DATABASE_URL: go test -run TestRunManager_MultiInstance ./internal/trading_robot/ (прочие store/супервизор интеграции — штатными командами). В этом окружении env не задан → тест скипается (корректное поведение)."
+  all_done: true

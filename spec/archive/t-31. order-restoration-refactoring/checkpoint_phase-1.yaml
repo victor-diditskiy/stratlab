@@ -1,0 +1,23 @@
+phase:
+  id: phase-1
+  name: "Семантика восстановления open|closing"
+  status: done
+
+task:
+  task-1.1:
+    status: done
+    name: "refactor: reconcileOpenClosing — фикс open/close семантики"
+    changes:
+      - "book_recovery.go: reconcileOpenClosing — в близ-ветке default добавлено: closing → failInconsistentClosing (failed + критическая эскалация), open → сверка открывающей (шаг 2)."
+      - "book_recovery.go: финальный fall-through «открывающей нет → phantom-open» заменён на restoreKeptHeld."
+      - "book_recovery.go: добавлены методы restoreKeptHeld и failInconsistentClosing (MarkFailed(\"closing_inconsistent\") + removeFromHeld + errors.Errorf)."
+      - "Обновлены doc-комментарии reconcileOpenClosing, RestorePositions, restorePhantomOpen (phantom — только при видимой терминальной открывающей)."
+
+verification:
+  build: "go build ./internal/trading_robot/... — OK (exit=0)"
+  tests: "go test position — красные ровно 2 теста (TestBook_RecoverOpen_PhantomWithoutOrders, TestBook_RecoverForeignRobotIgnored): ожидают failed, по фиксу стало open. Переписываются в task-2.1 (фаза-2)."
+  constraints:
+    - "open пустой дневной срез → keep (restoreKeptHeld) — реализовано"
+    - "closing пустой/терминальный близ → failInconsistentClosing (failed + ошибка) — реализовано"
+    - "open терминальный близ → сверка открывающей (шаг 2), статус не меняется — реализовано"
+    - "терминальная открывающая сегодня → phantom (restorePhantomOpen) — сохранено"

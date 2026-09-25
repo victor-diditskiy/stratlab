@@ -1,0 +1,33 @@
+phase:
+  id: phase-6
+  name: "RunManager-метрики и trading_db_up"
+  status: DONE
+  description: "Учёт запусков (trading_runs_active/trading_runs_finished_total) и разграничение «БД упала» от «0 роботов» (trading_db_up)."
+  notes: "Баланс активных запусков держит RunManager по контракту StartRun→MarkRunning→Finish (started+1, сдвиг started→running, running−1 + finished_total{status,exit_reason}). Пустая причина нормализуется к 'unknown'. trading_db_up выставляется в defer Collect: ошибка→0+collect_errors++, успех (даже с 0 роботов)→1."
+  tasks:
+    - id: task-6.1
+      name: "RunManager: trading_runs_active + trading_runs_finished_total"
+      status: DONE
+      ac_coverage: ["AC-HAPPY.14"]
+      changes:
+        - "internal/monitoring/run_metrics.go (НОВЫЙ): RunMetrics (trading_runs_active{status} gauge, trading_runs_finished_total{status,exit_reason} counter) + Metrics.NewRunMetrics()."
+        - "internal/trading_robot/run_manager.go: runsMetrics interface + SetRunsMetrics; StartRun→RunActive(+1), MarkRunning→сдвиг started→running, Finish→RunActive(−1)+RunFinished(status,reason)."
+        - "internal/di/robot_process.go: runMetrics := metricsM.NewRunMetrics(); c.RunManager().SetRunsMetrics(runMetrics)."
+    - id: task-6.2
+      name: "trading_db_up + trading_collect_errors_total в Collect"
+      status: DONE
+      ac_coverage: ["AC-HAPPY.15"]
+      changes:
+        - "internal/monitoring/metrics.go: поля dbUp/collectErrors, регистрация; Collect с именованным возвратом и defer — ошибка БД → db_up=0 + collect_errors++, успех → 1."
+    - id: task-6.3
+      name: "Тесты RunManager-метрик и db_up"
+      status: DONE
+      ac_coverage: ["AC-HAPPY.14","AC-HAPPY.15"]
+      changes:
+        - "internal/monitoring/run_metrics_test.go (НОВЫЙ): active/finished в /metrics; unknown-нормализация; db_up=0+collect_errors рост на closed-DB (без БД); db_up=1 на пустой живой БД (интеграционный)."
+        - "internal/trading_robot/robot_lifecycle_test.go: spyRunsMetrics; TestRunManager_RunsMetrics_Emitted — старт/сдвиг/завершение балансируют active и инкрементят finished (интеграционный, скип без TEST_DATABASE_URL)."
+  checkpoint:
+    description: "Учёт запусков полный (gauge балансируется, counter по статусу/причине); падение БД распознаётся отдельно от пустого состояния."
+    criteria:
+      - "go test monitoring — зелёные (db_up/collect_errors/run_metrics юнит без БД)"
+      - "trading_robot integration-test запусков — ok (скип локально без TEST_DATABASE_URL, прогон в CI)"

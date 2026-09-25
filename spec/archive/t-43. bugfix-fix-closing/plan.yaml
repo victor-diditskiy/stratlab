@@ -1,0 +1,380 @@
+plan:
+  name: "bugfix-fix-closing — серия багов закрытия"
+  jira_id: "t-43"
+  service: "finam-downloader"
+  spec_dir: "spec/t-43"
+  phases:
+    - id: phase-1
+      name: "Ядро закрытия: новый порядок «ордер → closing» (T-1)"
+      description: >
+        Перенос фиксации транзиента closing с сигнала на успех размещения близ-ордера:
+        onCloseSignal не ставит MarkClosing; applyCloseResult(success) ставит open→closing только пока позиция
+        ещё open (гард от гонки со стримом) и не на пустом OrderID; fail-ветка (RevertClosing) удалена.
+      tasks:
+        - id: task-1.1
+          name: "onCloseSignal: без MarkClosing (T-1.1/1.2)"
+          description: >
+            В book.go onCloseSignal убрать блок MarkClosing(open→closing) + снапшот closing/лог на сигнале;
+            сохранить гейты (reconciled/in_flight/no_position/PositionID), установку pending[symbol],
+            closeSizeOfLocked (чтение fill канона) и возврат ExecutionRequest воркеру. Позиция остаётся open
+            в БД и памяти (AC-HAPPY.1).
+          artifact: "internal/trading_robot/position/book.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading-position"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-EDGE.1"
+            - "AC-EDGE.2"
+          validation: "go build ./internal/trading_robot/... ; юнит-тест (первая часть TestClose_OrderCreated_ThenClosing) падает на старом ожидании closing-на-сигнале до правки теста"
+        - id: task-1.2
+          name: "applyCloseResult: success → MarkClosing + гарды (T-1.3/T-1.4)"
+          description: >
+            В book.go applyCloseResult изменить семантику на «только успех»: успех (OrderID не пуст) →
+            если позиция ещё open — MarkClosing(open→closing, close_order_id=res.OrderID) + снапшот closing + лог;
+            если уже closed стримом — снять pending, вернуть nil (no-op, AC-EDGE-STREAM-CLOSE);
+            пустой OrderID при Success → недостоверный успех → критическая ошибка (AC-EDGE.5);
+            ветку !res.Success → RevertClosing удалить (AC-ERR.7; отказ не доводится фасадом до applyCloseResult).
+          artifact: "internal/trading_robot/position/book.go"
+          depends_on: ["task-1.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading-position"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.2"
+            - "AC-EDGE.5"
+            - "AC-EDGE-STREAM-CLOSE"
+            - "AC-ERR.7"
+          validation: "go build; юнит book_closing_test.go: TestClose_OrderCreated_ThenClosing (2-я часть), TestClose_StreamClosedBeforeApply_MarkClosingSkipped, защита OrderID"
+        - id: task-1.3
+          name: "Тесты ядра закрытия (book_closing_test.go)"
+          description: >
+            Написать/пересмотреть юнит-тесты: TestClose_OrderCreated_ThenClosing (ордер→closing, не на сигнале;
+            success→closing), TestClose_StreamClosedBeforeApply_MarkClosingSkipped (гонка), защита от пустого
+            OrderID при Success; пересмотреть/удалить TestBook_ApplyCloseRevertsToOpenOnFailure (fail-путь уходит
+            в фасад). Привести существующие кейсы t-27/t-32 к новому порядку (closing ставится при успехе).
+          artifact: "internal/trading_robot/position/book_closing_test.go"
+          depends_on: ["task-1.2"]
+          skills_to_load:
+            - "core/testing"
+            - "domain/trading-position"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.2"
+            - "AC-EDGE.5"
+            - "AC-EDGE-STREAM-CLOSE"
+          validation: "go test ./internal/trading_robot/position/... -run 'Close'"
+      checkpoint:
+        description: "Проверить новый порядок «ордер → closing» и удаление fail-ветки."
+        criteria:
+          - "onCloseSignal не вызывает MarkClosing; закрытие фиксируется только в applyCloseResult(success)"
+          - "applyCloseResult не вызывает RevertClosing на отказе и не MarkClosing из уже-closed позиции"
+          - "При пустом OrderID при Success closing не фиксируется"
+          - "Юнит-тесты ядра проходят (-race для async)"
+
+    - id: phase-2
+      name: "Retry размещения близ-ордера + эскалация (T-3)"
+      description: >
+        Надёжное повторное размещение близ-ордера без подавления дедупом Executor по RequestID: новый метод
+        PlaceRetry, retry-петля в фасаде (1-я Place, 2-я..N PlaceRetry), критерий «заявка не создана», удержание
+        pending, критическая эскалация после N отказов; !Success && Critical → не retry.
+      tasks:
+        - id: task-2.1
+          name: "Executor.PlaceRetry (размещение без RequestID-дедупа)"
+          description: >
+            В executor/executor.go добавить метод PlaceRetry(ctx, req): как Place (размещение + persistOrder +
+            result), но БЕЗ подавления дубликатом по RequestID (обходит e.seen). Обычный Place и его дедуп не менять.
+            Тест executor_test.go: TestPlaceRetry_BypassesDedup (2-й PlaceRetry с тем же RequestID → реальный вызов
+            брокера; Place-дедуп сохранён, TestExecutor_DeduplicatesByRequestID остаётся валиден).
+          artifact: "internal/trading_robot/executor/executor.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading-executor"
+          context_budget: medium
+          ac_coverage:
+            - "AC-EDGE.6"
+          validation: "go test ./internal/trading_robot/executor/... -run 'PlaceRetry|Deduplicates'"
+        - id: task-2.2
+          name: "Интерфейс orderExecutor + провод (+PlaceRetry)"
+          description: >
+            Добавить PlaceRetry в интерфейс orderExecutor (facade.go:44) и в fakeExecutor (facade_test.go);
+            обеспечить удовлетворение интерфейсу в проводе: тип, передаваемый через supervisor.Executor
+            (runner_wiring.go:29), обязан нести PlaceRetry (добавить в интерфейс) ЛИБО BuildFacade работает с
+            конкретным *executor.Executor. Зафиксировать вариант и убедиться в компиляции портала.
+          artifact: "internal/trading_robot/position/facade.go"
+          depends_on: ["task-2.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading-executor"
+          context_budget: medium
+          ac_coverage: []
+          validation: "go build ./internal/trading_robot/... ./internal/trading_robot/supervisor/..."
+        - id: task-2.3
+          name: "Retry-петля в onStrategySignal + эскалация"
+          description: >
+            В facade.go onStrategySignal для close-intent: 1-я попытка Place, при «заявка не создана» (err != nil
+            ИЛИ !Success && !Critical) retry до N=3 (backoff closePlaceBackoff0/1, уважение ctx.Done()); !Success &&
+            Critical → не retry, критическая эскалация (существующий AC-ERR.2); pending[symbol] удерживается всё
+            время retry; после N отказов — снять pending, критическая эскалация (onFatal), позиция остаётся open;
+            успех → только тогда HandleExecutionResult → applyCloseResult. Константы closePlaceMaxAttempts/
+            closePlaceBackoff0/closePlaceBackoff1 в facade. Логирование: каждая retriable-попытка — Warn
+            (robot_id/robot_name/run_id/symbol, попытка (i/N), backoff, reason); успех после ≥1 retry — Info/Warn
+            «placed after N attempt(s)»; терминальное исчерпание — Error в эскалации (T-3.4).
+          artifact: "internal/trading_robot/position/facade.go"
+          depends_on: ["task-2.2"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading-executor"
+            - "domain/trading-position"
+          context_budget: high
+          ac_coverage:
+            - "AC-EDGE.4"
+            - "AC-EDGE.6"
+            - "AC-EDGE.8"
+            - "AC-ERR.1"
+            - "AC-ERR.2"
+            - "AC-ERR.6"
+          validation: "go build; юнит facade_test.go (retry+pending-гейт, !Success&&Critical, исчерпание, Warn-лог) и book_closing_test.go: TestClose_PlaceFail_Retries_ThenEscalate"
+        - id: task-2.4
+          name: "Тесты фасада/retry"
+          description: >
+            Написать/дополнить facade_test.go: ретраи реально вызывают брокера (PlaceRetry), pending удерживается
+            на время retry и снимается на терминальном исходе, !Success&&Critical→эскалация без retry, успех на
+            retry → applyCloseResult(success) → closing. Проверка Warn-логирования на retriable-попытках через
+            zap-наблюдатель (AC-EDGE.8): после отказа появляется запись уровня Warn с полями попытка (i/N)/backoff/
+            reason. Дополнить book_closing_test.go TestClose_PlaceFail_Retries_ThenEscalate (после N отказов —
+            эскалация, позиция open, pending снят).
+          artifact: "internal/trading_robot/position/facade_test.go"
+          depends_on: ["task-2.3"]
+          skills_to_load:
+            - "core/testing"
+            - "domain/trading-executor"
+          context_budget: medium
+          ac_coverage:
+            - "AC-EDGE.4"
+            - "AC-EDGE.6"
+            - "AC-EDGE.8"
+            - "AC-ERR.1"
+            - "AC-ERR.2"
+            - "AC-ERR.6"
+          validation: "go test -race ./internal/trading_robot/position/... -run 'Close|Retry'"
+      checkpoint:
+        description: "Retry реально переразмещает близ-ордер и корректно эскалирует."
+        criteria:
+          - "PlaceRetry размещает без подавления по RequestID; Place-дедуп сохранён"
+          - "pending удерживается всё время retry и снимается на терминальном исходе"
+          - "!Success && Critical → эскалация без retry; после N отказов — критическая эскалация, позиция open"
+          - "Тесты retry/эскалации проходят (-race)"
+
+    - id: phase-3
+      name: "Fallback-атрибуция локальных заявок (T-2)"
+      description: >
+        Восстановление find близ/открывающей заявки приоритетно по локальной finam_orders (position_id),
+        устойчиво к расхождению ключа OrderId/ExecId и к пустой брокерской comment-метке (в т.ч. окно
+        «близ создан, позиция ещё open»).
+      tasks:
+        - id: task-3.1
+          name: "RestorePositions/byPos: источник локальных заявок (склейка)"
+          description: >
+            В book_recovery.go при построении набора заявок позиции добавить источник помимо брокерского
+            comment: приоритетно GetOrdersByPositionID(p.ID) (локальная finam_orders, position_id); GetOrderByID
+            (order_id) — только доп. признак. Задать единое представление и приоритет слияния брокерских
+            ([]BrokerOrder) и локальных ([]*store.FinamOrder) кандидатов (МИНОР из verification): локальные —
+            как доп. кандидаты при пустой/непарсимой брокерской метке; сохранить current-поведение при корректном
+            comment. Сторона — из локальной записи.
+          artifact: "internal/trading_robot/position/book_recovery.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading-position"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.4"
+          validation: "go build; юнит book_reconciled_test.go: TestRestore_CloseOrderViaLocalFallback"
+        - id: task-3.2
+          name: "reconcileOpenClosing/reconcileOpening: fallback-классификация"
+          description: >
+            Применить fallback-источник симметрично к заявкам: в reconcileOpenClosing (закрывающая и открывающая
+            ветки, в т.ч. окно «близ создан, позиция open» → restoreCloseActive/closed) и в reconcileOpening (открывающая
+            без comment → восстановление open/opening по классификации, а не тихий failed).
+          artifact: "internal/trading_robot/position/book_recovery.go"
+          depends_on: ["task-3.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading-position"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.4"
+            - "AC-HAPPY.5"
+            - "AC-EDGE.3"
+            - "AC-EDGE.1"
+          validation: "go build; юнит book_reconciled_test.go: opening-fallback, close-no-comment"
+        - id: task-3.3
+          name: "Тесты fallback-атрибуции + интеграция рестарт-окна"
+          description: >
+            Юнит book_reconciled_test.go: TestRestore_CloseOrderViaLocalFallback (близ/открывающая без comment найден
+            по position_id), opening-fallback (AC-EDGE.3). Интеграция (реальная БД, TEST_DATABASE_URL): рестарт-окно
+            «близ создан в finam_orders, позиция open → восстановление closing/closed БЕЗ дубля SELL» (AC-HAPPY.5).
+          artifact: "internal/trading_robot/position/book_reconciled_test.go"
+          depends_on: ["task-3.2"]
+          skills_to_load:
+            - "core/testing"
+            - "domain/trading-position"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.4"
+            - "AC-HAPPY.5"
+            - "AC-EDGE.3"
+          validation: "go test ./internal/trading_robot/position/... ; go test ./internal/store/... с TEST_DATABASE_URL"
+      checkpoint:
+        description: "Восстановление находит близ/открывающую заявку без брокерской метки."
+        criteria:
+          - "Заявка видима по position_id даже при пустом/непарсимом comment"
+          - "Сверка не фейлит и не откатывает тихо: close активна/исполнена, opening восстанавливается"
+          - "Рестарт-окно: позиция восстановлена closing/closed без дубля SELL (интеграция)"
+
+    - id: phase-4
+      name: "Терминальная близ-заявка → критическая остановка (T-4)"
+      description: >
+        Единая семантика для принятой, но не исполненной близ-заявки (REJECTED/CANCELED, fill=0) на live-пути и
+        сверке-пути: closing → open (RevertClosing) + критическая эскалация; прямой closing→failed не вводится.
+      tasks:
+        - id: task-4.1
+          name: "applyCloseRejected → критическая эскалация (live)"
+          description: >
+            В order_apply.go applyCloseRejected: RevertClosing → open + возврат критической ошибки наверх
+            (вместо тихого nil) — фасад эскалирует робота. Тест order_apply_test.go: TestCloseRejectedEscalates
+            (принят→REJECTED/CANCELED fill=0 → RevertClosing + остановка).
+          artifact: "internal/trading_robot/position/order_apply.go"
+          depends_on: ["task-1.2"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading-position"
+            - "domain/order-management"
+          context_budget: medium
+          ac_coverage:
+            - "AC-ERR.3"
+          validation: "go test ./internal/trading_robot/position/... -run 'CloseRejected'"
+        - id: task-4.2
+          name: "failInconsistentClosing → RevertClosing + эскалация (сверка)"
+          description: >
+            В book_recovery.go заменить поведение failInconsistentClosing (MarkFailed из closing → ErrPositionInvalidTransition,
+            корень бага №1) на: RevertClosing(closing→open) + критическая эскалация; НЕ вызывается MarkFailed из closing.
+            Тест book_reconciled_test.go: TestRestore_TerminalClose_Escalates.
+          artifact: "internal/trading_robot/position/book_recovery.go"
+          depends_on: ["task-3.2"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading-position"
+          context_budget: medium
+          ac_coverage:
+            - "AC-ERR.4"
+            - "AC-EDGE.1"
+          validation: "go test ./internal/trading_robot/position/... -run 'TerminalClose|Reconcile'"
+      checkpoint:
+        description: "Терминальная неисполненная близ-заявка не даёт invariant-бага и эскалирует робота."
+        criteria:
+          - "Ни live-, ни сверка-путь НЕ делают closing→failed (нет ErrPositionInvalidTransition)"
+          - "Оба пути: RevertClosing → open + критическая эскалация робота"
+          - "Тесты AC-ERR.3/AC-ERR.4 проходят"
+
+    - id: phase-5
+      name: "Инварианты переходов store (T-5) — только тесты"
+      description: "Подтвердить, что MarkFailed не допускает closing→failed, а closing→open→failed валидна; prod-логика position_store.go не меняется."
+      tasks:
+        - id: task-5.1
+          name: "Интеграционные тесты переходов"
+          description: >
+            В internal/store/db_integration_test.go (реальная БД, TEST_DATABASE_URL): MarkFailed из closing →
+            ErrPositionInvalidTransition; closing→open (RevertClosing) → failed — валидна; MarkClosing open→closing и
+            RevertClosing closing→open — валидны. Существующий тест transitions обновить под новый порядок.
+          artifact: "internal/store/db_integration_test.go"
+          depends_on: ["task-1.2"]
+          skills_to_load:
+            - "core/testing"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage:
+            - "AC-ERR.5"
+          validation: "go test ./internal/store/... -run 'Transition|Invariant' с TEST_DATABASE_URL"
+      checkpoint:
+        description: "Store-инварианты переходов состояния не изменены и подтверждены тестами."
+        criteria:
+          - "closing→failed остаётся ErrPositionInvalidTransition"
+          - "closing→open→failed валидна"
+          - "Методы position_store.go в прод-логике не изменены"
+
+    - id: phase-6
+      name: "Сверка существующих тестов + сборка"
+      description: "Финальная проверка: существующие тесты t-27/t-32, завязанные на порядок «closing до заявки», приведены к новому; весь модуль собирается и тесты проходят."
+      tasks:
+        - id: task-6.1
+          name: "Обновление тестов «closing до заявки» + полный прогон"
+          description: >
+            Пересмотреть и привести к новому порядку (T-1) тесты t-27/t-32 в book_closing_test.go,
+            book_reconciled_test.go, order_apply_test.go, book_test.go, facade_test.go, ставшие невалидными из-за
+            переноса MarkClosing на успех размещения (в т.ч. TestBook_ApplyCloseRevertsToOpenOnFailure). Затем
+            go build ./... и go test ./internal/trading_robot/... ./internal/events/... ./internal/price/provider/...
+            (+ store-интеграция с TEST_DATABASE_URL). Дополнительно — покрытие МИНОР-byPos остаётся покрытым.
+          artifact: "internal/trading_robot/position/"
+          depends_on: ["task-1.3", "task-2.4", "task-3.3", "task-4.1", "task-4.2"]
+          skills_to_load:
+            - "core/testing"
+          context_budget: high
+          ac_coverage: []
+          validation: "go build ./... ; go test ./internal/trading_robot/... ./internal/events/... ./internal/price/provider/... ; store-интеграция"
+      checkpoint:
+        description: "Готовность к финальной верификации всего скоупа задачи."
+        criteria:
+          - "Существующие тесты порядка «closing до заявки» приведены к новому и проходят"
+          - "go build ./... без ошибок; юнит + store-интеграция зелёные"
+          - "AC: HAPPY 1-5, EDGE 1-6+STREAM-CLOSE, ERR 1-7 — покрыты"
+    - id: phase-7
+      name: "Правки по финальной верификации (F.1/F.2)"
+      description: >
+        Два минорных замечания final-verification: (F.1) поле backoff в Warn-логе близ-retry логировать;
+        (F.2) placeCloseWithRetry снимает pending[symbol] перед критической эскалацией.
+      tasks:
+        - id: task-7.1
+          name: "F.1 — backoff-поле в logCloseRetry (AC-EDGE.8)"
+          description: >
+            В facade.go logCloseRetry добавить zap.Duration("backoff", ...): задержка до следующей попытки
+            (closePlaceBackoff0/1 по номеру попытки, согласована с waitCloseBackoff). Расширить
+            TestFacade_CloseRetry_WarnLogOnRetry проверкой поля backoff.
+          artifact: "internal/trading_robot/position/facade.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading-position"
+          context_budget: low
+          ac_coverage:
+            - "AC-EDGE.8"
+          validation: "go test ./internal/trading_robot/position/ -run 'CloseRetry_WarnLog'"
+        - id: task-7.2
+          name: "F.2 — снятие pending на критической эскалации близ-retry (AC-ERR.1/7)"
+          description: >
+            В facade.go placeCloseWithRetry перед каждым критическим return (исчерпание по err/по !Success,
+            и !Success && Critical) снять pending[symbol] хелпером clearPending (не конфликтует с AC-EDGE.4 —
+            снятие только после исчерпания). Расширить TestFacade_CloseRetry_ExhaustEscalates проверкой
+            снятия pending.
+          artifact: "internal/trading_robot/position/facade.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading-position"
+          context_budget: low
+          ac_coverage:
+            - "AC-ERR.1"
+            - "AC-ERR.7"
+          validation: "go test ./internal/trading_robot/position/ -run 'CloseRetry_Exhaust|CloseRetry_WarnLog|CloseCritical'"
+      checkpoint:
+        description: "Оба минорных замечания финальной верификации закрыты."
+        criteria:
+          - "Warn-лог близ-retry содержит поле backoff (AC-EDGE.8)"
+          - "pending[symbol] снят при критической эскалации близ-retry (AC-ERR.1/7)"
+          - "go build ./internal/trading_robot/... ; юнит-тесты position зелёные"

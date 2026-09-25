@@ -1,0 +1,86 @@
+# Checkpoint phase-1 (t-42, баг №2 — атрибуция по двум ключам OrderId/ExecId)
+
+## Прогресс фазы
+- [x] task-1.1 store: колонка exec_id + домен FinamOrder.ExecID + scan/insert
+- [x] task-1.2 order_store: dual-key-матч + write-through + связка
+- [x] task-1.3 события несут оба id: events.ExecID + convertOrderState + GetOrders-путь
+- [x] task-1.4 executor.persistOrder: непустой order_id + exec_id
+
+## task-1.1 (ГОТОВО)
+Изменения:
+- `migrations/20260916000001_add_finam_orders_exec_id.sql` — `ALTER TABLE finam_orders ADD COLUMN exec_id TEXT`
+  (nullable; order_id остаётся ключом строки; backfill НЕ выполняется — AC-EDGE.2).
+- `internal/store/finam_order.go` — поле `FinamOrder.ExecID string` (связка OrderId/ExecId одной заявки).
+- `internal/store/order_store.go` — `orderColumns`/`orderScan`/`CreateOrder` включают `exec_id`
+  (INSERT пишет оба поля вместе с обработкой $1..$11).
+- `internal/store/order_store_exec_id_test.go` — integration-тесты:
+  `TestOrderStore_CreateOrder_StoresBothIDs` (AC-HAPPY.2 persist двух ключей + AC-ERR.3 идемпотентность),
+  `TestOrderStore_CreateOrder_EmptyExecID` (AC-EDGE.2 — NULL без backfill).
+
+Проверки:
+- `go build ./internal/store/... ./internal/trading_robot/... ./internal/events/...` — OK.
+- `make test-db-migrate-up` — миграция применилась к shares_analyzer_test.
+- `go test ./internal/store/ TestOrderStore_CreateOrder*` — PASS (оба новых теста).
+
+Соответствие:
+- requirements: треб. 1 (колонка + поле) ✅; треб. 6 (не backfill) ✅.
+- acceptance: AC-HAPPY.2 (store-часть готово, полное — после task-1.4), AC-ERR.3 ✅, AC-EDGE.2 ✅.
+- constraints: миграция, домен, scan/insert ✅. code-style ✅.
+
+## task-1.2 (ГОТОВО)
+Изменения:
+- `internal/store/order_store.go` — `GetOrderByID(ctx, orderID, execID)` и `UpdateOrderFilledQuantity(ctx, orderID, execID, filled)`
+  матчатся по dual-key: helper `orderDualKeyWhere()` = `(( $1<>'' AND (order_id=$1 OR exec_id=$1)) OR ($2<>'' AND (order_id=$2 OR exec_id=$2)))`
+  (guard от пустых ключей, AC-EDGE.1); `GetOrderByID` при найденной записи дописывает пустой exec_id из
+  события (связка, AC-HAPPY.3; условие empty-or-null, т.к. CreateOrder пишет '');
+  write-through монотонный (только рост, AC-HAPPY.4); ошибка возвращается (AC-ERR.2).
+- `internal/trading_robot/position/shared.go` — интерфейс `localOrders` dual-key (сигнатуры обновлены);
+  поле `BrokerOrder.ExecID` добавлено (нужно для book_recovery.go:619, заполнение адаптером — task-1.3).
+- `internal/events/types.go` — поле `OrderStateEvent.ExecID` (контракт, task-1.3 докомплектует продюсеры).
+- `internal/trading_robot/position/order_apply.go` — вызовы GetOrderByID/UpdateOrderFilledQuantity с ev.ExecID.
+- `internal/trading_robot/position/book_recovery.go:619` — вызов с openOrder.ExecID.
+- Тесты: `helpers_test.go` (fakeLocalOrders dual-key), `bench/tradepath_bench_test.go` (signatures+GetOrderByID),
+  store-тесты (order_store_filled_test.go, trading_robot_stores_integration_test.go, robot_infra_store_test.go,
+  order_store_exec_id_test.go) — сигнатуры обновлены; новый `TestOrderStore_GetOrderByID_MatchesEitherID`.
+
+Проверки:
+- `go build` затронутых пакетов — OK (bench собран).
+- `go test ./internal/store/ TestOrderStore*` — PASS (включая новый dual-key тест).
+
+Соответствие:
+- requirements треб. 4 (dual-key матч + ошибка write-through) ✅, треб. 5 (дописывание связки) ✅, треб. 3 (ExecID события — контракт; продюсеры в task-1.3).
+- acceptance: AC-HAPPY.1 ✅ (integration), AC-HAPPY.3 ✅, AC-HAPPY.4 ✅, AC-ERR.2 ✅, AC-EDGE.1 (guard) ✅.
+- constraints: общий матчинг GetOrderByID/UpdateOrderFilledQuantity ✅; связка дописывается ✅.
+- code-style ✅.
+
+Замечание: `TestBook_RiskSizeInRequest` падает в репо — ПРЕДСУЩЕСТВУЮЩЕЕ, из незакоммиченных правок book.go/risk (вне области t-42); мои изменения его не затрагивают.
+
+## task-1.3 (ГОТОВО)
+Изменения:
+- `internal/events/types.go` — `OrderStateEvent.ExecID` (контракт; объявлено уже в task-1.2).
+- `internal/trading_robot/order_stream/real_order_streaming.go` — `convertOrderState` кладёт `OrderID=GetOrderId()`
+  и `ExecID=GetExecId()` (связка OrderId/ExecId).
+- `internal/di/robot_process.go` — адаптер `brokerOrderReader.GetOrders` заполняет `ExecID=st.ExecId`.
+- `internal/trading_robot/position/order_apply.go` — `brokerOrderToEvent` кладёт `ExecID=bo.ExecID`
+  (GetOrders-путь = единый инпут с live-стримом, dual-key-матч в fallback).
+- `internal/trading_robot/position/book_recovery.go` — `localOrderToBrokerOrder` кладёт `ExecID=lo.ExecID`
+  (restore write-through dual-key).
+- Тесты: `real_order_streaming_test.go` `TestConvertOrderState_CarriesBothIDs`; `order_apply_test.go`
+  `TestBrokerOrderToEvent_CarriesBothIDs`.
+
+Проверки: go build + юнит-тесты PASS.
+
+## task-1.4 (ГОТОВО)
+Изменения:
+- `internal/trading_robot/executor/executor.go` `persistOrder` — `OrderID: orderIDOf(state)` (непустой),
+  `ExecID: state.ExecId` (связка OrderId/ExecId).
+- Тесты: расширен `TestExecutor_SellSideAndExecIDFallback` (только-ExecId → exec_id тоже);
+  новый `TestExecutor_PersistWritesExecIDWithBothIDs`.
+
+Проверки: go build + executor-тесты PASS.
+
+## Checkpoint phase-1 (критерии)
+- [x] exec_id хранится (миграция+домен+persist) и матчится (order_store) по OrderId или ExecId.
+- [x] все продюсеры событий (stream convertOrderState + GetOrders brokerOrderToEvent) несут оба id.
+- [x] UNIQUE(order_id) сохранён; fill монотонен; связка дописывается; AC-HAPPY.1-4, AC-ERR.2/3 выполнены.
+F A S E - 1  D O N E

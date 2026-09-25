@@ -1,0 +1,428 @@
+plan:
+  name: "Наблюдаемость роботов — метрики и хелсчеки"
+  jira_id: "t-26"
+  service: "finam-downloader"
+  spec_dir: "spec/t-26. robot-metrics"
+  phases:
+    - id: phase-1
+      name: "Health-конфиг (пороги/интервалы) + DI"
+      description: "Блок health: в конфиге процесса (порог staleness, окна, TTL, интервал) с дефолтами и валидацией — фундамент для staleness и robot_ready."
+      tasks:
+        - id: task-1.1
+          name: "HealthConfig: тип + дефолты + ApplyYAML + Validate"
+          description: "internal/config/health.go: HealthConfig (price_staleness_threshold, ready_fatal_window, schedule_cache_ttl, bootstrap_window, health_interval), DefaultHealthConfig, ApplyYAML, Validate (<=0 → ошибка). Тип и стиль — как config/supervisor.go (rawDuration, yaml-блок)."
+          artifact: "internal/config/health.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.9"
+          validation: "go build ./internal/config; unit на дефолты/валидацию"
+        - id: task-1.2
+          name: "Провязка health в RobotProcessConfig/ApplyProcessConfig"
+          description: "di/robot_process.go: поле Health в RobotProcessConfig (дефолт DefaultHealthConfig), applyHealthBlock из подузла `health:` YAML (по аналогии с applySupervisorBlock), Validate health после применения; невалидный блок → ошибка старта."
+          artifact: "internal/di/robot_process.go"
+          depends_on: ["task-1.1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.9"
+          validation: "unit ApplyProcessConfig + health block (дефолты при отсутствии; ошибка при <=0)"
+        - id: task-1.3
+          name: "Тесты health-конфига"
+          description: "internal/config/health_test.go, internal/di/robot_process_test.go: дефолты, yaml-парсинг, невалидные значения → ошибка (AC-EDGE.5)."
+          artifact: "internal/config/health_test.go"
+          depends_on: ["task-1.2"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.9"
+            - "AC-EDGE.5"
+          validation: "go test ./internal/config/... ./internal/di/..."
+      checkpoint:
+        description: "health-блок парсится/валидируется; эталон причины старта (фаза 1). Открыта метрика прогресса Шага 4."
+        criteria:
+          - "go test ./internal/config/... ./internal/di/... — зелёные"
+          - "DefaultHealthConfig + ApplyYAML/Validate покрыты юнитами"
+
+    - id: phase-2
+      name: "M2 — robotID-атрибуция пути сделки + унификация нейминга (trading_*)"
+      description: "Переименование уже эмиттящихся метрик к схеме trading_* (блок M) и добавление лейбла robot во все метрики пути сделки вместе с call-site провазками robotID."
+      tasks:
+        - id: task-2.1
+          name: "Ренейм коллекторов TradingRecorder к trading_*"
+          description: "monitoring/metrics.go: сигнальные/исполнительные/длительности → trading_signal_*/trading_execution_*/trading_order_place_duration_seconds/trading_position_restore_duration_seconds (добавить лейбл {robot}); async_robot_* → trading_async_*; trading_robot_runs_*→trading_runs_*; trading_robot_errors_total(gauge)→trading_runs_errored; trading_robots_total→trading_robots; снять _total с gauge'ов. Векторы получают robot (первый) + symbol. Старые имена НЕ эмиттятся."
+          artifact: "internal/monitoring/metrics.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "domain/async-bus"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.2"
+          validation: "review; integration греп /metrics — только trading_*-имена пути сделки"
+        - id: task-2.2
+          name: "Call-site фасада: провазка robotID в рекордер сигналов/восстановления"
+          description: "position/shared.go (интерфейс metricsRecorder) + facade.go: SignalPublished(robotID,symbol), SignalRejected(robotID,symbol,reason) с фактическим использованием robotID (не _), PositionRestoreObserve(robotID,symbol,sec); фасад форсирует свой robotID."
+          artifact: "internal/trading_robot/position/shared.go"
+          depends_on: ["task-2.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading-position"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-EDGE.1"
+          validation: "go build ./...; юнит на robotID-лейбле SignalPublished/SignalRejected"
+        - id: task-2.3
+          name: "Call-site исполнителя: robotID в рекордер исполнения"
+          description: "executor/executor.go: интерфейс metricsRecorder + провазка robotID (через сигнал/фасад) в ExecutionRequested/Succeeded/Failed(robotID,symbol) и OrderPlaceObserve(robotID,symbol,sec)."
+          artifact: "internal/trading_robot/executor/executor.go"
+          depends_on: ["task-2.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading-executor"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.1"
+          validation: "go build ./...; юнит на execution_* с robotID"
+        - id: task-2.4
+          name: "Тесты M2-атрибуции (call-site + шаблон)"
+          description: "metrics_test.go + facade_test.go/executor_test.go: два робота на один символ дают отдельные ряды {robot=A},{robot=B} (AC-EDGE.1); греп /metrics не содержит старых имён (AC-HAPPY.2)."
+          artifact: "internal/monitoring/metrics_test.go"
+          depends_on: ["task-2.2", "task-2.3"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.2"
+            - "AC-EDGE.1"
+          validation: "go test ./internal/monitoring/... ./internal/trading_robot/..."
+      checkpoint:
+        description: "Все метрики пути сделки несут robot; старые имена отсутствуют на /metrics; shared-stream не сливает ряды."
+        criteria:
+          - "go test ./internal/monitoring/... ./internal/trading_robot/position/... ./internal/trading_robot/executor/... — зелёные"
+          - "греп /metrics: нет signals_*/execution_*/async_robot_*/order_place_duration_seconds без trading_"
+
+    - id: phase-3
+      name: "Control-plane метрики супервизора"
+      description: "Метрики реконсиляции и ЖЦ роботов супервизора с атрибуцией robot, включая желаемое vs фактическое и чистку лейблов при удалении."
+      tasks:
+        - id: task-3.1
+          name: "Набор коллекторов супервизора"
+          description: "monitoring (NewSupervisorMetrics): trading_reconcile_runs_total{result}, trading_reconcile_duration_seconds{result}, trading_reconcile_errors_total, trading_robot_active{robot}, trading_robot_desired_running{robot}, trading_robot_start_attempts_total, trading_robot_start_errors_total{robot,reason}, trading_robot_stop_total{robot,reason}, trading_robot_crash_total{robot,reason}, trading_robot_restart_total, trading_robot_restart_backoff_seconds{robot}, trading_robot_c4_rejected_total{robot,symbol}. Регистрация один раз при старте."
+          artifact: "internal/monitoring/metrics.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.3"
+          validation: "review; unit-регистрация без дублей"
+        - id: task-3.2
+          name: "Эмиссия control-plane из цикла реконсиляции/ЖЦ"
+          description: "supervisor.go: на тике reconcile — increment/костыль reconcile_runs/duration/errors (ошибка ListRunning прерывает тик, ERR.2); на start/stop/crash/restart/backoff — соответствующие счётчики и gauge restart_backoff_seconds; active (реестр) vs desired_running (ListRunning); c4_rejected в момент отвергнутого C4."
+          artifact: "internal/trading_robot/supervisor/supervisor.go"
+          depends_on: ["task-3.1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.3"
+            - "AC-ERR.2"
+            - "AC-EDGE.4"
+          validation: "unit с фейками deps; пустой реестр → 0 без паники"
+        - id: task-3.3
+          name: "Чистка лейблов in-memory при удалении робота (J.30)"
+          description: "supervisor + рекордер: при удалении робота из реестра занулять/удалять label-сеты gauge'ов up/ready/active/staleness/backoff — кардинальность ограничена живыми роботами."
+          artifact: "internal/trading_robot/supervisor/supervisor.go"
+          depends_on: ["task-3.2"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.16"
+          validation: "unit: add→remove → label-сет робота исчез"
+        - id: task-3.4
+          name: "Тесты control-plane"
+          description: "supervisor_test.go: reconcile metrics, ЖЦ-счётчики, desired vs active, ERR.2 (ListRunning ошибка), EDGE.4 (пусто), чистка лейблов."
+          artifact: "internal/trading_robot/supervisor/supervisor_test.go"
+          depends_on: ["task-3.3"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.3"
+            - "AC-HAPPY.16"
+            - "AC-ERR.2"
+            - "AC-EDGE.4"
+          validation: "go test ./internal/trading_robot/supervisor/..."
+      checkpoint:
+        description: "Control-plane метрики эмиттятся корректно, ошибка ListRunning не роняет процесс, пустое желаемое состояние — 0 без паники."
+        criteria:
+          - "go test ./internal/trading_robot/supervisor/... — зелёные"
+          - "unit-покрытие reconcile/ЖЦ/чистка лейблов"
+
+    - id: phase-4
+      name: "Ценовые метрики провайдера"
+      description: "Метрики state провайдера (trading_price_stream_*) на существующих хуках onLost/reconnect/MaxAttempts с рассылкой всем владельцам символа."
+      tasks:
+        - id: task-4.1
+          name: "Эмиссия trading_price_stream_* на хуках провайдера"
+          description: "price/provider/realtime_provider.go: в onLost/reconnect/MaxAttempts (per-symbol stream, рассылка owners) инкремент trading_price_stream_lost/reconnected/reconnect_exhausted_total{robot,symbol} для каждого владельца символа. Поведение НЕ меняется."
+          artifact: "internal/price/provider/realtime_provider.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.4"
+          validation: "go build ./...; reviewer: нет смены поведения"
+        - id: task-4.2
+          name: "Тесты ценовых метрик"
+          description: "realtime_provider_test.go: фейковый реконнект/onLost → рост lost/reconnected/exhausted; мульти-владелец → каждому robot.symbol."
+          artifact: "internal/price/provider/realtime_provider_test.go"
+          depends_on: ["task-4.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.4"
+          validation: "go test ./internal/price/provider/..."
+      checkpoint:
+        description: "События потери/реконнекта считаются на всех владельцев символа без регрессии провайдера."
+        criteria:
+          - "go test ./internal/price/provider/... — зелёные"
+
+    - id: phase-5
+      name: "Счётчики паник/recovery"
+      description: "Счётчики паник на per-робот границах и в общем ядре с логом стека под zap.Bool('panic',true)."
+      tasks:
+        - id: task-5.1
+          name: "Паник-счётчики и инкременты в recover-точках"
+          description: "Коллекторы trading_robot_panic_total{robot} (инкремент в recover движка/воркера/фасада/наблюдателя) и trading_shared_panic_total{component} (книга/async/executor/провайдер/supervisor-runSafe/main last-resort). В каждой точке — лог со стеком (debug.Stack) под zap.Bool('panic', true)."
+          artifact: "internal/monitoring/metrics.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "domain/async-bus"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.7"
+            - "AC-ERR.4"
+          validation: "go build ./...; review recover-точек"
+        - id: task-5.2
+          name: "Тесты счётчиков паник"
+          description: "unit: инъекция паники в recover-границу → рост robot_panic_total/shared_panic_total и стек в логе (zap.Bool panic=true)."
+          artifact: "internal/monitoring/metrics_test.go"
+          depends_on: ["task-5.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.7"
+          validation: "go test ./internal/monitoring/... ./internal/events/..."
+      checkpoint:
+        description: "Паники считаются и логируются со стеком; поведение recover не изменено."
+        criteria:
+          - "go test — зелёные"
+          - "инъекция паники увеличивает соответствующий счётчик"
+
+    - id: phase-6
+      name: "RunManager-метрики и trading_db_up"
+      description: "Учёт запусков (runs_active/runs_finished_total) и разграничение «БД упала» vs «0 роботов» через trading_db_up."
+      tasks:
+        - id: task-6.1
+          name: "RunManager: trading_runs_active + trading_runs_finished_total"
+          description: "supervisor/RunManager: gauge trading_runs_active{status} и counter trading_runs_finished_total{status,exit_reason} при старте/завершении run'а (любой статус и exit_reason)."
+          artifact: "internal/trading_robot/supervisor/runner.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.14"
+          validation: "unit RunManager"
+        - id: task-6.2
+          name: "trading_db_up + trading_collect_errors_total в Collect"
+          description: "monitoring/metrics.go Collect: при ошибке БД — trading_db_up=0 и increment trading_collect_errors_total; при живой БД с 0 роботов — trading_db_up=1."
+          artifact: "internal/monitoring/metrics.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.15"
+          validation: "unit с фейком Store (ошибка vs пусто)"
+        - id: task-6.3
+          name: "Тесты RunManager-метрик и db_up"
+          description: "unit: статусы/exit_reason → finished_total; фейк Store с ошибкой → db_up=0 + collect_errors; пусто → db_up=1."
+          artifact: "internal/monitoring/metrics_test.go"
+          depends_on: ["task-6.1", "task-6.2"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.14"
+            - "AC-HAPPY.15"
+          validation: "go test ./internal/monitoring/... ./internal/trading_robot/supervisor/..."
+      checkpoint:
+        description: "Учёт запусков полный; падение БД распознаётся отдельно от пустого состояния."
+        criteria:
+          - "go test — зелёные"
+
+    - id: phase-7
+      name: "HealthRegistry + robot_up/robot_ready + staleness по календарю"
+      description: "Общий HealthRegistry процесса, двухплоскостная модель up/ready, агрегация в супервизоре и staleness цен по торговому календарю в движке."
+      tasks:
+        - id: task-7.1
+          name: "HealthRegistry процессa + контракт /health/robots"
+          description: "monitoring/health_registry.go (НОВЫЙ): слои публикуют состояние; per-робот HealthRecord и процессный aggregate; типы для /health/robots (robot_id, phase, up, ready, lastProcessedAt, staleness_seconds, backoff) и /readyz (критические singleton'ы)."
+          artifact: "internal/monitoring/health_registry.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.5"
+            - "AC-HAPPY.6"
+            - "AC-ERR.4"
+          validation: "go build ./...; unit-агрегация"
+        - id: task-7.2
+          name: "Staleness по торговому календарю в движке"
+          description: "engine.go: поверх HealthInfo.LastProcessedAt — расчёт trading_robot_price_staleness_seconds{robot,symbol}; расписание из AssetsService/Schedule с кэшем (schedule_cache_ttl); сессии OPEN vs CLOSED (вне сессии НЕ считать sick); деградация к wall-clock при недоступности расписания; бутстрап-окно при LastProcessedAt==zero (bootstrap_window)."
+          artifact: "internal/trading_robot/engine/engine.go"
+          depends_on: ["task-1.2", "task-7.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/trading-strategy"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.8"
+            - "AC-EDGE.2"
+            - "AC-EDGE.3"
+            - "AC-EDGE.6"
+          validation: "unit с фейком ScheduleProvider и инъекцией часов (CLOSED, ошибка → wall-clock, бутстрап)"
+        - id: task-7.3
+          name: "Агрегация robot_up/robot_ready в супервизоре"
+          description: "supervisor.go: trading_robot_up{robot} (liveness: running/stopping, в реестре) и trading_robot_ready{robot} (фаза running, цены свежи по staleness в сессию, подписка+фасад активны, нет фатальных в готов-окне, не в backoff) — синхронизация с реестром и HealthSnapshot движка; staleness тянется в ready (порог → 0)."
+          artifact: "internal/trading_robot/supervisor/supervisor.go"
+          depends_on: ["task-7.2"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.5"
+            - "AC-HAPPY.12"
+          validation: "unit с фейком HealthSnapshot/реестром: up=1/ready=0 различимы"
+        - id: task-7.4
+          name: "Тесты HealthRegistry/ready/staleness"
+          description: "unit: агрегация HealthRegistry; up vs ready (два gauge); staleness OPEN/CLOSED/ошибка/бутстрап с фейк-часами."
+          artifact: "internal/trading_robot/supervisor/supervisor_test.go"
+          depends_on: ["task-7.3"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.5"
+            - "AC-HAPPY.8"
+            - "AC-HAPPY.12"
+            - "AC-EDGE.2"
+            - "AC-EDGE.3"
+            - "AC-EDGE.6"
+          validation: "go test ./internal/trading_robot/supervisor/... ./internal/trading_robot/engine/..."
+      checkpoint:
+        description: "up/ready различимы и синхронизированы с реестром/движком; staleness корректно считает по календарю и в бутстрапе не «слепит» робота."
+        criteria:
+          - "go test — зелёные"
+          - "AC-EDGE.2/3/6 покрыты юнитами (фейк-расписание и часы)"
+
+    - id: phase-8
+      name: "HTTP-хелсчеки в том же mux, что и /metrics"
+      description: "Эндпоинты /healthz (liveness), /readyz (readiness, 503 при деградации singleton'ов), /health/robots (per-робот сводка) в startMetricsServer."
+      tasks:
+        - id: task-8.1
+          name: "Добавить /healthz /readyz /health/robots в startMetricsServer"
+          description: "cmd/trading_robot/main.go: в тот же mux, что и /metrics — /healthz (200 если supervisor-loop жив), /readyz (200 при норме критических singleton'ов: БД ping, брокер-коннект, async-bus+воркеры, PositionBook, провайдер не исчерпал реконнекты, reconcile жив; иначе 503), /health/robots (JSON-сводка из HealthRegistry). Провязка HealthRegistry в процессе."
+          artifact: "cmd/trading_robot/main.go"
+          depends_on: ["task-7.1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.6"
+            - "AC-HAPPY.13"
+            - "AC-ERR.4"
+          validation: "go build ./cmd/trading_robot; integration httptest на mux"
+        - id: task-8.2
+          name: "Интеграционные тесты хелсчеков"
+          description: "httptest на mux: /healthz 200; /readyz 200 в норме и 503 при принудительной деградации singleton'а; /health/robots возвращает JSON. Тот же mux, что и /metrics."
+          artifact: "cmd/trading_robot/main_test.go"
+          depends_on: ["task-8.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.6"
+            - "AC-HAPPY.13"
+            - "AC-ERR.4"
+          validation: "go test ./cmd/trading_robot/..."
+      checkpoint:
+        description: "Хелсчеки доступны там же, где /metrics; readyz раздельно реагирует на деградацию готовности при живом liveness."
+        criteria:
+          - "httptest зелёные (200/503/JSON)"
+
+    - id: phase-9
+      name: "Observability-артефакты as-code (алерты + метрики-каталог)"
+      description: "Alert-правила и справочник метрик в репо; контроль compose/dashboards."
+      tasks:
+        - id: task-9.1
+          name: "Alert-правила Prometheus (alerts.yml)"
+          description: "deploy/observability/prometheus/alerts.yml: правила по K.31 — trading_robot_ready==0, active<desired_running, staleness>порог, флап/цикл рестартов, рост reconcile_errors, trading_db_up==0, up{job='finam-downloader'}==0; монтируется в prometheus."
+          artifact: "deploy/observability/prometheus/alerts.yml"
+          depends_on: []
+          skills_to_load: []
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.17"
+          validation: "review (правила ≙ K.31); валиден yaml"
+        - id: task-9.2
+          name: "Каталог метрик METRICS.md"
+          description: "deploy/observability/METRICS.md: полный справочник (имя, тип, лейблы, help) всех метрик блоков A–M — единый источник для бордов и правил."
+          artifact: "deploy/observability/METRICS.md"
+          depends_on: []
+          skills_to_load: []
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.17"
+          validation: "review (каталог ≙ фактическим метрикам кода)"
+        - id: task-9.3
+          name: "Контроль compose/dashboards (уже созданы)"
+          description: "Review deploy/observability/docker-compose.yml, grafana provisioning и бордов на соответствие финальным именам trading_* и правилам; починка расхождений."
+          artifact: "deploy/observability/**"
+          depends_on: []
+          skills_to_load: []
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.11"
+            - "AC-ERR.3"
+          validation: "manual: docker compose up -d → /metrics на 9091, скрейп 9090, Grafana 3000"
+      checkpoint:
+        description: "Артефакты observability соответствуют фактическим метрикам; стек поднимается compose'ом."
+        criteria:
+          - "alerts.yml валиден и монтируется"
+          - "METRICS.md покрывает все trading_* метрики"
+          - "manual compose smoke"

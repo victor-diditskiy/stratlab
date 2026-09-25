@@ -1,0 +1,116 @@
+plan:
+  name: "Серия багов атрибуции стрима заявок и сверки закрытия"
+  jira_id: "t-42"
+  service: "finam-downloader"
+  spec_dir: "spec/t-42. bugfix-stream-closing-reconcile"
+  phases:
+    - id: phase-1
+      name: "Баг №2 — атрибуция по двум ключам OrderId/ExecId"
+      description: "Единая фаза для бага №2: храним и матчим оба id (exec_id), событийный контракт на всех путях и persist-продюсер. Порядок: представление exec_id в store → логика матчинга → событийный контракт → persist. Задачи разделяют логически разную работу (схема/матчинг/события/persist)."
+      tasks:
+        - id: task-1.1
+          name: "store: колонка exec_id + домен FinamOrder.ExecID + scan/insert"
+          description: "Миграция ALTER TABLE finam_orders ADD COLUMN exec_id TEXT (nullable; order_id остаётся ключом строки, UNIQUE(order_id) цел; backfill НЕ выполняется, AC-EDGE.2). Добавить поле ExecID в store.FinamOrder; включить в orderColumns/orderScan и INSERT CreateOrder (пишет оба поля)."
+          artifact: "migrations/<ts>_add_finam_orders_exec_id.sql, internal/store/order_domain.go, internal/store/order_store.go (CreateOrder/scan/columns)"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/store"
+          context_budget: low
+          ac_coverage: ["AC-HAPPY.2", "AC-ERR.3"]
+          validation: "goose up применяется; integration-тест: колонка есть, UNIQUE(order_id) цел, CreateOrder сохраняет непустой order_id и exec_id"
+        - id: task-1.2
+          name: "order_store: dual-key-матч + write-through + связка"
+          description: "GetOrderByID и UpdateOrderFilledQuantity матчатся по `order_id IN ($1,$2) OR exec_id IN ($1,$2)` (O/E — оба id события); при нахождении по одному полю дописывать отсутствующее второе (установка связки). Сбой write-through возвращается ошибкой (не подавляется, AC-ERR.2)."
+          artifact: "internal/store/order_store.go (GetOrderByID/UpdateOrderFilledQuantity)"
+          depends_on: ["task-1.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage: ["AC-HAPPY.1", "AC-HAPPY.3", "AC-HAPPY.4", "AC-ERR.3"]
+          validation: "integration-тест: поиск по OrderId ИЛИ ExecId, idempotency CreateOrder, монотонный fill (только рост), дописывание связки"
+        - id: task-1.3
+          name: "события несут оба id: events.ExecID + convertOrderState + GetOrders-путь"
+          description: "Единый контракт событий на всех путях: добавить ExecID в events.OrderStateEvent; convertOrderState (real_order_streaming.go:88-112) кладёт OrderID=GetOrderId() и ExecID=GetExecId(); GetOrders-путь — расширить DTO BrokerOrder (shared.go:70-77) полем ExecID, заполнять в адаптере GetOrders (main.go), brokerOrderToEvent кладёт OrderID=bo.ID, ExecID=bo.ExecID; события ReconcileFromOrders гонятся через тот же ApplyOrderState/fallback-матч (единый инпут)."
+          artifact: "internal/events/types.go, internal/trading_robot/order_stream/real_order_streaming.go, internal/trading_robot/position/shared.go, internal/trading_robot/position/order_apply.go (brokerOrderToEvent), cmd/trading_robot/main.go (адаптер GetOrders)"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage: ["AC-HAPPY.1"]
+          validation: "unit-тест convertOrderState and brokerOrderToEvent несут и OrderID, и ExecID; go build всего дерева и адаптера GetOrders"
+        - id: task-1.4
+          name: "executor.persistOrder: непустой order_id + exec_id"
+          description: "persistOrder (executor.go:208-240) заполняет order_id = orderIDOf(state) (непустой, как сейчас) и exec_id = state.ExecId, чтобы фолбэк-атрибуция находила заявку под обоими ключами."
+          artifact: "internal/trading_robot/executor/executor.go"
+          depends_on: ["task-1.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: low
+          ac_coverage: ["AC-HAPPY.2"]
+          validation: "integration-тест: размещение с обоими id → строка с непустым order_id и exec_id; повтор — без дубля (AC-ERR.3); кейс отсутствия OrderId (только ExecId) пишет order_id=ExecId"
+      checkpoint:
+        description: "атрибуция по обоим ключам сквозь весь путь бага №2"
+        criteria:
+          - "exec_id хранится (миграция+домен+persist) и матчится (order_store) по OrderId или ExecId"
+          - "все продюсеры событий (stream convertOrderState + GetOrders brokerOrderToEvent) несут оба id"
+          - "UNIQUE(order_id) сохранён; fill монотонен; связка дописывается; AC-HAPPY.1-4, AC-ERR.2/3 выполнены"
+
+    - id: phase-2
+      name: "Баг №3 — создание сегмента по валидной метке (ApplyOrderState)"
+      description: "Ранние prereplay-события с парсящейся меткой больше не теряются: сегмент создаётся по подтверждённой позиции, защита от мусорных меток сохранена."
+      tasks:
+        - id: task-2.1
+          name: "order_apply.ApplyOrderState: ветка !known → подтверждение позиции по БД"
+          description: "При сегменте `!known`: читать GetPositionByID(ctx, positionID); если позиция есть и RobotID == robotID → Segment(robotID) + applyOrderState; отсутствующая/чужая позиция → прежний ignored (AC-EDGE-STREAM.1); ошибка GetPositionByID возвращается ошибкой (не как ignore)."
+          artifact: "internal/trading_robot/position/order_apply.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage: ["AC-HAPPY.5", "AC-HAPPY.6", "AC-EDGE.3", "AC-ERR.1"]
+          validation: "unit-тесты: создание сегмента для реальной позиции; ignore для отсутствующей/чужой; ошибка БД → error; сегмент, заранее созданный фасадом, переиспользуется без задвоения"
+      checkpoint:
+        description: "раннее событие атрибутируется, мусорные метки не плодят сегменты"
+        criteria:
+          - "валидная метка + позиция в БД → сегмент создан/переиспользован, событие применено монотонно"
+          - "отсутствующая/чужая позиция → ignored без создания сегмента"
+          - "ошибка GetPositionByID возвращается как error"
+
+    - id: phase-3
+      name: "Баг №4 — подавление reconcile-спама (book_recovery + runner)"
+      description: "Сверка held перестаёт спамить info и стартует реже и с джиттером."
+      tasks:
+        - id: task-3.1
+          name: "book_recovery: info только при изменении status/filled"
+          description: "restoreKeptHeld (book_recovery.go:545-559) и, для единообразия, restoreOpenConfirmed/restoreOpenActiveWarn — info-подтверждение только при изменении статуса позиции ИЛИ filled_quantity с прошлого тика; иначе без info (debug/без лога)."
+          artifact: "internal/trading_robot/position/book_recovery.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage: ["AC-EDGE.4", "AC-EDGE.5"]
+          validation: "unit-тест со spy-logger: повторное подтверждение того же status+filled не пишет info; изменение любого из них — пишет"
+        - id: task-3.2
+          name: "runner: интервал 1 мин + детерминированный пер-роботный джиттер"
+          description: "defaultConvergeInterval 30 c → 1 мин (runner.go:109); converge (runner.go:285-302) сдвигает стартовый тик детерминированным offset от стабильного признака робота (hash/индекс robotID), НЕ от time.Now()."
+          artifact: "internal/trading_robot/supervisor/runner.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage: ["AC-HAPPY.7"]
+          validation: "unit-тесты: интервал 1 мин применяется при <=0-дефолте; джиттер даёт роботам различимые (детерминированные) стартовые тики"
+      checkpoint:
+        description: "сверка реже, тише и разнесена между роботами"
+        criteria:
+          - "повторное подтверждение held не пишет info при неизменном состоянии"
+          - "converge сверяется по умолчанию раз в 1 мин со стартовым джиттером"

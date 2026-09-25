@@ -1,0 +1,22 @@
+checkpoint:
+  phase: phase-1
+  name: "Ядро закрытия: новый порядок «ордер → closing» (T-1)"
+  status: DONE
+  summary: "onCloseSignal не ставит MarkClosing на сигнале; closing фиксируется в applyCloseResult(success); fail-ветка удалена; гарды (гонка со стримом, пустой OrderID)."
+  tasks:
+    - id: task-1.1
+      status: DONE
+      changes:
+        - "book.go onCloseSignal: удалён блок MarkClosing(open→closing)+снапшот closing/лог на сигнале; гейты/pending/closeSizeOfLocked/возврат request сохранены"
+      verification: "AC-HAPPY.1/EDGE.1/2 — позиция остаётся open на сигнале"
+    - id: task-1.2
+      status: DONE
+      changes:
+        - "book.go applyCloseResult: только успех; пустой OrderID → критическая ошибка (AC-EDGE.5); уже-closed стримом → no-op+снять pending (AC-EDGE-STREAM-CLOSE); open→closing (MarkClosing+close_order_id) (AC-HAPPY.2); fail-ветка RevertClosing удалена (AC-ERR.7)"
+      verification: "сборка; юнит-тесты"
+    - id: task-1.3
+      status: DONE
+      changes:
+        - "book_closing_test.go: TestClose_OrderCreated_ThenClosing, TestBook_ApplyCloseResult_RejectsNonSuccess, TestBook_ApplyClose_MarkClosingPersistErrorCritical, TestClose_StreamClosedBeforeApply_MarkClosingSkipped, TestClose_EmptyOrderID_Skipped; удалены TestBook_CloseMarksClosingBeforePlacement, TestBook_MarkClosingErrorCriticalWithoutPending, TestBook_ApplyCloseRevertsToOpenOnFailure, TestBook_ApplyClosePersistErrorCritical (old-порядок), TestBook_CloseResultFailed"
+      verification: "go test ./internal/trading_robot/position/ -run 'Close|ApplyClose|StreamClosed|EmptyOrderID' — ok"
+  note: "Единственный failure в пакете — pre-existing TestBook_RiskSizeInRequest (risk-дефолт 1 vs 4), вне скоупа t-43."

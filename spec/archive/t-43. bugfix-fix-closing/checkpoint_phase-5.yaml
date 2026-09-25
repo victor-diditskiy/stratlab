@@ -1,0 +1,13 @@
+checkpoint:
+  phase: phase-5
+  name: "Инварианты переходов store (T-5) — только тесты"
+  status: DONE
+  summary: "Зафиксированы инварианты store-переходов как тесты на реальной БД: closing→failed НЕДОПУСТИМ (корень бага №1), closing→open→failed валидно (T-4.2)."
+  tasks:
+    - id: task-5.1
+      status: DONE
+      changes:
+        - "position_store_closing_test.go: TestPositionStore_MarkFailedFromClosingInvalid — MarkFailed из closing → ErrPositionInvalidTransition, статус остаётся closing (баг №1: прежняя failInconsistentClosing звала MarkFailed на closing)"
+        - "TestPositionStore_ClosingOpenFailedValid — closing → open (RevertClosing) → failed (MarkFailed из open) — валидная цепочка"
+      verification: "TEST_DATABASE_URL=postgresql://localhost:5432/shares_analyzer go test ./internal/store/ -run 'MarkFailedFromClosingInvalid|ClosingOpenFailedValid|MarkClosingAndRevert|InvalidTransitionsClosing' — PASS (реальная БД)"
+  note: "position_store.go не менялся (T-5 — только тесты), MarkFailed уже не имел closing среди from-statuses."

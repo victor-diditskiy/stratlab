@@ -1,0 +1,407 @@
+plan:
+  name: "Учёт цен сигнала и фактического исполнения, проскальзывание и доходность (t-34)"
+  jira_id: "t-34"
+  service: "finam-downloader"
+  spec_dir: "spec/t-34. trade-stream-metrics"
+  phases:
+    - id: phase-0
+      name: "Дробный контракт размера (сквозь конвейер исполнения)"
+      description: "Перевод размера/объёмов на decimal.Decimal сквозь интерфейсы (R4.1/§10, п.7 ревью): риск-слой → ExecutionRequest → Executor/placer → клиент → персист finam_orders → write-through → остаток/сверка. Цены остаются float64. Пересекается с phase-1 (колонки NUMERIC) и phase-4 (recalc)."
+      tasks:
+        - id: task-0.1
+          name: "RiskManager + ExecutionRequest на decimal"
+          description: "risk_management/risk.go: ComputePositionSize возвращает decimal.Decimal; FixedAllocationRisk.Size decimal.Decimal. events/types.go: ExecutionRequest.Size decimal.Decimal. book.go onOpenSignal: size=decimal, req.Size=size (без int-каста); риск-отказ — сравнение size<=0 в decimal (R4.7)."
+          artifact: "internal/trading_robot/risk_management/risk.go; internal/events/types.go; internal/trading_robot/position/book.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage: ["AC-EDGE-RISK.1", "AC-HAPPY-RISK.2"]
+          validation: "юнит-тесты риск-слоя на дробный size (4.0; 0.5); size<=0 → отказ до создания позиции"
+        - id: task-0.2
+          name: "Executor/placer/клиент: размер decimal → google.type.Decimal"
+          description: "executor.go: orderPlacer.PlaceOrderWithComment(.., size decimal.Decimal, ..); persistOrder → FinamOrder.Quantity/FilledQuantity decimal (gdecToInt64 → gdecToDecimal). client/services.go: NewBuyOrder/NewSellOrder(quantity decimal.Decimal), NewBuyLimit/NewSellLimitOrder аналогично; OrderService.PlaceOrder собирает orders.Order.Quantity = google.type.Decimal (единственная точка конверсии в брокера). order_management.OrderPlacer — доработка; моки client/mock обновить."
+          artifact: "internal/trading_robot/executor/executor.go; internal/trading_robot/order_management/order_placer.go; internal/finam/client/services.go(+mock)"
+          depends_on: ["task-0.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: high
+          ac_coverage: ["AC-EDGE.7", "AC-HAPPY.3"]
+          validation: "интеграционный: дробный size доходит до брокера без потери дроби; конверсия decimal→google.type.Decimal round-trip"
+        - id: task-0.3
+          name: "Персист и write-through объёмов на decimal (finam_orders)"
+          description: "store: FinamOrder.Quantity/FilledQuantity decimal.Decimal (колонки NUMERIC — миграция task-1.1); UpdateOrderFilledQuantity(orderID, execID, filled decimal.Decimal) монотонный по decimal; fillBreakdown/remainingOfLocked/closeSizeOfLocked → decimal.Decimal; applyCloseFilled/applyOpenFilled/applyOrderState на decimal-арифметике (R4.2)."
+          artifact: "internal/store/order_store.go; internal/trading_robot/position/order_apply.go; book.go"
+          depends_on: ["task-0.2", "task-1.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: high
+          ac_coverage: ["AC-EDGE-STREAM.2", "AC-HAPPY-STREAM.4"]
+          validation: "интеграционный: write-through не теряет дробь; остаток позиции (openFilled − Σclosed) корректен на дробных объёмах; без регресса на целых лотах"
+      checkpoint:
+        description: "Размер/объёмы — decimal сквозь конвейер; цены — float"
+        criteria:
+          - "дробный size доходит до брокера и обратно без потери"
+          - "finam_orders.quantity/filled_quantity NUMERIC; write-through не теряет дробь"
+          - "цены не гоняются через decimal (float64 остаётся)"
+
+    - id: phase-1
+      name: "Миграция БД и слой store (finam_trades, колонки позиции)"
+      description: "Инфраструктура персистентности: новая append-only таблица finam_trades, расширение finam_positions агрегатами/сигнальными ценами (close_price сохраняется для совместимости), сущность+repo трейдов."
+      tasks:
+        - id: task-1.1
+          name: "goose-миграция: finam_trades + колонки позиции (close_price сохраняется)"
+          description: "Миграция: finam_trades (trade_id PK UNIQUE, order_id/position_id с индексами, comment, robot_id/run_id, symbol/side(только хранение), price DOUBLE PRECISION, size NUMERIC, transact_at; position_id NOT NULL; без FK); finam_positions += size NUMERIC, signal_entry_price/exit DOUBLE PRECISION, entry_fill_price/exit_fill_price DOUBLE PRECISION, profit DOUBLE PRECISION, slippage_entry/exit DOUBLE PRECISION. Цены и profit — float, размеры — decimal (R4.1, §10). close_price/commission НЕ удаляются (совместимость читателей, §10); pnl сохранить (аддитивно)."
+          artifact: "migrations/*_t34_trades_positions.sql"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: low
+          ac_coverage: ["AC-EDGE.12", "AC-HAPPY.6", "AC-HAPPY.7"]
+          validation: "goose up применяется к чистой БД; схема содержит finam_trades (price double / size numeric), новые колонки позиции (цены, slippage и profit double / size numeric), наличие pnl и close_price (сохранён, не удалён)"
+        - id: task-1.2
+          name: "Сущность и repo finam_trades"
+          description: "internal/store/finam_trade.go: структура Trade (Price float64, Size decimal.Decimal — R4.1), repo Insert (INSERT ... ON CONFLICT (trade_id) DO NOTHING — идемпотентность), FindByPositionID, FindByOrderID; VWAP-выборка по стороне позиции (для recalc)."
+          artifact: "internal/store/finam_trade.go"
+          depends_on: ["task-1.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage: ["AC-EDGE.10", "AC-EDGE.12", "AC-HAPPY.3"]
+          validation: "юнит+интеграционный тест (реальная БД): вставка/дубль по trade_id (DO NOTHING), выборка по position_id/order_id"
+        - id: task-1.3
+          name: "Обновить positionStore-интерфейс и position_store.go"
+          description: "shared.go: positionStore-сигнатуры CreatePosition(+size decimal,+signal_entry_price float), SetSignalExitPrice(positionID, price) — НОВЫЙ метод (пишет signal_exit_price на ПРИНЯТОМ close-сигнале, §7, НЕ в MarkClosing), ClosePosition(упрощена — без closePrice/commission/pnl). position_store.go: скан новых колонок, реализация сигнатур; ClosePosition обновляет только status/closed_at/close_order_id (метрики не пишет); close_price/commission НЕ удаляются (совместимость, §10)."
+          artifact: "internal/store/position_store.go; internal/trading_robot/position/shared.go"
+          depends_on: ["task-1.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage: ["AC-HAPPY.1", "AC-HAPPY.2", "AC-HAPPY.7"]
+          validation: "интеграционный тест store: CreatePosition/MarkClosing/ClosePosition пишут/очищают нужные колонки; ClosePosition не пишет pnl"
+      checkpoint:
+        description: "Слой данных готов и покрыт тестами"
+        criteria:
+          - "схема применилась; close_price сохранён (не удалён); pnl сохранён"
+          - "Duplicate trade_id игнорируется (DO NOTHING)"
+          - "ClosePosition больше не пишет pnl/commission/close_price"
+
+    - id: phase-2
+      name: "Трейд-лента: события и стрим-провайдер"
+      description: "Тип TradeEvent и транспорт live-трейд-ленты по образцу order_stream (TradeStreaming/TradeStreamHandle/RealTradeStreaming/TradeStreamProvider)."
+      tasks:
+        - id: task-2.1
+          name: "Тип TradeEvent"
+          description: "internal/events/trade_event.go: TradeEvent{AccountID, TradeID, OrderID, Comment, Price float64, Size decimal.Decimal, Side(хранение), TransactAt} (R4.1: цена float, размер decimal). Дополнение OrderStateEvent не требуется (поля пути не меняем)."
+          artifact: "internal/events/trade_event.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage: ["AC-HAPPY.3"]
+          validation: "юнит-тест сериализации/полей; сборка пакетов"
+        - id: task-2.2
+          name: "TradeStreaming interface + TradeStreamProvider"
+          description: "order_stream/trade_stream_provider.go: TradeStreaming{NewTradeStream(ctx,accountID)(TradeStreamHandle, <-chan *events.TradeEvent)}, TradeStreamHandle{Start,Close}, TradeStreamProvider per-аккаунт (reconnect+backoff, options WithReconnect/WithClock/WithLogger, onLost-эскалация, жизнь=процесс) — по образцу OrderStreamProvider. Account-метрики потока трейдов (по образцу OrderStreamMetrics, no-op по умолчанию)."
+          artifact: "internal/trading_robot/order_stream/trade_stream_provider.go"
+          depends_on: ["task-2.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: high
+          ac_coverage: ["AC-HAPPY.9"]
+          validation: "юнит-тесты провайдера (reconnect, исчерпание, onLost, WithClock) по образцу order_stream_provider_test.go"
+        - id: task-2.3
+          name: "RealTradeStreaming — вендорный адаптер"
+          description: "order_stream/real_trade_streaming.go: адаптер поверх стрим-метода трейдов счёта (по образцу RealOrderStreaming/convertOrderState): конвертация сделки → TradeEvent, мост callback→канал. Если вендор-метод отсутствует — fallback на pull GetTrades (интерфейс не меняется)."
+          artifact: "internal/trading_robot/order_stream/real_trade_streaming.go"
+          depends_on: ["task-2.2"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage: ["AC-HAPPY.3", "AC-HAPPY.9"]
+          validation: "юнит-тест конвертации сделка→TradeEvent (поля/комментарий); заглушка стрима"
+        - id: task-2.4
+          name: "Клиент AccountService.SubscribeTrades"
+          description: "internal/finam/client/services.go: интерфейс AccountService += SubscribeTrades (AccountsService, server-streaming; response SubscribeTradesResponse{Trades []*AccountTrade} — сообщение пакета accounts, §6). Реализация на вендорном клиенте AccountsService + mock (mockgen). Подтвердить принадлежность метода AccountsService и сигнатуру по вендорному proto при реализации (§6). GetTrades уже есть (services.go:36, восстановление §9)."
+          artifact: "internal/finam/client/services.go; internal/finam/client/mock/services_mock.go"
+          depends_on: ["task-2.1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage: ["AC-HAPPY.3", "AC-HAPPY.9"]
+          validation: "сборка; mock генерируется; RealTradeStreaming (task-2.3) использует новый метод"
+      checkpoint:
+        description: "Транспорт трейдов готов; события типобезопасны"
+        criteria:
+          - "TradeEvent создан и конвертируется из брокерской сделки"
+          - "TradeStreamProvider переподключается и эскалирует onLost"
+
+    - id: phase-3
+      name: "Цена сигнала (universal_classic) и прокладка в позицию"
+      description: "Сигнал стратегии несёт close-цену свечи; прокладка signal_entry_price/signal_exit_price и size в создание/закрытие позиции."
+      tasks:
+        - id: task-3.1
+          name: "Сигнал universal_classic с close-ценой"
+          description: "universal_classic: StrategySignal несёт close-цену свечи сигнала (вход/выход одинаково); publishSignal заполняет StrategySignal.Price = latestCandle.Close (float64); запись signal_entry/signal_exit в позицию — task-3.2; цена в заявку НЕ передаётся."
+          artifact: "internal/trading_robot/strategies/futures/universal_classic/..."
+          depends_on: ["task-2.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage: ["AC-HAPPY.1", "AC-HAPPY.2"]
+          validation: "юнит-тест: сигнал открытия/закрытия несёт нужную close-цену"
+        - id: task-3.2
+          name: "Прокладка цены и size в book/facade"
+          description: "position: signal_entry_price — при создании draft (после гейтов открытия); signal_exit_price — SetSignalExitPrice в onCloseSignal, только на ПРИНЯТОМ сигнале (после гейтов not_reconciled/in_flight/no_position/position_id_mismatch, §7), НЕ в MarkClosing; CreatePosition(+size decimal)+size гейт size>0 (десятичная ядерная валидация, отказ при <=0, R4.7); открывающая заявка выставляется из size (дробный контракт §10)."
+          artifact: "internal/trading_robot/position/book.go; store/position_store.go"
+          depends_on: ["task-1.3", "task-3.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage: ["AC-HAPPY.1", "AC-HAPPY.2", "AC-EDGE.6"]
+          validation: "unit/integration: draft создаётся с signal_entry_price и size; SetSignalExitPrice пишет signal_exit_price на принятом close-сигнале (отклонённый сигнал не пишет); size<=0 → отказ"
+      checkpoint:
+        description: "Сигнальные цены и size доходят до позиции"
+        criteria:
+          - "draft-позиция хранит signal_entry_price"
+          - "closing хранит signal_exit_price; RevertClosing не очищает его"
+          - "size>0 единственный вход"
+
+    - id: phase-4
+      name: "ApplyTrade: атрибуция, классификация, пересчёт, сериализация"
+      description: "Ядро трейд-ленты: атрибуция order_id→метка, классификация вход/выход, recalc VWAP/profit/slippage на точках пересчёта, единый автор метрик, per-position мьютекс двух лент."
+      tasks:
+        - id: task-4.1
+          name: "Атрибуция трейда (order_id → метка, отброс стороннего)"
+          description: "trade_apply.go: каскад — order_id → localOrders.GetOrderByID (как ApplyOrderState), фолбэк — comment (robotID:positionID:side) через parseOrderLabel; нерезолвимое → лог сторонней сделки, НЕ создаёт строку. Side в атрибуции не участвует."
+          artifact: "internal/trading_robot/position/trade_apply.go"
+          depends_on: ["task-3.2"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage: ["AC-HAPPY.3", "AC-HAPPY.4", "AC-EDGE.8", "AC-ERR.4"]
+          validation: "unit (реальная БД): приоритет order_id, фолбэк метки, отброс стороннего, сторонний не пишет строку"
+        - id: task-4.2
+          name: "ApplyTrade: сохранение и классификация вход/выход"
+          description: "bookSegment.ApplyTrade: вставка трейда (идемпотентно по trade_id, position_id NOT NULL), классификационный проход (вариант а) на простановке связи (MarkOpen/MarkClosing/SetCloseOrderID/SetPositionID) БЕЗ записи агрегатов; классификация по order_id ↔ open/close_order_id, не хранится."
+          artifact: "internal/trading_robot/position/trade_apply.go"
+          depends_on: ["task-4.1", "task-1.2"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: high
+          ac_coverage: ["AC-HAPPY.5", "AC-EDGE.1", "AC-EDGE.2", "AC-EDGE.10", "AC-EDGE.11"]
+          validation: "unit: порядок «трейд→заявка» и «заявка→трейд» дают одинаковый финал; дубль trade_id не дублирует; трейды разных позиций не склеиваются"
+        - id: task-4.3
+          name: "Пересчёт агрегатов (VWAP/profit/slippage) на точках"
+          description: "recalc: 2 точки — (а) трейд при закрытой позиции (догон), (б) переход в closed (ClosePosition); VWAP по стороне, profit=(exit−entry|entry−exit)·qty_filled (qty_filled выхода; цены и profit float64, объёмы decimal — R4.1), slippage=|fill−signal| (всегда ≥0); NULL-семантика открытой/draft→failed; пустой набор трейдов — корректный вход; сравнение полноты — decimal-ε (tol = 0.01% относительный: 0.0001·size / 0.0001·max(Σвх,Σвых), конфиг recovery/trades)."
+          artifact: "internal/trading_robot/position/trade_apply.go"
+          depends_on: ["task-4.2"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: high
+          ac_coverage: ["AC-HAPPY.5", "AC-HAPPY.6", "AC-HAPPY.8", "AC-EDGE.3", "AC-EDGE.4", "AC-EDGE.5", "AC-EDGE.9"]
+          validation: "unit/integration: финальные значения из трейдов на закрытии и догоне; NULL до закрытия; пустой набор не падает"
+        - id: task-4.4
+          name: "ClosePosition упрощение + эскалация при рассинхроне объёмов"
+          description: "ClosePosition: обновляет только status/closed_at/close_order_id (метрики НЕ пишет); заменить частичный «тихий реверт в open» на лог ERROR + критическую эскалацию при рассинхроне объёмов открытия/закрытия по трейдам (после сходимости полноты по инварианту §9); полнота построена по инварианту, не по status."
+          artifact: "internal/trading_robot/position/order_apply.go; trade_apply.go"
+          depends_on: ["task-4.3"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: high
+          ac_coverage: ["AC-HAPPY.7", "AC-EDGE.5", "AC-ERR.6"]
+          validation: "unit/integration: ClosePosition не пишет метрики; рассинхрон |Σ входных − Σ выходных| > tol (decimal-ε) после сходимости полноты → ERROR+эскалация"
+        - id: task-4.5
+          name: "Per-position мьютекс двух лент (-race)"
+          description: "bookSegment: карта per-position мьютексов, сериализация ApplyOrderState/ApplyTrade на позицию; протокол prepare→release→call→re-acquire→re-check (broker-RPC вне лоха), единый порядок захвата (сортировка positionID, non-reentrant), FIFO-очередь позиции; идемпотентность применений."
+          artifact: "internal/trading_robot/position/book.go; trade_apply.go"
+          depends_on: ["task-4.2", "task-4.4"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: high
+          ac_coverage: ["AC-ERR.5"]
+          validation: "интеграционный конкурентный сценарий под -race: ApplyOrderState+ApplyTrade по одной позиции, нет lost-update/дедлоков; external RPC вне лоха"
+      checkpoint:
+        description: "Трейд-лента авторитетна: атрибуция, классификация, recalc, сериализация"
+        criteria:
+          - "ни один метричный показатель не пишет статус-лента"
+          - "финал не зависит от порядка прихода лент"
+          - "-race-тест AC-ERR.5 проходит"
+
+    - id: phase-5
+      name: "Восстановление исполнений (ReconcileFromTrades)"
+      description: "Pull-восстановление трейдов счёта после рестарта, дедуп, полнота заявок, финальный пересчёт, нефатальная деградация."
+      tasks:
+        - id: task-5.0
+          name: "Вынос общего brokerretry (мини-PR, Доработка 1)"
+          description: "Перенос приватных isTransientBrokerError+retryBrokerCall из engine/startup_retry.go в новый пакет internal/trading_robot/brokerretry: контракт IsTransient(ctx, err) — gRPC-коды Unavailable/DeadlineExceeded/Canceled/ResourceExhausted через status.FromError + pkg/errors Cause()-цепочку, false при ctx.Err(); Retry(ctx, logger, name, attempts, base, cap, fn) — экспоненциальный backoff, уважение ctx.Done, bounds окна, Warn-лог на попытку. Унификация isRetryableOrderErr (position/book_recovery.go) — почти идентичен, но локальный и без Canceled. Граница скоупа (Доработка 5): отдельный PR до phase-5; t-34 (task-5.1) лишь зависит от готового пакета. Юнит-тесты категоризации и backoff — в одном месте."
+          artifact: "internal/trading_robot/brokerretry/; internal/trading_robot/engine/startup_retry.go; internal/trading_robot/position/book_recovery.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage: ["AC-HAPPY.10", "AC-ERR.2"]
+          validation: "-race юнит-тесты IsTransient (все грани gRPC-кодов/Cause/ctx) и Retry (backoff/bounds/ctx.Done); engine/startup_retry.go и book_recovery.go собираются на общем хелпере"
+        - id: task-5.1
+          name: "ReconcileFromTrades (recovery)"
+          description: "trade_recovery.go: одноразовый client.AccountService.GetTrades(ctx, accountID, start, end, limit), **обёрнут в общий brokerretry.Retry** (bounded-окно ~3-4 попытки, base 300ms→×2, cap 8s; параметры — конфиг recovery, Доработка 2): транзиентный флап ретраится, а не роняет recovery немедленно; после исчерпания окна — нефатально (деградация до частичных/NULL через позиционную сверку T-38/T-39, live-обработка продолжается, AC-ERR.2). Отсев по нашим position_id, дедуп по trade_id, применение тем же ApplyTrade путём, финальный пересчёт; ретраируемые попытки → trading_trade_recovery_retried_total (и duration_seconds). Бюджет recovery_retry_budget ≤ grace закладывается в конфиг (Доработка 3)."
+          artifact: "internal/trading_robot/position/trade_recovery.go"
+          depends_on: ["task-4.3", "task-2.3", "task-5.0"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage: ["AC-HAPPY.9", "AC-HAPPY.10", "AC-ERR.2"]
+          validation: "integration: после «рестарта» открытая незакрытая позиция сходится к live-эквиваленту без дублей; GetTrades → Unavailable ×N затем успех → recovery сходится без деградации (AC-HAPPY.10); персистентный флап → нефатальная деградация, робот жив (AC-ERR.2)"
+      checkpoint:
+        description: "Восстановление полноты и дедуп работают"
+        criteria:
+          - "агрегат после recovery == эквиваленту live-обработки"
+          - "сбой/флап GetTrades не останавливает процесс (нефатальная деградация после bounded-ретрая)"
+          - "recovery_retry_budget ≤ grace заложен в конфиг recovery (реализация grace — T-38/T-39)"
+
+    - id: phase-6
+      name: "Сборка в DI и сквозной e2e"
+      description: "Проводка TradeStreamProvider в DI, жизненный цикл, интеграционный e2e полного потока с реальной БД."
+      tasks:
+        - id: task-6.1
+          name: "Сборка/подписка TradeStreamProvider в DI"
+          description: "di/robot_process.go (и container): NewRealTradeStreaming(client, logger) + NewTradeStreamProvider, подписка per-аккаунт на счёт (life = процесс), проводка account-метрик потока трейдов через общий Metrics/TradingRecorder."
+          artifact: "internal/di/robot_process.go"
+          depends_on: ["task-2.3"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: medium
+          ac_coverage: ["AC-HAPPY.9"]
+          validation: "сборка робота не падает; провайдер подписан и останавливается со процессом"
+        - id: task-6.2
+          name: "Сквозной e2e: сигнал→заявка→трейд→закрытие→догон"
+          description: "Интеграционный e2e-тест полного пути с реальной БД (universal_classic): сигнал с ценой → draft с signal_entry_price → трейд (атрибуция по order_id) → закрытие (signal_exit_price, ClosePosition без метрик) → recalc profit/slippage → поздний трейд догон. Проверить единый автор метрик и NULL-семантику."
+          artifact: "internal/trading_robot/position/trade_apply_e2e_test.go"
+          depends_on: ["task-6.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: high
+          ac_coverage: ["AC-HAPPY.1", "AC-HAPPY.2", "AC-HAPPY.5", "AC-HAPPY.6", "AC-HAPPY.7", "AC-HAPPY.8"]
+          validation: "e2e проходит на реальной БД; финальные profit/slippage корректны и переписываются догоном"
+        - id: task-6.3
+          name: "Обновление документации и диаграмм docs/"
+          description: "Актуализировать основную документацию docs/ (архитектурные диаграммы и описания потоков торгового робота) под трейд-ленту: finam_trades, TradeStreamProvider/TradeStreaming/RealTradeStreaming, ApplyTrade, per-position сериализация двух лент, метрики потока трейдов, единый автор метрик (треб. 20). Обновление в той же итерации, не откладывать."
+          artifact: "docs/**"
+          depends_on: ["task-6.2"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage: []
+          validation: "диаграммы/описания docs/ отражают трейд-ленту и единый автор метрик; нет расхождений с requirements/constraints"
+        - id: task-6.4
+          name: "Метрики и хелсчеки трейд-ленты"
+          description: "Добавить метрики трейд-ленты через Monitoring/TradingRecorder/новый trade-рекордер: здоровье стрима (lost/reconnected/exhausted{account}), качество исполнения (slippage_entry/exit histogram, profit histogram, partial_entry), атрибуция (attributed{method}, rejected_external, unclassified, replayed), сходимость/сверка (unconverged, volume_mismatch, partial_entry_total), восстановление (recovery_total/errors/duration/replayed), персист (persist_fail). П.9 ревью: явная диагностика потери трейдов — счётчик trades_unclassified_total и объём trades_unclassified_volume неклассифицированных трейдов по позиции; на закрытых позициях после сходимости (grace) доля/объём неклассифицированного > порога от size → WARN/эскалация (§13.3). Расширить readiness /readyz (trade_stream_exhausted, unconverged>grace) и сводку per-робот. Состав — constraints §7 (треб. 21)."
+          artifact: "internal/monitoring/trade_stream_metrics.go; cmd/trading_robot/main.go"
+          depends_on: ["task-6.2"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage: ["AC-HAPPY.9", "AC-ERR.1", "AC-ERR.2", "AC-ERR.6"]
+          validation: "юнит-тесты новых коллекторов (по образцу price/order_stream_metrics_test.go); /readyz отражает trade_stream_exhausted и unconverged"
+      checkpoint:
+        description: "Полный путь сходится end-to-end; документация и наблюдаемость актуальны"
+        criteria:
+          - "все AC-HAPPY.1..9 покрыты и проходят (unit/integration/e2e)"
+          - "единый автор метрик подтверждён на сквозном сценарии"
+          - "docs/ приведены в соответствие с трейд-лентой (треб. 20)"
+          - "метрики/хелсчеки трейд-ленты работают и отражены в /metrics и /readyz (треб. 21)"
+
+    - id: phase-7
+      name: "last-day (t-46) интеграция: гарантии и тесты-подтверждения"
+      description: "Доработки по t46-impact.md (закрытие после остановки робота, форс-закрытие 15:00, lastDayGate, кластер last-day). Код потоков t-34 НЕ меняется — добавляются тесты-подтверждения (D1/D4/D5), записи в requirements/AC (D2/D6) и проверка параметров сверки (D3)."
+      tasks:
+        - id: task-7.1
+          name: "Регресс: финализация трейда после остановки робота (D1)"
+          description: "t46-impact D1, AC-LD.1: integration-тест — открыть позицию → closing (имитация размещённого закрытия) → вызвать Facade.Stop (как движок при last-day терминации) → доставить стрим closing→closed. Проверить: позиция стала closed И в finam_trades появилась сделка с агрегатами (profit/slippage). Филлы применяет процессный OrderStreamHandler→ApplyOrderState в сегмент книги, минуя воркера робота."
+          artifact: "internal/trading_robot/position/order_apply_test.go / db_integration_test.go"
+          depends_on: ["task-4.3"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage: ["AC-LD.1"]
+          validation: "после Stop воркера позиция доходит до closed, трейд-лента пишет агрегаты"
+        - id: task-7.2
+          name: "Гарантия «ленты живут после Stop робота» (D2)"
+          description: "t46-impact D2: в requirements.md (треб. 22) и AC зафиксировать: закрывающий статус и трейд-агрегаты догоняются процессным стримом независимо от того, остановлен ли воркер/фасад (охв. last-day: closing→BizStop 15:00, nil→BizStop после закрытия). Гарантия наблюдаемая и проверяемая."
+          artifact: "spec/**/requirements.md; acceptance_criteria.md"
+          depends_on: ["task-7.1"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage: ["AC-LD.1"]
+          validation: "треб. 22 и AC-LD.1 сформулированы; нет расхождений с proposal/constraints"
+        - id: task-7.3
+          name: "Проверка параметров сверки под кластер last-day (D3)"
+          description: "t46-impact D3: роботы живут дольше и закрываются кучно (штатные 11:30–12:30 + форс 15:00). Проверить, что grace и recovery_retry_budget≤grace покрывают одновременные закрытия; при нехватке — увеличить параметры (конфиг recovery). Наблюдать через метрики потока трейдов / readiness (unconverged>grace). Правок логики ожидается минимум/размерные."
+          artifact: "конфиг recovery; internal/monitoring/trade_stream_metrics.go"
+          depends_on: ["task-5.1", "task-6.4"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage: ["AC-LD.5"]
+          validation: "нагрузочный/параметрический прогон кластера last-day: незакрытые конвергятся в grace; параметры достаточны"
+        - id: task-7.4
+          name: "Форс-закрытие пишет signal_exit_price (D4)"
+          description: "t46-impact D4, AC-LD.2: форс-закрытие публикуется по свече 15:00 (движок/стратегия игнорируют cachedCandle). Тест: на форс-решении signal_exit_price записан и равен close-цене свечи форс-момента (не 0/nil); расхождение с фактическим исполнением — норма (proposal §7)."
+          artifact: "unit/integration (universal_classic force-close)"
+          depends_on: ["task-3.2"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage: ["AC-LD.2"]
+          validation: "signal_exit_price при форс-закрытии НЕ 0/nil и соответствует цене форс-свечи"
+        - id: task-7.5
+          name: "lastDayGate — полный no-op лент (D5)"
+          description: "t46-impact D5, AC-LD.3: отказ IntentOpen книжным lastDayGate (last_day_no_open) срабатывает ДО создания позиции/заявки. Тест: не создаётся ни finam_positions, ни finam_orders, ни finam_trades; ReconcileFromTrades/позиционная сверка не находит такой «позиции»."
+          artifact: "unit (gate) / integration (no rows в лентах)"
+          depends_on: ["task-3.2"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage: ["AC-LD.3"]
+          validation: "при last_day_no_open нулевое число строк во всех трёх таблицах"
+        - id: task-7.6
+          name: "Остаток open после частичного форс-close — норма (D6)"
+          description: "t46-impact D6, AC-LD.4: если форс-закрывающая исполнена частично и не достигла терминального FILLED (реверт остатка в open, R4.3), трейд-лента фиксирует частичный выход, остаток остаётся open, робот остановлен. Зафиксировать в AC как допустимое (не-фабрикование): сверка НЕ автоматически закрывает такой остаток. Кода не добавляем."
+          artifact: "spec/**/acceptance_criteria.md"
+          depends_on: ["task-7.2"]
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage: ["AC-LD.4"]
+          validation: "AC-LD.4 сформулирован; поведение подтверждено unit/integration на частичном форс-close"
+      checkpoint:
+        description: "Задокументировано и покрыто тестами влияние t-46 на t-34"
+        criteria:
+          - "трейд финализируется после остановки робота (AC-LD.1)"
+          - "форс-закрытие пишет signal_exit_price (AC-LD.2); lastDayGate — no-op лент (AC-LD.3)"
+          - "остаток open после частичного форс-close — норма (AC-LD.4)"
+          - "grace/recovery выдерживают кластер last-day (AC-LD.5)"

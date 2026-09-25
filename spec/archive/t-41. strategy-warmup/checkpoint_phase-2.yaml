@@ -1,0 +1,21 @@
+# Checkpoint phase-2 — Движок: горизонт истории, кламп-дефенс, вызов WarmUp
+
+## Прогресс фазы
+✅ Завершена. Движок запрашивает историю до now, предупреждает о клампе, зовёт WarmUp один раз нефатально.
+
+## Прогресс по задачам
+
+### task-2.1 — горизонт getHistory (to=now) + дефенс клампа ✅
+Изменения (`engine/engine.go`, getHistory):
+- `to := tm.Add(-3 * time.Hour)` → `to := tm` (комментарий про допустимость не-возврата последних 1-2 мин, req 3).
+- Дефенс: если непустая история и последняя свеча старее `now-3h` — `logger.Warn` о подозрении на кламп (req 9 / AC-EDGE.9), не ошибка; комментарий про системное время (getHistory до GetTime).
+Валидация: `go test ./internal/trading_robot/engine/...` зелёный (моки на gomock.Any() — горизонт не ломает).
+Соответствие: треб. 3, треб. 9; AC-EDGE.9; кодстайл ок.
+
+### task-2.2 — вызов WarmUp в engine.run + спай-тест ✅
+Изменения (`engine/engine.go`, `engine/engine_test.go`):
+- В `run()`: после `getHistory`+`GetTime`, до цикла решений, при `priceHistory != nil && !brokerTime.IsZero()` — одиночный вызов `e.strategy.WarmUp(ctx, priceHistory, brokerTime)`; ошибка → `logger.Warn` («strategy warm-up failed, will recompute on live candles») и продолжение (нефатален, req 2).
+- fakeStrategy: спай-учёт WarmUp (calls/now/hists) + поле `warmUpErr`.
+- Тесты: `TestEngine_Run_WarmUpCalledOnce` (AC-HAPPY.3 — ровно один раз, передаётся brokerTime), `TestEngine_Run_WarmUpErrorNotFatal` (AC-ERR.1 — движок продолжает, нет эскалации), `TestEngine_Run_WarmUpSkippedOnZeroBrokerTime` (AC-ERR.2 — zero → без вызова).
+Валидация: `go test -race ./internal/trading_robot/engine/...` зелёный.
+Соответствие: треб. 2/5; AC-HAPPY.3, AC-ERR.1/2; constraints — ок; кодстайл ок.
