@@ -14,9 +14,14 @@ import (
 	assets "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/assets"
 	"github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/marketdata"
 	orders "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/orders"
+	"github.com/shopspring/decimal"
+	"google.golang.org/grpc"
 )
 
 //go:generate mockgen -destination=mock/services_mock.go -package=mock -source=$GOFILE
+// ВНИМАНИЕ: OrderService.SubscribeTrades (generic grpc.ServerStreamingClient[T]) не парсится mockgen
+// v1.6.0 — соответствующий метод в mock/services_mock.go дописан вручную и будет затёрт регенерацией.
+// После `go generate` пересоберите его вручную (см. mock), либо обновите toolchain mockgen.
 
 // MarketDataService — интерфейс клиента market data.
 // *finam.MarketDataServiceClient удовлетворяет этому интерфейсу,
@@ -55,8 +60,16 @@ type OrderService interface {
 	GetOrder(ctx context.Context, accountId, orderId string) (*orders.OrderState, error)
 	CancelOrder(ctx context.Context, accountId, orderId string) (*orders.OrderState, error)
 	PlaceOrder(ctx context.Context, order *orders.Order) (*orders.OrderState, error)
-	NewBuyOrder(accountId, symbol string, quantity int) *orders.Order
-	NewSellOrder(accountId, symbol string, quantity int) *orders.Order
-	NewBuyLimitOrder(accountId, symbol string, quantity int, price float64) *orders.Order
-	NewSellLimitOrder(accountId, symbol string, quantity int, price float64) *orders.Order
+	// SubscribeTrades — server-streaming подписка на сделки счёта (t-34, фаза 2, task-2.4; §6). Вендорное
+	// сообщение SubscribeTradesResponse несёт пакет сделок Trades []*v1.AccountTrade (пакет accounts, §6).
+	// Принадлежит OrdersService (подтверждено по вендорному proto на impl-этапе; план первоначально
+	// предполагал AccountsService — §6-верификация предписывала проверить, принадлежность не подтвердилась).
+	SubscribeTrades(ctx context.Context, in *orders.SubscribeTradesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[orders.SubscribeTradesResponse], error)
+	// Конструкторы ордеров принимают ДЕСЯТИЧНЫЙ объём (t-34 §10): дробные лоты сериализуются
+	// в google.type.Decimal (orders.Order.Quantity) без потери дроби. Это интерфейс моков —
+	// реальное размещение торгового пути собирает Order в order_management.orderPlacer.
+	NewBuyOrder(accountId, symbol string, quantity decimal.Decimal) *orders.Order
+	NewSellOrder(accountId, symbol string, quantity decimal.Decimal) *orders.Order
+	NewBuyLimitOrder(accountId, symbol string, quantity decimal.Decimal, price float64) *orders.Order
+	NewSellLimitOrder(accountId, symbol string, quantity decimal.Decimal, price float64) *orders.Order
 }

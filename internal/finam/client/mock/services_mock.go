@@ -14,6 +14,8 @@ import (
 	marketdata "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/marketdata"
 	orders "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/orders"
 	gomock "github.com/golang/mock/gomock"
+	decimal "github.com/shopspring/decimal"
+	grpc "google.golang.org/grpc"
 )
 
 // MockMarketDataService is a mock of MarketDataService interface.
@@ -364,7 +366,7 @@ func (mr *MockOrderServiceMockRecorder) GetOrders(ctx, accountId interface{}) *g
 }
 
 // NewBuyLimitOrder mocks base method.
-func (m *MockOrderService) NewBuyLimitOrder(accountId, symbol string, quantity int, price float64) *orders.Order {
+func (m *MockOrderService) NewBuyLimitOrder(accountId, symbol string, quantity decimal.Decimal, price float64) *orders.Order {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "NewBuyLimitOrder", accountId, symbol, quantity, price)
 	ret0, _ := ret[0].(*orders.Order)
@@ -378,7 +380,7 @@ func (mr *MockOrderServiceMockRecorder) NewBuyLimitOrder(accountId, symbol, quan
 }
 
 // NewBuyOrder mocks base method.
-func (m *MockOrderService) NewBuyOrder(accountId, symbol string, quantity int) *orders.Order {
+func (m *MockOrderService) NewBuyOrder(accountId, symbol string, quantity decimal.Decimal) *orders.Order {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "NewBuyOrder", accountId, symbol, quantity)
 	ret0, _ := ret[0].(*orders.Order)
@@ -392,7 +394,7 @@ func (mr *MockOrderServiceMockRecorder) NewBuyOrder(accountId, symbol, quantity 
 }
 
 // NewSellLimitOrder mocks base method.
-func (m *MockOrderService) NewSellLimitOrder(accountId, symbol string, quantity int, price float64) *orders.Order {
+func (m *MockOrderService) NewSellLimitOrder(accountId, symbol string, quantity decimal.Decimal, price float64) *orders.Order {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "NewSellLimitOrder", accountId, symbol, quantity, price)
 	ret0, _ := ret[0].(*orders.Order)
@@ -406,7 +408,7 @@ func (mr *MockOrderServiceMockRecorder) NewSellLimitOrder(accountId, symbol, qua
 }
 
 // NewSellOrder mocks base method.
-func (m *MockOrderService) NewSellOrder(accountId, symbol string, quantity int) *orders.Order {
+func (m *MockOrderService) NewSellOrder(accountId, symbol string, quantity decimal.Decimal) *orders.Order {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "NewSellOrder", accountId, symbol, quantity)
 	ret0, _ := ret[0].(*orders.Order)
@@ -432,4 +434,25 @@ func (m *MockOrderService) PlaceOrder(ctx context.Context, order *orders.Order) 
 func (mr *MockOrderServiceMockRecorder) PlaceOrder(ctx, order interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PlaceOrder", reflect.TypeOf((*MockOrderService)(nil).PlaceOrder), ctx, order)
+}
+
+// SubscribeTrades mocks base method (t-34, task-2.4; server-streaming сделок счёта). Ручная правка:
+// mockgen не парсит generic grpc.ServerStreamingClient[T] в сигнатуре источника (см. services.go).
+func (m *MockOrderService) SubscribeTrades(ctx context.Context, in *orders.SubscribeTradesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[orders.SubscribeTradesResponse], error) {
+	m.ctrl.T.Helper()
+	varargs := []interface{}{ctx, in}
+	for _, a := range opts {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "SubscribeTrades", varargs...)
+	ret0, _ := ret[0].(grpc.ServerStreamingClient[orders.SubscribeTradesResponse])
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// SubscribeTrades indicates an expected call of SubscribeTrades.
+func (mr *MockOrderServiceMockRecorder) SubscribeTrades(ctx, in interface{}, opts ...interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]interface{}{ctx, in}, opts...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SubscribeTrades", reflect.TypeOf((*MockOrderService)(nil).SubscribeTrades), varargs...)
 }

@@ -31,7 +31,7 @@ type orderedCore struct {
 }
 
 // priorityLogKeys — ключи, которые всегда идут первыми в блоке полей (в этом порядке).
-var priorityLogKeys = []string{"robot_id", "run_id", "request_id"}
+var priorityLogKeys = []string{"robot_id", "robot_name", "run_id", "request_id"}
 
 func isPriorityKey(key string) bool {
 	for _, k := range priorityLogKeys {
