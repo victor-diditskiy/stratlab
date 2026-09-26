@@ -52,6 +52,8 @@
 | Логгер (zap, порядок полей) | .claude/skills/core/logger.md |
 | CI/деплой                 | .claude/skills/core/build-infra.md |
 | Анализ и исполнение задач | .claude/skills/core/task-analysis.md |
+| Комит (разделение по задачам) | .claude/skills/core/git-commit.md |
+| Ведение CHANGELOG при комите | .claude/skills/core/changelog.md |
 | Хранение данных           | .claude/skills/domain/store.md |
 | Finam Export API (HTTP)   | .claude/skills/domain/finam.md |
 | Finam gRPC Trade API      | .claude/skills/domain/finam-grpc-client.md |
