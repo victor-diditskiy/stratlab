@@ -107,29 +107,33 @@ func (nopTradeRecovery) TradeRecoveryObserve(float64)                 {}
 type tradeLensMetrics interface {
 	TradeAttributed(robotID, method string)   // атрибуция по методу (order_id|comment)
 	TradeRejectedExternal(robotID string, n int64) // сторонний/нерезолвимый трейд (robot неизвестен → "unknown")
-	TradeUnclassified(robotID string, volume float64) // неклассифицированный сохранённый трейд (по объёму)
+	// TradeUnclassified — текущее ЧИСЛО неклассифицированных трейдов позиции (8.4/§9, gauge, Set не Inc):
+	// выставляется на пересчёте. Счёт (не bool) — чтобы уровень отражал объём, а не только факт присутствия.
+	TradeUnclassified(robotID string, count int)
 	TradeReplayed()                           // дубль trade_id (реплей) — без robot-лейбла (приказ §7)
 	TradePersistFail(robotID string)          // фатальный сбой персиста (AC-ERR.1)
 	TradeVolumeMismatch(robotID string)       // рассинхрон сумм после сходимости (AC-ERR.6)
-	TradePartialEntry(robotID string)         // частичное открытие (WARN)
-	TradeUnconverged(robotID string)          // не сведена и после recovery
-	TradeQualityObserve(robotID, symbol string, entry, exit, profit, lag float64) // качество закрытой позиции
+	TradePartialEntrySet(robotID string, partial bool)  // Set-состояние частичного открытия (8.4, gauge)
+	TradeUnconvergedSet(robotID string, unconverged bool) // Set-состояние «не сведена и после recovery» (8.4, gauge)
+	TradeLagObserve(robotID string, seconds float64) // задержка исполнение−сигнал на применяющем пути (8.5)
+	TradeQualityObserve(robotID, symbol string, entry, exit, profit float64) // качество закрытой позиции (без lag)
 	TradeQueueDepth(robotID, symbol string, depth int) // глубина FIFO-очереди позиции (§7)
 }
 
 // nopTradeLens — пустая реализация tradeLensMetrics по умолчанию.
 type nopTradeLens struct{}
 
-func (nopTradeLens) TradeAttributed(string, string)          {}
-func (nopTradeLens) TradeRejectedExternal(string, int64)     {}
-func (nopTradeLens) TradeUnclassified(string, float64)       {}
-func (nopTradeLens) TradeReplayed()                          {}
-func (nopTradeLens) TradePersistFail(string)                 {}
-func (nopTradeLens) TradeVolumeMismatch(string)              {}
-func (nopTradeLens) TradePartialEntry(string)                {}
-func (nopTradeLens) TradeUnconverged(string)                 {}
-func (nopTradeLens) TradeQualityObserve(string, string, float64, float64, float64, float64) {}
-func (nopTradeLens) TradeQueueDepth(string, string, int)     {}
+func (nopTradeLens) TradeAttributed(string, string)                  {}
+func (nopTradeLens) TradeRejectedExternal(string, int64)             {}
+func (nopTradeLens) TradeUnclassified(string, int)                   {}
+func (nopTradeLens) TradeReplayed()                                  {}
+func (nopTradeLens) TradePersistFail(string)                         {}
+func (nopTradeLens) TradeVolumeMismatch(string)                      {}
+func (nopTradeLens) TradePartialEntrySet(string, bool)               {}
+func (nopTradeLens) TradeUnconvergedSet(string, bool)                {}
+func (nopTradeLens) TradeLagObserve(string, float64)                 {}
+func (nopTradeLens) TradeQualityObserve(string, string, float64, float64, float64) {}
+func (nopTradeLens) TradeQueueDepth(string, string, int)             {}
 
 // ordersReader — чтение брокерских заявок счёта для восстановления draft (треб. 12g/26a-i).
 // Узкий срез order_management.OrderPlacer.GetOrders, приведённый к DTO-срезу в адаптере main.go

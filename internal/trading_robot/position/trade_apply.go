@@ -136,17 +136,35 @@ func (s *bookSegment) applyTrade(ctx context.Context, ev *events.TradeEvent, att
 		Size:       ev.Size,
 		TransactAt: ev.TransactAt,
 	}
-	inserted, err := trades.Insert(ctx, t)
+	// (t-34/8.3, AC-ERR.1): персист трейда — bounded-ретрай перед фатальной эскалацией. Параметры — из
+	// конфига recovery (8.6); классификация транзиентности DB-INSERT для общего brokerretry.Retry (gRPC-коды)
+	// — задел T-38/T-39, сейчас ретраим все ошибки в bounded-окне (факт не теряется на единичном флапе БД).
+	trAttempts, trBase, trCap := s.book.tradeRecoveryBudgetOrDef()
+	inserted, err := insertTradeWithRetry(ctx, trades, t, trAttempts, trBase, trCap)
 	if err != nil {
-		s.book.tradeLensOrNil().TradePersistFail(s.robotID)       // фатальный сбой персиста (AC-ERR.1, треб. 21)
+		if ctx.Err() != nil {
+			// (§9/MINOR): отмена контекста во время ретрая = штатная остановка процесса (cancel → graceful),
+			// а НЕ фатальный сбой персиста. Эскалировать стоп/readiness тут ложно: процесс и так гасится —
+			// просто возвращаем ошибку отмены без «фальшивого» фатального стопа (AC-ERR.1 остаётся для
+			// реального исчерпания bounded-окна на живом процессе).
+			return errors.Wrap(ctx.Err(), "trade persist aborted during shutdown")
+		}
+		s.book.tradeLensOrNil().TradePersistFail(s.robotID)              // фатальный сбой персиста (AC-ERR.1, треб. 21)
 		persistErr := errors.Wrapf(err, "CRITICAL failed to insert trade %s", ev.TradeID) // AC-ERR.1
-		s.book.escalateCritical(persistErr)                       // → readiness-деградация TradeLensOK=false (Доработка 4)
+		s.book.escalateCritical(persistErr)                             // → readiness-деградация TradeLensOK=false (Доработка 4)
+		// 8.1 (AC-ERR.1): после bounded-ретрая персист так и не удался — РЕАЛЬНАЯ остановка процесса
+		// (root cancel → graceful), а не только readiness. Факт исполнения не теряется молча.
+		s.book.escalateFatalPersist(persistErr)
 		return persistErr
 	}
 	if !inserted {
 		s.book.tradeLensOrNil().TradeReplayed() // дубль trade_id — реплей/дедуп (AC-EDGE.10)
 		return nil // дубль trade_id — уже применён (AC-EDGE.10)
 	}
+
+	// (t-34/8.5): задержка «исполнение − сигнал» наблюдается на ПРИМЕНЯЮЩЕМ пути (приход трейда), а не на
+	// пересчёте — так латентность исполнения отражается в момент факта, а не ретропиксельно (п.8 ревью).
+	s.book.tradeLensOrNil().TradeLagObserve(s.robotID, time.Since(ev.TransactAt).Seconds())
 
 	// Точка пересчёта (а): сохранение трейда при УЖЕ закрытой позиции — догон финальных значений
 	// (треб. 12, AC-HAPPY.8). Здесь же — проверка рассинхрона объёмов ПОСЛЕ сходимости полноты
@@ -157,6 +175,36 @@ func (s *bookSegment) applyTrade(ctx context.Context, ev *events.TradeEvent, att
 		}
 	}
 	return nil
+}
+
+// insertTradeWithRetry — bounded-ретрай вставки трейда (t-34/8.3, AC-ERR.1): attempts попыток с
+// экспоненциальным backoff base→×2, cap (из конфига recovery, 8.6) перед фатальной эскалацией
+// (escalateFatalPersist). Идемпотентность по trade_id сохраняется: ON CONFLICT DO NOTHING — вставка
+// возвращает (false, nil), что для нас корректный дедуп, его не ретраируем.
+func insertTradeWithRetry(ctx context.Context, trades tradesStore, t *store.FinamTrade, attempts int, base, cap time.Duration) (bool, error) {
+	if attempts <= 0 {
+		attempts = 3
+	}
+	backoff := base
+	for i := 1; i <= attempts; i++ {
+		inserted, err := trades.Insert(ctx, t)
+		if err == nil {
+			return inserted, nil
+		}
+		if i == attempts {
+			return false, err
+		}
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-time.After(backoff):
+		}
+		backoff *= 2
+		if backoff > cap {
+			backoff = cap
+		}
+	}
+	return false, errors.New("unreachable: insertTradeWithRetry loop exhausted")
 }
 
 // ——— Пересчёт агрегатов (task-4.3) ———
@@ -210,38 +258,38 @@ func (s *bookSegment) recalcPosition(ctx context.Context, positionID string, esc
 
 	// Наблюдаемость трейд-ленты (t-34, task-6.4/треб. 21): неклассифицированные, качество исполнения,
 	// частичное открытие. Только закрытая позиция (мы здесь по инварианту p.Status == closed).
+	// 8.4: состояния унклассифицированности/частичности — Game Set-семантика (gauge 1/0), не внеш. Inc:
+	// факт «не сведено» должен отображаться только пока оно актуально, а не накапливаться (п.9 ревью).
 	rec := s.book.tradeLensOrNil()
-	if lens.unclassifiedN > 0 {
-		rec.TradeUnclassified(p.RobotID, lens.unclassifiedQty) // п.9 ревью: диагностика потери атрибуции
-	}
+	// (8.4/§9): текущее ЧИСЛО неклассифицированных трейдов позиции (Set, не Inc) — уровень отражает объём.
+	rec.TradeUnclassified(p.RobotID, lens.unclassifiedN)
 	if lens.metrics.SlippageEntry != nil && lens.metrics.SlippageExit != nil && lens.metrics.Profit != nil {
-		var lag float64
-		if n := len(trades); n > 0 {
-			lag = time.Since(trades[n-1].TransactAt).Seconds() // задержка последнего применённого трейда
-		}
-		rec.TradeQualityObserve(p.RobotID, p.Symbol, *lens.metrics.SlippageEntry, *lens.metrics.SlippageExit, *lens.metrics.Profit, lag)
+		// (t-34/8.5): lag отсюда убран — наблюдается на применяющем пути (applyTrade, TradeLagObserve).
+		rec.TradeQualityObserve(p.RobotID, p.Symbol, *lens.metrics.SlippageEntry, *lens.metrics.SlippageExit, *lens.metrics.Profit)
 	}
 	if p.Size != nil && lens.entryOK {
 		// Частичное открытие (AC-EDGE.13/треб. 15): |Σ входных − size| > tol·size → WARN, не эскалация.
 		lensAbs, sizeAbs := lens.entryQty.Abs(), p.Size.Abs()
 		lensF, _ := lensAbs.Float64()
 		sizeF, _ := sizeAbs.Float64()
-		if math.Abs(lensF-sizeF) > 0.0001*sizeF {
-			rec.TradePartialEntry(p.RobotID)
-		}
+		rec.TradePartialEntrySet(p.RobotID, math.Abs(lensF-sizeF) > 0.0001*sizeF) // Set-состояние (8.4)
 	}
 
 	// Сходимость полноты и баланс сторон (AC-ERR.6/треб. 19): рассинхрон после сходимости — реальный
 	// разрыв (эскалация); фиксируем и в метриках (volume_mismatch + unconverged).
 	if escalate && s.syncMismatch(ctx, p, trades, lens) {
 		rec.TradeVolumeMismatch(p.RobotID)
-		rec.TradeUnconverged(p.RobotID)
+		rec.TradeUnconvergedSet(p.RobotID, true) // 8.4: gauge Set-state, не Inc
 		syncErr := errors.Errorf(
 			"CRITICAL trade volume sync mismatch position %s: sum_entry=%s sum_exit=%s",
 			positionID, lens.entryQty.String(), lens.exitQty.String())
 		s.book.escalateCritical(syncErr) // → readiness-деградация TradeLensOK=false (Доработка 4)
 		return lens, syncErr
 	}
+	// (t-34/8.2): сходимость трейд-ленты → ре-арм readiness-флага TradeLensOK=true (SetOnTradeLensHealthy).
+	// На эскалированном пути флаг НЕ сбрасывается сюда — эскалация всегда возвращается раньше.
+	rec.TradeUnconvergedSet(p.RobotID, false)
+	s.book.tradeLensHealthyOrNil()
 	return lens, nil
 }
 

@@ -132,7 +132,10 @@ func runBacktest(ctx context.Context, glued []*store.PriceCandle, config *tradin
 	// Nop-логгер: stdout занят выводом сделок/сравнения; стратегия и шина логируют на debug,
 	// для харнесса они не нужны.
 	bus := events.NewInMemoryBus(logger)
-	strategy := universal_classic.NewFuturesUniversalClassic(bus, securities, alwaysTradingSched{}, config, "robot-1", "run-1", logger)
+	strategy, err := universal_classic.NewFuturesUniversalClassic(bus, securities, alwaysTradingSched{}, config, "robot-1", "robot-1", "run-1", logger)
+	if err != nil {
+		logger.Fatal("failed to create strategy", zap.Error(err))
+	}
 
 	rec := &signalRecorder{}
 	_, _ = bus.Subscribe(events.TopicStrategySignal, rec.handle)

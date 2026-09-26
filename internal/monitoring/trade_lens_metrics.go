@@ -12,8 +12,17 @@
 package monitoring
 
 import (
+	"sync"
+
 	"github.com/prometheus/client_golang/prometheus"
 )
+
+// profitBuckets — бакеты для trading_profit (§9/IMPORTANT): profit знакопеременный (short: (entry−exit)·qty)
+// и крупный по модулю, поэтому DefBuckets ([0.005..10]) непрезентабелен — отрицательные и >10 утекали в
+// +Inf. Симметричный лог-набор вокруг 0 покрывает убыток и прибыль до ±миллиона (для фьючерсных лотов).
+var profitBuckets = []float64{
+	-1e6, -1e5, -1e4, -1e3, -1e2, -10, -1, 0, 1, 10, 1e2, 1e3, 1e4, 1e5, 1e6,
+}
 
 // TradeLensMetrics — метрики трейд-ленты (constraints §7).
 type TradeLensMetrics struct {
@@ -40,6 +49,12 @@ type TradeLensMetrics struct {
 
 	// Глубина FIFO-очереди позиции (AC-ERR.5, §7 {robot,symbol}).
 	queueDepth *prometheus.GaugeVec // trading_position_event_queue_depth
+
+	// partialPrev/partialMu — (§9/MINOR) предыдущее состояние частичности per-робот для корректной семантики
+	// «переход в true» счётчика-скорости trading_partial_entry_total: повторные пересчёты одной и той же
+	// частично открытой позиции (догоны) НЕ должны инкрементировать счётчик каждый раз.
+	partialPrev map[string]bool
+	partialMu   sync.Mutex
 }
 
 // NewTradeLensMetrics создаёт коллекторы трейд-ленты в общий реестр /metrics.
@@ -58,7 +73,7 @@ func (m *Metrics) NewTradeLensMetrics() *TradeLensMetrics {
 		profit: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "trading_profit",
 			Help:    "Position profit (without commissions) per closed position",
-			Buckets: prometheus.DefBuckets,
+			Buckets: profitBuckets, // знакопеременные/крупные значения (short) — см. profitBuckets (§9)
 		}, []string{"robot", "symbol"}),
 		tradeLag: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "trading_trade_lag_seconds",
@@ -105,6 +120,7 @@ func (m *Metrics) NewTradeLensMetrics() *TradeLensMetrics {
 			Name: "trading_position_event_queue_depth",
 			Help: "Current depth of the per-position FIFO queue serializing the two lenses (AC-ERR.5)",
 		}, []string{"robot", "symbol"}),
+		partialPrev: make(map[string]bool),
 	}
 	m.reg.MustRegister(
 		t.slippageEntry, t.slippageExit, t.profit, t.tradeLag,
@@ -125,11 +141,10 @@ func (t *TradeLensMetrics) TradeRejectedExternal(robotID string, n int64) {
 	t.rejectedExt.WithLabelValues(robotID).Add(float64(n))
 }
 
-// TradeUnclassified — неклассифицированный сохранённый трейд (объём в магнитуде лота).
-// Gauge-уровень (§7): lazy-классификация не хранит состояние → фиксируем уровень нарастающего счётчика
-// событий (монотонный stand-in до grace-персистентного состояния из T-38/T-39). volume — для справки/лога.
-func (t *TradeLensMetrics) TradeUnclassified(robotID string, volume float64) {
-	t.unclassified.WithLabelValues(robotID).Inc()
+// TradeUnclassified — текущее ЧИСЛО неклассифицированных сохранённых трейдов (t-34/8.4/§9): gauge Set на
+// пересчёте позиции (не монотонный Inc). Уровень отражает объём неатрибуцированной части, а не факт присутствия.
+func (t *TradeLensMetrics) TradeUnclassified(robotID string, count int) {
+	t.unclassified.WithLabelValues(robotID).Set(float64(count))
 }
 
 // TradeReplayed — дубль трейда по trade_id (реплей/дедуп AC-EDGE.10).
@@ -147,20 +162,37 @@ func (t *TradeLensMetrics) TradeVolumeMismatch(robotID string) {
 	t.volumeMismatch.WithLabelValues(robotID).Inc()
 }
 
-// TradePartialEntry — частичное открытие (WARN, не эскалация): счётчик-скорость и уровень-состояние (§7).
-func (t *TradeLensMetrics) TradePartialEntry(robotID string) {
-	t.partialEntrySpeed.WithLabelValues(robotID).Inc()
-	t.positionsPartialEntry.WithLabelValues(robotID).Inc() // уровень ≈ числу таких событий (grace-состояние — T-38/T-39)
+// TradePartialEntrySet — Set-состояние частичного открытия (t-34/8.4): gauge 1/0 (level, §7).
+// Скорость (counter trading_partial_entry_total) считаем ТОЛЬКО на ПЕРЕХОД в true (частота событий), а не на
+// каждый повторный пересчёт одной частично открытой позиции (догоны) — семантика «что произошло событие» (§9).
+func (t *TradeLensMetrics) TradePartialEntrySet(robotID string, partial bool) {
+	t.partialMu.Lock()
+	prev := t.partialPrev[robotID]
+	if partial && !prev {
+		t.partialEntrySpeed.WithLabelValues(robotID).Inc()
+	}
+	t.partialPrev[robotID] = partial
+	t.partialMu.Unlock()
+	t.positionsPartialEntry.WithLabelValues(robotID).Set(boolFloat(partial))
 }
 
-// TradeUnconverged — закрытая позиция не сведена и после recovery (gauge-уровень, readiness input).
-func (t *TradeLensMetrics) TradeUnconverged(robotID string) {
-	t.unconverged.WithLabelValues(robotID).Inc()
+// TradeUnconvergedSet — Set-состояние «закрытая позиция не сведена и после recovery» (t-34/8.4):
+// gauge 1 на эскалацию рассинхрона, 0 при сходимости (readiness input).
+func (t *TradeLensMetrics) TradeUnconvergedSet(robotID string, unconverged bool) {
+	t.unconverged.WithLabelValues(robotID).Set(boolFloat(unconverged))
+}
+
+// TradeLagObserve — задержка «исполнение − сигнал» на применяющем пути (t-34/8.5, §7): histogram
+// распределения латентности/backlog в момент прихода трейда (перенос из TradeQualityObserve, 8.5).
+func (t *TradeLensMetrics) TradeLagObserve(robotID string, seconds float64) {
+	if seconds >= 0 {
+		t.tradeLag.WithLabelValues(robotID).Observe(seconds)
+	}
 }
 
 // TradeQualityObserve — качество исполнения закрытой позиции на пересчёте: slippage (неотрицательные),
-// profit без комиссий и задержка трейда (лаг последнего применённого).
-func (t *TradeLensMetrics) TradeQualityObserve(robotID, symbol string, slippageEntry, slippageExit, profit, lagSeconds float64) {
+// profit без комиссий. Задержка (trading_trade_lag_seconds) НЕ здесь — перенесена в TradeLagObserve (8.5).
+func (t *TradeLensMetrics) TradeQualityObserve(robotID, symbol string, slippageEntry, slippageExit, profit float64) {
 	if slippageEntry >= 0 {
 		t.slippageEntry.WithLabelValues(robotID, symbol).Observe(slippageEntry)
 	}
@@ -168,12 +200,22 @@ func (t *TradeLensMetrics) TradeQualityObserve(robotID, symbol string, slippageE
 		t.slippageExit.WithLabelValues(robotID, symbol).Observe(slippageExit)
 	}
 	t.profit.WithLabelValues(robotID, symbol).Observe(profit)
-	if lagSeconds >= 0 {
-		t.tradeLag.WithLabelValues(robotID).Observe(lagSeconds) // histogram: распределение лага (§7)
-	}
 }
 
 // TradeQueueDepth — текущая глубина FIFO-очереди позиции (AC-ERR.5, §7).
 func (t *TradeLensMetrics) TradeQueueDepth(robotID, symbol string, depth int) {
 	t.queueDepth.WithLabelValues(robotID, symbol).Set(float64(depth))
+}
+
+// setGauge выставляет gauge в 1 (истина) / 0 (ложь).
+func setGauge(g prometheus.Gauge, on bool) {
+	g.Set(boolFloat(on))
+}
+
+// boolFloat возвращает 1 для истины, 0 для лжи.
+func boolFloat(on bool) float64 {
+	if on {
+		return 1
+	}
+	return 0
 }

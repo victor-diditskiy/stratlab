@@ -13,6 +13,7 @@ import (
 	v1 "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1"
 	"github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/marketdata"
 	"github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/orders"
+	"github.com/shopspring/decimal"
 	"github.com/victor-diditskiy/finam-downloader/internal/di"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/cache"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/gluer"
@@ -90,9 +91,9 @@ func (m *recordingOrderPlacer) PlaceOrder(_ context.Context, side v1.Side, symbo
 		nil
 }
 
-// PlaceOrderWithComment — та же запись, что PlaceOrder, но с явной меткой (узкий скоуп-риппл
-// доработки T-21: реализация расширенного OrderPlacer, потребление filtered_trend_v1 не меняется).
-func (m *recordingOrderPlacer) PlaceOrderWithComment(_ context.Context, side v1.Side, symbol string, _ int, comment string) (*orders.Order, *orders.OrderState, error) {
+// PlaceOrderWithComment — та же запись, что PlaceOrder, но с явной меткой и десятичным размером
+// (t-34 §10: дробные лоты). Потребление filtered_trend_v1 не меняется.
+func (m *recordingOrderPlacer) PlaceOrderWithComment(_ context.Context, side v1.Side, symbol string, _ decimal.Decimal, comment string) (*orders.Order, *orders.OrderState, error) {
 	m.mu.Lock()
 	m.n++
 	rec := orderRecord{N: m.n, ExecID: execID, Side: side, Symbol: symbol, At: m.current}

@@ -81,6 +81,42 @@ func TestPositionStore_ClosePositionFromClosing(t *testing.T) {
 	assert.Equal(t, "c1", *got.CloseOrderID)
 }
 
+// TestPositionStore_RevertClosingKeepsSignalExitPrice — AC-EDGE.7: RevertClosing (закрытие не состоялось,
+// позиция возвращена в open) НЕ очищает записанный signal_exit_price. Расхождение с будущим фактическим
+// закрытием — диагностический сигнал (треб. 12/AC-EDGE.7), SQL RevertClosing не трогает колонку.
+func TestPositionStore_RevertClosingKeepsSignalExitPrice(t *testing.T) {
+	db, cleanup := setupRobotInfraTestDB(t)
+	defer cleanup()
+
+	stores := NewStore(db)
+	ctx := context.Background()
+	robot := insertRobot(t, ctx, stores, "spec-edge7-exit-price")
+
+	p := &FinamPosition{
+		RobotID: robot.ID, Symbol: "CRU6@RTSX", Side: "BUY",
+		Status: PositionStatusOpen, OpenedAt: time.Now().UTC(), OpenOrderID: strPtr("o1"), Exchange: "finam",
+	}
+	require.NoError(t, stores.Positions.CreatePosition(ctx, p))
+
+	// закрытие инициировано: closing + принятый close-сигнал записал сигнальную цену (AC-HAPPY.2).
+	signalPrice := 1234.5
+	require.NoError(t, stores.Positions.MarkClosing(ctx, p.ID, "c1", time.Now().UTC()))
+	require.NoError(t, stores.Positions.SetSignalExitPrice(ctx, p.ID, signalPrice))
+
+	got, err := stores.Positions.GetPositionByID(ctx, p.ID)
+	require.NoError(t, err)
+	require.NotNil(t, got.SignalExitPrice)
+	assert.Equal(t, signalPrice, *got.SignalExitPrice, "цена записана до RevertClosing")
+
+	// Закрытие не состоялось → revert в open; цена СОХРАНЯЕТСЯ (AC-EDGE.7, не тихий сброс).
+	require.NoError(t, stores.Positions.RevertClosing(ctx, p.ID))
+	got, err = stores.Positions.GetPositionByID(ctx, p.ID)
+	require.NoError(t, err)
+	assert.Equal(t, PositionStatusOpen, got.Status)
+	require.NotNil(t, got.SignalExitPrice, "AC-EDGE.7: signal_exit_price НЕ очищается при RevertClosing")
+	assert.Equal(t, signalPrice, *got.SignalExitPrice)
+}
+
 // TestPositionStore_MarkFailedFromOpen — откат phantom-open (треб. 12/AC-EDGE.11): финансово открытая
 // позиция без подтверждения брокера переводится в failed через MarkFailed.
 func TestPositionStore_MarkFailedFromOpen(t *testing.T) {

@@ -242,6 +242,51 @@ func TestRecalc_ClosedExitEmpty_NullExit(t *testing.T) {
 	assert.Nil(t, got.SlippageExit)
 }
 
+// TestRecalc_PerTradeDataRetained_AggregateOnly — AC-EDGE.2: per-trade данные (индивидуальные цены/объёмы)
+// сохраняются в трейд-ленте ТОЛЬКО для справки; проскальзывание считается единственным агрегатом позиции
+// (|VWAP входа − signal|), а НЕ суммой per-trade |fill − signal|. Сигнальная разница: агрегат 0.6 vs per-trade 3.0.
+func TestRecalc_PerTradeDataRetained_AggregateOnly(t *testing.T) {
+	seg, positions := newTestBook()
+	lo := seg.book.localOrders.(*fakeLocalOrders)
+	ctx := context.Background()
+
+	p := seedClosedPosition(t, positions, lo, 5, 5) // signal entry = 100
+	// Два трейда входа ПО РАЗНЫМ ценам + один выход → VWAP входа = (100·2 + 101·3)/5 = 100.6.
+	require.NoError(t, seg.book.ApplyTrade(ctx, tradeEvent("t-p1", "o-open", "robot-1:"+p.ID+":BUY", 100, 2, v1.Side_SIDE_BUY)))
+	require.NoError(t, seg.book.ApplyTrade(ctx, tradeEvent("t-p2", "o-open", "robot-1:"+p.ID+":BUY", 101, 3, v1.Side_SIDE_BUY)))
+	require.NoError(t, seg.book.ApplyTrade(ctx, tradeEvent("t-p3", "o-close", "robot-1:"+p.ID+":SELL", 200, 5, v1.Side_SIDE_SELL)))
+
+	// per-trade данные сохранены в finam_trades (индивидуальные цены/объёмы).
+	trades := seg.book.trades.(*fakeTrades)
+	require.Len(t, trades.trades, 3, "три сделки сохранены с индивидуальными данными")
+
+	// Единственный показатель проскальзывания — АГРЕГАТ позиции (VWAP), не сумма per-trade.
+	got, _ := positions.GetPositionByID(ctx, p.ID)
+	require.NotNil(t, got.SlippageEntry)
+	require.InEpsilon(t, 0.6, *got.SlippageEntry, 1e-6,
+		"агрегат |VWAP(100.6) − signal(100)| = 0.6, а НЕ per-trade (|100−100|·2+|101−100|·3 = 3.0)")
+	require.InEpsilon(t, 100.6, *got.EntryFillPrice, 1e-9)
+}
+
+// TestRecalc_ClosedNoTrades_NullMetrics — AC-EDGE.4: пересчёт на ПУСТОМ наборе трейдов (аналог draft→failed
+// без единого филла, оказавшийся закрытой позицией) — корректный вход: производные остаются NULL, ошибок
+// и делений-на-ноль нет (vwap empty → has=false → стороны NULL).
+func TestRecalc_ClosedNoTrades_NullMetrics(t *testing.T) {
+	seg, positions := newTestBook()
+	lo := seg.book.localOrders.(*fakeLocalOrders)
+	ctx := context.Background()
+
+	p := seedClosedPosition(t, positions, lo, 5, 5)
+	// Ни одного трейда; прямой пересчёт точки (а) — пустой набор.
+	_, err := seg.recalcPosition(ctx, p.ID, true)
+	require.NoError(t, err, "пустой набор трейдов — корректный вход, ошибки/деления-на-ноль нет")
+
+	got, _ := positions.GetPositionByID(ctx, p.ID)
+	require.Nil(t, got.EntryFillPrice, "нет входных трейдов → entry_fill NULL")
+	require.Nil(t, got.ExitFillPrice)
+	require.Nil(t, got.Profit, "profit не вычисляется на пустом наборе")
+}
+
 // TestRecalc_LateTradeCatchup — AC-HAPPY.8: поздний трейд после закрытия (неполный выход — догон)
 // пересчитывает финал задним числом; неполнота (не-сходимость с filled) эскалации НЕ подлежит.
 func TestRecalc_LateTradeCatchup(t *testing.T) {
@@ -287,6 +332,50 @@ func TestRecalc_ExitInFlight_NoEscalation(t *testing.T) {
 	// вышло пока 3 из 5 (трейды в пути): не сходится с filled(5) → эскалации НЕТ.
 	err := seg.book.ApplyTrade(ctx, tradeEvent("t-x", "o-close", "robot-1:"+p.ID+":SELL", 200, 3, v1.Side_SIDE_SELL))
 	require.NoError(t, err, "неполнота выхода → сверка откладывается, эскалации нет")
+}
+
+// ——— Эскалация фазы 8: гибрид AC-ERR.1/AC-ERR.6 (task-8.1) ———
+
+// TestApplyTrade_PersistFail_TriggersFatalStop — AC-ERR.1/8.1: после bounded-ретрая персист трейда не удался
+// → срабатывает (1) readiness-колбэк SetOnCriticalTrade и (2) РЕАЛЬНЫЙ стоп SetOnFatalPersist (стоп-колбэк
+// вызван), ApplyTrade возвращает ошибку. Бюджет ретрая сводим к 1 попытке для скорости.
+func TestApplyTrade_PersistFail_TriggersFatalStop(t *testing.T) {
+	seg, positions := newTestBook()
+	book := seg.book
+	fatalCalled, critCalled := false, false
+	book.SetOnCriticalTrade(func(error) { critCalled = true })
+	book.SetOnFatalPersist(func(error) { fatalCalled = true })
+	book.SetTradeRecoveryBudget(1, time.Millisecond, time.Millisecond) // без ретрая — детерминированный immediate-сбой
+
+	trades := book.trades.(*fakeTrades)
+	trades.fail = assertErr{} // флап БД персиста (AC-ERR.1)
+
+	ctx := context.Background()
+	p := seedOpenPosition(t, positions, nil) // атрибуция по метке (open-позиция)
+	err := book.ApplyTrade(ctx, tradeEvent("t-1", "o-open", "robot-1:"+p.ID+":BUY", 100, 1, v1.Side_SIDE_BUY))
+	require.Error(t, err, "фатальный сбой персиста → критическая ошибка")
+	require.True(t, critCalled, "readiness-колбэк SetOnCriticalTrade вызван (деградация TradeLensOK)")
+	require.True(t, fatalCalled, "стоп-колбэк SetOnFatalPersist вызван (AC-ERR.1: реальный стоп процесса)")
+}
+
+// TestRecalc_VolumeMismatch_NoFatalStop — AC-ERR.6/8.1: рассинхрон объёмов после сходимости → только
+// readiness-деградация (SetOnCriticalTrade), РЕАЛЬНОГО стопа НЕТ (SetOnFatalPersist НЕ вызывается).
+// Проверяет гибридную разводку: mismatch не останавливает процесс, в отличие от фатального персиста.
+func TestRecalc_VolumeMismatch_NoFatalStop(t *testing.T) {
+	seg, positions := newTestBook()
+	lo := seg.book.localOrders.(*fakeLocalOrders)
+	book := seg.book
+	fatalCalled, critCalled := false, false
+	book.SetOnCriticalTrade(func(error) { critCalled = true })
+	book.SetOnFatalPersist(func(error) { fatalCalled = true })
+
+	ctx := context.Background()
+	p := seedClosedPosition(t, positions, lo, 5, 5) // реальное открытие 7 vs закрытие 5 → рассинхрон
+	require.NoError(t, book.ApplyTrade(ctx, tradeEvent("t-e", "o-open", "robot-1:"+p.ID+":BUY", 100, 7, v1.Side_SIDE_BUY)))
+	err := book.ApplyTrade(ctx, tradeEvent("t-x", "o-close", "robot-1:"+p.ID+":SELL", 200, 5, v1.Side_SIDE_SELL))
+	require.Error(t, err, "рассинхрон Σвх(7)!=Σвых(5) → эскалация (readiness)")
+	require.True(t, critCalled, "readiness-колбэк SetOnCriticalTrade вызван (AC-ERR.6)")
+	require.False(t, fatalCalled, "стоп-колбэк SetOnFatalPersist НЕ вызван — AC-ERR.6 только деградирует readiness")
 }
 
 // ——— Per-position сериализация двух лент (task-4.5, AC-ERR.5) ———

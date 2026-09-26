@@ -77,6 +77,19 @@ type PositionBook struct {
 	// или рассинхрон объёмов после сходимости. nil → no-op (юнит/без эскалации). DI провязывает на
 	// readiness-деградацию (TradeLensOK=false) + CRITICAL-лог (Доработка 4: деградация readiness, не liveness).
 	onCriticalTrade func(error)
+	// onFatalPersist — (t-34/8.1, AC-ERR.1): реальная остановка процесса при фатальном сбое персиста
+	// трейда (после bounded-ретрая, 8.3). DI провязывает на корневой cancel (StopCancel). nil → только
+	// onCriticalTrade/деградация (юнит).
+	onFatalPersist func(error)
+	// onTradeLensHealthy — (t-34/8.2): ре-арм readiness-флага TradeLensOK при сходимости трейд-ленты.
+	// nil → no-op. DI провязывает SetTradeLensOK(true).
+	onTradeLensHealthy func()
+	// tradeRecoveryAttempts/Base/Cap — bounded-окно восстановления исполнений (8.6, AC-HAPPY.10):
+	// N-попыток GetTrades с экспоненциальным backoff base×2^n, потолок Cap. Значения из конфига recovery
+	// (SetTradeRecoveryBudget); 0 → дефолты пакета (trade_recovery.go).
+	tradeRecoveryAttempts int
+	tradeRecoveryBase     time.Duration
+	tradeRecoveryCap      time.Duration
 	risk            risk_management.RiskManager // риск-слой: размер открытия (Раздел 1)
 	// lastDay — предохранитель «не открывать в последний день обращения» (t-46); nil → отключён.
 	lastDay lastDayGate
@@ -173,6 +186,70 @@ func (b *PositionBook) escalateCritical(err error) {
 	if fn != nil {
 		fn(err)
 	}
+}
+
+// SetOnFatalPersist подключает реальную остановку процесса при фатальном сбое персиста трейда
+// (t-34/8.1, AC-ERR.1): вызывается при DI-сборке. nil — no-op. Колбэк не должен блокировать.
+func (b *PositionBook) SetOnFatalPersist(fn func(error)) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.onFatalPersist = fn
+}
+
+// escalateFatalPersist уведомляет DI о фатальном сбое персиста трейда (после bounded-ретрая, 8.3):
+// реальный стоп процесса (StopCancel → root cancel → graceful shutdown), не только readiness.
+func (b *PositionBook) escalateFatalPersist(err error) {
+	b.mu.Lock()
+	fn := b.onFatalPersist
+	b.mu.Unlock()
+	if fn != nil {
+		fn(err)
+	}
+}
+
+// SetOnTradeLensHealthy подключает ре-арм readiness-флага TradeLensOK (t-34/8.2): вызывается при
+// DI-сборке. nil — no-op (юнит/без readiness).
+func (b *PositionBook) SetOnTradeLensHealthy(fn func()) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.onTradeLensHealthy = fn
+}
+
+// tradeLensHealthyOrNil уведомляет DI о сходимости трейд-ленты. No-op, если не провязан.
+func (b *PositionBook) tradeLensHealthyOrNil() {
+	b.mu.Lock()
+	fn := b.onTradeLensHealthy
+	b.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
+}
+
+// SetTradeRecoveryBudget задаёт bounded-окно восстановления исполнений (t-34/8.6, AC-HAPPY.10):
+// попытки/backoff base/cap из конфига recovery (SetTradeRecoveryBudget в DI фазе 6). 0 → дефолты пакета.
+func (b *PositionBook) SetTradeRecoveryBudget(attempts int, base, cap time.Duration) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.tradeRecoveryAttempts = attempts
+	b.tradeRecoveryBase = base
+	b.tradeRecoveryCap = cap
+}
+
+// tradeRecoveryBudgetOrDef возвращает bounded-окно восстановления: провязанные значения или дефолты пакета.
+func (b *PositionBook) tradeRecoveryBudgetOrDef() (int, time.Duration, time.Duration) {
+	b.mu.Lock()
+	attempts, base, cap := b.tradeRecoveryAttempts, b.tradeRecoveryBase, b.tradeRecoveryCap
+	b.mu.Unlock()
+	if attempts <= 0 {
+		attempts = tradeRecoveryMaxAttempts
+	}
+	if base <= 0 {
+		base = tradeRecoveryBackoffBase
+	}
+	if cap <= 0 {
+		cap = tradeRecoveryBackoffCap
+	}
+	return attempts, base, cap
 }
 
 // tradesBroker returns восстановительный источник; nil → (nil, false) (не провязан, no-op).

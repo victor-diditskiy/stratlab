@@ -102,24 +102,6 @@ func (s *TradeStore) FindByPositionID(ctx context.Context, positionID string) ([
 	return out, rows.Err()
 }
 
-// FindByOrderID возвращает трейды, атрибутированные на заявку (order_id). Нужно для восстановления
-// исполнений (ReconcileFromTrades) и проверки, что трейд уже применён (дедуп по позиции/заявке).
-func (s *TradeStore) FindByOrderID(ctx context.Context, orderID string) ([]*FinamTrade, error) {
-	rows, err := s.getDB(ctx).QueryContext(ctx,
-		`SELECT `+tradeColumns+` FROM finam_trades WHERE order_id = $1 ORDER BY transact_at ASC`,
-		orderID)
-	if err != nil {
-		return nil, errors.Wrapf(err, "failed to get trades by order_id %s", orderID)
-	}
-	defer rows.Close()
+// (t-34/8.7 housekeeping) FindByOrderID удалён: не использовался прод-кодом (восстановление идёт по
+// position_id через FindByPositionID, дедуп — ON CONFLICT по trade_id). Исключаем мёртвый код/merge.
 
-	var out []*FinamTrade
-	for rows.Next() {
-		t, err := tradeScan(rows)
-		if err != nil {
-			return nil, errors.Wrap(err, "failed to scan trade")
-		}
-		out = append(out, t)
-	}
-	return out, rows.Err()
-}

@@ -58,6 +58,12 @@ func main() {
 	logger := proc.Logger
 	defer logger.Sync()
 
+	// (t-34/8.1, AC-ERR.1): реальный стоп процесса при фатальном сбое персиста трейда = корневой cancel();
+	// Supervisor.Run(ctx) возвращается → graceful shutdown. Провязывается после сборки (cancel известен только main).
+	if proc != nil {
+		proc.StopCancel = cancel
+	}
+
 	// Seed желаемого состояния (R4.18): каждый валидный config/robot/*.yaml → EnsureRunning (running);
 	// невалидный конфиг не роняет процесс (AC-EDGE.2); дубль символа — shared-stream (AC-EDGE.14).
 	if err := proc.SeedRobots(ctx, cfg.Glob); err != nil {

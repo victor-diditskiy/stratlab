@@ -72,6 +72,37 @@ func TestTradeStore_Insert_And_FindByPositionID(t *testing.T) {
 	assert.Equal(t, at.Unix(), got[0].TransactAt.Unix())
 }
 
+// TestTradeStore_TradesSchema_Invariants — AC-EDGE.12 (инвариант и индекс): finam_trades.position_id —
+// always NOT NULL и проиндексирован (пересчёт/восстановление выбирают по позиции; VWAP-выборка эффективна).
+// Проверяем по схеме (pg_attribute/pg_index) — тип «integration / сборка миграции».
+func TestTradeStore_TradesSchema_Invariants(t *testing.T) {
+	db, cleanup := setupTradeTestDB(t)
+	defer cleanup()
+
+	// position_id NOT NULL (AC-EDGE.12 — строк без позиции нет).
+	var notNull bool
+	require.NoError(t, db.QueryRow(`
+		SELECT a.attnotnull
+		FROM pg_attribute a
+		JOIN pg_class c ON c.oid = a.attrelid
+		JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = 'public' AND c.relname = 'finam_trades' AND a.attname = 'position_id'
+	`).Scan(&notNull))
+	require.True(t, notNull, "finam_trades.position_id должен быть NOT NULL (AC-EDGE.12)")
+
+	// Индекс (или unique-constraint) по position_id — эффективная выборка по позиции.
+	var idxCount int
+	require.NoError(t, db.QueryRow(`
+		SELECT count(*) FROM pg_index i
+		JOIN pg_class c ON c.oid = i.indrelid
+		JOIN pg_namespace n ON n.oid = c.relnamespace
+		JOIN pg_class ic ON ic.oid = i.indexrelid
+		WHERE n.nspname = 'public' AND c.relname = 'finam_trades'
+		  AND ic.relname IN ('idx_finam_trades_position_id', 'finam_trades_position_id_key')
+	`).Scan(&idxCount))
+	require.GreaterOrEqual(t, idxCount, 1, "по position_id должен существовать индекс/constraint (AC-EDGE.12)")
+}
+
 // TestTradeStore_DuplicateTradeID_NoDuplicate — повторная вставка того же trade_id — DO NOTHING
 // (AC-EDGE.12): дубль из другого источника/реплей не плодит вторую строку; выборка возвращает одну.
 func TestTradeStore_DuplicateTradeID_NoDuplicate(t *testing.T) {
@@ -102,24 +133,5 @@ func TestTradeStore_DuplicateTradeID_NoDuplicate(t *testing.T) {
 	assert.Len(t, got, 1, "в позиции одна строка, несмотря на две вставки")
 }
 
-// TestTradeStore_FindByOrderID — выборка трейдов по заявке (восстановление/дедуп).
-func TestTradeStore_FindByOrderID(t *testing.T) {
-	db, cleanup := setupTradeTestDB(t)
-	defer cleanup()
-
-	stores := NewStore(db)
-	ctx := context.Background()
-	robotID := uuid.NewString()
-
-	_, err := stores.Trades.Insert(ctx, &FinamTrade{
-		TradeID: "tr-a", OrderID: "o-9", PositionID: uuid.NewString(),
-		RobotID: &robotID, Symbol: "CRU6@RTSX", Side: "SELL",
-		Price: 50, Size: decimal.NewFromInt(1), TransactAt: time.Now().UTC(),
-	})
-	require.NoError(t, err)
-
-	got, err := stores.Trades.FindByOrderID(ctx, "o-9")
-	require.NoError(t, err)
-	require.Len(t, got, 1)
-	assert.Equal(t, "tr-a", got[0].TradeID)
-}
+// (t-34/8.7 housekeeping) TestTradeStore_FindByOrderID удалён вместе с мёртвым методом FindByOrderID
+// (восстановление идёт по position_id, дедуп — ON CONFLICT по trade_id).

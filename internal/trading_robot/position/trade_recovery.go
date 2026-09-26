@@ -62,10 +62,11 @@ func (b *PositionBook) reconcileFromTradesOnce(ctx context.Context, accountID st
 
 	// Ретрай GetTrades в bounded-окне (AC-HAPPY.10). Счётчик попыток — для метрики retried_total
 	// (ретраируемые попытки = вызовы сверх первого, выполненные после транзиентного сбоя).
+	// (t-34/8.6): бюджет из конфига recovery (SetTradeRecoveryBudget), дефолты пакета при 0.
+	attempts, base, cap := b.tradeRecoveryBudgetOrDef()
 	start := time.Now()
 	var calls int32
-	trades, err := brokerretry.Retry(ctx, logger, nil, "reconcile trades", tradeRecoveryMaxAttempts,
-		tradeRecoveryBackoffBase, tradeRecoveryBackoffCap,
+	trades, err := brokerretry.Retry(ctx, logger, nil, "reconcile trades", attempts, base, cap,
 		func(c context.Context) ([]*events.TradeEvent, error) {
 			atomic.AddInt32(&calls, 1)
 			return reader.GetTrades(c, accountID)

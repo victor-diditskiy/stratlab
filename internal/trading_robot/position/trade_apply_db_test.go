@@ -87,3 +87,80 @@ func TestDB_ApplyTrade_RecalcPersist(t *testing.T) {
 	require.NotNil(t, got.SlippageExit)
 	require.InDelta(t, 0.0, *got.SlippageExit, 1e-6, "|exit_fill − signal_exit| (лимитка==исполн.)")
 }
+
+// TestDB_ApplyTrade_EntryBeforeOpenOrderID — AC-EDGE.1: «трейд раньше заявки» (вариант а). Трейд входа
+// применяется, когда у позиции ЕЩЁ НЕТ open_order_id (live-путь: исполнение пришло до простановки связи).
+// Позиция открыта (NULL-метрики, пересчёта нет); затем MarkOpen проставляет open_order_id, позиция закрывается,
+// и финальный пересчёт по order_id↔open_order_id классифицирует ранее пришедший трейд как вход.
+// Финальное значение НЕ зависит от порядка прихода трейда и заявки.
+func TestDB_ApplyTrade_EntryBeforeOpenOrderID(t *testing.T) {
+	st, db := setupDBTestDB(t)
+	ctx := context.Background()
+
+	robot, err := st.Robots.CreateOrGetByName(ctx, &store.Robot{
+		Name: "db-edge1-" + uuid.NewString()[:8], StrategyType: "FuturesUniversalClassic",
+		Symbol: testSymbol, Status: store.RobotStatusRunning,
+	})
+	require.NoError(t, err)
+	run, err := st.Runs.AcquireRun(ctx, robot.ID, "", 0, time.Now().UTC())
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = db.Exec(`DELETE FROM finam_trades WHERE position_id IN (SELECT id FROM finam_positions WHERE robot_id=$1)`, robot.ID)
+		_, _ = db.Exec(`DELETE FROM finam_orders WHERE robot_id=$1`, robot.ID)
+		_, _ = db.Exec(`DELETE FROM position_events WHERE position_id IN (SELECT id FROM finam_positions WHERE robot_id=$1)`, robot.ID)
+		_, _ = db.Exec(`DELETE FROM finam_positions WHERE robot_id=$1`, robot.ID)
+		_, _ = db.Exec(`DELETE FROM robot_runs WHERE id=$1`, run.ID)
+		_ = st.Robots.Delete(ctx, robot.ID)
+	})
+
+	// Позиция в opening БЕЗ open_order_id (размещение идёт, связь ещё не проставлена), сигнальная цена входа.
+	// Лив-путь: воркер ставит draft→opening, подтверждение open (MarkOpen) делает стрим заявок.
+	sigEntry := float64(100)
+	p := &store.FinamPosition{
+		RobotID: robot.ID, RunID: &run.ID, Symbol: testSymbol, Side: "BUY", Status: store.PositionStatusOpening,
+		Exchange: "finam", SignalEntryPrice: &sigEntry,
+	}
+	require.NoError(t, st.Positions.CreatePosition(ctx, p))
+
+	// Локальные заявки — источник полноты закрывающей (инвариант §9).
+	lo := newFakeLocalOrders()
+	lo.addOrderFilled(p.ID, "o-open", "BUY", 5)
+	lo.addOrderFilled(p.ID, "o-close", "SELL", 5)
+
+	book := NewPositionBook(st.Positions, lo, dbOrdersReader{}, testRisk(), nil, zap.NewNop())
+	book.SetTradeStore(st.Trades)
+
+	label := robot.ID + ":" + p.ID + ":BUY"
+	// (1) Трейд входа приходит РАНЬШЕ простановки open_order_id: сохраняется, классифицируется лениво.
+	require.NoError(t, book.ApplyTrade(ctx, tradeEvent("e1", "o-open", label, 100, 5, v1.Side_SIDE_BUY)))
+	tr, err := st.Trades.FindByPositionID(ctx, p.ID)
+	require.NoError(t, err)
+	require.Len(t, tr, 1, "трейд входа сохранён до простановки связи")
+	got, err := st.Positions.GetPositionByID(ctx, p.ID)
+	require.NoError(t, err)
+	require.Nil(t, got.OpenOrderID, "предусловие AC-EDGE.1: связи open_order_id ещё НЕТ (трейд раньше заявки)")
+
+	// (2) MarkOpen проставляет open_order_id (связь). (В live-пути это делает стрим заявок.)
+	require.NoError(t, st.Positions.MarkOpen(ctx, p.ID, "o-open", time.Now().UTC()))
+
+	// (3) Закрытие: closing + close_order_id, затем closed (статус-лента), сигнальная цена выхода.
+	sigExit := float64(200)
+	require.NoError(t, st.Positions.MarkClosing(ctx, p.ID, "o-close", time.Now().UTC()))
+	_, err = db.Exec(`UPDATE finam_positions SET signal_exit_price=$1 WHERE id=$2`, sigExit, p.ID)
+	require.NoError(t, err)
+	require.NoError(t, st.Positions.ClosePosition(ctx, p.ID, "o-close", time.Now().UTC()))
+
+	// (4) Приход трейда выхода по закрытой позиции → точка (а) догона: полный пересчёт классифицирует И вход
+	// (ранее сохранившийся), И выход по order_id↔open/close_order_id — порядок прихода не влияет на финал.
+	require.NoError(t, book.ApplyTrade(ctx, tradeEvent("e2", "o-close", robot.ID+":"+p.ID+":SELL", 200, 5, v1.Side_SIDE_SELL)))
+
+	got, err = st.Positions.GetPositionByID(ctx, p.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.PositionStatusClosed, got.Status)
+	require.NotNil(t, got.EntryFillPrice, "ранний трейд входа классифицирован в вход после простановки open_order_id")
+	require.InDelta(t, 100.0, *got.EntryFillPrice, 1e-6, "VWAP входа из единственного трейда")
+	require.NotNil(t, got.ExitFillPrice)
+	require.InDelta(t, 200.0, *got.ExitFillPrice, 1e-6)
+	require.NotNil(t, got.Profit)
+	require.InDelta(t, (200.0-100.0)*5, *got.Profit, 1e-4, "long profit = (exit−entry)·qty_filled")
+}

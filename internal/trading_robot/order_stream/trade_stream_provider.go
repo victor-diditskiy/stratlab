@@ -93,7 +93,10 @@ type tradeStream struct {
 
 	subscribers []*tradeSubQueue
 	onLost      func()
-	mu          sync.RWMutex
+	// onReconnected — (t-34/8.2): ре-арм readiness-флага TradeStreamOK при успешном переподключении стрима
+	// сделок (DI провязывает SetTradeStreamOK(true)). nil → no-op.
+	onReconnected func()
+	mu            sync.RWMutex
 
 	cfg               ReconnectConfig
 	backoff           time.Duration
@@ -131,6 +134,9 @@ type TradeStreamProvider struct {
 	metrics TradeStreamMetrics
 
 	handler events.AccountTradeSubscriber
+	// onReconnected — единый process-wide колбэк успешного переподключения (t-34/8.2, ре-арм TradeStreamOK);
+	// применяется к стримам при их создании (SetOnReconnected обновляет уже существующие).
+	onReconnected func()
 }
 
 // NewTradeStreamProvider создаёт провайдер потока сделок счёта поверх транспорта client.
@@ -190,6 +196,23 @@ func (p *TradeStreamProvider) SetTradeHandler(h events.AccountTradeSubscriber) {
 	}
 }
 
+// SetOnReconnected подключает единый process-wide колбэк успешного переподключения стрима сделок
+// (t-34/8.2): ре-арм TradeStreamOK (DI конфигурирует). Применяется и к уже запущенным стримам.
+func (p *TradeStreamProvider) SetOnReconnected(fn func()) {
+	p.mu.Lock()
+	p.onReconnected = fn
+	streams := make([]*tradeStream, 0, len(p.streams))
+	for _, s := range p.streams {
+		streams = append(streams, s)
+	}
+	p.mu.Unlock()
+	for _, s := range streams {
+		s.mu.Lock()
+		s.onReconnected = fn
+		s.mu.Unlock()
+	}
+}
+
 // Start поднимает поток сделок счёта accountID на ЖИЗНЬ ПРОЦЕССА (потребитель — трейд-лента, а не робот;
 // refcount овнеров отсутствует). Идемпотентно: повторный Start того же счёта — no-op (onLost обновляется),
 // новый стрим не создаётся. onLost — единый process-wide колбэк потери потока (исчерпание reconnect):
@@ -200,9 +223,11 @@ func (p *TradeStreamProvider) Start(accountID string, onLost func()) error {
 		p.mu.Unlock()
 		return fmt.Errorf("trade stream provider stopped")
 	}
+	onReconnected := p.onReconnected
 	if s, ok := p.streams[accountID]; ok && !s.stopped {
 		s.mu.Lock()
 		s.onLost = onLost
+		s.onReconnected = onReconnected
 		s.mu.Unlock()
 		p.mu.Unlock()
 		return nil
@@ -211,14 +236,15 @@ func (p *TradeStreamProvider) Start(accountID string, onLost func()) error {
 
 	sctx, scancel := context.WithCancel(p.ctx)
 	s := &tradeStream{
-		provider:  p,
-		accountID: accountID,
-		ctx:       sctx,
-		cancel:    scancel,
-		cfg:       p.cfg,
-		backoff:   p.cfg.InitialBackoff,
-		after:     p.after,
-		onLost:    onLost,
+		provider:      p,
+		accountID:     accountID,
+		ctx:           sctx,
+		cancel:        scancel,
+		cfg:           p.cfg,
+		backoff:       p.cfg.InitialBackoff,
+		after:         p.after,
+		onLost:        onLost,
+		onReconnected: onReconnected,
 	}
 
 	stream, evChan := p.client.NewTradeStream(sctx, accountID)
@@ -476,6 +502,10 @@ func (s *tradeStream) reconnect() bool {
 	s.backoff = s.cfg.InitialBackoff
 	stream.Start()
 	s.emitReconnected()
+	// (t-34/8.2): успешное переподключение → ре-арм readiness-флага TradeStreamOK (DI провязывает).
+	if s.onReconnected != nil {
+		s.onReconnected()
+	}
 	s.provider.logger.Info("стрим сделок переподключён", zap.String("account", s.accountID))
 	return true
 }

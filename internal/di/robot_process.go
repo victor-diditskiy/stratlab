@@ -51,6 +51,9 @@ type RobotProcessConfig struct {
 	// Health — конфиг наблюдаемости/здоровья (пороги staleness/ready, TTL расписания, окна),
 	// уже дефолтный/применённый из блока `health:` процесса (t-26).
 	Health *config.HealthConfig
+	// Recovery — конфиг bounded-окна восстановления исполнений (t-34/8.6, Доработка 3): попытки/backoff/
+	// окно/лимит ReconcileFromTrades. Единый источник параметров; 0-значения → дефолты (DefaultRecoveryConfig).
+	Recovery *config.RecoveryConfig
 	// Glob — seed-глоб желаемого состояния (default "config/robot/*.yaml").
 	Glob string
 	// Graceful — единый (процессный) бюджет graceful shutdown (default config.GracefulShutdownTimeout).
@@ -65,6 +68,7 @@ func DefaultRobotProcessConfig() *RobotProcessConfig {
 		Timeframe:  marketdata.TimeFrame_TIME_FRAME_M1,
 		Supervisor: config.DefaultSupervisorConfig(),
 		Health:     config.DefaultHealthConfig(),
+		Recovery:   config.DefaultRecoveryConfig(),
 		Glob:       "config/robot/*.yaml",
 		Graceful:   config.GracefulShutdownTimeout,
 	}
@@ -122,6 +126,13 @@ func ApplyProcessConfig(cfg *RobotProcessConfig, configPath string) error {
 	// Валидация health-блока (t-26): невалидные значения (<=0) — ошибка старта (AC-HAPPY.9/AC-EDGE.5).
 	if err := cfg.Health.Validate(); err != nil {
 		return errors.Wrap(err, "invalid health config")
+	}
+	// Валидация recovery-блока (t-34/8.6): невалидные параметры bounded-окна восстановления — ошибка старта.
+	if cfg.Recovery == nil {
+		cfg.Recovery = config.DefaultRecoveryConfig()
+	}
+	if err := cfg.Recovery.Validate(); err != nil {
+		return errors.Wrap(err, "invalid recovery config")
 	}
 	return nil
 }
@@ -199,6 +210,10 @@ type RobotProcess struct {
 	// t-34, фаза 6 (task-6.1): поток сделок счёта → трейд-лента (жизнь = процесс), по образцу заявок.
 	TradeStream  *order_stream.TradeStreamProvider
 	TradeHandler *order_stream.TradeStreamHandler
+	// StopCancel — единственный механизм «реального стопа» процесса (t-34/8.1, AC-ERR.1): при фатальном
+	// сбое персиста трейда вызывает корневой cancel() процесса (main), Supervisor.Run возвращается и идёт
+	// graceful shutdown. Nil до регистрации из main. Ре-арм TradeStreamOK/TradeLensOK — через Health.
+	StopCancel context.CancelFunc
 }
 
 // BuildRobotProcess собирает ОДИН общий слой процесса из контейнера (R1.1, AC-HAPPY.1). Учитывает,
@@ -260,6 +275,9 @@ func (c *Container) BuildRobotProcess(ctx context.Context, cfg *RobotProcessConf
 	}
 	ex.SetMetricsRecorder(rec)
 
+	// Собираемый общий слой процесса (для колбэков, ссылающихся на процесс: фатальный стоп AC-ERR.1).
+	var proc *RobotProcess
+
 	// Позиционная книга + per-робот фасады (фасады создаёт Runner через BuildFacade). ОДНА книга на процесс.
 	// lastDayGate — предохранитель «не открывать в последний день обращения» (t-46): книга отклоняет
 	// IntentOpen в день LastDayOfAppeal независимо от стратегии (fail-open при сбое/отсутствии security).
@@ -268,21 +286,40 @@ func (c *Container) BuildRobotProcess(ctx context.Context, cfg *RobotProcessConf
 	// Единый автор агрегатов позиции — трейд-лента (треб. 8/20); без стора ApplyTrade фатальны.
 	book.SetTradeStore(c.Store().Trades) // finam_trades (task-4.1; AC-ERR.1: персист трейда обязателен)
 	// Восстановление исполнений счёта (task-5.1, AC-HAPPY.9): адаптер AccountService.GetTrades →
-	// []*events.TradeEvent через ToTradeEvent; окно ~24 ч best-effort (треб. 16), лимит 0 (брокерский дефолт).
+	// []*events.TradeEvent через ToTradeEvent; окно/лимит из конфига recovery (8.6, треб. 16, best-effort).
 	book.SetTradesReader(brokerTradesReader{
 		svc:    c.FinamClient().NewAccountServiceClient(),
-		window: tradesRecoveryWindow(),
+		window: tradesRecoveryWindow(cfg.Recovery.Window),
+		limit:  cfg.Recovery.Limit,
 	})
 	book.SetTradeRecoveryMetrics(rec) // AC-HAPPY.10: retried_total / duration_seconds
 	book.SetTradeLensMetrics(tradeLensMetrics) // task-6.4, треб. 21
-	// Эскалация критического сбоя трейд-ленты (AC-ERR.1/6, Доработка 4): фатальный персист трейда или
-	// рассинхрон объёмов после сходимости → деградация readiness (TradeLensOK=false) + CRITICAL-лог.
-	// liveness/healthz НЕ трогаем (робот жив, продолжает live-обработку). Реальная grace-граница —
-	// T-38/T-39; флаг-деградация заложена уже сейчас.
+	// Параметры bounded-окна восстановления исполнений из конфига recovery (t-34/8.6, Доработка 3).
+	// Единый источник; связь recovery_retry_budget ≤ grace — T-38/T-39.
+	book.SetTradeRecoveryBudget(cfg.Recovery.MaxAttempts, cfg.Recovery.BackoffBase, cfg.Recovery.BackoffCap)
+	// Гибридная политика эскалации (t-34/8.1, требования/AC обновлены): рассинхрон объёмов после сходимости
+	// (AC-ERR.6) → readiness-деградация (TradeLensOK=false) + CRITICAL-лог, процесс жив. liveness/healthz не
+	// трогаем; реальная grace-граница — T-38/T-39 (флаг-деградация заложена уже сейчас).
 	book.SetOnCriticalTrade(func(err error) {
 		healthReg.SetTradeLensOK(false)
-		logger.Error("CRITICAL trade lens escalation: readiness degraded (TradeLensOK=false)",
+		logger.Error("CRITICAL trade lens escalation (AC-ERR.6 volume mismatch): readiness degraded (TradeLensOK=false)",
 			zap.Error(err), zap.String("account", accountID))
+	})
+	// Ре-арм readiness трейд-ленты (t-34/8.2): успешный recalc-пересчёт без рассинхрона → лента снова здрава
+	// (без ре-арма единожды деградировавший /readyz остаётся KO навсегда).
+	book.SetOnTradeLensHealthy(func() {
+		healthReg.SetTradeLensOK(true)
+	})
+	// (t-34/8.1, AC-ERR.1) ФАТАЛЬНЫЙ сбой персиста трейда → РЕАЛЬНЫЙ стоп процесса (StopCancel = корневой
+	// cancel из main, Supervisor.Run возвращается → graceful shutdown) + readiness-KO + CRITICAL. До стопа
+	// bounded-ретрай персиста (8.3) исчерпан — факт исполнения не теряется молча (fail-closed по AC-ERR.1).
+	book.SetOnFatalPersist(func(err error) {
+		healthReg.SetTradeLensOK(false)
+		logger.Error("CRITICAL trade persist failure (AC-ERR.1) — fatal, stopping process",
+			zap.Error(err), zap.String("account", accountID))
+		if proc != nil && proc.StopCancel != nil {
+			proc.StopCancel()
+		}
 	})
 
 	// Ценовой провайдер — общий мультисимвольный слой (shared-stream per-symbol); переведён на zap (R6.29).
@@ -325,6 +362,11 @@ func (c *Container) BuildRobotProcess(ctx context.Context, cfg *RobotProcessConf
 	tradeStreamProvider.SetTradeStreamMetrics(tradeStreamMetrics) // t-34, task-6.1, AC-HAPPY.9
 	tradeStreamHandler := order_stream.NewTradeStreamHandler(book, logger)
 	tradeStreamProvider.SetTradeHandler(tradeStreamHandler)
+	// Re-arm readiness стрима сделок (t-34/8.2): успешный reconnect снимает флаг TradeStreamOK (иначе
+	// единожды деградировавший /readyz остаётся KO навсегда после восстановления потока).
+	tradeStreamProvider.SetOnReconnected(func() {
+		healthReg.SetTradeStreamOK(true)
+	})
 	// onLost — колбэк потери потока сделок: исчерпание reconnect (trade_stream exhausted) → деградация
 	// РЕADINESS (TradeStreamOK=false, Доработка 4; liveness/healthz остаётся зелёным — робот жив, не крашится).
 	if err := tradeStreamProvider.Start(accountID, func() {
@@ -365,7 +407,7 @@ func (c *Container) BuildRobotProcess(ctx context.Context, cfg *RobotProcessConf
 		cfg.Supervisor, c.RobotService(), c.RunManager(), asyncBus, pd, cfg.Graceful, logger,
 		newInstanceID(), supMetrics, cfg.Health, healthReg, assetSchedule{asset: c.FinamClient().NewAssetServiceClient()})
 
-	return &RobotProcess{
+	proc = &RobotProcess{
 		Container:    c,
 		Logger:       logger,
 		AsyncBus:     asyncBus,
@@ -387,7 +429,8 @@ func (c *Container) BuildRobotProcess(ctx context.Context, cfg *RobotProcessConf
 		OrderHandler: orderStreamHandler,
 		TradeStream:  tradeStreamProvider,
 		TradeHandler: tradeStreamHandler,
-	}, nil
+	}
+	return proc, nil
 }
 
 // assetSchedule — адаптер finamclient.AssetService.GetSchedule → supervisor.Session (для staleness F.18).
@@ -551,12 +594,13 @@ func protoTsTime(ts *timestamppb.Timestamp) time.Time {
 // position не зависел от grpc-контейнера (по образцу brokerOrderReader).
 type brokerTradesReader struct {
 	svc    finamclient.AccountService
-	window [2]time.Time // start/end окна восстановления (best-effort ~24 ч, треб. 16)
+	window [2]time.Time // start/end окна восстановления (best-effort, треб. 16; из конфига recovery, 8.6)
+	limit  int32        // лимит строк GetTrades (конфиг recovery, 8.6; 0 — брокерский дефолт)
 }
 
 // GetTrades читает исполнения счёта за окно и приводит их к событиям трейд-ленты.
 func (b brokerTradesReader) GetTrades(ctx context.Context, accountID string) ([]*events.TradeEvent, error) {
-	resp, err := b.svc.GetTrades(ctx, accountID, b.window[0], b.window[1], tradesRecoveryLimit)
+	resp, err := b.svc.GetTrades(ctx, accountID, b.window[0], b.window[1], b.limit)
 	if err != nil {
 		return nil, err
 	}
@@ -573,13 +617,13 @@ func (b brokerTradesReader) GetTrades(ctx context.Context, accountID string) ([]
 	return out, nil
 }
 
-// tradesRecoveryLimit — лимит строк восстановления исполнений по умолчанию (AC-HAPPY.9; параметризуется
-// конфигом recovery в T-38/T-39).
-const tradesRecoveryLimit int32 = 1000
-
-// tradesRecoveryWindow — окно восстановления исполнений по умолчанию: последние 24 ч (best-effort,
-// треб. 16/AC-HAPPY.9 — брокер не гарантирует окно; повторы дедуплицируются по trade_id).
-func tradesRecoveryWindow() [2]time.Time {
+// tradesRecoveryWindow — окно восстановления исполнений из конфига recovery (t-34/8.6): последние
+// window часов (best-effort, треб. 16/AC-HAPPY.9 — брокер не гарантирует окно; повторы дедуплицируются
+// по trade_id).
+func tradesRecoveryWindow(window time.Duration) [2]time.Time {
+	if window <= 0 {
+		window = 24 * time.Hour
+	}
 	now := time.Now().UTC()
-	return [2]time.Time{now.Add(-24 * time.Hour), now}
+	return [2]time.Time{now.Add(-window), now}
 }
