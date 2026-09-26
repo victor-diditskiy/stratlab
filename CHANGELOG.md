@@ -6,6 +6,78 @@
 
 ## Оглавление
 
+- [t-34 trade-stream-metrics](#t-34)
+  - [Фаза 0 — Store и миграции](#t-34-0)
+    - [task-0.1 · Миграции finam_trades/финпозиций](#t-34-0-1)
+    - [task-0.2 · store/finam_trade.go — единый автор метрик](#t-34-0-2)
+    - [task-0.3 · request_id → text](#t-34-0-3)
+  - [Фаза 1 — Трейд-лента: провайдер сделок](#t-34-1)
+    - [task-1.1 · TradeEvent](#t-34-1-1)
+    - [task-1.2 · SubscribeTrades (OrdersService)](#t-34-1-2)
+    - [task-1.3 · RealTradeStreaming + TradeStreamProvider](#t-34-1-3)
+  - [Фаза 2 — Стрим сделок: события/провайдер](#t-34-2)
+    - [task-2.1 · События/тип стрима](#t-34-2-1)
+  - [Фаза 3 — Сигнал: цены/размеры](#t-34-3)
+    - [task-3.1 · close-цена свечи в сигнале](#t-34-3-1)
+    - [task-3.2 · signal_entry/exit_price + size](#t-34-3-2)
+  - [Фаза 4 — ApplyTrade — ядро](#t-34-4)
+    - [task-4.1 · Атрибуция order_id→метка](#t-34-4-1)
+    - [task-4.2 · Идемпотентность по trade_id](#t-34-4-2)
+    - [task-4.3 · Per-position пересчёт агрегатов](#t-34-4-3)
+    - [task-4.5 · ClosePosition без метрик + эскалация](#t-34-4-5)
+  - [Фаза 5 — Recovery: brokerretry + ReconcileFromTrades](#t-34-5)
+    - [task-5.0 · brokerretry — общий ретрай](#t-34-5-0)
+    - [task-5.1 · ReconcileFromTrades + восстановление](#t-34-5-1)
+  - [Фаза 6 — DI + e2e + docs + метрики](#t-34-6)
+    - [task-6.1 · Сборка TradeStreamProvider в DI](#t-34-6-1)
+    - [task-6.2 · Сквозной e2e full-flow](#t-34-6-2)
+    - [task-6.3 · Обновление docs](#t-34-6-3)
+    - [task-6.4 · Метрики и хелсчеки трейд-ленты](#t-34-6-4)
+  - [Фаза 7 — Last-day](#t-34-7)
+    - [task-7.1 · Финализация трейда после Stop](#t-34-7-1)
+    - [task-7.2 · Ленты живут после Stop](#t-34-7-2)
+    - [task-7.3 · Параметры сверки кластера last-day](#t-34-7-3)
+    - [task-7.4 · Форс-close пишет signal_exit_price](#t-34-7-4)
+    - [task-7.5 · lastDayGate — no-op лент](#t-34-7-5)
+    - [task-7.6 · Остаток open — норма](#t-34-7-6)
+  - [Фаза 8 — Доработки gap-аудита](#t-34-8)
+    - [task-8.1 · Гибридная эскалация AC-ERR.1/6](#t-34-8-1)
+    - [task-8.2 · Re-arm readiness-флагов](#t-34-8-2)
+    - [task-8.3 · Bounded-ретрай персиста](#t-34-8-3)
+    - [task-8.4 · Gauge-семантика метрик](#t-34-8-4)
+    - [task-8.5 · trade_lag на применяющем пути](#t-34-8-5)
+    - [task-8.6 · Recovery-параметры в конфиг](#t-34-8-6)
+    - [task-8.7 · Housekeeping](#t-34-8-7)
+  - [Фаза 9 — Закрытие повторного аудита](#t-34-9)
+    - [task-9.1 · unclassified → число](#t-34-9-1)
+    - [task-9.2 · profit: кастомные бакеты](#t-34-9-2)
+    - [task-9.3 · Тесты AC-EDGE](#t-34-9-3)
+    - [task-9.4 · partial_entry по переходам](#t-34-9-4)
+    - [task-9.5 · ctx.Done при ретрае персиста](#t-34-9-5)
+    - [task-9.6 · Уточнение механизма ретрая](#t-34-9-6)
+    - [task-9.7 · Ограничения задокументированы](#t-34-9-7)
+- [t-47 supervisor-sync-ownership](#t-47)
+  - [Фаза 1 — Фоновая сверка и владение run](#t-47-1)
+    - [task-1.1 · Per-символ GetOrders-сверка + ShouldConverge](#t-47-1-1)
+    - [task-1.2 · Владение run'ами, heartbeat/take-over](#t-47-1-2)
+    - [task-1.3 · onLost-восстановление](#t-47-1-3)
+    - [task-1.4 · Стандартная прод-проводка Runner](#t-47-1-4)
+  - [Фаза 2 — Overnight-гейт фоновой сверки](#t-47-2)
+    - [task-2.1 · convgate: 00:00–07:00 MSK](#t-47-2-1)
+- [t-46 last-day-protection](#t-46)
+  - [Фаза 1 — Защита движка и стратегии от прерывания](#t-46-1)
+    - [task-1.1 · engine/universal_classic: last_day_of_appeal](#t-46-1-1)
+- [t-26 robot-metrics](#t-26)
+  - [Фаза 1 — health-конфиг](#t-26-1)
+  - [Фаза 2 — M2: robotID-атрибуция + унификация trading_*](#t-26-2)
+  - [Фаза 3 — Метрики control-plane супервизора](#t-26-3)
+  - [Фаза 4 — Ценовые метрики price_stream_*](#t-26-4)
+  - [Фаза 5 — Счётчики паник](#t-26-5)
+  - [Фаза 6 — Метрики RunManager/БД](#t-26-6)
+  - [Фаза 7 — HealthRegistry + staleness](#t-26-7)
+  - [Фаза 8 — HTTP-хелсчеки /healthz /readyz /health/robots](#t-26-8)
+  - [Фаза 9 — Наблюдаемость as-code](#t-26-9)
+- [t-35 account-streaming (спецификация)](#t-35)
 - [t-32 position-manager-refactoring (в разработке)](#t-32)
   - [Фаза 1 — RiskManager: сайз вынесен из стратегии](#t-32-1)
     - [task-1.1 · Пакет risk_management + FixedAllocationRisk](#t-32-1-1)
@@ -467,6 +539,329 @@
 
 
 ---
+
+<a id="t-34"></a>
+## [t-34] trade-stream-metrics
+
+Трейд-лента исполнений (`finam_trades`) как **единый автор** агрегатных метрик позиции (profit/проскальзывание/
+цены филлов): приём сделок с брокера, ленивая производная классификация вход/выход по `order_id`↔метке, пер-позиционный
+пересчёт агрегатов на двух точках, восстановление из `AccountsService.Trades`, метрики §7 и readiness по трейд-ленте.
+Документация/план — `spec/t-34. trade-stream-metrics/` (Ревизия 3).
+
+<a id="t-34-0"></a>
+### Фаза 0 — Store и миграции
+
+<a id="t-34-0-1"></a>
+#### task-0.1 · Миграции finam_trades и расширение finam_positions
+- `migrations/20260917000001_t34_trades_positions.sql`: таблица `finam_trades` (trade_id UNIQUE, индексы по order_id/position_id),
+  расширение `finam_positions` (size, signal_entry/exit_price, entry/exit_fill_price, profit, slippage_entry/exit),
+  `finam_orders.quantity/filled_quantity` → NUMERIC(20,6) (дробный контракт); старые `close_price/pnl/commission` аддитивно не удалены.
+- Интеграционные/инвариантные тесты схемы (AC-EDGE.12: position_id NOT NULL + индекс).
+
+<a id="t-34-0-2"></a>
+#### task-0.2 · store/finam_trade.go — персистентность единого автора
+- `TradeStore.Insert` (ON CONFLICT (trade_id) DO NOTHING → `(inserted bool)`), `FindByPositionID`;
+  `FinamTrade.Price float64` / `Size decimal.Decimal` (цена float, объём decimal — R4.1). Без FK/без price в позиции.
+- Тест персистентности и идемпотентности по trade_id.
+
+<a id="t-34-0-3"></a>
+#### task-0.3 · request_id → text
+- Миграция `20260925_position_events_request_id_text`: `request_id` в `position_events` переведён в text.
+
+<a id="t-34-1"></a>
+### Фаза 1 — Трейд-лента: провайдер сделок
+
+<a id="t-34-1-1"></a>
+#### task-1.1 · TradeEvent
+- Тип `TradeEvent` (events): OrderID/Comment/TransactAt/Price/Size/Side — источник для ленты.
+
+<a id="t-34-1-2"></a>
+#### task-1.2 · SubscribeTrades (OrdersService)
+- Стрим-точка брокера подтверждена по proto — `SubscribeTrades` в **OrdersService** (не AccountsService, как в плане).
+
+<a id="t-34-1-3"></a>
+#### task-1.3 · RealTradeStreaming + TradeStreamProvider
+- Реальный стрим сделок + провайдер с reconnect-логикой, метриками потока (lost/reconnected/reconnect_exhausted).
+
+<a id="t-34-2"></a>
+### Фаза 2 — Стрим сделок: события/провайдер
+
+<a id="t-34-2-1"></a>
+#### task-2.1 · События и типы стрима
+- Собирательная приёмка стрима (TradeEvent, TradeStreamProvider, RealTradeStreaming, SubscribeTrades) с unit-покрытием.
+
+<a id="t-34-3"></a>
+### Фаза 3 — Сигнал: цены и размеры
+
+<a id="t-34-3-1"></a>
+#### task-3.1 · close-цена свечи в сигнале
+- `universal_classic`: цена сигнала = **close-цена свечи**, на которой стратегия отправила сигнал (вход/выход);
+  рыночные заявки — цена сигнала в заявку не передаётся, `finam_orders.price` не заполняется.
+
+<a id="t-34-3-2"></a>
+#### task-3.2 · signal_entry/exit_price + size
+- `signal_entry_price`+`size` при создании позиции; `signal_exit_price` на принятом close-сигнале после гейтов;
+  `size` — положительная магнитуда по `Side` (единственный вход при size>0, `ComputePositionSize`).
+
+<a id="t-34-4"></a>
+### Фаза 4 — ApplyTrade — ядро
+
+<a id="t-34-4-1"></a>
+#### task-4.1 · Атрибуция order_id → метка
+- `attributeTrade`: приоритет `localOrders.GetOrderByID(order_id)`, фолбэк — метка `Comment` (`parseOrderLabel`);
+  нерезолвимое обоими отбрасывается с логом. `Side` в атрибуции/классификации не участвует.
+
+<a id="t-34-4-2"></a>
+#### task-4.2 · Идемпотентность по trade_id
+- Вставка идемпотентна по `trade_id` — финал не зависит от порядка «трейд→заявка» / «заявка→трейд».
+
+<a id="t-34-4-3"></a>
+#### task-4.3 · Per-position пересчёт агрегатов
+- Две точки recalc: (а) сохранение трейда при уже закрытой позиции (догон), (б) переход в `closed` (`ClosePosition`);
+  ленивая производная классификация вычисляется на пересчёте, не хранится; per-position сериализация двух лент.
+- NULL-семантика: пока позиция не закрыта / нет сходимости — агрегаты NULL (норма, без фабрикации).
+
+<a id="t-34-4-5"></a>
+#### task-4.5 · ClosePosition без метрик + эскалация
+- Единый автор метрик: `ClosePosition` НЕ пишет close_price/pnl/commission; агрегаты — только `UpdatePositionMetrics`
+  (recalc-путь). Рассинхрон объёмов при терминальном закрытии → ERROR + критическая эскалация (не тихий реверт).
+
+<a id="t-34-5"></a>
+### Фаза 5 — Recovery: brokerretry + ReconcileFromTrades
+
+<a id="t-34-5-0"></a>
+#### task-5.0 · brokerretry — общий ретрай
+- Вынос `internal/trading_robot/brokerretry` (IsTransient — gRPC-only / Retry с bounds и ctx.Done);
+  `engine/startup_retry.go` сведён к константам; `isRetryableOrderErr` заменён на `brokerretry.IsTransient`.
+
+<a id="t-34-5-1"></a>
+#### task-5.1 · ReconcileFromTrades + восстановление
+- `ReconcileFromTrades`: `sync.Once`, bounded-ретрай `GetTrades` через `brokerretry.Retry`, применение тем же `ApplyTrade`-путём,
+  дедуп по trade_id; нефатальная деградация AC-ERR.2; метрики `trading_trade_recovery_{retried_total,duration_seconds}`.
+
+<a id="t-34-6"></a>
+### Фаза 6 — DI + e2e + docs + метрики
+
+<a id="t-34-6-1"></a>
+#### task-6.1 · Сборка TradeStreamProvider в DI
+- `robot_process.go`: SetTradeStore/SetTradesReader (окно ~24ч)/TradeStreamProvider+Handler Start(onLost)/стартовый
+  ReconcileFromTrades; `main.go` — Stop на жизнь процесса.
+
+<a id="t-34-6-2"></a>
+#### task-6.2 · Сквозной e2e full-flow
+- `TestE2E_TradeLens_FullFlow` на реальной БД: open→opening→стрим→open→ApplyTrade вход→close→closing→стрим→closed→
+  ApplyTrade выход 3/4→догон 1/4; финальные profit/slippage и NULL-семантика; единый автор метрик.
+
+<a id="t-34-6-3"></a>
+#### task-6.3 · Обновление docs
+- `docs/robot/**` приведены под трейд-ленту (finam_trades, TradeStreamProvider, ApplyTrade, per-position сериализация,
+  единый автор метрик, метрики потока).
+
+<a id="t-34-6-4"></a>
+#### task-6.4 · Метрики и хелсчеки трейд-ленты
+- `trading_trade_lens_*` (slippage/profit/lag, attributed{method}/rejected/unclassified/unconverged, persist_fail,
+  volume_mismatch, partial_entry, replayed); readiness `ProcessHealth.{TradeStreamOK,TradeLensOK}` в `/readyz`.
+
+<a id="t-34-7"></a>
+### Фаза 7 — Last-day
+
+<a id="t-34-7-1"></a>
+#### task-7.1 · Финализация трейда после Stop
+- `TestDB_LastDay_TradeFinalizedAfterRobotStop`: open→closing→Facade.Stop→процессный order-стрим→closed→ApplyTrade
+  выхода→агрегаты profit/slippage финализируются после Stop воркера (AC-LD.1).
+
+<a id="t-34-7-2"></a>
+#### task-7.2 · Ленты живут после Stop
+- Гарантия «ленты живут после Stop робота» зафиксирована (охват closing→BizStop 15:00 / nil→BizStop, AC-LD.1).
+
+<a id="t-34-7-3"></a>
+#### task-7.3 · Параметры сверки под кластер last-day
+- Проверка bounded-окна recovery и окна 24h GetTrades; readiness-наблюдаемость. Grace-граница — T-38/T-39.
+
+<a id="t-34-7-4"></a>
+#### task-7.4 · Форс-close пишет signal_exit_price
+- `TestDB_ForceClose_WritesSignalExitPrice`: signal_exit_price = close-цена 15:00-свечи (не 0/nil, AC-LD.2).
+
+<a id="t-34-7-5"></a>
+#### task-7.5 · lastDayGate — no-op лент
+- `TestDB_LastDayGate_NoOpOnLents`: отказ gate до draft → ноль строк в finam_positions/orders/trades (AC-LD.3).
+
+<a id="t-34-7-6"></a>
+#### task-7.6 · Остаток open — норма
+- AC-LD.4 зафиксирован: сверка НЕ авто-закрывает остаток open после частичного форс-close (не-фабрикование).
+
+<a id="t-34-8"></a>
+### Фаза 8 — Доработки gap-аудита
+
+<a id="t-34-8-1"></a>
+#### task-8.1 · Гибридная эскалация AC-ERR.1/6
+- `escalateFatalPersist` (AC-ERR.1 — реальный стоп процесса через StopCancel/корневой cancel) разделён от
+  `escalateCritical` (AC-ERR.6 — readiness + CRITICAL). DI: SetOnFatalPersist → SetTradeLensOK(false) + StopCancel; main — StopCancel=cancel.
+
+<a id="t-34-8-2"></a>
+#### task-8.2 · Re-arm readiness-флагов
+- tradeStream.onReconnected + SetOnReconnected (→ SetTradeStreamOK(true)); book.SetOnTradeLensHealthy (→ SetTradeLensOK(true))
+  на успешном recalc + TradeUnconvergedSet(false).
+
+<a id="t-34-8-3"></a>
+#### task-8.3 · Bounded-ретрай персиста
+- `insertTradeWithRetry` (bounded, бюджет из конфига recovery); после исчерпания — TradePersistFail + escalateCritical +
+  escalateFatalPersist. Идемпотентность по trade_id сохраняется.
+
+<a id="t-34-8-4"></a>
+#### task-8.4 · Gauge-семантика метрик
+- `TradeUnclassified(robotID,bool)`, `TradePartialEntrySet`, `TradeUnconvergedSet` (0/1); counter-скорость только на переход
+  true; recalcPosition на Set-состояние. Тест TestTradeLensMetrics_GaugeSetState.
+
+<a id="t-34-8-5"></a>
+#### task-8.5 · trade_lag на применяющем пути
+- `TradeLagObserve(robotID, time.Since(ev.TransactAt))` на `applyTrade` (не на закрытии); recalc в lag не участвует.
+
+<a id="t-34-8-6"></a>
+#### task-8.6 · Recovery-параметры в конфиг
+- `config.RecoveryConfig` {MaxAttempts,BackoffBase,BackoffCap,Window,Limit} + Default/Validate; DI/книга/ридер читают из конфига.
+
+<a id="t-34-8-7"></a>
+#### task-8.7 · Housekeeping
+- Удалён мёртвый `TradeStore.FindByOrderID` (+тест); flaky `TestLoadHeld_NoGetOrders` зафиксирован кандидатом T-38/T-39.
+
+<a id="t-34-9"></a>
+### Фаза 9 — Закрытие повторного аудита (полный пакет)
+
+<a id="t-34-9-1"></a>
+#### task-9.1 · unclassified → число
+- `TradeUnclassified(robotID, count int)` Set(float64(count)); recalcPosition передаёт lens.unclassifiedN. Gauge-состояние, не bool.
+
+<a id="t-34-9-2"></a>
+#### task-9.2 · profit: кастомные бакеты
+- `profitBuckets` [-1e6..1e6] симметричный; `trading_profit` на них (знакопеременные/крупные значения; DefBuckets терял знак/верх).
+
+<a id="t-34-9-3"></a>
+#### task-9.3 · Тесты недостающих AC-семантик
+- AC-EDGE.7 (store RevertClosingKeepsSignalExitPrice), AC-EDGE.1 (DB EntryBeforeOpenOrderID), AC-EDGE.2/.4 (unit),
+  AC-EDGE.12 (store schema TradesSchema_Invariants).
+
+<a id="t-34-9-4"></a>
+#### task-9.4 · partial_entry_total только по переходам
+- `partialPrev`+mutex per-робот; инкремент только на false→true. Тест TestTradeLensMetrics_PartialTransition.
+
+<a id="t-34-9-5"></a>
+#### task-9.5 · ctx.Done при ретрае персиста
+- При `ctx.Err() != nil` — ошибка отмены БЕЗ escalateCritical/escalateFatalPersist (штатная остановка, не ложный стоп).
+
+<a id="t-34-9-6"></a>
+#### task-9.6 · Уточнение механизма ретрая персиста
+- Собственный bounded-цикл `insertTradeWithRetry` вместо буквы «общий brokerretry.Retry» (IsTransient — gRPC-only);
+  DB-транзиентность — задел T-38/T-39.
+
+<a id="t-34-9-7"></a>
+#### task-9.7 · Ограничения задокументированы
+- lag-часы, coarse re-arm `TradeLensOK`, /health/robots, recovery_pending, multi-close — зафиксированы как вне T-34/T-38-T39.
+
+<a id="t-47"></a>
+## [t-47] supervisor-sync-ownership
+
+Supervisor/Runner: фоновая сверка книг с брокером per-символ, владение run'ами (heartbeat/take-over по t-28, статус
+`closing` по t-27), восстановление потери связи и overnight-гейт фоновой сверки, чтобы не бить брокера ночью.
+
+<a id="t-47-1"></a>
+### Фаза 1 — Фоновая сверка и владение run
+
+<a id="t-47-1-1"></a>
+#### task-1.1 · Per-символ GetOrders-сверка + ShouldConverge
+- Runner: фоновая per-символ GetOrders-сверка с предикатом `ShouldConverge` (когда сходимость уместна); сводка удержания
+  хелдов и близ.
+
+<a id="t-47-1-2"></a>
+#### task-1.2 · Владение run'ами, heartbeat/take-over
+- Supervisor: владение run'ами через lease-протокол (t-28): heartbeat, sweep, take-over (ErrLeaseHeld-ветка), статус closing (t-27).
+
+<a id="t-47-1-3"></a>
+#### task-1.3 · onLost-восстановление
+- Runner: восстановление потери связи (onLost) — повторная сверка/подписка без участия оператора.
+
+<a id="t-47-1-4"></a>
+#### task-1.4 · Стандартная прод-проводка Runner
+- Wiring: стандартная прод-проводка Runner (BuildFacade/BuildEngine/стратегия) + тесты (включая lease/supervisor).
+
+<a id="t-47-2"></a>
+### Фаза 2 — Overnight-гейт фоновой сверки
+
+<a id="t-47-2-1"></a>
+#### task-2.1 · convgate: 00:00–07:00 MSK
+- `convgate.go` (+тест): пропуск фоновой сверки вне торгового окна 00:00–07:00 MSK (не бить брокера ночью);
+  инъектируемый предикат — задел на реальное расписание сессий (sessionizer.InSession).
+
+<a id="t-46"></a>
+## [t-46] last-day-protection
+
+Защита движка и стратегии от прерывания торговли при наступлении `last_day_of_appeal` (последний день торговли контракта).
+
+<a id="t-46-1"></a>
+### Фаза 1 — Защита движка и стратегии от прерывания
+
+<a id="t-46-1-1"></a>
+#### task-1.1 · engine + universal_classic: last_day_of_appeal
+- `engine.go` + `universal_classic.go`: прерывание торговой логики при достижении last_day_of_appeal с корректным выходом
+  и близом позиций; unit-покрытие движка и стратегии.
+
+<a id="t-26"></a>
+## [t-26] robot-metrics
+
+Наблюдаемость роботов: метрики торгового пути с атрибуцией `robotID`, dedup async-bus, счётчики потоков
+(order/trade/price/run/supervisor/panic), health-registry/readiness (`/healthz`, `/readyz`, `/health/robots`),
+staleness по торговому календарю и observability-as-code (алерты/дашборды/METRICS.md).
+Выделено из t-24. Документация/план — `spec/archive/t-26. robot-metrics/`.
+
+<a id="t-26-1"></a>
+### Фаза 1 — health-конфиг
+- `config/health.go`: пороги staleness/ready/TTL расписания + тест; база для хелсчеков.
+
+<a id="t-26-2"></a>
+### Фаза 2 — M2: robotID-атрибуция + унификация trading_*
+- Досборка `robotID`-атрибуции в сигнальных/исполнительных метриках (долг M2 из t-23); унификация имён метрик под
+  префикс `trading_*` (signals_*/execution_*/async_robot_*/trading_robot_runs_* → trading_*; gauge без _total).
+- Dedup async-bus (f57be75): дедупликация событий + unit-тесты.
+
+<a id="t-26-3"></a>
+### Фаза 3 — Метрики control-plane супервизора
+- `internal/monitoring/supervisor_metrics.go`: метрики реестра/реконсиляции/циклов супервизора (`trading_*`), {robot}-лейблы.
+
+<a id="t-26-4"></a>
+### Фаза 4 — Ценовые метрики price_stream_*
+- `internal/monitoring/price_stream_metrics.go`: метрики потока цен реального времени (лаги/потери/ready).
+
+<a id="t-26-5"></a>
+### Фаза 5 — Счётчики паник
+- `internal/monitoring/panic_metrics.go`: `trading_robot_panic_total{robot}` + `trading_shared_panic_total{component}`;
+  лог со стеком через `zap.Bool('panic',true)`.
+
+<a id="t-26-6"></a>
+### Фаза 6 — Метрики RunManager/БД
+- `internal/monitoring/run_metrics.go`: `trading_runs_active` / `finished_total` у RunManager; `trading_db_up` /
+  `collect_errors` в Collect.
+
+<a id="t-26-7"></a>
+### Фаза 7 — HealthRegistry + staleness
+- `internal/monitoring/health_registry.go`: per-процесс хелсчеки, readiness-флаги (TradeStreamOK/TradeLensOK) + тест;
+  `supervisor/health.go`: sessionizer — staleness по расписанию сессий + тесты.
+
+<a id="t-26-8"></a>
+### Фаза 8 — HTTP-хелсчеки /healthz /readyz /health/robots
+- HTTP-хелсчеки в том же mux, что и `/metrics`; liveness `/healthz` = жив ли процесс, readiness `/readyz` = способен ли
+  выполнять работу; httptest-покрытие.
+
+<a id="t-26-9"></a>
+### Фаза 9 — Наблюдаемость as-code
+- `deploy/observability/*`: alerts.yml (по K.31), полный каталог METRICS.md (двусторонняя сверка с кодом), дашборды Grafana,
+  docker-compose review; гистограммы slippage/profit на кастомных бакетах.
+
+<a id="t-35"></a>
+## [t-35] account-streaming (спецификация)
+
+Трекинг размера счёта через стрим позиций брокера. **Статус: в работе** — сформирована спецификация
+(`spec/t-35. account-streaming/`: proposal/requirements/acceptance_criteria/constraints), реализация в истории комитов
+не выявлена (отдельная последующая задача).
 
 <a id="t-32"></a>
 ## [t-32] position-manager-refactoring (в разработке)
