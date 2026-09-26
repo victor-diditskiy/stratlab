@@ -1,6 +1,84 @@
-# status — spec/t-34. trade-stream-metrics (фаза 7)
+# status — spec/t-34. trade-stream-metrics (фаза 9)
 
 Трекинг задач по AGENTS.md.
+
+## Фаза 9 — Закрытие результатов повторного gap-аудита (IMPORTANT/MINOR, ВСЕ COMPLETE)
+Решение владельца: «полный пакет». Подробности — checkpoint_phase-9.yaml и fixes-and-updates.md §9.
+
+## task-9.7 — Ограничения задокументированы (COMPLETE)
+- lag-часы (§7), coarse re-arm TradeLensOK, /health/robots обогащение, recovery_pending, multi-close — зафиксированы в
+  fixes-and-updates §9.7 как вне T-34/T-38-T39 (без правок).
+
+## task-9.6 — Уточнение механизма ретрая персиста (COMPLETE)
+- fixes-and-updates §8.3/9.6: собственный bounded-цикл insertTradeWithRetry вместо буквы «общий brokerretry.Retry»
+  (IsTransient — gRPC-only → DB-insert не ретраялся бы). DB-транзиентность — задел T-38/T-39.
+
+## task-9.5 — ctx.Done при ретрае персиста (COMPLETE)
+- trade_apply.go: при ctx.Err() != nil — ошибка отмены БЕЗ escalateCritical/escalateFatalPersist (штатная остановка,
+  не ложный AC-ERR.1-стоп).
+
+## task-9.4 — partial_entry_total: только ПЕРЕХОД в true (COMPLETE)
+- monitoring: partialPrev+mutex per-робот; инкремент только на false→true. Тест TestTradeLensMetrics_PartialTransition.
+
+## task-9.3 — Тесты недостающих AC-семантик (COMPLETE)
+- AC-EDGE.7 TestPositionStore_RevertClosingKeepsSignalExitPrice (store, реал. БД).
+- AC-EDGE.1 TestDB_ApplyTrade_EntryBeforeOpenOrderID (position, реал. БД) — трейд раньше open_order_id.
+- AC-EDGE.2 TestRecalc_PerTradeDataRetained_AggregateOnly (unit) — агрегат vs per-trade.
+- AC-EDGE.4 TestRecalc_ClosedNoTrades_NullMetrics (unit) — пустой набор.
+- AC-EDGE.12 TestTradeStore_TradesSchema_Invariants (store) — NOT NULL + индекс по схеме.
+
+## task-9.2 — profit: кастомные бакеты (COMPLETE)
+- profitBuckets [-1e6..1e6] симметричный; trading_profit на них (знакопеременные/крупные значения). Тест le="1000".
+
+## task-9.1 — unclassified → ЧИСЛО (COMPLETE)
+- TradeUnclassified(robotID, count int); Set(float64(count)); trade_apply передаёт lens.unclassifiedN. Тест GaugeSetState.
+
+## Фаза 8 — Доработки по gap-аудиту (task-8.1..8.7, ВСЕ COMPLETE)
+Подробности и критерии — в checkpoint_phase-8.yaml; отклонения/решения владельца — в fixes-and-updates.md §8.
+
+## task-8.7 — Housekeeping (мёртвый код, документация) (COMPLETE)
+- depends_on: []
+- Реализовано: удалён мёртвый `TradeStore.FindByOrderID` (+ test); `stage_changelog.md` обновлён
+  (фаза 8 в шаге 5); flaky `TestLoadHeld_NoGetOrders` зафиксирован кандидатом T-38/T-39.
+
+## task-8.6 — Recovery-параметры в конфиг (Доработка 3) (COMPLETE)
+- depends_on: []
+- AC: AC-HAPPY.10, AC-ERR.2
+- Реализовано: `config.RecoveryConfig` {MaxAttempts,BackoffBase,BackoffCap,Window,Limit} + Default/Validate;
+  DI: RobotProcessConfig.Recovery, ApplyProcessConfig-валидация, book.SetTradeRecoveryBudget,
+  brokerTradesReader.limit + tradesRecoveryWindow(Window); `tradeRecoveryBudgetOrDef()` в trade_recovery.
+  Связь `recovery_retry_budget ≤ grace` — T-38/T-39.
+
+## task-8.5 — trade_lag при обработке, а не на закрытии (COMPLETE)
+- depends_on: []
+- Реализовано: `TradeLagObserve(robotID, time.Since(ev.TransactAt).Seconds())` на `applyTrade`;
+  `TradeQualityObserve` без параметра lag; recalc в lag не участвует.
+
+## task-8.4 — Gauge-семантика метрик (COMPLETE)
+- depends_on: []
+- Реализовано: `TradeUnclassified(robotID,bool)`, `TradePartialEntrySet`, `TradeUnconvergedSet` (0/1);
+  `setGauge`/`boolFloat`; counter-скорость только на переход true; recalcPosition на Set-состояние.
+- Тесты: TestTradeLensMetrics_GaugeSetState (уровень падает при сходимости, не растёт).
+
+## task-8.3 — Bounded-ретрай персиста трейда (AC-ERR.1) (COMPLETE)
+- depends_on: [task-8.1]
+- AC: AC-ERR.1
+- Реализовано: `insertTradeWithRetry` (bounded, бюджет из конфига recovery); после исчерпания —
+  TradePersistFail + escalateCritical (readiness) + escalateFatalPersist (стоп). Идемпотентность по trade_id
+  сохраняется. Классификация DB-транзиентности для brokerretry — задел T-38/T-39.
+
+## task-8.2 — Re-arm readiness-флагов (TradeStreamOK/TradeLensOK) (COMPLETE)
+- depends_on: [task-8.1]
+- AC: AC-ERR.1
+- Реализовано: tradeStream.onReconnected + TradeStreamProvider.SetOnReconnected (→ SetTradeStreamOK(true));
+  book.SetOnTradeLensHealthy (→ SetTradeLensOK(true)) на успешном recalc + TradeUnconvergedSet(false).
+
+## task-8.1 — Гибридная эскалация AC-ERR.1/6 (COMPLETE)
+- depends_on: []
+- AC: AC-ERR.1, AC-ERR.6
+- Реализовано: `escalateFatalPersist` (AC-ERR.1 — реальный стоп процесса через StopCancel/корневой cancel)
+  разделён от `escalateCritical` (AC-ERR.6 — readiness + CRITICAL). DI: SetOnFatalPersist → SetTradeLensOK(false)
+  + proc.StopCancel(); main.go — proc.StopCancel = cancel.
 
 ## task-7.6 — Остаток open после частичного форс-close — норма (D6) (COMPLETE)
 - depends_on: [task-7.2]

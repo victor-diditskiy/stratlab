@@ -1,4 +1,4 @@
-plan:
+ыыйplan:
   name: "Учёт цен сигнала и фактического исполнения, проскальзывание и доходность (t-34)"
   jira_id: "t-34"
   service: "finam-downloader"
@@ -405,3 +405,91 @@ plan:
           - "форс-закрытие пишет signal_exit_price (AC-LD.2); lastDayGate — no-op лент (AC-LD.3)"
           - "остаток open после частичного форс-close — норма (AC-LD.4)"
           - "grace/recovery выдерживают кластер last-day (AC-LD.5)"
+
+    - id: phase-8
+      name: "Доработки по gap-analysis (8.x): эскалация, readiness, метрики"
+      description: "Закрытие расхождений детального аудита (07-fixes-and-updates.md, раздел 8): гибридная политика эскалации (AC-ERR.1 — реальный стоп, AC-ERR.6 — readiness), ре-арм readiness-флагов, bounded-ретрай персиста, gauge-семантика метрик, lag при обработке, вынос recovery-параметров в конфиг, housekeeping."
+      tasks:
+        - id: task-8.1
+          name: "Гибридная эскалация: AC-ERR.1 → реальный стоп, AC-ERR.6 → readiness-only"
+          description: "Развести два пути эскалации в position: (1) фатальный сбой персиста (AC-ERR.1) вызывает реальный стоп процесса — проводка от фатального колбэка к остановке процесса (фасад получил стоп/ошибку наверх), а не только readiness; (2) рассинхрон объёмов после сходимости (AC-ERR.6) — только readiness-деградация (SetTradeLensOK(false)) + CRITICAL-лог, без остановки. Отделить persist-фатальное от mismatch-эскалации в escalateCritical/trade_apply.go. Согласуется с правками requirements (треб.15/19) и AC-ERR.1/6."
+          artifact: "internal/trading_robot/position/trade_apply.go; internal/di/robot_process.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage: ["AC-ERR.1", "AC-ERR.6"]
+          validation: "unit/integration: сбой Insert → процесс останавливается (стоп-колбэк вызван); рассинхрон объёмов → readiness=false, процесс не стопает"
+        - id: task-8.2
+          name: "Re-arm readiness-флагов (TradeStreamOK/TradeLensOK)"
+          description: "Добавить возврат флагов в true: onLost → SetTradeStreamOK(false), успешный reconnect стрима → SetTradeStreamOK(true); критическая эскалация → SetTradeLensOK(false), успешный recalc/персист после восстановления → SetTradeLensOK(true). Устранить перманентный KO /readyz после восстановления."
+          artifact: "internal/di/robot_process.go; internal/trading_robot/order_stream/trade_stream_provider.go"
+          depends_on: ["task-8.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage: ["AC-ERR.1"]
+          validation: "интеграционный: reconnect/восстановление → /readyz возвращается в OK"
+        - id: task-8.3
+          name: "Bounded-ретрай персиста трейда (AC-ERR.1, «факт не теряется молча»)"
+          description: "Обернуть trades.Insert на горячем пути ApplyTrade в ограниченный ретрай через общий brokerretry.Retry (bounded ~3-4 попытки, base 300ms→×2, cap 8s, параметры — конфиг recovery); после исчерпания — AC-ERR.1-стоп (task-8.1). Устраняет потерю факта на единичном транзиентном флапе БД."
+          artifact: "internal/trading_robot/position/trade_apply.go"
+          depends_on: ["task-8.1"]
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage: ["AC-ERR.1"]
+          validation: "unit: флап БД ×N → трейд в итоге вставлен, эскалации нет; исчерпание → стоп"
+        - id: task-8.4
+          name: "Gauge-семантика метрик (unclassified/unconverged/partial_entry → состояние)"
+          description: "Перевести торговые gauge-метрики с монотонного .Inc() на состояние (Set по recalc): trading_trades_unclassified — текущее число неклассифицированных трейдов позиции; trading_positions_unconverged и trading_positions_partial_entry — 0/1 по факту сходимости/частичности (не Inc). Счётчики-скорости (trading_partial_entry_total и пр.) остаются monotonic. Соответствие constraints §7 (разводка gauge-состояние vs счётчик)."
+          artifact: "internal/monitoring/trade_lens_metrics.go; internal/trading_robot/position/trade_apply.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage: []
+          validation: "unit: после сходимости уровень gauge падает (Set), а не растёт; панель дашборда корректна"
+        - id: task-8.5
+          name: "trade_lag: наблюдать при обработке, а не на закрытии"
+          description: "Перенести наблюдение lag с recalcPosition (точка пересчёта/закрытия) на ApplyTrade (момент приёма события: time.Since(ev.TransactAt)); recalc в lag не участвует. Соответствие §7 «transact_at → обработка»."
+          artifact: "internal/trading_robot/position/trade_apply.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: low
+          ac_coverage: []
+          validation: "unit: histogram заполняется на ApplyTrade; семантика «обработка»"
+        - id: task-8.6
+          name: "Recovery-параметры в конфиг (Доработка 3)"
+          description: "Вынести bounded-окно recovery (attempts/base/cap/window/limit) из констант в конфиг recovery как единственный источник параметров (задел на recovery_retry_budget ≤ grace, связь — T-38/T-39)."
+          artifact: "internal/trading_robot/position/trade_recovery.go; internal/config/**"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: low
+          ac_coverage: ["AC-HAPPY.10", "AC-ERR.2"]
+          validation: "параметры переопределяются конфигом без пересборки кода"
+        - id: task-8.7
+          name: "Housekeeping (мёртвый код, документация)"
+          description: "Убрать/использовать неиспользуемый TradeStore.FindByOrderID; обновить stage_changelog.md (шаг 6 верификации → done); зафиксировать flaky TestLoadHeld_NoGetOrders как кандидата на стабилизацию (T-38/T-39)."
+          artifact: "internal/store/finam_trade.go; spec/**/stage_changelog.md"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage: []
+          validation: "сборка/тесты пакета position/store зелёные; stage_changelog актуален"
+      checkpoint:
+        description: "Доработки 8.x реализованы; расхождения gap-analysis закрыты"
+        criteria:
+          - "AC-ERR.1 стопит процесс; AC-ERR.6 только деградирует readiness"
+          - "readiness re-армится на восстановление (нет перманентного KO)"
+          - "gauge-метрики отражают состояние (Set), а не растут монотонно"
+          - "lag и recovery-параметры соответствуют нормативу/конфигу"

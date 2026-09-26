@@ -5,6 +5,15 @@
 `t46-impact.md`, `stage_changelog.md` + исходников ядра трейд-ленты, store, мониторинга, DI, main.
 Прогон юнит-тестов intra-пакетов (position/brokerretry/monitoring) — зелёные (DB-гейт по TEST_DATABASE_URL).
 
+> ⚠️ **Актуальность (2026-09-26).** Этот документ — исторический артефакт ФИНАЛЬНОЙ ВЕРИФИКАЦИИ на момент фаз 6–7.
+> Часть «расхождений», отмеченных здесь как открытые, ЗАКРЫТА последующими фазами 8–9 (см. `fixes-and-updates.md`
+> §8–§9 и `checkpoint_phase-8.yaml`/`checkpoint_phase-9.yaml`):
+> - реальный стоп AC-ERR.1 — внедрён (task-8.1: `SetOnFatalPersist` → `StopCancel`, `main.go:64`);
+> - re-arm readiness-флагов `TradeStreamOK`/`TradeLensOK` — внедрён (task-8.2);
+> - bounded-ретрай персиста — внедрён (task-8.3, 9.5/9.6);
+> - `TestDB_ApplyTrade_RecalcPersist` — исправлен (VWAP 100.6, доставка close_order_id).
+> Свежий статус — в `checkpoint_phase-8.yaml`/`checkpoint_phase-9.yaml` и `fixes-and-updates.md` §8–§9.
+
 Итоговый вердикт по доменам и развёрнутый список расхождений/рисков — ниже.
 
 ---

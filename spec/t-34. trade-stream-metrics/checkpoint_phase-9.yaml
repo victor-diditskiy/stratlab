@@ -1,0 +1,64 @@
+# checkpoint_phase-9.yaml — spec/t-34. trade-stream-metrics
+# Фаза 9: «Закрытие результатов повторного gap-аудита (IMPORTANT/MINOR)» — решение владельца «полный пакет»
+
+## Прогресс по фазе
+Статус: DONE. Повторный детальный аудит 2026-09-26 (4 среза: ядро позиции, поток сделок/recovery/DI, наблюдаемость,
+стратегия/стор/миграции+покрытие) подтвердил: функциональное ядро соответствует спецификации, BLOCKER-ов нет.
+Найдены и закрыты (полный пакет): 2 IMPORTANT по наблюдаемости (unclassified → число; бакеты profit), тесты
+AC-EDGE.7/1/2/4/12, и код-миноры (partial_transition, ctx.Done). Задокументированы ограничения (lag-часы, coarse
+re-arm TradeLensOK, /health/robots, recovery_pending, multi-close).
+
+Критерии чекпойнта:
+- [x] `trading_trades_unclassified` Set'ит ЧИСЛО (не bool) + тест GaugeSetState (9.1);
+- [x] `trading_profit` на кастомных симметричных бакетах (9.2) + тест le="1000";
+- [x] `partial_entry_total` только на ПЕРЕХОД в true (9.4) + тест PartialTransition;
+- [x] ctx.Done при ретрае персиста НЕ эскалирует стоп (9.5);
+- [x] тесты AC-EDGE.7 (store), AC-EDGE.1 (position DB), AC-EDGE.2/.4 (unit), AC-EDGE.12 (store schema) (9.3);
+- [x] документация: fixes-and-updates §9, уточнён §8.3, status/stage_changelog актуализированы, §9.x задокументированы (9.6/9.7).
+
+## Задача 9.1 — unclassified → число (IMPORTANT) (DONE)
+- shared.go/trade_apply.go/monitoring: `TradeUnclassified(robotID, count int)` Set(float64(count)).
+- trade_apply.go: `rec.TradeUnclassified(p.RobotID, lens.unclassifiedN)`.
+- Тест: `TestTradeLensMetrics_GaugeSetState` (3→0).
+
+## Задача 9.2 — profit: кастомные бакеты (IMPORTANT) (DONE)
+- trade_lens_metrics.go: `profitBuckets` = [-1e6..1e6] симметричный; `trading_profit` на них. Slippage/lag — DefBuckets.
+- Тест: `le="1000"` (profit 300) — не утекает в +Inf сразу.
+
+## Задача 9.3 — тесты недостающих AC-семантик (DONE)
+- AC-EDGE.7 `TestPositionStore_RevertClosingKeepsSignalExitPrice` (store, реал. БД): RevertClosing сохраняет цену.
+- AC-EDGE.1 `TestDB_ApplyTrade_EntryBeforeOpenOrderID` (position, реал. БД): трейд раньше open_order_id → классификация во вход.
+- AC-EDGE.2 `TestRecalc_PerTradeDataRetained_AggregateOnly` (unit): per-trade данные сохранены; агрегат |VWAP−signal|.
+- AC-EDGE.4 `TestRecalc_ClosedNoTrades_NullMetrics` (unit): пустой набор → NULL, без дележ/ноль.
+- AC-EDGE.12 `TestTradeStore_TradesSchema_Invariants` (store): position_id NOT NULL + индекс по схеме.
+
+## Задача 9.4 — partial_entry_total по переходам (MINOR-code) (DONE)
+- monitoring: `partialPrev map[string]bool`+mutex; инкремент только на false→true. Тест `TestTradeLensMetrics_PartialTransition`.
+
+## Задача 9.5 — ctx.Done при ретрае персиста (MINOR-code) (DONE)
+- trade_apply.go: при `ctx.Err() != nil` — возврат ошибки отмены БЕЗ escalateCritical/escalateFatalPersist (штатная остановка).
+
+## Задача 9.6 — уточнение механизма ретрая персиста (документ) (DONE)
+- fixes-and-updates §8.3/9.6: собственный bounded-цикл `insertTradeWithRetry` вместо буквы «общий brokerretry.Retry»
+  (IsTransient — gRPC-only); DB-транзиентность — задел T-38/T-39.
+
+## Задача 9.7 — ограничения задокументированы (DONE)
+- lag-часы (§7), coarse re-arm `TradeLensOK`, `/health/robots` обогащение, `recovery_pending`, multi-close — зафиксированы
+  в fixes-and-updates §9.7 как осознанно вне T-34/T-38-T39 (без правок в этой фазе).
+
+## Статус тестов (факт на 2026-09-26)
+- build: trading_robot/monitoring/di/config/store + cmd/trading_robot — OK.
+- go test monitoring/order_stream/di/config — ok.
+- store: trade/AC-EDGE.7/AC-EDGE.12 — ok.
+- position: AC-EDGE.1 (DB), AC-EDGE.2/.4, эскалации — ok.
+- Красные остаются ТОЛЬКО pre-existing: флак `TestLoadHeld_NoGetOrders` (T-38/T-39), испытания лизов `robot_run_store`
+  (constraint robot_runs_one_live_per_robot — не фазы 8/9).
+
+## Для skills (грабли фазы 9)
+- Gauge-«состояние» в constraints §7 — это ЧИСЛО/уровень, а не факт-присутствия: не сводить метрику к bool.
+- Гистограмма знакопеременной величины (profit) требует симметричных кастомных бакетов, DefBuckets теряет знак/верх.
+- Счётчик-скорость и gauge-уровень — разные семантики: «переход в состояние» (событие) vs «текущее состояние».
+- ctx.Done во время вложенного ретрая — штатная остановка, а не фатальный сбой (не эскалировать стоп).
+
+---
+ОДОБРЕНО: / ОДОБРЕНО С ПРИМЕЧАНИЯМИ: / ДОРАБОТКА: task-9.N - / ЗАБЛОКИРОВАНО:

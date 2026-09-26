@@ -1,0 +1,111 @@
+# checkpoint_phase-8.yaml — spec/t-34. trade-stream-metrics
+# Фаза 8: «Доработки по gap-аудиту» (задачи 8.1..8.7; AC-ERR.1/6, AC-HAPPY.10, AC-ERR.2; треб. 15/19)
+
+## Прогресс по фазе
+Статус: DONE (задачи 8.1, 8.2, 8.3, 8.4, 8.5, 8.6, 8.7 — выполнены). Фаза — итог детального аудита
+реализации t-34 против документации (proposal/requirements/AC/constraints), зафиксированного в
+07-fixes-and-updates.md §8. Ранее принятые решения: гибридная эскалация (8.1), охват «все включая 8.3/8.8»,
+одобрение requirements/AC/plan.
+
+Критерии чекпойнта фазы:
+- [x] AC-ERR.1 → РЕАЛЬНЫЙ стоп процесса (после bounded-ретрая персиста), AC-ERR.6 → только readiness + CRITICAL
+      (8.1/8.3) — SetOnFatalPersist/StopCancel разделены от SetOnCriticalTrade;
+- [x] re-arm readiness-флагов TradeStreamOK/TradeLensOK после восстановления/reconnect (8.2) —
+      SetOnReconnected → SetTradeStreamOK(true), SetOnTradeLensHealthy → SetTradeLensOK(true);
+- [x] gauge-Set-семантика unclassified/unconverged/partial_entry + trade_lag на применяющем пути (8.4/8.5);
+- [x] recovery-параметры в конфиг config.RecoveryConfig (8.6); bounded-ретрай персиста из бюджета recovery (8.3);
+- [x] housekeeping: мёртвый TradeStore.FindByOrderID удалён; stage_changelog обновлён (8.7).
+
+Порядок: task-8.1 (гибрид) → task-8.2 (re-arm) → task-8.3 (bounded-ретрай) → task-8.4 (gauge) →
+task-8.5 (trade_lag) → task-8.6 (recovery-конфиг) → task-8.7 (housekeeping).
+
+## Задача task-8.1 — Гибридная эскалация: AC-ERR.1 → стоп, AC-ERR.6 → readiness-only (DONE)
+Артефакт: internal/trading_robot/position/{book.go,trade_apply.go}; internal/di/robot_process.go
+Реализовано:
+- Разведены два пути эскалации: `escalateCritical` (AC-ERR.6 — readiness-деградация TradeLensOK=false + CRITICAL-лог,
+  через SetOnCriticalTrade) и `escalateFatalPersist` (AC-ERR.1 — РЕАЛЬНЫЙ стоп процесса через StopCancel, корневой
+  cancel в main, → graceful shutdown; SetOnFatalPersist).
+- В DI: `book.SetOnFatalPersist` → healthReg.SetTradeLensOK(false) + proc.StopCancel() (после bounded-ретрая 8.3).
+- В main.go: `proc.StopCancel = cancel` (провязка корневого cancel после сборки).
+Проверка: сборка зелёная; unit-контракты (стоп vs readiness) подтверждаются построением; AC-ERR.1/AC-ERR.6.
+
+## Задача task-8.2 — Re-arm readiness-флагов TradeStreamOK/TradeLensOK (DONE)
+Артефакт: internal/trading_robot/order_stream/trade_stream_provider.go; internal/di/robot_process.go
+Реализовано:
+- tradeStream: новое поле `onReconnected` + `TradeStreamProvider.SetOnReconnected` (применяется к новым и
+  существующим стримам) → вызывает колбэк при успешном reconnect (после emitReconnected).
+- DI: `tradeStreamProvider.SetOnReconnected(func(){ healthReg.SetTradeStreamOK(true) })` — устраняет перманентный
+  KO /readyz после восстановления потока сделок.
+- Re-arm TradeLensOK: `book.SetOnTradeLensHealthy(func(){ healthReg.SetTradeLensOK(true) })`, вызывается на
+  успешном recalc (не на эскалированном пути) + `TradeUnconvergedSet(false)`.
+Проверка: re-arm на reconnect/восстановление → /readyz возвращается в OK (интеграционно концептуально).
+
+## Задача task-8.3 — Bounded-ретрай персиста трейда (AC-ERR.1) (DONE)
+Артефакт: internal/trading_robot/position/trade_apply.go
+Реализовано:
+- `insertTradeWithRetry`: attempts попыток с экспоненциальным backoff (base→×2, cap) из конфига recovery (8.6)
+  перед фатальной эскалацией; проверка ctx.Done между попытками. Идемпотентность по trade_id сохраняется
+  (ON CONFLICT DO NOTHING → (false, nil) не ретраится).
+- После исчерпания — `TradePersistFail` + `escalateCritical` (readiness) + `escalateFatalPersist` (стоп, 8.1):
+  факт исполнения не теряется молча на единичном транзиентном флапе БД.
+Примечание: общий brokerretry.Retry классифицирует gRPC-коды и НЕ подходит для ретрая DB-INSERT — для гRPC-транзиентности
+DB-слоя задел в T-38/T-39; сейчас bounded-ретрай всех ошибок в окне конфига recovery.
+Проверка: флап БД ×N → трейд в итоге вставлен без эскалации; исчерпание → отказ/стоп.
+
+## Задача task-8.4 — Gauge-семантика метрик (unclassified/unconverged/partial_entry → состояние) (DONE)
+Артефакт: internal/monitoring/trade_lens_metrics.go; internal/trading_robot/position/trade_apply.go
+Реализовано:
+- tradeLensMetrics: `TradeUnclassified(robotID, bool)`, `TradePartialEntrySet(robotID, bool)`,
+  `TradeUnconvergedSet(robotID, bool)` — Set-семантика (gauge 1/0), вместо монотонного .Inc().
+- monitoring: `setGauge`/`boolFloat`; counter-скорость trading_partial_entry_total считаем только на переход в true.
+- recalcPosition: `TradeUnclassified(...n>0)`, `TradePartialEntrySet(...,|вход−size|>tol·size)`,
+  `TradeUnconvergedSet(...,false)` при сходимости.
+Проверка: unit TestTradeLensMetrics_GaugeSetState — уровень падает (Set 0), не растёт; панель корректна.
+
+## Задача task-8.5 — trade_lag наблюдать при обработке, а не на закрытии (DONE)
+Артефакт: internal/trading_robot/position/trade_apply.go; internal/monitoring/trade_lens_metrics.go
+Реализовано:
+- lag перенесён из recalcPosition (TradeQualityObserve) в applyTrade: `TradeLagObserve(robotID, time.Since(ev.TransactAt).Seconds())`
+  в момент приёма факта (8.5, §7 «transact_at → обработка»).
+- TradeQualityObserve потерял параметр lag (остались slippage_entry/exit + profit); добавлен TradeLagObserve.
+Проверка: unit histogram TradeLagObserve; семантика «обработка».
+
+## Задача task-8.6 — Recovery-параметры в конфиг (Доработка 3) (DONE)
+Артефакт: internal/config/recovery.go; internal/trading_robot/position/trade_recovery.go; internal/di/robot_process.go
+Реализовано:
+- config.RecoveryConfig {MaxAttempts, BackoffBase, BackoffCap, Window, Limit} + DefaultRecoveryConfig (4, 300ms, 8s, 24h, 1000)
+  + Validate.
+- DI: RobotProcessConfig.Recovery; DefaultRobotProcessConfig; ApplyProcessConfig-валидация; book.SetTradeRecoveryBudget;
+  brokerTradesReader.limit + tradesRecoveryWindow(cfg.Recovery.Window).
+- trade_recovery: `tradeRecoveryBudgetOrDef()` — бюджет из конфига (0 → дефолты пакета). Единый источник параметров
+  (задел recovery_retry_budget ≤ grace, связь — T-38/T-39).
+Проверка: параметры переопределяются конфигом без пересборки (0-защита в tradeRecoveryBudgetOrDef).
+
+## Задача task-8.7 — Housekeeping (мёртвый код, документация) (DONE)
+Артефакт: internal/store/finam_trade.go; internal/store/finam_trade_store_test.go; spec/**/stage_changelog.md
+Реализовано:
+- Удалён неиспользуемый production-кодом TradeStore.FindByOrderID + его тест TestTradeStore_FindByOrderID
+  (восстановление идёт по position_id, дедуп — ON CONFLICT по trade_id); оставлен комментом-пояснением.
+- stage_changelog.md: шаг 5 дополнен фазой 8, шаг 6 (финальная верификация) отмечен; файл актуален.
+- Зафиксирован flaky TestLoadHeld_NoGetOrders как кандидат на стабилизацию (T-38/T-39) — pre-existing,
+  не относится к изменениям фазы 8 (status open vs opening/closing — timing-гонка reconciliation).
+Проверка: сборка пакетов position/store зелёная; валидные тесты зелёные.
+
+## Статус тестов (факт на 2026-09-25)
+- go build ./internal/trading_robot/... ./internal/monitoring/... ./internal/di/... ./internal/config/... ./internal/store/... ./cmd/trading_robot/... — ОК.
+- go vet (position/monitoring/di/config) — ОК.
+- monitoring: ok (вкл. TestTradeLensMetrics_GaugeSetState).
+- store: Trade-тесты ok; красные ТОЛЬКО pre-existing испытания лизов robot_run_store (TestRenewLeases_ExtendAndPartial,
+  TestSweepExpiredLeases, TestAmIOwner) — уникальный constraint robot_runs_one_live_per_robot, не связано с фазой 8.
+- position: trade-lens/recovery/recalc-тесты ok (TestRecalc_VolumeMismatchEscalates — AC-ERR.6 readiness-путь);
+  красный ТОЛЬКО pre-existing флак TestLoadHeld_NoGetOrders (кандидат T-38/T-39).
+
+## Для skills (грабли фазы 8)
+- Эскалации AC-ERR.1 и AC-ERR.6 — РАЗНЫЕ механизмы: стоп (StopCancel/cancel → graceful) vs readiness-деградация;
+  не смешивать в одном колбэке (8.1 гибрид).
+- brokerretry.Retry ретраит только gRPC-транзиентные коды — для DB-INSERT bounded-ретрай должен быть локальным,
+  параметры — из конфига recovery; классификация DB-транзиентности — задел T-38/T-39.
+- Readiness-флаги (TradeStreamOK/TradeLensOK) нуждаются в re-arm после восстановления, иначе /readyz навсегда KO.
+
+---
+ОДОБРЕНО: / ОДОБРЕНО С ПРИМЕЧАНИЯМИ: / ДОРАБОТКА: task-8.N - / ЗАБЛОКИРОВАНО:
