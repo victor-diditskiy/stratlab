@@ -19,12 +19,15 @@ import (
 // fakeState — RobotState: желаемое состояние + запись MarkStopped/MarkError/MarkTerminated
 // (обновляет статусы, чтобы следующий ListRunning отражал результат — как реальная БД).
 type fakeState struct {
-	mu              sync.Mutex
-	robots          map[string]*store.Robot
-	readErr         error
-	marksStopped    int
-	marksError      int
-	marksTerminated int
+	mu               sync.Mutex
+	robots           map[string]*store.Robot
+	readErr          error
+	marksStopped     int
+	marksError       int
+	marksTerminated  int
+	lastErrorUpdates int   // t-37 R6: число вызовов UpdateLastError (причина при живом running)
+	lastErrorErr     error // t-37 AC-ERR.2: принудительный сбой UpdateLastError
+	markErrorErr     error // t-37 AC-ERR.1: принудительный сбой MarkError на терминальной парковке
 }
 
 func newFakeState(robots ...*store.Robot) *fakeState {
@@ -64,8 +67,26 @@ func (f *fakeState) MarkError(ctx context.Context, robotID, message string) erro
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.marksError++
+	if f.markErrorErr != nil {
+		return f.markErrorErr
+	}
 	if r, ok := f.robots[robotID]; ok {
 		r.Status = store.RobotStatusError
+		r.LastError = &message
+	}
+	return nil
+}
+
+// UpdateLastError — точечная запись причины БЕЗ смены status (t-37 R6, AC-HAPPY.6): желаемое остаётся
+// running, пока робот ретраит; в отличие от MarkError status не трогается.
+func (f *fakeState) UpdateLastError(ctx context.Context, robotID, message string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.lastErrorErr != nil {
+		return f.lastErrorErr
+	}
+	f.lastErrorUpdates++
+	if r, ok := f.robots[robotID]; ok {
 		r.LastError = &message
 	}
 	return nil
@@ -104,21 +125,21 @@ type finishedRun struct {
 
 // fakeRuns — RunLifecycle.
 type fakeRuns struct {
-	mu               sync.Mutex
-	runSeq           int
-	startErr         error
-	markRunningErr   error // owner-guard промах: ErrLeaseLost → робот не в active
-	renewErr         error
-	sweepErr         error
-	dropRenew        []string // принудительно «непродлённые» id (исключаются из результата renew)
+	mu             sync.Mutex
+	runSeq         int
+	startErr       error
+	markRunningErr error // owner-guard промах: ErrLeaseLost → робот не в active
+	renewErr       error
+	sweepErr       error
+	dropRenew      []string // принудительно «непродлённые» id (исключаются из результата renew)
 	// liveOwner — честное кросс-супервизорное владение (robotID → владеющий instanceID).
 	// Если живой run'а робота уже принадлежит ДРУГОМУ владельцу, StartRun → ErrLeaseHeld (как БД,
 	// сценарии 7.17/7.18). Пустая → всегда успешный захват (lease-off/простой).
 	liveOwner map[string]string
 	// ownersByRun — runID → владеющий instanceID (для честного AmIOwner по runID, t-30).
-	ownersByRun    map[string]string
-	amIOwnerErr    error   // принудительный сбой AmIOwner (AC-ERR.5)
-	amIOwnerResult *bool   // принудительный результат AmIOwner; nil → честная проверка
+	ownersByRun      map[string]string
+	amIOwnerErr      error // принудительный сбой AmIOwner (AC-ERR.5)
+	amIOwnerResult   *bool // принудительный результат AmIOwner; nil → честная проверка
 	markRunningCalls int
 	renewCalls       int
 	sweepCalls       int
@@ -332,6 +353,7 @@ func (f *fakeRunner) Stop(reason TerminationReason, err error) {
 }
 func (f *fakeRunner) Done() <-chan RobotTermination { return f.done }
 func (f *fakeRunner) Errors() <-chan error          { return nil }
+
 // HealthSnapshot — фейковый хелс-снимок (t-26, E.16): по умолчанию жив (ErrChOpen=true), без свечей
 // (LastProcessedAt zero → бутстрап). Поля можно переопределить через fakeRunner снимком.
 func (f *fakeRunner) HealthSnapshot() engine.HealthInfo {
@@ -492,15 +514,20 @@ func TestSupervisor_Reconcile_ReadErrorSkipTick(t *testing.T) {
 	}
 }
 
-// TestSupervisor_Reconcile_StartFailure_MarksError — AC-EDGE.1/AC-ERR.8: сбой старта → MarkError + backoff.
-func TestSupervisor_Reconcile_StartFailure_MarksError(t *testing.T) {
+// TestSupervisor_Reconcile_StartFailure_DeferredMarkError — t-37 R2/R3/R6/AC-HAPPY.6: сбой старта при
+// остатке бюджета → дефер-финализация: Finish(crashed) + UpdateLastError (причина при живом running),
+// MarkError НЕ пишется (желаемое остаётся running), авто-рестарт планируется (pending).
+func TestSupervisor_Reconcile_StartFailure_DeferredMarkError(t *testing.T) {
 	e := newEnv(t, runningRobot("r1", "SBER@MISX"))
 	e.factory.err = fmt.Errorf("build runner failed")
 
 	e.s.reconcile(e.ctx)
 
-	if e.state.marksError != 1 {
-		t.Errorf("MarkError не вызван при сбое старта")
+	if e.state.marksError != 0 {
+		t.Errorf("MarkError НЕ должен вызываться при остатке бюджета (дефер), got=%d", e.state.marksError)
+	}
+	if e.state.lastErrorUpdates != 1 {
+		t.Errorf("UpdateLastError должен быть вызван (причина при живом running), got=%d", e.state.lastErrorUpdates)
 	}
 	if _, ok := e.s.active["r1"]; ok {
 		t.Errorf("сбойный старт не должен оставлять активного робота")
@@ -580,16 +607,20 @@ func TestSupervisor_OnTerm_NonOwner_SkipsFinalization(t *testing.T) {
 	}
 }
 
-// TestSupervisor_AutoRestartAfterCrash — AC-HAPPY.9/AC-ERR.1, AC-EDGE.12: краш → Finish(crashed)+MarkError
-// + авто-рестарт по backoff после истечения задержки.
+// TestSupervisor_AutoRestartAfterCrash — t-37 R2/R3/R6/AC-HAPPY.1/3, AC-EDGE.12: краш при остатке бюджета →
+// Finish(crashed) + дефер MarkError (UpdateLastError вместо него, желаемое running) + авто-рестарт по backoff
+// после истечения задержки; reconcile-STOP не гасит рестарт.
 func TestSupervisor_AutoRestartAfterCrash(t *testing.T) {
 	e := newEnv(t, runningRobot("r1", "SBER@MISX"))
 	e.s.reconcile(e.ctx) // старт
 
 	e.s.onTerm(e.ctx, RobotTermination{RobotID: "r1", Symbol: "SBER@MISX", RunID: "run-1", Reason: ReasonCrash, Err: fmt.Errorf("boom")})
 
-	if e.state.marksError != 1 {
-		t.Errorf("краш должен привести к MarkError")
+	if e.state.marksError != 0 {
+		t.Errorf("краш при остатке бюджета не должен приводить к MarkError (дефер), got=%d", e.state.marksError)
+	}
+	if e.state.lastErrorUpdates != 1 {
+		t.Errorf("причина краха должна писаться через UpdateLastError, got=%d", e.state.lastErrorUpdates)
 	}
 	if !e.runs.hasFinish(store.RobotRunCrashed) {
 		t.Errorf("краш должен завершить run статусом crashed, finishes=%v", e.runs.finishes)
@@ -793,6 +824,7 @@ func TestSupervisor_Start_ErrLeaseHeld_NoEngineNoStatus(t *testing.T) {
 }
 
 // TestSupervisor_MultiCrash_Independent — AC-EDGE.11: одновременные краши N роботов финализируются независимо.
+// t-37: при остатке бюджета — дефер MarkError (UpdateLastError на каждого), оба планируют авто-рестарт.
 func TestSupervisor_MultiCrash_Independent(t *testing.T) {
 	e := newEnv(t, runningRobot("r1", "SBER@MISX"), runningRobot("r2", "VTBR@MISX"))
 	e.s.reconcile(e.ctx)
@@ -800,8 +832,11 @@ func TestSupervisor_MultiCrash_Independent(t *testing.T) {
 	e.s.onTerm(e.ctx, RobotTermination{RobotID: "r1", Reason: ReasonCrash})
 	e.s.onTerm(e.ctx, RobotTermination{RobotID: "r2", Reason: ReasonCrash})
 
-	if e.state.marksError != 2 {
-		t.Errorf("оба краша должны быть независимо отмечены MarkError, n=%d", e.state.marksError)
+	if e.state.marksError != 0 {
+		t.Errorf("краши при остатке бюджета не должны писать MarkError (дефер), n=%d", e.state.marksError)
+	}
+	if e.state.lastErrorUpdates != 2 {
+		t.Errorf("оба краша должны обновить last_error (UpdateLastError), n=%d", e.state.lastErrorUpdates)
 	}
 	if len(e.s.pending) != 2 {
 		t.Errorf("оба робота должны планировать авто-рестарt, pending=%v", e.s.pending)
@@ -967,10 +1002,11 @@ func (p *panickingState) healthyCount() int {
 	return p.healthy
 }
 
-func (p *panickingState) MarkStopped(context.Context, string) error       { return nil }
-func (p *panickingState) MarkError(context.Context, string, string) error { return nil }
-func (p *panickingState) MarkTerminated(context.Context, string) error    { return nil }
-func (p *panickingState) MarkRunning(context.Context, string) error       { return nil }
+func (p *panickingState) MarkStopped(context.Context, string) error             { return nil }
+func (p *panickingState) MarkError(context.Context, string, string) error       { return nil }
+func (p *panickingState) UpdateLastError(context.Context, string, string) error { return nil }
+func (p *panickingState) MarkTerminated(context.Context, string) error          { return nil }
+func (p *panickingState) MarkRunning(context.Context, string) error             { return nil }
 
 // TestSupervisor_Run_RecoversPanicInReconcile — Задача 5: паника в reconcile внутри цикл Run НЕ роняет
 // .процесс/цикл; runSafe ловит её, следующий тик делает здоровый reconcile (healthy растёт). Модель
@@ -1017,25 +1053,33 @@ func TestSupervisor_Run_RecoversPanicInReconcile(t *testing.T) {
 
 // spyPanicMetrics фиксирует инкременты паник-счётчика супервизора (IncRobot/IncShared).
 type spyPanicMetrics struct {
-	mu       sync.Mutex
-	shares   map[string]int
-	robots   map[string]int
+	mu     sync.Mutex
+	shares map[string]int
+	robots map[string]int
 }
 
 func newSpyPanicMetrics() *spyPanicMetrics {
 	return &spyPanicMetrics{shares: map[string]int{}, robots: map[string]int{}}
 }
 func (s *spyPanicMetrics) IncRobot(robotID string) {
-	s.mu.Lock(); defer s.mu.Unlock(); s.robots[robotID]++
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.robots[robotID]++
 }
 func (s *spyPanicMetrics) IncShared(component string) {
-	s.mu.Lock(); defer s.mu.Unlock(); s.shares[component]++
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.shares[component]++
 }
 func (s *spyPanicMetrics) shared(component string) int {
-	s.mu.Lock(); defer s.mu.Unlock(); return s.shares[component]
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.shares[component]
 }
 func (s *spyPanicMetrics) robot(robotID string) int {
-	s.mu.Lock(); defer s.mu.Unlock(); return s.robots[robotID]
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.robots[robotID]
 }
 
 // TestSupervisor_RunSafe_PanicCounterIncrements — паника control-plane шага через runSafe инкрементирует
@@ -1057,5 +1101,260 @@ func TestSupervisor_RunSafe_PanicCounterIncrements(t *testing.T) {
 	// per-робот счётчик не трогается runSafe (нет robotID) — only shared.
 	if n := len(pm.robots); n != 0 {
 		t.Fatalf("runSafe не должен инкрементить per-робот счётчик, получено %d robot-записей", n)
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// t-37: единый бюджет N ретраев + дефер MarkError (supervisor core)
+// ---------------------------------------------------------------------------------------------
+
+// TestSupervisor_DeferMarkError_RestartSurvivesReconcile (t-37 R1/R2/R9, AC-HAPPY.1/3): краш при остатке
+// бюджета → дефер (MarkError НЕ пишется, desired остаётся running), рестарт по backoff, и reconcile-STOP
+// НЕ гасит поднявшегося робота (корень бага — устранён).
+func TestSupervisor_DeferMarkError_RestartSurvivesReconcile(t *testing.T) {
+	e := newEnv(t, runningRobot("r1", "SBER@MISX"))
+	e.s.reconcile(e.ctx) // старт (fresh, desired=running)
+
+	// Краш с остатком бюджета.
+	e.s.onTerm(e.ctx, RobotTermination{RobotID: "r1", Symbol: "SBER@MISX", RunID: "run-1", Reason: ReasonCrash, Err: fmt.Errorf("boom")})
+
+	if e.state.marksError != 0 {
+		t.Errorf("MarkError НЕ должен писаться при остатке бюджета, got=%d", e.state.marksError)
+	}
+	if e.state.lastErrorUpdates != 1 {
+		t.Errorf("причина краха должна писаться через UpdateLastError, got=%d", e.state.lastErrorUpdates)
+	}
+	if st := e.state.robots["r1"].Status; st != store.RobotStatusRunning {
+		t.Errorf("desired должен остаться running (дефер MarkError), got=%s", st)
+	}
+	if _, ok := e.s.pending["r1"]; !ok {
+		t.Fatalf("должен быть запланирован авто-рестарт (pending)")
+	}
+
+	// Истечение backoff → рестарт (Часть B, fresh=false); робот снова active.
+	e.now = e.now.Add(2 * time.Second)
+	e.s.reconcile(e.ctx)
+	if e.factory.count() != 2 {
+		t.Fatalf("после истечения backoff должен быть повторный старт, NewRunner=%d", e.factory.count())
+	}
+	if _, ok := e.s.active["r1"]; !ok {
+		t.Fatalf("рестартнутый робот должен быть активен")
+	}
+
+	// Следующий тик: desired=running (в БД), робот активен → reconcile-STOP НЕ гасит (R9).
+	e.s.reconcile(e.ctx)
+	if _, ok := e.s.active["r1"]; !ok {
+		t.Errorf("reconcile-STOP не должен гасить только что авто-рестартнутого робота")
+	}
+	if st := e.state.robots["r1"].Status; st != store.RobotStatusRunning {
+		t.Errorf("desired остаётся running, got=%s", st)
+	}
+}
+
+// TestSupervisor_TerminalParking_AfterN (t-37 R3/R5, AC-HAPPY.5/AC-EDGE.8): по исчерпании N (limit=3 —
+// 3 разрешённых рестарта) следующий краш паркует: MarkError + ErroredHook + errored; авто-рестарт прекращён.
+func TestSupervisor_TerminalParking_AfterN(t *testing.T) {
+	e := newEnv(t, runningRobot("r1", "SBER@MISX"))
+	e.s.reconcile(e.ctx)
+
+	// 3 краха с рестартами (счётчик последовательных накапливается, fresh=false не сбрасывает).
+	for i := 0; i < 3; i++ {
+		e.s.onTerm(e.ctx, RobotTermination{RobotID: "r1", Reason: ReasonCrash})
+		if e.state.marksError != 0 {
+			t.Fatalf("на i=%d крах не должен писать MarkError (дефер), got=%d", i, e.state.marksError)
+		}
+		e.now = e.now.Add(5 * time.Minute) // перешагиваем любой backoff
+		e.s.reconcile(e.ctx)               // рестарт (active) — желаемое всё ещё running
+	}
+
+	// 4-й крах → исчерпание N → терминальная парковка.
+	e.s.onTerm(e.ctx, RobotTermination{RobotID: "r1", Reason: ReasonCrash})
+
+	if !e.s.errored["r1"] {
+		t.Errorf("после N неудач робот должен быть errored")
+	}
+	if e.state.marksError != 1 {
+		t.Errorf("MarkError должен писаться ровно один раз (на парковке), got=%d", e.state.marksError)
+	}
+	if e.erroredHookCalls != 1 {
+		t.Errorf("ErroredHook должен вызываться на парковке, got=%d", e.erroredHookCalls)
+	}
+	if len(e.s.pending) != 0 {
+		t.Errorf("авто-рестарт должен прекратиться, pending=%v", e.s.pending)
+	}
+	// Парковка ровно после N+1 неудач (3 разрешённых рестарта + 1 терминальный) — не раньше.
+	if e.state.marksError != 1 {
+		t.Errorf("парковка не должна была случиться раньше исчерпания, got marksError=%d", e.state.marksError)
+	}
+}
+
+// TestSupervisor_TRefill_BudgetAfterStable (t-37 R4, AC-HAPPY.4/AC-EDGE.1): после T стабильной работы
+// (>= restart_stable_ttl 60м без краха) бюджет дозаправляется — одиночный транзиентный крах не паркует.
+func TestSupervisor_TRefill_BudgetAfterStable(t *testing.T) {
+	e := newEnv(t, runningRobot("r1", "SBER@MISX"))
+	e.s.reconcile(e.ctx) // старт (lastCrash очищен при fresh-старте)
+
+	// Первый крах: consecutive=1, lastCrash=t0.
+	e.s.onTerm(e.ctx, RobotTermination{RobotID: "r1", Reason: ReasonCrash})
+	if e.state.marksError != 0 {
+		t.Fatalf("первый крах не должен парковать (дефер)")
+	}
+	e.now = e.now.Add(2 * time.Second)
+	e.s.reconcile(e.ctx) // рестарт: робот снова active (fresh=false, lastCrash НЕ сбрасывается)
+
+	// Робот стабильно работает дольше T (60м дефолт) — двигаем время.
+	e.now = e.now.Add(61 * time.Minute)
+
+	// Одиночный транзиентный крах после стабильности: бюджет дозаправлен → НЕ парковка, рестарт.
+	e.s.onTerm(e.ctx, RobotTermination{RobotID: "r1", Reason: ReasonCrash})
+	if e.s.errored["r1"] {
+		t.Errorf("после T-стабильности бюджет дозаправлен — одиночный крах не должен парковать")
+	}
+	if e.state.marksError != 0 {
+		t.Errorf("no MarkError при остатке бюджета после дозаправки, got=%d", e.state.marksError)
+	}
+	if _, ok := e.s.pending["r1"]; !ok {
+		t.Errorf("после дозаправки должен планироваться авто-рестарт (pending)")
+	}
+}
+
+// TestSupervisor_BackoffLimitZero_ImmediatePark (t-37 R11, AC-EDGE.5): N=0 → каждый аварийный терм сразу
+// ведёт к MarkError+errored+ErroredHook без ретраев (поведение ≈ сегодняшнее при limit=0).
+func TestSupervisor_BackoffLimitZero_ImmediatePark(t *testing.T) {
+	e := newEnv(t, runningRobot("r1", "SBER@MISX"))
+	e.s.reconcile(e.ctx) // старт создаёт backoff с limit=3 (дефолт стенда)
+
+	// Подменяем пер-робот backoff на нулевой (N=0).
+	e.s.backoffs["r1"] = NewRestartBackoff(time.Second, time.Minute, 0)
+
+	e.s.onTerm(e.ctx, RobotTermination{RobotID: "r1", Reason: ReasonCrash})
+
+	if !e.s.errored["r1"] {
+		t.Errorf("N=0: первый же крах должен парковать (errored)")
+	}
+	if e.state.marksError != 1 {
+		t.Errorf("N=0: MarkError должен писаться на первом же крахе, got=%d", e.state.marksError)
+	}
+	if len(e.s.pending) != 0 {
+		t.Errorf("N=0: ретраев быть не должно, pending=%v", e.s.pending)
+	}
+	if e.erroredHookCalls != 1 {
+		t.Errorf("N=0: ErroredHook должен вызываться, got=%d", e.erroredHookCalls)
+	}
+}
+
+// TestSupervisor_UpdateLastErrorErr_DeferContinues (t-37 R6, AC-ERR.2): сбой записи UpdateLastError при
+// остатке бюджета → Warn, НО дефер-рестарт продолжается (ошибка записи причины не блокирует восстановление).
+func TestSupervisor_UpdateLastErrorErr_DeferContinues(t *testing.T) {
+	e := newEnv(t, runningRobot("r1", "SBER@MISX"))
+	e.s.reconcile(e.ctx)
+	e.state.lastErrorErr = fmt.Errorf("db write failed")
+
+	e.s.onTerm(e.ctx, RobotTermination{RobotID: "r1", Reason: ReasonCrash})
+
+	if e.state.marksError != 0 {
+		t.Errorf("сбой UpdateLastError не должен приводить к MarkError, got=%d", e.state.marksError)
+	}
+	if _, ok := e.s.pending["r1"]; !ok {
+		t.Errorf("дефер-рестарт должен продолжаться несмотря на сбой UpdateLastError")
+	}
+	if e.s.errored["r1"] {
+		t.Errorf("робот не должен парковаться из-за сбоя записи причины")
+	}
+}
+
+// TestSupervisor_TerminalMarkErrorErr_ProcessAlive (t-37 R3, AC-ERR.1): сбой записи MarkError на парковке →
+// Warn, но in-memory errored/pending обработаны и процесс/другие роботы живы.
+func TestSupervisor_TerminalMarkErrorErr_ProcessAlive(t *testing.T) {
+	e := newEnv(t, runningRobot("r1", "SBER@MISX"))
+	e.s.reconcile(e.ctx)
+	e.state.markErrorErr = fmt.Errorf("db write failed")
+
+	// Исчерпываем N (limit=3), затем терминальный крах при сбойном MarkError.
+	for i := 0; i < 3; i++ {
+		e.s.onTerm(e.ctx, RobotTermination{RobotID: "r1", Reason: ReasonCrash})
+		e.now = e.now.Add(5 * time.Minute)
+		e.s.reconcile(e.ctx)
+	}
+	e.s.onTerm(e.ctx, RobotTermination{RobotID: "r1", Reason: ReasonCrash})
+
+	if !e.s.errored["r1"] {
+		t.Errorf("errored-флаг должен быть выставлен независимо от сбоя MarkError")
+	}
+	if len(e.s.pending) != 0 {
+		t.Errorf("pending должен быть пуст при парковке, got=%v", e.s.pending)
+	}
+	if e.erroredHookCalls != 1 {
+		t.Errorf("ErroredHook должен вызываться на парковке, got=%d", e.erroredHookCalls)
+	}
+	// Процесс жив: паники нет (тест просто завершился), лог-запись MarkError Warn не фатальна.
+}
+
+// TestSupervisor_Metrics_InRetryRecalculatedPerTick (t-37 R7, AC-HAPPY.7/AC-EDGE.7): gauge in_retry и
+// retry_budget_remaining пересчитываются каждый тик: =1/остаток в окне ретрая, =0/0 вне окна.
+func TestSupervisor_Metrics_InRetryRecalculatedPerTick(t *testing.T) {
+	e := newEnv(t, runningRobot("r1", "SBER@MISX"))
+	spy := newSpyMetrics()
+	e.s.metrics = spy
+
+	// После успешного старта — не в окне: in_retry=0.
+	e.s.reconcile(e.ctx)
+	if v := spy.inRetry["r1"]; v != 0 {
+		t.Errorf("вне окна ретрая in_retry должен быть 0, got=%d", v)
+	}
+
+	// Краш → pending: следующий тик выставляет in_retry=1 и остаток (N=3, израсходован 1 → 2).
+	e.s.onTerm(e.ctx, RobotTermination{RobotID: "r1", Reason: ReasonCrash})
+	e.s.reconcile(e.ctx)
+	if v := spy.inRetry["r1"]; v != 1 {
+		t.Errorf("в окне ретрая in_retry должен быть 1, got=%d", v)
+	}
+	if v := spy.retryBudget["r1"]; v != 2 {
+		t.Errorf("остаток бюджета после 1-го краха (N=3) должен быть 2, got=%d", v)
+	}
+
+	// Истечение backoff → рестарт (active) → вне окна: in_retry снова 0.
+	e.now = e.now.Add(2 * time.Second)
+	e.s.reconcile(e.ctx)
+	if v := spy.inRetry["r1"]; v != 0 {
+		t.Errorf("после рестарта in_retry должен вернуться в 0, got=%d", v)
+	}
+}
+
+// TestSupervisor_Lost_UsesSameBudget (t-37 R1/R5, AC-HAPPY.2/AC-EDGE.4): потеря ценового стрима (ReasonLost)
+// тратит ТОТ ЖЕ бюджет N, что и крах (без отдельной политики). На пути onTerm(lost) — дефер-финализация:
+// UpdateLastError, не MarkError; повторные lost+cраши исчерпывают общий счётчик к парковке.
+func TestSupervisor_Lost_UsesSameBudget(t *testing.T) {
+	e := newEnv(t, runningRobot("r1", "SBER@MISX"))
+	e.s.reconcile(e.ctx)
+
+	// lost: тот же дефер-путь, что и crash.
+	e.s.onTerm(e.ctx, RobotTermination{RobotID: "r1", Reason: ReasonLost})
+	if e.state.marksError != 0 {
+		t.Errorf("lost при остатке бюджета не должен писать MarkError, got=%d", e.state.marksError)
+	}
+	if e.state.lastErrorUpdates != 1 {
+		t.Errorf("lost должен обновлять last_error через UpdateLastError, got=%d", e.state.lastErrorUpdates)
+	}
+	if _, ok := e.s.pending["r1"]; !ok {
+		t.Fatalf("lost должен планировать авто-рестарт (pending)")
+	}
+
+	// Мешаем crash+lost дальше к общему лимиту (N=3): ещё crash и lost → 3-й краш, затем парковка на 4-м.
+	e.now = e.now.Add(5 * time.Minute)
+	e.s.reconcile(e.ctx)                                                    // рестарт (active, fresh=false)
+	e.s.onTerm(e.ctx, RobotTermination{RobotID: "r1", Reason: ReasonCrash}) // consecutive=2
+	e.now = e.now.Add(5 * time.Minute)
+	e.s.reconcile(e.ctx)
+	e.s.onTerm(e.ctx, RobotTermination{RobotID: "r1", Reason: ReasonLost}) // consecutive=3
+	e.now = e.now.Add(5 * time.Minute)
+	e.s.reconcile(e.ctx)
+	e.s.onTerm(e.ctx, RobotTermination{RobotID: "r1", Reason: ReasonCrash}) // 4-й терм → парковка
+
+	if !e.s.errored["r1"] {
+		t.Errorf("lost и crash должны исчерпывать общий бюджет: после N термов → парковка")
+	}
+	if e.state.marksError != 1 {
+		t.Errorf("MarkError должен писаться ровно один раз (парковка общим бюджетом), got=%d", e.state.marksError)
 	}
 }

@@ -89,6 +89,16 @@ func isStopStatus(st store.RobotStatus) bool {
 	}
 }
 
+// UpdateLastError обновляет ТОЛЬКО причину последней ошибки, НЕ меняя status (t-37, R6, AC-HAPPY.6/AC-ERR.2).
+// Используется супервизором на аварийном терме при остатке бюджета: робот продолжает ретраить с
+// желаемым running, а оператор видит причину краха в last_error. Отличается от MarkError (смена status).
+func (s *RobotService) UpdateLastError(ctx context.Context, robotID, message string) error {
+	if err := s.robots.UpdateLastError(ctx, robotID, message); err != nil {
+		return errors.Wrapf(err, "failed to update robot %s last_error", robotID)
+	}
+	return nil
+}
+
 // MarkError переводит робота в статус error с текстом ошибки (R1.3, AC-ERR.1/4/5/...).
 func (s *RobotService) MarkError(ctx context.Context, robotID, message string) error {
 	if err := s.robots.UpdateStatus(ctx, robotID, store.RobotStatusError, &message); err != nil {

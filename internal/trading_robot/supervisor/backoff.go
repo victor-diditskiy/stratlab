@@ -66,9 +66,36 @@ func (b *RestartBackoff) Reset() {
 	b.nextDelay = 0
 }
 
+// ResetConsecutive — дозаправка бюджета авто-рестарта до N по истечении restart_stable_ttl без крахов
+// (t-37, R4, AC-HAPPY.4/AC-EDGE.1): обнуляет счётчик последовательных crash-рестартов, НЕ трогая шаг/limit.
+// В отличие от Reset (успешный старт/штатный стоп), шаг nextDelay сохраняется — робот, доработавший T
+// стабильно, не «забывает» экспоненту, но получает полный бюджет N заново (одиночный транзиентный крах
+// после стабильности не паркует). Точка вызова — супервизор при T-стабильности (часы deps.Now).
+func (b *RestartBackoff) ResetConsecutive() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.consecutive = 0
+}
+
 // Consecutive возвращает число последовательных crash-рестартов с последнего Reset (для тестов/логов).
 func (b *RestartBackoff) Consecutive() int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.consecutive
+}
+
+// Remaining возвращает число авто-рестартов, оставшихся до парковки (t-37 R7, AC-HAPPY.7): limit - consecutive,
+// обрезанное снизу нулём. Используется для gauge `trading_robot_retry_budget_remaining`. При limit < 0
+// (неограниченный) — 0 (не используется в проде; limit всегда >= 0 из Validate).
+func (b *RestartBackoff) Remaining() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.limit < 0 {
+		return 0
+	}
+	r := b.limit - b.consecutive
+	if r < 0 {
+		return 0
+	}
+	return r
 }

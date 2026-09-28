@@ -1,0 +1,14 @@
+checkpoint: phase-2
+name: "Store: UpdateLastError (точечный, без смены status)"
+status: DONE
+tasks:
+  - task-2.1 (DONE): RobotStore.UpdateLastError — UPDATE last_error/updated_at WHERE id (status НЕ трогается).
+  - task-2.2 (DONE): integration-тест (testdb) — меняет last_error, status остаётся running, повторная запись.
+  - task-2.3 (DONE): RobotService.UpdateLastError + метод в интерфейсе RobotState + фейки (fakeState/panickingState).
+changes: "internal/store/robot_store.go, internal/store/robot_store_update_last_error_test.go,
+  internal/trading_robot/robot_service.go, supervisor.go (интерфейс RobotState), supervisor_test.go (фейки)"
+verification:
+  - "go test ./internal/store/... -run UpdateLastError (за shares_analyzer_test) — ok"
+  - "go build ./internal/{store,trading_robot}/... — ok"
+  - "MarkError/MarkStopped/finishRun не затронуты"
+ac_coverage: ["AC-HAPPY.6", "AC-ERR.2"]

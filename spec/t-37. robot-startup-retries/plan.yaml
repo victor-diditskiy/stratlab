@@ -1,0 +1,326 @@
+plan:
+  name: "robot-startup-retries — единый бюджет N ретраев + дефер MarkError"
+  jira_id: "t-37"
+  service: "finam-downloader"
+  spec_dir: "spec/t-37. robot-startup-retries"
+  phases:
+    # ─── phase-1: Конфиг (инфраструктура) ─────────────────────────────────────────────
+    - id: phase-1
+      name: "Конфиг: restart_stable_ttl"
+      description: >
+        Добавить в SupervisorConfig поле RestartStableTTL (T, дефолт 60 мин) с raw-ключом
+        `restart_stable_ttl`, применением из YAML и проверкой >0 в Validate. Остальные
+        restart_backoff_* не трогаем (backward-compat, R11).
+      tasks:
+        - id: task-1.1
+          name: "Поле, raw, ApplyYAML, Validate, дефолт"
+          description: >
+            internal/config/supervisor.go: добавить `RestartStableTTL time.Duration`; в
+            `rawSupervisorConfig` ключ `restart_stable_ttl`; в `ApplyYAML` применение при
+            ненулевом; в `DefaultSupervisorConfig` значение 60*time.Minute; в `Validate`
+            проверку `<=0 → error`. Существующие restart_backoff_* не менять.
+          artifact: "internal/config/supervisor.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "core/skeleton"
+          context_budget: low
+          ac_coverage: ["AC-HAPPY.4", "AC-EDGE.5"]
+          validation: "go build ./... && go test ./internal/config/..."
+        - id: task-1.2
+          name: "Unit: дефолт/YAML/Validate"
+          description: >
+            internal/config/supervisor_test.go: unit-тесты — дефолт RestartStableTTL=60м;
+            применение `restart_stable_ttl` из YAML; Validate отклоняет 0 и отрицательное;
+            отсутствие ключа сохраняет дефолт; backward-compat ключей restart_backoff_*.
+          artifact: "internal/config/supervisor_test.go"
+          depends_on: ["task-1.1"]
+          skills_to_load: ["core/testing", "core/code-style"]
+          context_budget: low
+          ac_coverage: ["AC-HAPPY.4", "AC-EDGE.5"]
+          validation: "go test ./internal/config/..."
+      checkpoint:
+        description: "Конфиг deps: RestartStableTTL читается из YAML и валидируется >0; дефолт 60м; остальные ключи не сломаны."
+        criteria:
+          - "Validate отклоняет RestartStableTTL<=0 (тест зелёный)"
+          - "YAML restart_stable_ttl применяется, его отсутствие — дефолт 60м"
+          - "restart_backoff_step/max/limit не переименованы (компиляция + тесты)"
+
+    # ─── phase-2: Store — UpdateLastError (инфраструктура/интерфейс) ──────────────────
+    - id: phase-2
+      name: "Store: UpdateLastError (точечный, без смены status)"
+      description: >
+        Точечный метод записи причины краха в `last_error` без перевода status в error:
+        RobotStore.UpdateLastError → RobotService.UpdateLastError → метод в интерфейсе
+        RobotState (и правка тестовых фейков, R6/AC-HAPPY.6).
+      tasks:
+        - id: task-2.1
+          name: "RobotStore.UpdateLastError"
+          description: >
+            internal/store/robot_store.go: метод `UpdateLastError(ctx, robotID, message string) error`
+            — UPDATE robots SET last_error=$2, updated_at=NOW() WHERE id=$1 (status НЕ трогается).
+            Использовать getDB(ctx) для транзакционности. Написать store/integration-тест.
+          artifact: "internal/store/robot_store.go"
+          depends_on: []
+          skills_to_load: ["core/code-style", "domain/store"]
+          context_budget: low
+          ac_coverage: ["AC-HAPPY.6", "AC-ERR.2"]
+          validation: "go build ./... ; integration go test ./internal/store/... за testdb.URL(t)"
+        - id: task-2.2
+          name: "Integration: UpdateLastError меняет last_error, не status"
+          description: >
+            internal/store/robot_store_update_last_error_test.go: через internal/testdb.URL(t);
+            создаём робота running, вызываем UpdateLastError — last_error обновился, status
+            остался running. Только `shares_analyzer_test` (testdb гейтит).
+          artifact: "internal/store/robot_store_update_last_error_test.go"
+          depends_on: ["task-2.1"]
+          skills_to_load: ["core/testing", "domain/store"]
+          context_budget: low
+          ac_coverage: ["AC-HAPPY.6"]
+          validation: "TEST_DATABASE_URL=... go test ./internal/store/... -run UpdateLastError"
+        - id: task-2.3
+          name: "RobotService.UpdateLastError + метод в RobotState + фейки"
+          description: >
+            internal/trading_robot/robot_service.go: метод UpdateLastError (делегирует
+            RobotStore). В internal/trading_robot/supervisor/supervisor.go интерфейс RobotState
+            дополнить `UpdateLastError(ctx, robotID, message string) error`; обновить
+            тестовые фейки RobotState в supervisor_test.go/robot_lifecycle_test.go (компиляция).
+          artifact: "internal/trading_robot/robot_service.go; internal/trading_robot/supervisor/supervisor.go"
+          depends_on: ["task-2.1", "task-2.2"]
+          skills_to_load: ["core/code-style", "domain/robot-supervisor"]
+          context_budget: medium
+          ac_coverage: ["AC-HAPPY.6"]
+          validation: "go build ./... && go vet ./internal/trading_robot/..."
+      checkpoint:
+        description: "UpdateLastError доступен прозрачно: RobotState интерфейс → RobotService → RobotStore; пишет только last_error."
+        criteria:
+          - "UpdateLastError не меняет status (integration-тест зелёный)"
+          - "Interfaces/fakes скомпилированы (go build/vet)"
+          - "MarkError/MarkStopped/finishRun не затронуты"
+
+    # ─── phase-3: Метрики — in_retry / retry_budget_remaining (инфраструктура) ────────
+    - id: phase-3
+      name: "Метрики: gauge in_retry/retry_budget_remaining + J.30"
+      description: >
+        Новые per-робот gauge `trading_robot_in_retry`, `trading_robot_retry_budget_remaining`
+        и методы `SetInRetry/SetRetryBudget` на supervisorMetrics + nop + интерфейс; очистка
+        label-сетов в ClearRobot (J.30); регрессия: /readyz не гейтится роботами (R7/R8).
+      tasks:
+        - id: task-3.1
+          name: "Gauge + SetInRetry/SetRetryBudget + интерфейс + ClearRobot"
+          description: >
+            internal/monitoring/supervisor_metrics.go: NewSupervisorMetrics регистрирует
+            `trading_robot_in_retry{robot}` и `trading_robot_retry_budget_remaining{robot}`;
+            методы SetInRetry(robotID,v int)/SetRetryBudget(robotID,v int);
+            ClearRobot удаляет их label-сеты. В supervisor.go интерфейс supervisorMetrics и
+            nopSupervisorMetrics дополнить этими методами; spyMetrics в
+            controlplane_metrics_test.go — синхронизировать. Гauge `trading_robot_any_in_retry`
+            НЕ вводить.
+          artifact: "internal/monitoring/supervisor_metrics.go; internal/trading_robot/supervisor/supervisor.go"
+          depends_on: []
+          skills_to_load: ["core/code-style", "domain/robot-metrics"]
+          context_budget: medium
+          ac_coverage: ["AC-HAPPY.7", "AC-EDGE.7"]
+          validation: "go build ./... && go test ./internal/monitoring/... ./internal/trading_robot/supervisor/..."
+        - id: task-3.2
+          name: "Unit: значения/пересчёт/очистка gauge"
+          description: >
+            internal/monitoring/supervisor_metrics_test.go: unit — SetInRetry/SetRetryBudget
+            выставляют значения по лейблу robot; ClearRobot удаляет ряд; отсутствие утечки
+            label-сетов после удаления робота (J.30).
+          artifact: "internal/monitoring/supervisor_metrics_test.go"
+          depends_on: ["task-3.1"]
+          skills_to_load: ["core/testing", "domain/robot-metrics"]
+          context_budget: low
+          ac_coverage: ["AC-HAPPY.7", "AC-EDGE.7"]
+          validation: "go test ./internal/monitoring/... -run SupervisorMetrics"
+        - id: task-3.3
+          name: "Регрессия: /readyz не гейтится роботами (R8)"
+          description: >
+            Внутренний мониторинг: `health_registry.go` НЕ менять (constraints). Добавить
+            unit в health_registry_test.go, фиксирующий что ProcessHealth.Ready() не зависит
+            от роботов (нет RobotsStableOK-логики); подтвердить отсутствие изменений файла.
+          artifact: "internal/monitoring/health_registry_test.go"
+          depends_on: []
+          skills_to_load: ["core/testing", "domain/robot-supervisor"]
+          context_budget: low
+          ac_coverage: ["AC-HAPPY.8"]
+          validation: "go test ./internal/monitoring/... -run Health"
+      checkpoint:
+        description: "Новые gauge в реестре /metrics с J.30-очисткой; интерфейс/fakes скомпилированы; readyz не затронут."
+        criteria:
+          - "trading_robot_in_retry / trading_robot_retry_budget_remaining регистрируются (unit зелёный)"
+          - "ClearRobot чистит новые label-сеты (AC-EDGE.7 scope проверен тестом фазы 5)"
+          - "health_registry.go не изменён; Ready() без роботов-гейта (регрессия)"
+
+    # ─── phase-4: Backoff — T-дозаправка (инфраструктура) ────────────────────────────
+    - id: phase-4
+      name: "Backoff: дозаправка бюджета по T-стабильности"
+      description: >
+        RestartBackoff: метод сброса счётчика последовательных крахов (consecutive) при
+        T-стабильности без сброса шага; сохранение bounded-семантики Next/limit и Reset
+        для fresh/stopped/last_day (R4, AC-HAPPY.4).
+      tasks:
+        - id: task-4.1
+          name: "Метод дозаправки (ResetConsecutive) в backoff.go"
+          description: >
+            internal/trading_robot/supervisor/backoff.go: добавить метод, обнуляющий
+            consecutive (восстановление бюджета до N), НЕ трогая nextDelay/шаг и limit;
+            неизменными остаются Next() (Exponential+bounded) и Reset(). Комментарий: точка
+            вызова — супервизор при T-стабильности (deps.Now).
+          artifact: "internal/trading_robot/supervisor/backoff.go"
+          depends_on: []
+          skills_to_load: ["core/code-style", "domain/robot-supervisor"]
+          context_budget: low
+          ac_coverage: ["AC-HAPPY.4", "AC-EDGE.1"]
+          validation: "go build ./... ; unit в task-4.2"
+        - id: task-4.2
+          name: "Unit: дозаправка vs bounded vs N=0"
+          description: >
+            internal/trading_robot/supervisor/backoff_test.go: unit — после дозаправки
+            (сброса consecutive) бюджет снова N (последующий крах не паркует); bounded
+            сохраняется (последовательные крахи паркуют); Reset сбрасывает шаг и счётчик;
+            N=0 → allow=false с первого Next() (AC-EDGE.5).
+          artifact: "internal/trading_robot/supervisor/backoff_test.go"
+          depends_on: ["task-4.1"]
+          skills_to_load: ["core/testing", "domain/robot-supervisor"]
+          context_budget: low
+          ac_coverage: ["AC-HAPPY.4", "AC-EDGE.1", "AC-EDGE.5"]
+          validation: "go test ./internal/trading_robot/supervisor/... -run Backoff"
+      checkpoint:
+        description: "backoff даёт дозаправку до N и не теряет bounded-парковку/Reset."
+        criteria:
+          - "После дозаправки следующий одиночный крах → рестарт (не парковка)"
+          - "Последовательные крахи без дозаправки паркуют (bounded неизменён)"
+          - "N=0: allow=false с первого вызова Next()"
+
+    # ─── phase-5: Супервизор — ядро (бизнес-логика, HIGH) ────────────────────────────
+    - id: phase-5
+      name: "Супервизор: дефер MarkError, общий хелпер, lastCrash/T, метрики, логи"
+      description: >
+        Ядро t-37 в supervisor.go: отлагаемый MarkError (перенос в исчерпанную ветку
+        scheduleRestart), общий хелпер дефер-финализации для onTerm/failStart, поле lastCrash
+        и T-дозаправка (deps.Now), пересчёт новых gauge per-тик, лог last_error. Проводка
+        RestartStableTTL в SupervisorDeps. Owner-guard (t-30) сохранить.
+      tasks:
+        - id: task-5.1
+          name: "Дефер MarkError + общий хелпер дефер-финализации"
+          description: >
+            internal/trading_robot/supervisor/supervisor.go: ввести общий хелпер
+            `finalizeAborted(ctx, robot, runID, reason, emsg, ownerConfirm)`: owner-guard
+            (AmIOwner) ДО финализации; finishRun(crashed); при остатке бюджета —
+            UpdateLastError(emsg) БЕЗ MarkError; scheduleRestart. Провести через onTerm
+            (ReasonLost/ReasonCrash) и failStart. scheduleRestart расширить сигнатурой
+            (причина/last_error). Перенести вызов MarkError ТОЛЬКО в исчерпанную ветку
+            scheduleRestart (consecutive==limit): MarkError + ErroredHook + errored[id]=true.
+            Семантику stopped/last_day/lease_lost/ErrLeaseHeld/транзиентный MarkRunning НЕ менять.
+          artifact: "internal/trading_robot/supervisor/supervisor.go"
+          depends_on: ["task-2.3", "task-4.1"]
+          skills_to_load: ["core/code-style", "domain/robot-supervisor"]
+          context_budget: high
+          ac_coverage: ["AC-HAPPY.1", "AC-HAPPY.2", "AC-HAPPY.3", "AC-HAPPY.5", "AC-EDGE.2", "AC-EDGE.3", "AC-EDGE.4", "AC-EDGE.5", "AC-EDGE.6", "AC-ERR.1", "AC-ERR.3"]
+          validation: "go build ./... && go test ./internal/trading_robot/supervisor/... (обновить фейки)"
+        - id: task-5.2
+          name: "lastCrash + T-дозаправка + SupervisorDeps.RestartStableTTL"
+          description: >
+            supervisor.go: поле `lastCrash time.Time` (часы deps.Now) в per-робот состоянии
+            (backoff у супервизора); на каждом аварийном терме обновлять lastCrash и проверять
+            T (`now-lastCrash >= RestartStableTTL`) → дозаправка (backoff.ResetConsecutive());
+            сбрасывать lastCrash на fresh-старте (startRobot fresh=true) и stopped/last_day.
+            SupervisorDeps: `RestartStableTTL time.Duration` (+ дефолт 60м в NewSupervisor).
+          artifact: "internal/trading_robot/supervisor/supervisor.go"
+          depends_on: ["task-1.1", "task-4.1"]
+          skills_to_load: ["core/code-style", "domain/robot-supervisor"]
+          context_budget: high
+          ac_coverage: ["AC-HAPPY.4", "AC-EDGE.1", "AC-EDGE.3"]
+          validation: "go build ./... ; unit task-5.5"
+        - id: task-5.3
+          name: "Пересчёт новых gauge per-тик + ClearRobot"
+          description: >
+            supervisor.go: в reconcile (рядом с ResetActiveDesired, J.30) вызывать
+            SetInRetry(robotID, 0/1) — =1 пока робот в pending-ретрае (не парковка/не active
+            running), и SetRetryBudget(robotID, 1..N в окне / 0 вне); в onTerm/очистке
+            ClearRobot (уже вызывается) покрывает новые label-сеты (реализовано в task-3.1).
+          artifact: "internal/trading_robot/supervisor/supervisor.go"
+          depends_on: ["task-3.1", "task-5.1"]
+          skills_to_load: ["core/code-style", "domain/robot-metrics", "domain/robot-supervisor"]
+          context_budget: medium
+          ac_coverage: ["AC-HAPPY.7", "AC-EDGE.7"]
+          validation: "go build ./... ; unit task-5.5 (метрики)"
+        - id: task-5.4
+          name: "Лог last_error в «не запускается» (supervisor.go:429, di/robot_process.go)"
+          description: >
+            supervisor.go:429 (Warn «робот не запускается») и di/robot_process.go (~567, seed
+            Warn) добавить `zap.Stringp("last_error", r.LastError)` / (robot.LastError);
+            nil-безопасно (AC-ERR.4 — поле опускается при nil). Правка логгерная.
+          artifact: "internal/trading_robot/supervisor/supervisor.go; internal/di/robot_process.go"
+          depends_on: []
+          skills_to_load: ["core/code-style", "domain/robot-supervisor"]
+          context_budget: low
+          ac_coverage: ["AC-HAPPY.9", "AC-ERR.4"]
+          validation: "go build ./... ; unit task-5.5 (лог-проверка)"
+        - id: task-5.5
+          name: "Unit-тесты супервизора (AC-HAPPY.1-7, AC-EDGE.1-7, AC-ERR.1-4)"
+          description: >
+            internal/trading_robot/supervisor/supervisor_test.go: на фейках (fake RobotState/
+            RunLifecycle/NewBackoff, управление deps.Now): дефер (бюджет>0 → desired=running,
+            без MarkError, рестарт идёт), парковка после N, дозаправка по T, N=0, lost=тот же
+            бюджет, UpdateLastError на терме, метрики in_retry/retry_budget_remaining,
+            AC-ERR.1/2 (фейк возвращает ошибку MarkError/UpdateLastError — Warn, процесс жив),
+            AC-ERR.4 (nil LastError), owner-guard AC-ERR.3 регрессия.
+          artifact: "internal/trading_robot/supervisor/supervisor_test.go"
+          depends_on: ["task-5.1", "task-5.2", "task-5.3", "task-5.4"]
+          skills_to_load: ["core/testing", "domain/robot-supervisor", "domain/robot-metrics"]
+          context_budget: high
+          ac_coverage: ["AC-HAPPY.1", "AC-HAPPY.2", "AC-HAPPY.3", "AC-HAPPY.4", "AC-HAPPY.5", "AC-HAPPY.6", "AC-HAPPY.7", "AC-EDGE.1", "AC-EDGE.2", "AC-EDGE.3", "AC-EDGE.4", "AC-EDGE.5", "AC-EDGE.6", "AC-EDGE.7", "AC-ERR.1", "AC-ERR.2", "AC-ERR.3", "AC-ERR.4"]
+          validation: "go test ./internal/trading_robot/supervisor/... -race"
+      checkpoint:
+        description: "Ядро супервизора реализует дефер MarkError и T-дозаправку; все AC phases-5 зелёные на фейках."
+        criteria:
+          - "Крах с остатком бюджета: desired=running, без MarkError, рестарт по backoff (НЕ гаснется reconcile-STOP)"
+          - "N-я парковка через MarkError+ErroredHook+errored (ровно по семантике Next())"
+          - "T-дозаправка восстанавливает бюджет до N (deps.Now управляемо)"
+          - "owner-guard AmIOwner сохранён ДО финализации (регрессия t-30)"
+          - "go test -race ./internal/trading_robot/supervisor/... зелёный"
+
+    # ─── phase-6: Проводка + сквозная сверка (интеграция) ─────────────────────────────
+    - id: phase-6
+      name: "Проводка конфига и сквозная сборка/тесты"
+      description: >
+        Провазать RestartStableTTL из cfg в SupervisorDeps (supervisor_wiring.go/di);
+        обновить существующие wire-тесты; полная сборка и тестовый снап: unit (trading_robot/
+        events/config), integration store (UpdateLastError), health регрессия.
+      tasks:
+        - id: task-6.1
+          name: "Проводка RestartStableTTL в SupervisorDeps"
+          description: >
+            internal/trading_robot/supervisor/supervisor_wiring.go и internal/di/robot_process.go
+            (BuildRobotProcess): установить SupervisorDeps.RestartStableTTL из
+            cfg.Supervisor.RestartStableTTL; обновить существующие wire/тесты (di). NewBackoff
+            остаётся из RestartBackoffStep/Max/Limit.
+          artifact: "internal/trading_robot/supervisor/supervisor_wiring.go; internal/di/robot_process.go"
+          depends_on: ["task-5.2"]
+          skills_to_load: ["core/code-style", "domain/robot-supervisor"]
+          context_budget: medium
+          ac_coverage: ["AC-HAPPY.4"]
+          validation: "go build ./... && go test ./internal/di/... ./internal/trading_robot/supervisor/..."
+        - id: task-6.2
+          name: "Сквозная сборка/тесты + сверка AC"
+          description: >
+            go build ./... ; go vet ./... ; unit: go test ./internal/trading_robot/...
+            ./internal/events/... ./internal/config/... ; integration: go test ./internal/store/...
+            за TEST_DATABASE_URL (только shares_analyzer_test); health/readyz regression.
+            Пройтись по acceptance_criteria: каждый AC → покрыт тестом (таблица в отчёте).
+          artifact: "spec/t-37. robot-startup-retries/status.md (первичное заполнение из плана)"
+          depends_on: ["task-6.1", "task-5.5", "task-3.2", "task-3.3"]
+          skills_to_load: ["core/testing"]
+          context_budget: medium
+          ac_coverage: ["AC-HAPPY.9", "AC-HAPPY.8"]
+          validation: "go build ./... && go vet ./... && go test ./internal/{trading_robot,events,config}/... ; go test ./internal/store/... (integration)"
+      checkpoint:
+        description: "Вся t-37 собрана, проводка полная, тесты (unit+integration) зелёные, AC покрыты."
+        criteria:
+          - "go build ./... && go vet ./... без ошибок"
+          - "Unit trading_robot/events/config зелёные (в т.ч. -race supervisor)"
+          - "Integration store UpdateLastError зелёный за shares_analyzer_test (никогда shares_analyzer)"
+          - "Все AC HAPPY/EDGE/ERR 1-11 имеют покрытие (отчёт в status.md)"

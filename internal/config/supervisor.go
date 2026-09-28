@@ -20,6 +20,10 @@ type SupervisorConfig struct {
 	RestartBackoffMax time.Duration
 	// RestartBackoffLimit — макс. последовательных crash-рестартов; превышение → error без авто-рестарта.
 	RestartBackoffLimit int
+	// RestartStableTTL — период непрерывной работы робота без аварийного терма, по достижении которого
+	// бюджет авто-рестарта (RestartBackoffLimit) дозаправляется до N (t-37, R4, AC-HAPPY.4/AC-EDGE.1).
+	// Дефолт 60 мин; в Validate должно быть > 0 (backward-compat: новое поле, существующие ключи не ломает).
+	RestartStableTTL time.Duration
 	// LeaseTTL — срок аренды run'а робота (T-28, req 10): должно быть >= 3*IntervalReconcile.
 	// Дефолт 120s (окно простоя робота при take-over ≤ TTL + 1 тик).
 	LeaseTTL time.Duration
@@ -32,6 +36,7 @@ func DefaultSupervisorConfig() *SupervisorConfig {
 		RestartBackoffStep:  time.Second,
 		RestartBackoffMax:   5 * time.Minute,
 		RestartBackoffLimit: 5,
+		RestartStableTTL:    60 * time.Minute,
 		LeaseTTL:            120 * time.Second,
 	}
 }
@@ -55,6 +60,9 @@ func (c *SupervisorConfig) Validate() error {
 	}
 	if c.RestartBackoffLimit < 0 {
 		return errors.Errorf("supervisor.restart_backoff_limit must be >= 0, got %d", c.RestartBackoffLimit)
+	}
+	if c.RestartStableTTL <= 0 {
+		return errors.Errorf("supervisor.restart_stable_ttl must be > 0, got %s", c.RestartStableTTL)
 	}
 	return nil
 }
@@ -85,6 +93,7 @@ type rawSupervisorConfig struct {
 	RestartBackoffStep  rawDuration `yaml:"restart_backoff_step"`
 	RestartBackoffMax   rawDuration `yaml:"restart_backoff_max"`
 	RestartBackoffLimit *int        `yaml:"restart_backoff_limit"`
+	RestartStableTTL    rawDuration `yaml:"restart_stable_ttl"`
 	LeaseTTL            rawDuration `yaml:"lease_ttl"`
 }
 
@@ -106,6 +115,9 @@ func (c *SupervisorConfig) ApplyYAML(data []byte) error {
 	}
 	if raw.RestartBackoffLimit != nil {
 		c.RestartBackoffLimit = *raw.RestartBackoffLimit
+	}
+	if raw.RestartStableTTL.Duration != 0 {
+		c.RestartStableTTL = raw.RestartStableTTL.Duration
 	}
 	if raw.LeaseTTL.Duration != 0 {
 		c.LeaseTTL = raw.LeaseTTL.Duration

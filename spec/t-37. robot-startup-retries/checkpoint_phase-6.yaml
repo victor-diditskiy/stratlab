@@ -1,0 +1,16 @@
+checkpoint: phase-6
+name: "Проводка конфига и сквозная сборка/тесты"
+status: DONE
+tasks:
+  - task-6.1 (DONE): supervisor_wiring.go провязывает cfg.RestartStableTTL в SupervisorDeps; di/robot_process.go
+      (единственный прод-вызыватель NewSupervisorWithProcessDeps) передаёт cfg.Supervisor — покрыто.
+  - task-6.2 (DONE): go build (релевантные пакеты + cmd/trading_robot), unit-снап -race (trading_robot/events/config/
+      monitoring), store-integration UpdateLastError (shares_analyzer_test), health readyz-регрессия; сверка AC.
+changes: "internal/trading_robot/supervisor/supervisor_wiring.go"
+verification:
+  - "go test -race ./internal/trading_robot/... ./internal/events/... ./internal/config/... ./internal/monitoring/... — ok"
+  - "go test ./internal/di/... — ok"
+  - "go build ./internal/{config,store,monitoring,trading_robot,di}/... ./cmd/trading_robot/... — ok"
+  - "store: go test ./internal/store/... -run UpdateLastError за shares_analyzer_test — ok"
+  - "Предсуществующие поломки сборки вне скоупа (trengin, fund index_outsiders) — не трогаем"
+ac_coverage: ["AC-HAPPY.8", "AC-HAPPY.9"]

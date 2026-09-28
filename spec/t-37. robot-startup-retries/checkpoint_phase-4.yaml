@@ -1,0 +1,12 @@
+checkpoint: phase-4
+name: "Backoff: дозаправка бюджета по T-стабильности"
+status: DONE
+tasks:
+  - task-4.1 (DONE): RestartBackoff.ResetConsecutive() — сброс consecutive (бюджет → N), шаг/limit не трогаются;
+      + Remaining() для gauge остатка бюджета. Next()/Reset() semantics сохранены (bounded).
+  - task-4.2 (DONE): unit — дозаправка после исчерпания не паркует одиночный крах; шаг сохраняется; bounded и N=0.
+changes: "internal/trading_robot/supervisor/backoff.go, backoff_test.go"
+verification:
+  - "go test ./internal/trading_robot/supervisor/... -run Backoff — ok"
+  - "последовательные крахи без дозаправки паркуют (bounded неизменён); N=0 → allow=false с первого Next()"
+ac_coverage: ["AC-HAPPY.4", "AC-EDGE.1", "AC-EDGE.5"]

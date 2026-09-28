@@ -22,6 +22,8 @@ type SupervisorMetrics struct {
 	crashTotal          *prometheus.CounterVec   // trading_robot_crash_total{robot,reason}
 	restartTotal        prometheus.Counter       // trading_robot_restart_total
 	restartBackoff      *prometheus.GaugeVec     // trading_robot_restart_backoff_seconds{robot}
+	robotInRetry        *prometheus.GaugeVec     // trading_robot_in_retry{robot} (t-37 R7)
+	robotRetryBudget    *prometheus.GaugeVec     // trading_robot_retry_budget_remaining{robot} (t-37 R7)
 	c4Rejected          *prometheus.CounterVec   // trading_robot_c4_rejected_total{robot,symbol}
 }
 
@@ -74,6 +76,14 @@ func (m *Metrics) NewSupervisorMetrics() *SupervisorMetrics {
 			Name: "trading_robot_restart_backoff_seconds",
 			Help: "Current backoff delay before the next automatic robot restart",
 		}, []string{"robot"}),
+		robotInRetry: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "trading_robot_in_retry",
+			Help: "1 while the robot is in a pending auto-restart retry window (not active running, not parked in error), 0 otherwise",
+		}, []string{"robot"}),
+		robotRetryBudget: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "trading_robot_retry_budget_remaining",
+			Help: "Remaining auto-restart budget (1..N) within a retry window, 0 outside",
+		}, []string{"robot"}),
 		c4Rejected: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "trading_robot_c4_rejected_total",
 			Help: "Number of C4-rejected signals (robot trades a symbol the provider/facade refuses)",
@@ -85,6 +95,7 @@ func (m *Metrics) NewSupervisorMetrics() *SupervisorMetrics {
 		sm.robotActive, sm.robotDesiredRunning,
 		sm.startAttempts, sm.startErrors,
 		sm.stopTotal, sm.crashTotal, sm.restartTotal, sm.restartBackoff,
+		sm.robotInRetry, sm.robotRetryBudget,
 		sm.c4Rejected,
 	)
 	return sm
@@ -106,6 +117,14 @@ func (s *SupervisorMetrics) ReconcileError() {
 func (s *SupervisorMetrics) ResetActiveDesired() {
 	s.robotActive.Reset()
 	s.robotDesiredRunning.Reset()
+}
+
+// ResetRetryGauges — сброс per-robot gauge'ов флапа (t-37 R7/AC-EDGE.7) перед пересчётом тика (J.30):
+// InRetry/RetryBudget используют GaugeVec-Reset(), как ResetActiveDesired для active/desired, — удалённые
+// роботы не оставляют «залипших» рядов (в т.ч. робот, пропавший из reестра пока в pending).
+func (s *SupervisorMetrics) ResetRetryGauges() {
+	s.robotInRetry.Reset()
+	s.robotRetryBudget.Reset()
 }
 
 // SetActive — фактическое «в реестре активных» (B.6).
@@ -148,12 +167,27 @@ func (s *SupervisorMetrics) SetRestartBackoff(robotID string, seconds float64) {
 	s.restartBackoff.WithLabelValues(robotID).Set(seconds)
 }
 
+// SetInRetry — флап робота в окне авто-ретрая (t-37 R7, AC-HAPPY.7/EDGE.7). =1 ТОЛЬКО пока робот в
+// pending-ретрае (не парковка, не активный running), иначе 0. Компенсирующая наблюдаемость при
+// желаемом running — флап виден не статусом, а этим gauge'ом.
+func (s *SupervisorMetrics) SetInRetry(robotID string, v int) {
+	s.robotInRetry.WithLabelValues(robotID).Set(float64(v))
+}
+
+// SetRetryBudget — остаток бюджета авто-рестарта робота (t-37 R7, AC-HAPPY.7/EDGE.7): 1..N в окне
+// ретраев (pending), 0 вне окна. Пересчитывается каждый тик (J.30), label-сеты чистятся в ClearRobot.
+func (s *SupervisorMetrics) SetRetryBudget(robotID string, v int) {
+	s.robotRetryBudget.WithLabelValues(robotID).Set(float64(v))
+}
+
 // ClearRobot — чистка per-robot in-memory gauge'ов при удалении робота (J.30, AC-HAPPY.16):
 // временные ряды мёртвого робота исчезают, кардинальность не копит label-сеты месяцами.
 func (s *SupervisorMetrics) ClearRobot(robotID string) {
 	s.robotActive.DeleteLabelValues(robotID)
 	s.robotDesiredRunning.DeleteLabelValues(robotID)
 	s.restartBackoff.DeleteLabelValues(robotID)
+	s.robotInRetry.DeleteLabelValues(robotID)     // t-37 R7: очистка новых label-сетов (AC-EDGE.7)
+	s.robotRetryBudget.DeleteLabelValues(robotID) // t-37 R7: очистка новых label-сетов (AC-EDGE.7)
 }
 
 // C4Rejected — отвергнутый C4-сигнал (B.8): робот торгует символ, в который провайдер/фасад

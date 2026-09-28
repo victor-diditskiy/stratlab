@@ -1,0 +1,13 @@
+checkpoint: phase-1
+name: "Конфиг: restart_stable_ttl"
+status: DONE
+tasks:
+  - task-1.1 (DONE): SupervisorConfig.RestartStableTTL (дефолт 60м), raw restart_stable_ttl, ApplyYAML, Validate >0,
+      backward-compat restart_backoff_* не тронуты.
+  - task-1.2 (DONE): unit — дефолт 60м, YAML-применение ("30m"/"2h"), Partial сохраняет дефолт, Validate отклоняет 0/<0.
+changes: "internal/config/supervisor.go, internal/config/supervisor_test.go"
+verification:
+  - "go test ./internal/config/... — ok"
+  - "restart_backoff_step/max/limit не изменены (R11)"
+  - "Validate: RestartStableTTL<=0 → error (AC-HAPPY.4/EDGE.5)"
+ac_coverage: ["AC-HAPPY.4", "AC-EDGE.5"]

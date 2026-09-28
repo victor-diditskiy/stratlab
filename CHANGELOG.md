@@ -6,6 +6,13 @@
 
 ## Оглавление
 
+- [t-37 robot-startup-retries](#t-37)
+  - [Фаза 1 — Конфиг: RestartStableTTL](#t-37-1)
+  - [Фаза 2 — Store/сервис: UpdateLastError + интерфейсы](#t-37-2)
+  - [Фаза 3 — Метрики: in_retry / retry_budget_remaining](#t-37-3)
+  - [Фаза 4 — Backoff: T-дозаправка (ResetConsecutive/Remaining)](#t-37-4)
+  - [Фаза 5 — Супервизор: дефер MarkError + ядро ретраев](#t-37-5)
+  - [Фаза 6 — Проводка RestartStableTTL + сборка/тесты](#t-37-6)
 - [t-34 trade-stream-metrics](#t-34)
   - [Фаза 0 — Store и миграции](#t-34-0)
     - [task-0.1 · Миграции finam_trades/финпозиций](#t-34-0-1)
@@ -539,6 +546,49 @@
 
 
 ---
+
+<a id="t-37"></a>
+## [t-37] robot-startup-retries
+
+N ретраев автоматического запуска робота с отложенным `MarkError` и единым bounded-бюджетом. Корень бага
+(logs-28.09.26): `MarkError` на стартовом крахе отравлял желаемое состояние (`status=error`) → reconcile-STOP
+на следующем тике гасил уже поднявшийся рабочий рестарт. Полный артефакт: `spec/t-37. robot-startup-retries/`.
+
+<a id="t-37-1"></a>
+### Фаза 1 — Конфиг: RestartStableTTL
+- `restart_stable_ttl` (дефолт 60м, Validate >0) — период стабильной работы для дозаправки бюджета; backward-compat
+  конфига (`restart_backoff_limit` остаётся единым N) (R4/R11, AC-HAPPY.4). `config/supervisor.go` + unit.
+
+<a id="t-37-2"></a>
+### Фаза 2 — Store/сервис: UpdateLastError + интерфейсы
+- `RobotStore.UpdateLastError` — точечная запись `last_error` без смены `status` (отличие от `MarkError`);
+  интеграционный тест (R6, AC-HAPPY.6/AC-ERR.2). `RobotService.UpdateLastError` + `RobotState.UpdateLastError`
+  и фейки (R2/R6).
+
+<a id="t-37-3"></a>
+### Фаза 3 — Метрики: in_retry / retry_budget_remaining
+- Gauge `trading_robot_in_retry` и `trading_robot_retry_budget_remaining` (1..N в окне, 0 вне) + `SetInRetry`/
+  `SetRetryBudget`/`ResetRetryGauges` (J.30: per-тик Reset как у `ResetActiveDesired`, очистка в `ClearRobot`).
+  Компенсирующая наблюдаемость флапа при желаемом running (R7, AC-HAPPY.7/AC-EDGE.7).
+
+<a id="t-37-4"></a>
+### Фаза 4 — Backoff: T-дозаправка (ResetConsecutive/Remaining)
+- `ResetConsecutive` — восстановление бюджета до N без сброса шага; `Remaining` — остаток для gauge. Bounded-
+  семантика `Next()` сохранена (R4/R5, AC-HAPPY.5/EDGE.8).
+
+<a id="t-37-5"></a>
+### Фаза 5 — Супервизор: дефер MarkError + ядро ретраев
+- Общий хелпер `finalizeAborted` (onTerm crash/lost + failStart) + `scheduleRestart(ctx, robot, emsg)`: `MarkError`
+  перенесён в исчерпанную ветку (реальная причина), при остатке — только `UpdateLastError`; `lastCrash`/`RestartStableTTL`
+  для T-дозаправки (guard TTL>0); `errored`-парковка и reconcile-A/B сохранены (R1–R6, AC-HAPPY.1–9/EDGE.1–8/ERR.1–4).
+- Лог причины последнего краха (`zap.Stringp("last_error")`) в reconcile и seed (R10, AC-HAPPY.9/AC-ERR.4).
+- `trading_robot_in_retry`/`retry_budget_remaining` пересчитываются per-тик (R7/AC-EDGE.7).
+- Unit: дефер/reconcile-STOP, парковка после N, T-дозаправка, N=0, lost=тот же бюджет, AC-ERR.1/2, метрики per-тик.
+
+<a id="t-37-6"></a>
+### Фаза 6 — Проводка RestartStableTTL + сборка/тесты
+- Проводка `RestartStableTTL` через `SupervisorDeps` (wiring/di); сквозная сборка и сверка AC; `status.md`
+  первично → `final-verification.md` (УСПЕХ: R1–R11, AC, constraints).
 
 <a id="t-34"></a>
 ## [t-34] trade-stream-metrics

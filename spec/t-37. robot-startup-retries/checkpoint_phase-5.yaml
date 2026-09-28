@@ -1,0 +1,22 @@
+checkpoint: phase-5
+name: "Супервизор: дефер MarkError, общий хелпер, lastCrash/T, метрики, логи"
+status: DONE
+tasks:
+  - task-5.1 (DONE): общий хелпер finalizeAborted (finishRun+scheduleRestart) для onTerm(crash/lost) и failStart;
+      MarkError перенесён в исчерпанную ветку scheduleRestart (сигнатура +ctx, +emsg → bool);
+      при остатке бюджета UpdateLastError (дефер), желаемое остаётся running; owner-guard сохранён.
+  - task-5.2 (DONE): lastCrash (поле, часы deps.Now), T-дозаправка в scheduleRestart; сброс lastCrash на fresh-старте
+      и stopped/last_day; SupervisorDeps.RestartStableTTL (+ дефолт 60м).
+  - task-5.3 (DONE): reconcile — пересчёт in_retry/retry_budget_remaining каждый тик (J.30), ClearRobot покрывает.
+  - task-5.4 (DONE): лог last_error в supervisor.go:429 (reconcile) и di/robot_process.go (seed), zap.Stringp.
+  - task-5.5 (DONE): unit — дефер(desired=running/reconcile-STOP не гасит), парковка после N, T-дозаправка,
+      N=0, lost=тот же бюджет, UpdateLastError-сбой (AC-ERR.2), MarkError-сбой на парковке (AC-ERR.1),
+      метрики per-тик (AC-HAPPY.7/EDGE.7); обновлены 3 существующих теста (дефер вместо немедленного MarkError).
+changes: "internal/trading_robot/supervisor/supervisor.go, supervisor_test.go; internal/di/robot_process.go"
+verification:
+  - "go test -race ./internal/trading_robot/supervisor/... — ok"
+  - "go build ./internal/{trading_robot,di}/... — ok"
+  - "owner-guard AmIOwner ДО финализации сохранён (регрессия t-30, AC-ERR.3); stopped/last_day/lease_lost не тронуты"
+ac_coverage: ["AC-HAPPY.1","AC-HAPPY.2","AC-HAPPY.3","AC-HAPPY.4","AC-HAPPY.5","AC-HAPPY.6","AC-HAPPY.7",
+  "AC-EDGE.1","AC-EDGE.2","AC-EDGE.3","AC-EDGE.4","AC-EDGE.5","AC-EDGE.6","AC-EDGE.7","AC-EDGE.8",
+  "AC-ERR.1","AC-ERR.2","AC-ERR.3","AC-ERR.4"]

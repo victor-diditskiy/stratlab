@@ -1,0 +1,14 @@
+checkpoint: phase-3
+name: "Метрики: gauge in_retry/retry_budget_remaining + J.30"
+status: DONE
+tasks:
+  - task-3.1 (DONE): SupervisorMetrics — trading_robot_in_retry/retry_budget_remaining + SetInRetry/SetRetryBudget;
+      интерфейс supervisorMetrics + nopSupervisorMetrics; ClearRobot чистит новые label-сеты; spyMetrics обновлён.
+  - task-3.2 (DONE): unit — значения по robot, чистка label-сетов, отсутствие trading_robot_any_in_retry.
+  - task-3.3 (DONE): health_registry — регрессия: Ready() не гейтится роботами; health_registry.go НЕ изменён.
+changes: "internal/monitoring/supervisor_metrics.go, supervisor_metrics_test.go, health_registry_test.go,
+  supervisor.go (интерфейс/nop), controlplane_metrics_test.go (spyMetrics)"
+verification:
+  - "go test ./internal/monitoring/... — ok"
+  - "trading_robot_any_in_retry НЕ введён (R7); readyz НЕ гейтится (R8)"
+ac_coverage: ["AC-HAPPY.7", "AC-EDGE.7", "AC-HAPPY.8"]

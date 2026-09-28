@@ -158,6 +158,23 @@ func (s *RobotStore) UpdateStatus(ctx context.Context, id string, status RobotSt
 	return nil
 }
 
+// UpdateLastError обновляет ТОЛЬКО текст последней ошибки робота, НЕ трогая status (t-37, R6, AC-HAPPY.6/AC-ERR.2).
+// Точка использования — супервизор при аварийном терме с остатком бюджета: оператор видит причину краха,
+// пока робот ретраит с желаемым running (status остаётся running, что и отличает от MarkError).
+func (s *RobotStore) UpdateLastError(ctx context.Context, id, message string) error {
+	db := s.getDB(ctx)
+
+	_, err := db.ExecContext(ctx, `
+		UPDATE robots SET last_error = $1, updated_at = NOW()
+		WHERE id = $2`,
+		message, id,
+	)
+	if err != nil {
+		return errors.Wrapf(err, "failed to update robot %s last_error", id)
+	}
+	return nil
+}
+
 // UpdateConfig сохраняет актуальную стратегическую конфигурацию робота (R1.7/1.8).
 func (s *RobotStore) UpdateConfig(ctx context.Context, id string, config json.RawMessage) error {
 	db := s.getDB(ctx)

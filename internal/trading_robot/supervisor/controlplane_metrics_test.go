@@ -22,11 +22,13 @@ type spyMetrics struct {
 	stops            []string
 	crashes          []string
 	backoff          map[string]float64
+	inRetry          map[string]int // t-37 R7 (AC-HAPPY.7): robotID → SetInRetry(v)
+	retryBudget      map[string]int // t-37 R7 (AC-HAPPY.7): robotID → SetRetryBudget(v)
 	cleared          []string
 }
 
 func newSpyMetrics() *spyMetrics {
-	return &spyMetrics{active: map[string]int{}, desired: map[string]int{}, backoff: map[string]float64{}}
+	return &spyMetrics{active: map[string]int{}, desired: map[string]int{}, backoff: map[string]float64{}, inRetry: map[string]int{}, retryBudget: map[string]int{}}
 }
 
 func (s *spyMetrics) Reconcile(result string, _ float64) {
@@ -40,6 +42,12 @@ func (s *spyMetrics) ResetActiveDesired() {
 	defer s.mu.Unlock()
 	s.active = map[string]int{}
 	s.desired = map[string]int{}
+}
+func (s *spyMetrics) ResetRetryGauges() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.inRetry = map[string]int{}
+	s.retryBudget = map[string]int{}
 }
 func (s *spyMetrics) SetActive(id string, v int) { s.mu.Lock(); defer s.mu.Unlock(); s.active[id] = v }
 func (s *spyMetrics) SetDesiredRunning(id string, v int) {
@@ -69,7 +77,21 @@ func (s *spyMetrics) SetRestartBackoff(id string, seconds float64) {
 	defer s.mu.Unlock()
 	s.backoff[id] = seconds
 }
-func (s *spyMetrics) ClearRobot(id string) { s.mu.Lock(); defer s.mu.Unlock(); s.cleared = append(s.cleared, id) }
+func (s *spyMetrics) SetInRetry(id string, v int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.inRetry[id] = v
+}
+func (s *spyMetrics) SetRetryBudget(id string, v int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.retryBudget[id] = v
+}
+func (s *spyMetrics) ClearRobot(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cleared = append(s.cleared, id)
+}
 
 func spyContains(ss []string, s string) bool {
 	for _, v := range ss {
