@@ -431,7 +431,7 @@
   "time": { "from": "now-6h", "to": "now" },
   "timepicker": {},
   "timezone": "browser",
-  "title": "Finam Downloader — Трейд-лента и качество исполнения (T-34)",
+  "title": "Трейд-лента",
   "uid": "finam-trade-stream-t34",
   "version": 1,
   "weekStart": ""
