@@ -8,14 +8,16 @@
 
 ```
 1. ЧИТАЙ CLAUDE.md (структура, команды, карта skills)
-2. Определи активную задачу: spec/t-NN.<slug>/ (папка по t-NN; если работаешь новую — см. «Новая задача»)
-3. ЧИТАЙ spec/t-NN.<slug>/plan.yaml
-4. ЧИТАЙ spec/t-NN.<slug>/status.md  ← если нет: создай с task-1.1 NOT_STARTED
-5. current_task = первая задача NOT_STARTED
-6. ЧИТАЙ skills из task.skills_to_load (только их, не все) — живут в .claude/skills/{core,domain}/*.md
+2. ЧИТАЙ .claude/memory/MEMORY.md, затем только релевантные записи, на которые он ссылается
+3. Определи активную задачу: spec/t-NN.<slug>/ (папка по t-NN; если работаешь новую — см. «Новая задача»)
+4. ЧИТАЙ spec/t-NN.<slug>/plan.yaml
+5. ЧИТАЙ spec/t-NN.<slug>/status.md  ← если нет: создай с task-1.1 NOT_STARTED
+6. current_task = первая задача NOT_STARTED
+7. ЧИТАЙ skills из task.skills_to_load (только их, не все) — живут в .claude/skills/{core,domain}/*.md
 ```
 
-Восстановление после сброса: CLAUDE.md → skills текущей задачи → plan.yaml → status.md
+Восстановление после сброса: CLAUDE.md → .claude/memory/MEMORY.md → релевантная память →
+skills текущей задачи → plan.yaml → status.md
 
 ## Новая задача
 
