@@ -13,7 +13,7 @@ import (
 // TestPanicMetrics_EmitsRobotShared — после инкрементов per-робот и shared-паник соответствующие
 // счётчики попадают в /metrics с атрибуцией {robot}/{component} (D.11/D.12).
 func TestPanicMetrics_EmitsRobotShared(t *testing.T) {
-	m := NewMetrics(nil)
+	m := NewMetrics(nil, nil)
 	pm := m.NewPanicMetrics()
 
 	pm.IncRobot("robot-A")
@@ -38,7 +38,7 @@ func TestPanicMetrics_NilSafe(t *testing.T) {
 		pm.IncShared("main")
 	})
 	// Пустой robotID/component не должны создавать ряд.
-	m := NewMetrics(nil)
+	m := NewMetrics(nil, nil)
 	p := m.NewPanicMetrics()
 	p.IncRobot("")
 	p.IncShared("")

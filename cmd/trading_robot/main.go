@@ -110,6 +110,16 @@ func main() {
 	if err := proc.TradeStream.Stop(); err != nil {
 		logger.Warn("trade stream stop on process shutdown failed", zap.Error(err))
 	}
+	// t-35, require 6/17/AC-HAPPY.1: поток счёта (размер счёта) — жизнь процесса; останавливаем редуктор
+	// (гидрация/состояние) + поток рядом с ордерным/трейд-стримом (после них).
+	if proc.AccountReducer != nil {
+		proc.AccountReducer.Stop()
+	}
+	if proc.AccountStream != nil {
+		if err := proc.AccountStream.Stop(); err != nil {
+			logger.Warn("account stream stop on process shutdown failed", zap.Error(err))
+		}
+	}
 
 	ph2 := proc.Health.ProcessSnapshot()
 	ph2.SupervisorAlive = false

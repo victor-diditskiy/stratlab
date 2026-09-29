@@ -1,0 +1,23 @@
+# Checkpoint phase-3: Контракт AccountStreaming + адаптер
+Задача: t-35. account-streaming
+Статус фазы: ✅ ВЫПОЛНЕНО
+Дата: 2026-09-26
+
+## Прогресс по задачам
+- task-3.1: ✅ internal/account_stream/account_streaming.go —
+  - интерфейс AccountStreaming (NewAccountStream(ctx, accountID) → (AccountStreamHandle, <-chan *AccountState));
+  - AccountStreamHandle (Start/Close);
+  - RealAccountStreaming поверх finam.Client.NewAccountStreamStreamWithChannel (нормализация
+    GetAccountResponse → AccountState через FromProtoResponse в адаптере, proto наружу не выдаётся);
+  - канал закрывается по ctx.Done/Close; граница reconnect у провайдера (AC-ERR.1).
+  - НЕ расширяет унарный AccountService; services.go не тронут (require 2/constraints «Структура»).
+
+## Тесты/проверка
+- ✅ go build ./internal/account_stream/...
+- ✅ gomock-мок AccountStreaming: internal/account_stream/mock/account_streaming_mock.go (go:generate + mockgen).
+- Адаптер — тонкий (нормализация уже покрыта юнит-тестами state_test); прямое unit-тестирование вендорной
+  проводки требует fake finam.Client/conn — пропущено; provider-тесты (phase-4) используют мок AccountStreaming.
+
+## Соответствие требованиям/AC/constraints
+- Покрывает require 2 (выделенный AccountStreaming, НЕ расширяем AccountService), 15 (нормализация в адаптере);
+  AC-HAPPY.1; constraints «Структура» (файл account_streaming.go, адаптер с нормализацией).

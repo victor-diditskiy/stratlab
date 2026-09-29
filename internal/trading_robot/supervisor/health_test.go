@@ -86,7 +86,7 @@ func TestStalenessSeconds(t *testing.T) {
 
 func TestEmitHealth_UpReadyDistinct(t *testing.T) {
 	now := time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC)
-	reg := monitoring.NewMetrics(nil).NewHealthRegistry()
+	reg := monitoring.NewMetrics(nil, nil).NewHealthRegistry()
 
 	e := newEnv(t, runningRobot("r1", "CRU6@RTSX"))
 	e.now = now

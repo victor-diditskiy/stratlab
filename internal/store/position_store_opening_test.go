@@ -21,29 +21,30 @@ func TestPositionStore_MarkOpeningIdempotentAndInvalid(t *testing.T) {
 	defer cleanup()
 
 	stores := NewStore(db)
+	positions := NewPositionStore(db)
 	ctx := context.Background()
 	robot := insertRobot(t, ctx, stores, "pos-opening-idem")
 
 	pos := &FinamPosition{RobotID: robot.ID, Symbol: "CRU6@RTSX", Side: "BUY", Status: PositionStatusDraft, Exchange: "finam"}
-	require.NoError(t, stores.Positions.CreatePosition(ctx, pos))
+	require.NoError(t, positions.CreatePosition(ctx, pos))
 
-	require.NoError(t, stores.Positions.MarkOpening(ctx, pos.ID, "o1"))
-	require.NoError(t, stores.Positions.MarkOpening(ctx, pos.ID, "o1"), "повторный MarkOpening — идемпотентен (AC-EDGE.10)")
+	require.NoError(t, positions.MarkOpening(ctx, pos.ID, "o1"))
+	require.NoError(t, positions.MarkOpening(ctx, pos.ID, "o1"), "повторный MarkOpening — идемпотентен (AC-EDGE.10)")
 
-	op, err := stores.Positions.GetPositionByID(ctx, pos.ID)
+	op, err := positions.GetPositionByID(ctx, pos.ID)
 	require.NoError(t, err)
 	require.NotNil(t, op)
 	assert.Equal(t, PositionStatusOpening, op.Status)
 	require.NotNil(t, op.OpenOrderID)
 	assert.Equal(t, "o1", *op.OpenOrderID)
 
-	events, err := stores.Positions.GetPositionEventsByPositionID(ctx, pos.ID)
+	events, err := positions.GetPositionEventsByPositionID(ctx, pos.ID)
 	require.NoError(t, err)
 	require.Len(t, events, 2, "создание + opening; повторный no-op не пишет аудит")
 
 	// Из non-draft (open) MarkOpening — недопустим.
-	require.NoError(t, stores.Positions.MarkOpen(ctx, pos.ID, "o2", time.Now().UTC()))
-	err = stores.Positions.MarkOpening(ctx, pos.ID, "o3")
+	require.NoError(t, positions.MarkOpen(ctx, pos.ID, "o2", time.Now().UTC()))
+	err = positions.MarkOpening(ctx, pos.ID, "o3")
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrPositionInvalidTransition, "MarkOpening только из draft")
 }
@@ -55,16 +56,17 @@ func TestPositionStore_MarkOpenFromOpening(t *testing.T) {
 	defer cleanup()
 
 	stores := NewStore(db)
+	positions := NewPositionStore(db)
 	ctx := context.Background()
 	robot := insertRobot(t, ctx, stores, "pos-opening-open")
 
 	pos := &FinamPosition{RobotID: robot.ID, Symbol: "CRU6@RTSX", Side: "BUY", Status: PositionStatusDraft, Exchange: "finam"}
-	require.NoError(t, stores.Positions.CreatePosition(ctx, pos))
-	require.NoError(t, stores.Positions.MarkOpening(ctx, pos.ID, "") )
+	require.NoError(t, positions.CreatePosition(ctx, pos))
+	require.NoError(t, positions.MarkOpening(ctx, pos.ID, "") )
 
-	require.NoError(t, stores.Positions.MarkOpen(ctx, pos.ID, "o1", time.Now().UTC()))
+	require.NoError(t, positions.MarkOpen(ctx, pos.ID, "o1", time.Now().UTC()))
 
-	op, err := stores.Positions.GetPositionByID(ctx, pos.ID)
+	op, err := positions.GetPositionByID(ctx, pos.ID)
 	require.NoError(t, err)
 	assert.Equal(t, PositionStatusOpen, op.Status)
 }
@@ -76,16 +78,17 @@ func TestPositionStore_MarkFailedFromOpening(t *testing.T) {
 	defer cleanup()
 
 	stores := NewStore(db)
+	positions := NewPositionStore(db)
 	ctx := context.Background()
 	robot := insertRobot(t, ctx, stores, "pos-opening-fail")
 
 	pos := &FinamPosition{RobotID: robot.ID, Symbol: "CRU6@RTSX", Side: "BUY", Status: PositionStatusDraft, Exchange: "finam"}
-	require.NoError(t, stores.Positions.CreatePosition(ctx, pos))
-	require.NoError(t, stores.Positions.MarkOpening(ctx, pos.ID, "o1"))
+	require.NoError(t, positions.CreatePosition(ctx, pos))
+	require.NoError(t, positions.MarkOpening(ctx, pos.ID, "o1"))
 
-	require.NoError(t, stores.Positions.MarkFailed(ctx, pos.ID, "order-rejected"))
+	require.NoError(t, positions.MarkFailed(ctx, pos.ID, "order-rejected"))
 
-	op, err := stores.Positions.GetPositionByID(ctx, pos.ID)
+	op, err := positions.GetPositionByID(ctx, pos.ID)
 	require.NoError(t, err)
 	assert.Equal(t, PositionStatusFailed, op.Status)
 }
@@ -97,14 +100,15 @@ func TestPositionStore_ClosePositionFromOpeningError(t *testing.T) {
 	defer cleanup()
 
 	stores := NewStore(db)
+	positions := NewPositionStore(db)
 	ctx := context.Background()
 	robot := insertRobot(t, ctx, stores, "pos-opening-close")
 
 	pos := &FinamPosition{RobotID: robot.ID, Symbol: "CRU6@RTSX", Side: "BUY", Status: PositionStatusDraft, Exchange: "finam"}
-	require.NoError(t, stores.Positions.CreatePosition(ctx, pos))
-	require.NoError(t, stores.Positions.MarkOpening(ctx, pos.ID, "o1"))
+	require.NoError(t, positions.CreatePosition(ctx, pos))
+	require.NoError(t, positions.MarkOpening(ctx, pos.ID, "o1"))
 
-	err := stores.Positions.ClosePosition(ctx, pos.ID, "c1", time.Now().UTC(),)
+	err := positions.ClosePosition(ctx, pos.ID, "c1", time.Now().UTC(),)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrPositionInvalidTransition, "ClosePosition из opening недопустима (AC-EDGE-OPEN.3)")
 }

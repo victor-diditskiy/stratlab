@@ -909,9 +909,11 @@ staleness по торговому календарю и observability-as-code (�
 <a id="t-35"></a>
 ## [t-35] account-streaming (спецификация)
 
-Трекинг размера счёта через стрим позиций брокера. **Статус: в работе** — сформирована спецификация
-(`spec/t-35. account-streaming/`: proposal/requirements/acceptance_criteria/constraints), реализация в истории комитов
-не выявлена (отдельная последующая задача).
+Трекинг размера счёта через `SubscribeAccount`: нормализованные события, журнал и snapshots в PostgreSQL,
+single-author reducer с гидрацией, reconnect провайдера и интеграция в lifecycle торгового процесса.
+Добавлены readiness `AccountStreamOK`, Prometheus-метрики и Grafana dashboard; торговые store зарегистрированы
+в DI самостоятельно, без расширения deprecated `store.Store`. Спецификация, проверки и фазовые checkpoint-файлы —
+в `spec/t-35. account-streaming/`.
 
 <a id="t-32"></a>
 ## [t-32] position-manager-refactoring (в разработке)
@@ -2900,4 +2902,3 @@ async-bus: перенос доставки торгового пути робо�
 <a id="t-5-5-1"></a>
 #### task-5.1 · Экран подтверждения запуска + тесты
 - Экран «Запустить загрузку?» с вариантами Да/Нет: Да → переход к загрузке, Нет → возврат к выбору дат.
-

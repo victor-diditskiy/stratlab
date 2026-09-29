@@ -41,6 +41,7 @@ func TestGetReports_Functional(t *testing.T) {
 	}
 
 	st := store.NewStore(db)
+	execs := store.NewExecutionStore(db)
 	ctx := context.Background()
 
 	// Создаем execution с уникальным idempotency key
@@ -51,7 +52,7 @@ func TestGetReports_Functional(t *testing.T) {
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 	}
-	createdExec, err := st.Executions.CreateExecution(ctx, exec)
+	createdExec, err := execs.CreateExecution(ctx, exec)
 	require.NoError(t, err)
 
 	// Сохраняем отчет
@@ -228,6 +229,7 @@ func TestGetReports_ByTSName(t *testing.T) {
 	}
 
 	st := store.NewStore(db)
+	execs := store.NewExecutionStore(db)
 	ctx := context.Background()
 
 	// Создаем executions с разными TSName
@@ -237,7 +239,7 @@ func TestGetReports_ByTSName(t *testing.T) {
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 	}
-	createdExec1, err := st.Executions.CreateExecution(ctx, exec1)
+	createdExec1, err := execs.CreateExecution(ctx, exec1)
 	require.NoError(t, err)
 
 	reportData, _ := json.Marshal(store.GeneralReportData{
@@ -258,7 +260,7 @@ func TestGetReports_ByTSName(t *testing.T) {
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 	}
-	createdExec2, err := st.Executions.CreateExecution(ctx, exec2)
+	createdExec2, err := execs.CreateExecution(ctx, exec2)
 	require.NoError(t, err)
 
 	reportData2, _ := json.Marshal(store.GeneralReportData{TotalProfit: 10000, DealCount: 10})
@@ -344,6 +346,7 @@ func TestGetReports_LabelsANDLogic(t *testing.T) {
 	}
 
 	st := store.NewStore(db)
+	execs := store.NewExecutionStore(db)
 	ctx := context.Background()
 	labelStore := store.NewExecutionLabelStore(db)
 
@@ -354,7 +357,7 @@ func TestGetReports_LabelsANDLogic(t *testing.T) {
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 	}
-	exec1, err = st.Executions.CreateExecution(ctx, exec1)
+	exec1, err = execs.CreateExecution(ctx, exec1)
 	require.NoError(t, err)
 
 	exec2 := &store.TradingSystemExecution{
@@ -363,7 +366,7 @@ func TestGetReports_LabelsANDLogic(t *testing.T) {
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 	}
-	exec2, err = st.Executions.CreateExecution(ctx, exec2)
+	exec2, err = execs.CreateExecution(ctx, exec2)
 	require.NoError(t, err)
 
 	// Создаем метки keep_period и allocation
@@ -471,6 +474,7 @@ func TestGetReports_LabelValuesORLogic(t *testing.T) {
 	}
 
 	st := store.NewStore(db)
+	execs := store.NewExecutionStore(db)
 	ctx := context.Background()
 	labelStore := store.NewExecutionLabelStore(db)
 
@@ -481,7 +485,7 @@ func TestGetReports_LabelValuesORLogic(t *testing.T) {
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 	}
-	exec1, err = st.Executions.CreateExecution(ctx, exec1)
+	exec1, err = execs.CreateExecution(ctx, exec1)
 	require.NoError(t, err)
 
 	exec2 := &store.TradingSystemExecution{
@@ -490,7 +494,7 @@ func TestGetReports_LabelValuesORLogic(t *testing.T) {
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 	}
-	exec2, err = st.Executions.CreateExecution(ctx, exec2)
+	exec2, err = execs.CreateExecution(ctx, exec2)
 	require.NoError(t, err)
 
 	labelKeepPeriod, err := labelStore.GetOrCreateLabel(ctx, "keep_period")
@@ -591,6 +595,7 @@ func TestGetReports_CombinedFilters(t *testing.T) {
 	}
 
 	st := store.NewStore(db)
+	execs := store.NewExecutionStore(db)
 	ctx := context.Background()
 	labelStore := store.NewExecutionLabelStore(db)
 
@@ -601,7 +606,7 @@ func TestGetReports_CombinedFilters(t *testing.T) {
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 	}
-	exec1, err = st.Executions.CreateExecution(ctx, exec1)
+	exec1, err = execs.CreateExecution(ctx, exec1)
 	require.NoError(t, err)
 
 	// Создаем execution с keep_period, но allocation:30
@@ -611,7 +616,7 @@ func TestGetReports_CombinedFilters(t *testing.T) {
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 	}
-	exec2, err = st.Executions.CreateExecution(ctx, exec2)
+	exec2, err = execs.CreateExecution(ctx, exec2)
 	require.NoError(t, err)
 
 	labelKeepPeriod, err := labelStore.GetOrCreateLabel(ctx, "keep_period")
@@ -723,6 +728,7 @@ func TestGetReports_MultipleLabelValuesDifferentLabels(t *testing.T) {
 	}
 
 	st := store.NewStore(db)
+	execs := store.NewExecutionStore(db)
 	ctx := context.Background()
 	labelStore := store.NewExecutionLabelStore(db)
 
@@ -733,7 +739,7 @@ func TestGetReports_MultipleLabelValuesDifferentLabels(t *testing.T) {
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 	}
-	exec, err = st.Executions.CreateExecution(ctx, exec)
+	exec, err = execs.CreateExecution(ctx, exec)
 	require.NoError(t, err)
 
 	labelKeepPeriod, err := labelStore.GetOrCreateLabel(ctx, "keep_period")
@@ -809,6 +815,7 @@ func TestGetReports_NoLabelsAtAll(t *testing.T) {
 	}
 
 	st := store.NewStore(db)
+	execs := store.NewExecutionStore(db)
 	ctx := context.Background()
 
 	// Создаем execution без меток
@@ -818,7 +825,7 @@ func TestGetReports_NoLabelsAtAll(t *testing.T) {
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 	}
-	exec, err = st.Executions.CreateExecution(ctx, exec)
+	exec, err = execs.CreateExecution(ctx, exec)
 	require.NoError(t, err)
 
 	// Сохраняем отчет

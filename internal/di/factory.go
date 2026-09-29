@@ -13,6 +13,7 @@ import (
 	finam "github.com/Ruvad39/go-finam-grpc"
 	_ "github.com/lib/pq"
 
+	"github.com/victor-diditskiy/finam-downloader/internal/account_stream"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/gluer"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/provider"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
@@ -48,6 +49,13 @@ func BuildContainer() (*Container, error) {
 	reportStore := store.NewReportStore(db)
 	labelStore := store.NewExecutionLabelStore(db)
 	featureImportanceStore := store.NewFeatureImportanceStore(db)
+	// Сторы торгового пути — самостоятельные (не через deprecated store.Store): позиции, ордера, трейд-лента.
+	positionStore := store.NewPositionStore(db)
+	orderStore := store.NewOrderStore(db)
+	tradeStore := store.NewTradeStore(db)
+	// Сторы account-streaming (t-35, require 12): самостоятельные, в store.Store НЕ добавляются.
+	accountEventStore := store.NewAccountEventStore(db)
+	accountSnapshotStore := store.NewAccountSnapshotStore(db)
 
 	c.Register("dividendStore", dividendStore)
 	c.Register("priceCandleStore", priceCandleStore)
@@ -59,6 +67,11 @@ func BuildContainer() (*Container, error) {
 	c.Register("reportStore", reportStore)
 	c.Register("labelStore", labelStore)
 	c.Register("featureImportanceStore", featureImportanceStore)
+	c.Register("positionStore", positionStore)
+	c.Register("orderStore", orderStore)
+	c.Register("tradeStore", tradeStore)
+	c.Register("accountEventStore", accountEventStore)
+	c.Register("accountSnapshotStore", accountSnapshotStore)
 
 	// 3. Store-корень и сервисы жизненного цикла робота (t-20, R1–R3)
 	rootStore := store.NewStore(db)
@@ -246,6 +259,12 @@ func BuildContainer() (*Container, error) {
 		tradeStreamProvider := order_stream.NewTradeStreamProvider(
 			order_stream.NewRealTradeStreaming(finamClient, nil),
 		)
+		// t-35: поток счёта — размер счёта через SubscribeAccount (life = процесс), по образцу заявок.
+		// accountID берётся из FINAM_ACCOUNT_ID (валидация — в BuildRobotProcess, require 6/AC-ERR.3);
+		// здесь провайдер создаётся за гейтом FINAM_API_KEY (AC-ERR.4).
+		accountStreamProvider := account_stream.NewAccountStreamProvider(
+			account_stream.NewRealAccountStreaming(finamClient, nil),
+		)
 
 		c.Register("finamClient", finamClient)
 		c.Register("clientAdapter", clientAdapter)
@@ -253,6 +272,7 @@ func BuildContainer() (*Container, error) {
 		c.Register("realTimeCandlesProvider", realTimeCandlesProvider)
 		c.Register("orderStreamProvider", orderStreamProvider)
 		c.Register("tradeStreamProvider", tradeStreamProvider)
+		c.Register("accountStreamProvider", accountStreamProvider)
 	}
 
 	return c, nil

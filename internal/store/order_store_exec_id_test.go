@@ -20,6 +20,7 @@ func TestOrderStore_CreateOrder_StoresBothIDs(t *testing.T) {
 	defer cleanup()
 
 	stores := NewStore(db)
+	orders := NewOrderStore(db)
 	ctx := context.Background()
 	robot := insertRobot(t, ctx, stores, "dual-key")
 
@@ -33,11 +34,11 @@ func TestOrderStore_CreateOrder_StoresBothIDs(t *testing.T) {
 		Quantity:       decimal.NewFromInt(5),
 		FilledQuantity: decimal.Zero,
 	}
-	ok, err := stores.Orders.CreateOrder(ctx, o)
+	ok, err := orders.CreateOrder(ctx, o)
 	require.NoError(t, err)
 	assert.True(t, ok)
 
-	got, err := stores.Orders.GetOrderByID(ctx, o.OrderID, "")
+	got, err := orders.GetOrderByID(ctx, o.OrderID, "")
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.Equal(t, "dual-exec-1", got.ExecID, "exec_id сохранён в записи")
@@ -51,7 +52,7 @@ func TestOrderStore_CreateOrder_StoresBothIDs(t *testing.T) {
 		Symbol:  "CRU6@RTSX",
 		Side:    "BUY",
 	}
-	ok, err = stores.Orders.CreateOrder(ctx, dup)
+	ok, err = orders.CreateOrder(ctx, dup)
 	require.NoError(t, err)
 	assert.False(t, ok, "повторный order_id не создаёт дубль")
 }
@@ -66,6 +67,7 @@ func TestOrderStore_GetOrderByID_MatchesEitherID(t *testing.T) {
 	defer cleanup()
 
 	stores := NewStore(db)
+	orders := NewOrderStore(db)
 	ctx := context.Background()
 	robot := insertRobot(t, ctx, stores, "dual-match")
 
@@ -77,25 +79,25 @@ func TestOrderStore_GetOrderByID_MatchesEitherID(t *testing.T) {
 		Side:     "BUY",
 		Quantity: decimal.NewFromInt(5),
 	}
-	ok, err := stores.Orders.CreateOrder(ctx, o)
+	ok, err := orders.CreateOrder(ctx, o)
 	require.NoError(t, err)
 	assert.True(t, ok)
 
 	// Событие несёт OrderId (настоящий) и ExecID — матч по ExecId события против order_id записи.
-	got, err := stores.Orders.GetOrderByID(ctx, "real-order-1", "exec-fallback-1")
+	got, err := orders.GetOrderByID(ctx, "real-order-1", "exec-fallback-1")
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.Equal(t, "exec-fallback-1", got.OrderID, "заявка под ExecId найдена по ExecId события (AC-HAPPY.1)")
 
 	// Связка дописана (AC-HAPPY.3): exec_id в записи заполнен из события.
-	got, err = stores.Orders.GetOrderByID(ctx, "exec-fallback-1", "")
+	got, err = orders.GetOrderByID(ctx, "exec-fallback-1", "")
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.Equal(t, "exec-fallback-1", got.ExecID, "exec_id дописан из события")
 
 	// Write-through fill по связке обоих id события (AC-HAPPY.4) — запись найдена и монотонно обновлена.
-	require.NoError(t, stores.Orders.UpdateOrderFilledQuantity(ctx, "real-order-1", "exec-fallback-1", decimal.NewFromInt(3)))
-	got, err = stores.Orders.GetOrderByID(ctx, "exec-fallback-1", "")
+	require.NoError(t, orders.UpdateOrderFilledQuantity(ctx, "real-order-1", "exec-fallback-1", decimal.NewFromInt(3)))
+	got, err = orders.GetOrderByID(ctx, "exec-fallback-1", "")
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.True(t, got.FilledQuantity.Equal(decimal.NewFromInt(3)), "write-through по обоим ключам обновил объём")
@@ -108,6 +110,7 @@ func TestOrderStore_CreateOrder_EmptyExecID(t *testing.T) {
 	defer cleanup()
 
 	stores := NewStore(db)
+	orders := NewOrderStore(db)
 	ctx := context.Background()
 	robot := insertRobot(t, ctx, stores, "dual-key-null")
 
@@ -117,11 +120,11 @@ func TestOrderStore_CreateOrder_EmptyExecID(t *testing.T) {
 		Symbol:  "CRU6@RTSX",
 		Side:    "BUY",
 	}
-	ok, err := stores.Orders.CreateOrder(ctx, o)
+	ok, err := orders.CreateOrder(ctx, o)
 	require.NoError(t, err)
 	assert.True(t, ok)
 
-	got, err := stores.Orders.GetOrderByID(ctx, o.OrderID, "")
+	got, err := orders.GetOrderByID(ctx, o.OrderID, "")
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.Empty(t, got.ExecID, "без ExecId — exec_id пуст (NULL)")

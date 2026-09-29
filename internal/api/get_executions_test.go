@@ -42,8 +42,7 @@ func TestGetExecutions_Functional(t *testing.T) {
 	db, cleanup := setupTestDB(t)
 	defer cleanup()
 
-	s := store.NewStore(db)
-	execStore := s.Executions
+	execStore := store.NewExecutionStore(db)
 
 	// Создаём тестовый execution
 	ctx := context.Background()

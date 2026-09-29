@@ -32,6 +32,8 @@ func TestOrderStore_LinkOrderToPositionOnCreate(t *testing.T) {
 	defer cleanup()
 
 	stores := NewStore(db)
+	positions := NewPositionStore(db)
+	orders := NewOrderStore(db)
 	ctx := context.Background()
 	robot := insertRobot(t, ctx, stores, "ord-link")
 
@@ -40,7 +42,7 @@ func TestOrderStore_LinkOrderToPositionOnCreate(t *testing.T) {
 		RobotID: robot.ID, Symbol: "CRU6@RTSX", Side: "BUY",
 		Status: PositionStatusDraft, Exchange: "finam",
 	}
-	require.NoError(t, stores.Positions.CreatePosition(ctx, draft))
+	require.NoError(t, positions.CreatePosition(ctx, draft))
 
 	o := &FinamOrder{
 		OrderID:        "exec-link-1",
@@ -52,11 +54,11 @@ func TestOrderStore_LinkOrderToPositionOnCreate(t *testing.T) {
 		Quantity:       decimal.NewFromInt(1),
 		FilledQuantity:       decimal.NewFromInt(1),
 	}
-	ok, err := stores.Orders.CreateOrder(ctx, o)
+	ok, err := orders.CreateOrder(ctx, o)
 	require.NoError(t, err)
 	assert.True(t, ok, "первая вставка должна пройти")
 
-	got, err := stores.Orders.GetOrderByID(ctx, "exec-link-1", "")
+	got, err := orders.GetOrderByID(ctx, "exec-link-1", "")
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.Equal(t, draft.ID, got.PositionID, "заявка должна быть связана с позицией на создании (12f)")
@@ -71,6 +73,8 @@ func TestOrderStore_SetPositionID_BackCompat(t *testing.T) {
 	defer cleanup()
 
 	stores := NewStore(db)
+	positions := NewPositionStore(db)
+	orders := NewOrderStore(db)
 	ctx := context.Background()
 	robot := insertRobot(t, ctx, stores, "ord-backcompat")
 
@@ -85,7 +89,7 @@ func TestOrderStore_SetPositionID_BackCompat(t *testing.T) {
 		Quantity:       decimal.NewFromInt(1),
 		FilledQuantity:       decimal.NewFromInt(1),
 	}
-	ok, err := stores.Orders.CreateOrder(ctx, o)
+	ok, err := orders.CreateOrder(ctx, o)
 	require.NoError(t, err)
 	assert.True(t, ok)
 
@@ -94,11 +98,11 @@ func TestOrderStore_SetPositionID_BackCompat(t *testing.T) {
 		RobotID: robot.ID, Symbol: "CRU6@RTSX", Side: "SELL",
 		Status: PositionStatusOpen, OpenedAt: time.Now().UTC(), Exchange: "finam",
 	}
-	require.NoError(t, stores.Positions.CreatePosition(ctx, pos))
+	require.NoError(t, positions.CreatePosition(ctx, pos))
 
-	require.NoError(t, stores.Orders.SetPositionID(ctx, "legacy-1", pos.ID))
+	require.NoError(t, orders.SetPositionID(ctx, "legacy-1", pos.ID))
 
-	got, err := stores.Orders.GetOrderByID(ctx, "legacy-1", "")
+	got, err := orders.GetOrderByID(ctx, "legacy-1", "")
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.Equal(t, pos.ID, got.PositionID, "SetPositionID должен связать legacy-заявку с позицией")
@@ -111,6 +115,7 @@ func TestPositionStore_MarkFailedWritesAudit(t *testing.T) {
 	defer cleanup()
 
 	stores := NewStore(db)
+	positions := NewPositionStore(db)
 	ctx := context.Background()
 	robot := insertRobot(t, ctx, stores, "pos-fail-audit")
 
@@ -118,12 +123,12 @@ func TestPositionStore_MarkFailedWritesAudit(t *testing.T) {
 		RobotID: robot.ID, Symbol: "CRU6@RTSX", Side: "BUY",
 		Status: PositionStatusDraft, Exchange: "finam",
 	}
-	require.NoError(t, stores.Positions.CreatePosition(ctx, draft))
+	require.NoError(t, positions.CreatePosition(ctx, draft))
 
 	// Сбой исполнения: draft → failed.
-	require.NoError(t, stores.Positions.MarkFailed(ctx, draft.ID, "order_rejected"))
+	require.NoError(t, positions.MarkFailed(ctx, draft.ID, "order_rejected"))
 
-	events, err := stores.Positions.GetPositionEventsByPositionID(ctx, draft.ID)
+	events, err := positions.GetPositionEventsByPositionID(ctx, draft.ID)
 	require.NoError(t, err)
 	require.Len(t, events, 2, "создание + failed = 2 события аудита")
 
@@ -138,10 +143,10 @@ func TestPositionStore_GetPositionByIDMissingReturnsNil(t *testing.T) {
 	db, cleanup := setupRobotInfraTestDB(t)
 	defer cleanup()
 
-	stores := NewStore(db)
+	positions := NewPositionStore(db)
 	ctx := context.Background()
 
-	got, err := stores.Positions.GetPositionByID(ctx, "00000000-0000-0000-0000-000000000000")
+	got, err := positions.GetPositionByID(ctx, "00000000-0000-0000-0000-000000000000")
 	require.NoError(t, err)
 	assert.Nil(t, got)
 }
@@ -153,6 +158,7 @@ func TestPositionStore_RestoreFiltersByRobot(t *testing.T) {
 	defer cleanup()
 
 	stores := NewStore(db)
+	positions := NewPositionStore(db)
 	ctx := context.Background()
 
 	robotA := insertRobot(t, ctx, stores, "restore-a")
@@ -161,28 +167,28 @@ func TestPositionStore_RestoreFiltersByRobot(t *testing.T) {
 	// У A — открытая + draft; у B — открытая.
 	openA := &FinamPosition{RobotID: robotA.ID, Symbol: "CRU6@RTSX", Side: "BUY",
 		Status: PositionStatusOpen, OpenedAt: time.Now().UTC(), OpenOrderID: strPtr("a1"), Exchange: "finam"}
-	require.NoError(t, stores.Positions.CreatePosition(ctx, openA))
+	require.NoError(t, positions.CreatePosition(ctx, openA))
 	draftA := &FinamPosition{RobotID: robotA.ID, Symbol: "CRU6@RTSX", Side: "SELL",
 		Status: PositionStatusDraft, Exchange: "finam"}
-	require.NoError(t, stores.Positions.CreatePosition(ctx, draftA))
+	require.NoError(t, positions.CreatePosition(ctx, draftA))
 	openB := &FinamPosition{RobotID: robotB.ID, Symbol: "CRH6@RTSX", Side: "BUY",
 		Status: PositionStatusOpen, OpenedAt: time.Now().UTC(), OpenOrderID: strPtr("b1"), Exchange: "finam"}
-	require.NoError(t, stores.Positions.CreatePosition(ctx, openB))
+	require.NoError(t, positions.CreatePosition(ctx, openB))
 
 	// Restore A: только его открытая позиция.
-	openAonly, err := stores.Positions.GetOpenPositionsByRobot(ctx, robotA.ID)
+	openAonly, err := positions.GetOpenPositionsByRobot(ctx, robotA.ID)
 	require.NoError(t, err)
 	require.Len(t, openAonly, 1)
 	assert.Equal(t, openA.ID, openAonly[0].ID)
 
 	// Draft A: только его draft.
-	draftAonly, err := stores.Positions.GetDraftPositionsByRobot(ctx, robotA.ID)
+	draftAonly, err := positions.GetDraftPositionsByRobot(ctx, robotA.ID)
 	require.NoError(t, err)
 	require.Len(t, draftAonly, 1)
 	assert.Equal(t, draftA.ID, draftAonly[0].ID)
 
 	// Открытые B: только B (не пересекаются с A).
-	openBonly, err := stores.Positions.GetOpenPositionsByRobot(ctx, robotB.ID)
+	openBonly, err := positions.GetOpenPositionsByRobot(ctx, robotB.ID)
 	require.NoError(t, err)
 	require.Len(t, openBonly, 1)
 	assert.Equal(t, openB.ID, openBonly[0].ID)

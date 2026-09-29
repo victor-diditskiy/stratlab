@@ -1,0 +1,33 @@
+# Checkpoint phase-7: DI + жизненный цикл процесса
+Задача: t-35. account-streaming
+Статус фазы: ✅ ВЫПОЛНЕНО
+Дата: 2026-09-26
+
+## Прогресс по задачам
+- task-7.1 (DI factory + container): ✅
+  - factory.go: сторы accountEventStore/accountSnapshotStore (самостоятельные) + регистрация;
+    в finam-блоке (за гейтом FINAM_API_KEY, AC-ERR.4) — accountStreamProvider
+    (NewRealAccountStreaming) + регистрация "accountStreamProvider";
+  - container.go: аксессоры AccountEvents()/AccountSnapshots()/AccountStreamProvider().
+- task-7.2 (robot_process старт/стоп + main): ✅
+  - robot_process.go: новым поля AccountStream/AccountReducer; AccountStreamOK:true в SetProcess(initial);
+    метрики accountStreamMetrics; создание+Start редуктора; SetConsumer; SetOnReconnected
+    (SetAccountStreamOK(true)); Start провайдера рядом с трейд-стримом с onLost (SetAccountStreamOK(false)).
+  - cmd/trading_robot/main.go: на остановке AccountReducer.Stop() + AccountStream.Stop() после ордерного/трейд.
+  - провайдер: добавлен SetOnReconnected (re-arm readiness, AC-HAPPY.9).
+
+## Тесты/проверка
+- ✅ go build ./... (релевантные пакеты: cmd/trading_robot, internal/di, account_stream, store, events, monitoring).
+- ✅ go test (short+integration) account_stream/events(мой)/monitoring/di/cmd-trading_robot — PASS.
+- ✅ store TestAccountEventStore + reducer integration — PASS.
+
+## Окружение (предсуществующие, НЕ связаны с t-35)
+- internal/store TestAmIOwner/TestSweepExpiredLeases (robot_run lease) — падают даже после test-db-reset:
+  поломка в уже изменённом baseline robot_run_store_test.go (незакоммиченное дерево).
+- internal/events TestPublish_HandlerError_ContinuesOthersAndReturnsError — флаки-тест async-bus (порядок
+  обработчиков), не затронут account_stream.
+
+## Соответствие требованиям/AC/constraints
+- require 6/16/17; AC-HAPPY.1/8/9; AC-ERR.3 (FINAM_ACCOUNT_ID валидация в BuildRobotProcess),
+  AC-ERR.4 (гейт FINAM_API_KEY); constraints «Структура» (factory/container/robot_process/main),
+  «Readiness» (AccountStreamOK ре-арм).

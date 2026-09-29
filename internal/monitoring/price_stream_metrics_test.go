@@ -13,7 +13,7 @@ import (
 // для робота+символа соответствующие счётчики попадают в /metrics с атрибуцией {robot,symbol}
 // (C.9/C.10, AC-HAPPY.4; shared-stream: метрика атрибутируется по владельцу, а не по стриму).
 func TestPriceStreamMetrics_EmitsLostReconnectedExhausted(t *testing.T) {
-	m := NewMetrics(nil)
+	m := NewMetrics(nil, nil)
 	ps := m.NewPriceStreamMetrics()
 
 	ps.StreamLost("robot-A", "CRU6@RTSX")
@@ -36,7 +36,7 @@ func TestPriceStreamMetrics_EmitsLostReconnectedExhausted(t *testing.T) {
 // TestPriceStreamMetrics_RegistryAlive — реестр ценовых коллекторов работает с пустым/нулевым состоянием
 // без паники и без обращения к store (AC-EDGE.7); после эмиссии колбэк-ряд обогащает /metrics.
 func TestPriceStreamMetrics_RegistryAlive(t *testing.T) {
-	m := NewMetrics(nil)
+	m := NewMetrics(nil, nil)
 	ps := m.NewPriceStreamMetrics()
 
 	// До эмиссии рядов нет (Prometheus не экспонирует нулевые серии), но handler работает штатно.

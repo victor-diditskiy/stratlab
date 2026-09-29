@@ -1,0 +1,27 @@
+# Checkpoint phase-2: Домен (AccountState, нормализация, детектор, AccountEvent)
+Задача: t-35. account-streaming
+Статус фазы: ✅ ВЫПОЛНЕНО
+Дата: 2026-09-26
+
+## Прогресс по задачам
+- task-2.1 (стратегия домена): ✅ internal/account_stream/state.go —
+  - AccountState (Equity, UnrealizedProfit, Positions, Cash, Portfolio); PortfolioBranch (MC/FORTS/Unset, MCT-игнор);
+  - FromProtoResponse — nil-нормализация (числа nil→0, срезы nil→[], ветка→unset), money Units+Nanos/1e9;
+  - Serialize/Deserialize — ЕДИНСТВЕННАЯ детерминированная сериализация (снепшот == payload события);
+  - Tolerance (PriceTolerance=1e-6, PriceThreshold=0) + detector Changed (AC-EDGE.1/2/3/6, nil-guard).
+- task-2.2 (bus-тип): ✅ internal/events/account_event.go — AccountEvent + TopicAccountUpdated, реализует Event.Topic().
+
+## Тесты
+- ✅ internal/account_stream/state_test.go (unit): SerializeDeteministic (round-trip совпадение), IdenticalNoChange,
+  EquityChange, PositionPriceWithinThreshold (AC-EDGE.1), PositionOrderIrrelevant (AC-EDGE.2), PortfolioBranchChange (AC-EDGE.3),
+  FromProtoNil (AC-EDGE.7), FromProtoMCT (AC-EDGE.5), FromProtoMoneyUnitsNanos (AC-HAPPY.5), CashChange, NilLastState (require 14).
+- ✅ internal/events/account_event_test.go: Topic() + implements Event.
+- Все тесты — PASS.
+
+## Изменения в рамках фазы
+- Новый пакет internal/account_stream (state.go), новое bus-событие internal/events/account_event.go.
+- Публикация AccountEvent — не реализована (backlog без потребителей, require 17); тип и Topic() на месте.
+
+## Соответствие требованиям/AC/constraints
+- Покрывает require 3/8/9/15/17; AC-HAPPY.5/7; AC-EDGE.1/2/3/5/6/7.
+- constraints «Нормализация»/«Nil-нормализация»/«Пороги точности»/ВАЖНАЯ №2 (единая сериализация) — учтены.

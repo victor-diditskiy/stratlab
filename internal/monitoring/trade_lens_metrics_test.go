@@ -12,7 +12,7 @@ import (
 // TestTradeLensMetrics_RegisteredAndCounted — коллекторы трейд-ленты регистрируются в /metrics
 // и инкременты отражаются в экспозиции.
 func TestTradeLensMetrics_RegisteredAndCounted(t *testing.T) {
-	m := NewMetrics(nil)
+	m := NewMetrics(nil, nil)
 	tl := m.NewTradeLensMetrics()
 
 	tl.TradeAttributed("robot-a", "order_id")
@@ -59,7 +59,7 @@ func TestTradeLensMetrics_RegisteredAndCounted(t *testing.T) {
 // TestTradeLensMetrics_GaugeSetState — Set-семантика состояний (8.4/§9): сходимость сбрасывает уровневые
 // gauge в 0 (падение уровня), а не накапливается как счётчик.
 func TestTradeLensMetrics_GaugeSetState(t *testing.T) {
-	m := NewMetrics(nil)
+	m := NewMetrics(nil, nil)
 	tl := m.NewTradeLensMetrics()
 
 	tl.TradeUnclassified("robot-a", 3)
@@ -83,7 +83,7 @@ func TestTradeLensMetrics_GaugeSetState(t *testing.T) {
 // TestTradeLensMetrics_PartialTransition — счётчик-скорость trading_partial_entry_total считается ТОЛЬКО на
 // ПЕРЕХОД в true (§9): повторные пересчёты уже-частичной позиции (догоны) НЕ инкрементируют его повторно.
 func TestTradeLensMetrics_PartialTransition(t *testing.T) {
-	m := NewMetrics(nil)
+	m := NewMetrics(nil, nil)
 	tl := m.NewTradeLensMetrics()
 
 	// false→true: первый переход — событие.

@@ -12,7 +12,7 @@ import (
 // TestHealthRegistry_UpReadyStalenessGauges — публикация сводки обновляет gauges up/ready/staleness
 // и per-робот запись (E.15/16, F.21).
 func TestHealthRegistry_UpReadyStalenessGauges(t *testing.T) {
-	m := NewMetrics(nil)
+	m := NewMetrics(nil, nil)
 	h := m.NewHealthRegistry()
 
 	h.RegisterRobot("r1")
@@ -54,17 +54,17 @@ func containsLineStarting(body, prefix string) bool {
 // TestHealthRegistry_ProcessReady — агрегат готовности процесса (E.17): все singleton'ы в норме → ready,
 // любой критичный сбой → not ready.
 func TestHealthRegistry_ProcessReady(t *testing.T) {
-	m := NewMetrics(nil)
+	m := NewMetrics(nil, nil)
 	h := m.NewHealthRegistry()
 
-	h.SetProcess(ProcessHealth{DBUp: true, BrokerOK: true, AsyncAlive: true, BookOK: true, ProviderOK: true, SupervisorAlive: true, TradeStreamOK: true, TradeLensOK: true})
+	h.SetProcess(ProcessHealth{DBUp: true, BrokerOK: true, AsyncAlive: true, BookOK: true, ProviderOK: true, SupervisorAlive: true, TradeStreamOK: true, TradeLensOK: true, AccountStreamOK: true})
 	require.True(t, h.ProcessReady())
 
-	h.SetProcess(ProcessHealth{DBUp: true, BrokerOK: true, AsyncAlive: false, BookOK: true, ProviderOK: true, SupervisorAlive: true, TradeStreamOK: true, TradeLensOK: true})
+	h.SetProcess(ProcessHealth{DBUp: true, BrokerOK: true, AsyncAlive: false, BookOK: true, ProviderOK: true, SupervisorAlive: true, TradeStreamOK: true, TradeLensOK: true, AccountStreamOK: true})
 	require.False(t, h.ProcessReady(), "падение async-bus → процесс не готов")
 
 	// t-34, task-6.4: деградация трейд-ленты → /readyz KO (треб. 21 / Доработка 4).
-	healthy := ProcessHealth{DBUp: true, BrokerOK: true, AsyncAlive: true, BookOK: true, ProviderOK: true, SupervisorAlive: true, TradeStreamOK: true, TradeLensOK: true}
+	healthy := ProcessHealth{DBUp: true, BrokerOK: true, AsyncAlive: true, BookOK: true, ProviderOK: true, SupervisorAlive: true, TradeStreamOK: true, TradeLensOK: true, AccountStreamOK: true}
 	h.SetProcess(healthy)
 	require.True(t, h.ProcessReady())
 	h.SetTradeStreamOK(false) // исчерпание реконнектов потока сделок
@@ -73,11 +73,37 @@ func TestHealthRegistry_ProcessReady(t *testing.T) {
 	require.True(t, h.ProcessReady())
 	h.SetTradeLensOK(false) // закрытые позиции не сведены дольше grace
 	require.False(t, h.ProcessReady(), "unconverged>grace → процесс не готов")
+
+	// t-35, require 16/AC-HAPPY.9: деградация потока счёта → /readyz KO; liveness зелёный.
+	h.SetTradeLensOK(true) // восстановить после проверки unconverged (line 75) — иначе Ready=false и по трейд-ленте
+	h.SetAccountStreamOK(false)
+	require.False(t, h.ProcessReady(), "account_stream_exhausted → процесс не готов")
+	h.SetAccountStreamOK(true)
+	require.True(t, h.ProcessReady())
+}
+
+// TestHealthRegistry_RobotsDoNotGateReady (t-37 R8, AC-HAPPY.8): /readyz НЕ гейтится роботами.
+// Флапающий робот (окно ретраев) или припаркованный в error не ухудшает ProcessReady() — в отличие от
+// процессных потоков (TradeStream/AccountStream). Это регрессия отсутствия SetRobotsStableOK (constraints).
+func TestHealthRegistry_RobotsDoNotGateReady(t *testing.T) {
+	m := NewMetrics(nil, nil)
+	h := m.NewHealthRegistry()
+
+	h.SetProcess(ProcessHealth{DBUp: true, BrokerOK: true, AsyncAlive: true, BookOK: true, ProviderOK: true, SupervisorAlive: true, TradeStreamOK: true, TradeLensOK: true, AccountStreamOK: true})
+	require.True(t, h.ProcessReady())
+
+	// Робот флапает / припаркован в error — per-робот готовность падает, процессный /readyz НЕ меняется.
+	h.RegisterRobot("r-flappy")
+	h.UpdateRobot(HealthRecord{RobotID: "r-flappy", Up: true, Ready: false}) // в окне ретрая
+	require.True(t, h.ProcessReady(), "флапающий робот не должен ронять /readyz процесса")
+
+	h.UpdateRobot(HealthRecord{RobotID: "r-flappy", Up: false, Ready: false}) // припаркован в error
+	require.True(t, h.ProcessReady(), "робот в error не должен ронять /readyz процесса")
 }
 
 // TestHealthRegistry_Snapshot — Snapshot возвращает копию per-робот сводок без обновления оригиналов.
 func TestHealthRegistry_Snapshot(t *testing.T) {
-	m := NewMetrics(nil)
+	m := NewMetrics(nil, nil)
 	h := m.NewHealthRegistry()
 	h.UpdateRobot(HealthRecord{RobotID: "r1", Up: true, Ready: true})
 

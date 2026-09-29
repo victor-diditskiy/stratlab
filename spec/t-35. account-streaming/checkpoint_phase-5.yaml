@@ -1,0 +1,28 @@
+# Checkpoint phase-5: Reducer (гидрация, дедуп, seq, запись)
+Задача: t-35. account-streaming
+Статус фазы: ✅ ВЫПОЛНЕНО
+Дата: 2026-09-26
+
+## Прогресс по задачам
+- task-5.1: ✅ internal/account_stream/reducer.go — AccountReducer (ровно одна горутина на счёт):
+  - SendAccountState (AccountConsumer, очередь воркера) → run(): гидрация при старте, обработка кадров;
+  - гидрация (ИСПРАВЛЕНИЕ МИНОР №3): lastState через GetLatestSnapshot (self-heal), lastSeq = MAX(seq);
+  - дедуп идентичных кадров (AC-HAPPY.3/AC-EDGE.6); при изменении — SaveEventAndSnapshot одной транзакцией,
+    seq генерится в редукторе (MAX+1), occurredAt = time.Now();
+  - ошибка персиста НЕ продвигает seq (повтор того же seq, без разрыва монотонности; AC-ERR.2).
+- Реализует AccountConsumer → провязывается провайдером (SetConsumer).
+
+## Тесты
+- ✅ internal/account_stream/reducer_test.go (unit, fake store): PersistsChangedAndDedupIdentical (AC-HAPPY.2/3),
+  HydratesSeqFromMaxSeqAndDedupAfterRestart (AC-HAPPY.7), LostSnapshotHydrationDedup (МИНОР №3/AC-EDGE.6),
+  PersistErrorDoesNotAdvance (AC-ERR.2).
+- ✅ internal/account_stream/reducer_integration_test.go (reducer + реальный store): событие→БД, снепшот==последнее
+  событие (AC-HAPPY.4), рестарт→гидрация seq, dedup идентичного, seq=MAX+1 (AC-HAPPY.7).
+- Все — PASS (TEST_DATABASE_URL и интеграция).
+
+## Изменения в рамках фазы
+- Mалый хелпер zv(err) для zap.Queue/воркер развязывает персист от чтения.
+
+## Соответствие требованиям/AC/constraints
+- require 7-11, 14; AC-HAPPY.2/3/4/7; AC-EDGE.6; AC-ERR.2 (чтение стрима продолжается);
+  constraints «Grand-сепарация», «Атомарность», «Гидрация» (исправлено по повторной верификации).

@@ -1,0 +1,269 @@
+plan:
+  name: "account-streaming — трекинг размера счёта через SubscribeAccount"
+  jira_id: "t-35"
+  service: "finam-downloader"
+  spec_dir: "spec/t-35. account-streaming"
+  phases:
+    - id: phase-1
+      name: "Хранилище: таблицы, сущности, сторы счёта"
+      description: "Миграции account_events/account_snapshots (версии 20260926..., выше последних применённых), сущности и самостоятельные сторы с одним-транзакционным event+snapshot, чтением и ребилдом."
+      tasks:
+        - id: task-1.1
+          name: "Миграции account_events + account_snapshots"
+          description: "Создать migrations/20260926000001_create_account_events.sql и migrations/20260926000002_create_account_snapshots.sql: account_events(id, account_id, seq, occurred_at, payload JSONB, created_at; UNIQUE(account_id, seq)), account_snapshots(account_id PK, seq/чекпоинт, event_id FK, equity, unrealized_profit, payload JSONB, calculated_at). Индексы по (account_id, seq)."
+          artifact: "migrations/20260926000001_create_account_events.sql"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.7"
+            - "AC-ERR.2"
+          validation: "make migrate-up к тестовой БД (TEST_DATABASE_URL=...shares_analyzer_test), goose-версии строго выше применённых; таблицы поднимаются без ошибок."
+        - id: task-1.2
+          name: "Сущности AccountEvent/AccountSnapshot"
+          description: "internal/store/account_event.go: сущности AccountEvent (ID, AccountID, Seq, OccurredAt, Payload, CreatedAt) и AccountSnapshot (AccountID, Seq, EventID, Equity, UnrealizedProfit, Payload, CalculatedAt)."
+          artifact: "internal/store/account_event.go"
+          depends_on:
+            - "task-1.1"
+          skills_to_load:
+            - "core/code-style"
+            - "domain/store"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.5"
+          validation: "go build ./...; юнит на сериализацию/сканирование строк."
+        - id: task-1.3
+          name: "Сторы AccountEventStore/AccountSnapshotStore"
+          description: "internal/store/account_event_store.go: самостоятельные сторы (конвенция выделения из store.Store). AccountEventStore: InsertInTx (событие+sнепшот одной транзакцией), ListEvents(afterSeq, limit), Replay, MaxSeq. AccountSnapshotStore: Upsert, GetLatest, RebuildFromMaxSeq (AC-EDGE.4). Не добавлять в store.Store."
+          artifact: "internal/store/account_event_store.go"
+          depends_on:
+            - "task-1.2"
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/store"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.4"
+            - "AC-HAPPY.6"
+            - "AC-EDGE.4"
+            - "AC-ERR.2"
+          validation: "go test ./internal/store/... (TEST_DATABASE_URL): одна транзакция event+snapshot; rollback при ошибке (AC-ERR.2); list/replay/get-latest; ребилд из MAX(seq) при потерянном снепшоте."
+      checkpoint:
+        description: "Хранилище готово и покрыто интеграционными тестами"
+        criteria:
+          - "goose-миграции применяются к тестовой БД (версии 20260926...2 выше последних)"
+          - "event+snapshot пишутся одной транзакцией; частичной записи нет (rollback)"
+          - "GetLatestSnapshot корректно ребилдится из MAX(seq) при отсутствии снепшота"
+          - "ListEvents/Replay упорядочены по seq с afterSeq/limit"
+
+    - id: phase-2
+      name: "Доменный тип, нормализация, детектор изменений"
+      description: "AccountState с nil-нормализацией (decimal/money без float), детерминированной сериализацией и детектором изменений (мультимножество позиций, пороги, смена ветки, MCT-игнор). Bus-тип AccountEvent в internal/events."
+      tasks:
+        - id: task-2.1
+          name: "AccountState + нормализация + детектор"
+          description: "internal/account_stream/state.go: доменный AccountState (equity, unrealized_profit, positions[], cash[], portfolio{MCT игнорируется}). Nil-нормализация: числовые *decimal/money → 0 по валюте, nil-срезы → [], отсутствие ветки → 'нет ветки'. Деньги {currency, units, nanos}, без float. Единая детерминированная сериализация (стабильный порядок, decimal строка). Детектор изменений: мультимножество positions без учёта порядка, quantity/average_price — всегда изменение, ценовые/пл-поля — по PriceThreshold (дефолт 0), equity/unrealized_profit/portfolio/cash — по PriceTolerance (дефолт 1e-6); смена ветки = изменение; MCT-ветка игнорируется."
+          artifact: "internal/account_stream/state.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "domain/finam-grpc-client"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.5"
+            - "AC-HAPPY.7"
+            - "AC-EDGE.1"
+            - "AC-EDGE.2"
+            - "AC-EDGE.3"
+            - "AC-EDGE.5"
+            - "AC-EDGE.7"
+          validation: "go test ./internal/account_stream/... (unit без БД): нормализация nil, мультимножество, пороги, смена ветки, MCT-игнор, детерминизм сериализации 'снепшот = payload события'."
+        - id: task-2.2
+          name: "Bus-тип AccountEvent"
+          description: "internal/events: AccountEvent — доменное bus-событие по образцу PositionEvent, реализует Event.Topic() (топик, например account.state.updated). Публикация на шину — опциональна (если потребителей нет — в backlog), тип остаётся."
+          artifact: "internal/events/account_event.go"
+          depends_on: []
+          skills_to_load:
+            - "core/code-style"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.5"
+          validation: "go build ./...; юнит на Topic(); компилируется без публикации."
+      checkpoint:
+        description: "Доменный срез и детектор изменений едины и покрыты юнит-тестами"
+        criteria:
+          - "'снепшот = payload события' держится на единственной сериализации AccountState"
+          - "nil/пустые поля брокера не дают ложных изменений (nil↔0, nil↔[]) и не теряют точность"
+          - "дубль-кадр и мультимножество позиций сравниваются корректно"
+          - "AccountEvent реализует Event.Topic()"
+
+    - id: phase-3
+      name: "Интерфейс AccountStreaming + адаптер"
+      description: "Выделенный стрим-интерфейс счёта по образцу OrderStreaming и адаптер над go-finam-grpc NewAccountStream*, с нормализацией proto→AccountState в адаптере."
+      tasks:
+        - id: task-3.1
+          name: "AccountStreaming + RealAccountStreaming"
+          description: "internal/account_stream/account_streaming.go: интерфейс AccountStreaming (NewAccountStream(ctx, accountID) → (AccountStreamHandle, <-chan *AccountState); handle = Start()/Close()) и RealAccountStreaming — адаптер над finam.Client.NewAccountStream* (вариант с каналом). Нормализация GetAccountResponse → доменный AccountState происходит в адаптере (proto не выходит наружу). НЕ расширять унарный AccountService; services.go не менять. gomock-мок AccountStreaming."
+          artifact: "internal/account_stream/account_streaming.go"
+          depends_on:
+            - "task-2.1"
+          skills_to_load:
+            - "core/code-style"
+            - "domain/finam-grpc-client"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.1"
+          validation: "make mock; go build ./...; юнит по заданным proto-ответам (в т.ч. пустые/nil поля, MCT-ветка, money units/nanos)."
+      checkpoint:
+        description: "контракт стрима выделен и адаптер нормализует конверт"
+        criteria:
+          - "AccountStreaming живёт в internal/account_stream, а не в finam/client (services.go не тронут)"
+          - "канал отдаёт доменный *AccountState, без proto наружу"
+          - "gomock-мок сгенерирован"
+
+    - id: phase-4
+      name: "Провайдер AccountStreamProvider"
+      description: "Каркас по OrderStreamProvider: один стрим на счёт на жизнь процесса, очередь+воркер, reconnect/backoff, onLost, метрики; владелец реконнекта — провайдер."
+      tasks:
+        - id: task-4.1
+          name: "AccountStreamProvider"
+          description: "internal/account_stream/account_stream_provider.go: Start(accountID, onLost)/Stop, подписка через очередь+воркер, reconnect по ReconnectConfig{1s,30s,MaxAttempts=5}, backoff, onReconnected, onLost (процессный колбэк), метрики StreamLost/StreamReconnected/StreamReconnectExhausted (атрибуция по account). WithReconnect/WithClock/WithLogger, setter метрик. Владелец реконнекта — провайдер (решение а)."
+          artifact: "internal/account_stream/account_stream_provider.go"
+          depends_on:
+            - "task-3.1"
+            - "task-2.1"
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "core/logger"
+            - "domain/order-management"
+            - "domain/robot-metrics"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.8"
+            - "AC-ERR.1"
+            - "AC-ERR.5"
+          validation: "go test ./internal/account_stream/... (unit по образцу order_stream_provider_test): reconnect/backoff/исчерпание/onLost/метрики; не падает на пустом первом кадре (AC-ERR.5)."
+      checkpoint:
+        description: "провайдер воспроизводит порядок-семантику ордерного стрима"
+        criteria:
+          - "reconnect/backoff/onLost/метрики покрыты по образцу order_stream_provider_test"
+          - "исчерпание не приводит к падению процесса"
+          - "onLost — независимый, не задевает гейты заявок"
+
+    - id: phase-5
+      name: "Reducer: гидрация, дедуп, seq, запись"
+      description: "Одиночный воркер на счёт: гидрация из БД (GetLatestSnapshot + MAX(seq)), дедуп от восстановленного состояния, генерация seq, синхронная запись event+snapshot."
+      tasks:
+        - id: task-5.1
+          name: "AccountReducer"
+          description: "internal/account_stream/reducer.go: ровно один воркер/горутина на счёт (безопасная генерация seq в редукторе, без SQL-последовательности). При старте гидрация: lastState через GetLatestSnapshot (self-heal, nil только при пустом журнале), lastSeq = MAX(seq) (0 при пустом). Обработка кадров: детектор изменений (дедуп идентичных), при изменении — запись event (полный срез, occurred_at = time.Now()) + снепшот одной транзакцией. Идентичный кадр не персистится."
+          artifact: "internal/account_stream/reducer.go"
+          depends_on:
+            - "task-2.1"
+            - "task-1.3"
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+            - "core/logger"
+            - "domain/store"
+          context_budget: high
+          ac_coverage:
+            - "AC-HAPPY.2"
+            - "AC-HAPPY.3"
+            - "AC-HAPPY.7"
+            - "AC-EDGE.6"
+          validation: "go test ./internal/account_stream/... (unit/fake store): дедуп, seq=MAX+1 после гидрации, дубль-кадр после рестарта не пишется (lost-snapshot через GetLatestSnapshot), совпадение event+snapshot."
+      checkpoint:
+        description: "редуктор — единый владелец состояния счёта"
+        criteria:
+          - "гидрация через GetLatestSnapshot исключает дубль-событие на первом кадре (AC-EDGE.6)"
+          - "seq монотонен, нет конфликта UNIQUE(account_id, seq)"
+          - "идентичный кадр не создаёт ни event, ни изменения snapshot"
+
+    - id: phase-6
+      name: "Наблюдаемость: метрики + readiness"
+      description: "Счётные метрики потока счёта и деградация /readyz по образцу t-34 (AccountStreamOK)."
+      tasks:
+        - id: task-6.1
+          name: "AccountStreamMetrics"
+          description: "internal/monitoring/account_stream_metrics.go: счётчики trading_account_stream_{lost,reconnected,reconnect_exhausted}_total{account} (конвенция trading_*). Интеграция с провайдером (setter метрик)."
+          artifact: "internal/monitoring/account_stream_metrics.go"
+          depends_on:
+            - "task-4.1"
+          skills_to_load:
+            - "core/code-style"
+            - "domain/robot-metrics"
+          context_budget: low
+          ac_coverage:
+            - "AC-HAPPY.8"
+          validation: "go test ./internal/monitoring/... (unit): счётчики по account, имена/лейблы конвенции trading_account_stream_*."
+        - id: task-6.2
+          name: "Readiness AccountStreamOK"
+          description: "internal/monitoring/health_registry.go: добавить ProcessHealth.AccountStreamOK и SetAccountStreamOK по образцу TradeStreamOK; включить в ProcessHealth.Ready(); провайдер выставляет true на успешный reconnect, false на onLost/исчерпание (liveness остаётся зелёным)."
+          artifact: "internal/monitoring/health_registry.go"
+          depends_on:
+            - "task-4.1"
+          skills_to_load:
+            - "core/code-style"
+            - "core/testing"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.9"
+          validation: "go test ./internal/monitoring/...: Ready() учитывает AccountStreamOK; SetAccountStreamOK(true/false) влияет на /readyz и не трогает healthz."
+      checkpoint:
+        description: "поток счёта наблюдаем и готовность деградирует корректно"
+        criteria:
+          - "метрики trading_account_stream_* с атрибуцией по account"
+          - "AccountStreamOK=true на reconnect, false на onLost/исчерпание; liveness зелёный"
+
+    - id: phase-7
+      name: "DI + жизненный цикл процесса"
+      description: "Создание провайдера за гейтом FINAM_API_KEY, типизированный доступ, старт/стоп стрима рядом с ордерным."
+      tasks:
+        - id: task-7.1
+          name: "DI: factory + container"
+          description: "internal/di/factory.go: в finam-блоке (за гейтом FINAM_API_KEY) создать и зарегистрировать accountStreamProvider (link с AccountEvents/AccountSnapshots, AccountStreaming, метрики). internal/di/container.go: типизированные AccountStreamProvider(), AccountEvents(), AccountSnapshots(). Валидация env (FINAM_ACCOUNT_ID) — понятная ошибка при пустом счёте."
+          artifact: "internal/di/factory.go"
+          depends_on:
+            - "task-4.1"
+            - "task-5.1"
+            - "task-6.1"
+          skills_to_load:
+            - "core/code-style"
+            - "domain/order-management"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-ERR.3"
+            - "AC-ERR.4"
+          validation: "unit DI-сборки: за гейтом ключа собирается, без ключа — skip без ошибок; пустой FINAM_ACCOUNT_ID → понятная ошибка; go build ./...; go test ./internal/di/..."
+        - id: task-7.2
+          name: "robot_process старт/стоп стрима"
+          description: "internal/di/robot_process.go: старт accountStreamProvider.Start(accountID, onLost) рядом с orderStreamProvider.Start(...); onLost учёта — независимый колбэк (счёт-лог не трогает гейты заявок); wiring readiness (SetAccountStreamOK). cmd/trading_robot/main.go: proc.AccountStream.Stop() при остановке процесса (рядом с ордерным)."
+          artifact: "internal/di/robot_process.go"
+          depends_on:
+            - "task-7.1"
+            - "task-6.2"
+          skills_to_load:
+            - "core/code-style"
+            - "domain/order-management"
+          context_budget: medium
+          ac_coverage:
+            - "AC-HAPPY.1"
+            - "AC-HAPPY.8"
+            - "AC-HAPPY.9"
+            - "AC-ERR.1"
+          validation: "go build ./...; e2e robot_process: стрим стартует рядом с ордерным, Stop при остановке; readiness-флаг от от onLost/исчерпания; go test ./internal/di/... ./internal/trading_robot/..."
+      checkpoint:
+        description: "стрим счёта встроен в жизненный цикл робота"
+        criteria:
+          - "провайдер создаётся только за гейтом FINAM_API_KEY и FINAM_ACCOUNT_ID"
+          - "стартует рядом с ордерным стримом, останавливается при остановке процесса"
+          - "onLost учёта не задевает гейты заявок; readiness-флаг выставлен"

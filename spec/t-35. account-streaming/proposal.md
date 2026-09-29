@@ -30,7 +30,8 @@
 - Стрим `SubscribeAccount` подписан, работает весь жизненный цикл процесса
   (Start/Stop), с reconnect/backoff и метриками в конвенции торгового робота.
 - Каждый кадр, где изменилось хотя бы одно отслеживаемое поле **за пределами конфигурируемой точности
-  `tol`** (разд. 4), сохранён как событие `account_events`; кадры без изменений (в пределах `tol`) отброшены.
+  эпсилонов `PriceTolerance`/`PriceThreshold` (разд. 4), сохранён как событие `account_events`;
+  кадры без изменений (в пределах эпсилонов) отброшены.
 - После каждого сохранённого события снепшот `account_snapshots` согласован (атомарно,
   в той же транзакции).
 - Точность денежных значений не теряется (никакого float: decimal как строка,
@@ -88,14 +89,15 @@
 go-finam-grpc: Client.NewAccountStream*   ← уже есть, авто-реконнект
    │   callback(GetAccountResponse)
    ▼
-account_stream/RealAccountStreaming       ← адаптер: вендорный callback → канал событий
-   │  <-chan *events.AccountEvent
+account_stream/RealAccountStreaming       ← адаптер: вендорный callback → канал доменных AccountState
+   │  <-chan *AccountState   (AccountState — в internal/account_stream/state.go)
    ▼
 account_stream/provider                   ← каркас order_stream_provider (reconnect/onLost/метрики)
-   │  emits events.AccountEvent (полный срез)
+   │  emits AccountState (полный срез)
    ▼
 account/snapshot_reducer                  ← СРАВНЕНИЕ с последним состоянием (детектор изменений);
-   │                                         ОДНА горутина на счёт
+   │                                         ОДНА горутина на счёт; при изменении опционально публикует
+   │                                         AccountEvent на in-memory шину internal/events
    │  если изменилось:
    ▼
 store.AccountEventStore / AccountSnapshotStore  ← append event + upsert snapshot (ОДНА транзакция)
@@ -118,9 +120,9 @@ PostgreSQL: account_events + account_snapshots
 **Реконнект и onLost — решение (а): как у цен/заявок.** Reconnect-ом владеет **провайдер**
 (`ReconnectConfig{1s, 30s, MaxAttempts=5}`), backoff, `onLost` (процессный колбэк) и метрики
 `StreamLost/StreamReconnected/StreamReconnectExhausted` (атрибуция по account) — по образцу
-реализованного **ордерного провайдера** (`order_stream_provider.go`, t-32), единственного реализованного
-process-wide стрим-прецедента. Ценовой стрим стартует per-robot (`internal/supervisor/runner.go`), а
-трейд-провайдер (t-34) — пока только спек, в коде его нет; аккаунт-стрим — процессный, как ордерный.
+реализованных **процессорных стрим-провайдеров**: ордерного (`order_stream_provider.go`, t-32) и
+трейд-провайдера (`trade_stream_provider.go`, t-34). Ценовой стрим стартует per-robot
+(`internal/supervisor/runner.go`); аккаунт-стрим — процессный, как order/trade-провайдеры.
 
 Принято (а): слой провайдера — это страховка/метрики поверх авто-реконнекта вендора
 go-finam-grpc (он сам переподключает транзиентные разрывы, backoff 2с→50с безлимитно, и не
@@ -177,8 +179,9 @@ CREATE TABLE account_snapshots (
 > а не брокерское время. Порядок/реплей привязаны к локальным часам процесса и могут слегка отличаться от
 > брокерского времени; для recovery это допустимо — `seq` вершинный, а `occurred_at` — лишь метка.
 
-> **`id BIGSERIAL` vs UUID-конвенция репо.** Журналы репо (`position_events`, `finam_trades`) используют
-> `id UUID PRIMARY KEY DEFAULT gen_random_uuid()`. Здесь заявлен `BIGSERIAL`, чтобы номер удобно сшивать с
+> **`id BIGSERIAL` vs UUID-конвенция репо.** Журналы репо (`position_events` — `id UUID PRIMARY KEY
+> DEFAULT gen_random_uuid()`; `finam_trades` — ключ идемпотентности `trade_id VARCHAR UNIQUE`, без UUID `id`)
+> не используют `BIGSERIAL`. Здесь заявлен `BIGSERIAL`, чтобы номер удобно сшивать с
 > `seq` (снепшот ссылается на `account_events.id`); допускается унифицировать на UUID, оставив `seq`
 > отдельным вершинным номером по счёту.
 
@@ -190,24 +193,43 @@ CREATE TABLE account_snapshots (
 2. **Сравнить** с последним сохранённым состоянием. Изменение = отличается хотя бы одно:
    `equity`, `unrealized_profit`, мультимножество `positions`, мультимножество `cash` (по валюте),
    активная ветка `portfolio` и её поля.
-   **Все числовые сравнения — строгая decimal-арифметика с конфигурируемой точностью-эпсилоном `tol`
-   (конвенция t-34, R4.2/§9):** два значения считаются равными, если `|a−b| ≤ tol`. `tol` — точность порядка
-   минимальной доли цены/размера, выносится в конфигурацию (дефолт порядка 1e-6 для цен/`equity`).
-   С `tol` сравниваются **все** числовые величины: `equity`/`unrealized_profit`, поля каждой позиции,
-   значения активной ветки `portfolio` (`MC{AvailableCash,InitialMargin,MaintenanceMargin}` /
-   `FORTS{AvailableCash,MoneyReserved}`) и элементы `cash` (по валюте).
-   Для `positions` ключ сравнения — `symbol`(+класс), а сами позиции — **по всем отслеживаемым полям**:
-   `Quantity`, `AveragePrice`, `CurrentPrice`, `MaintenanceMargin`, `DailyPnl`, `UnrealizedPnl` (числовые — с
-   `tol`); иначе обычный price-jitter порождал бы непрерывный поток событий (противоречит цели «только
-   изменения»). Детерминизм: фиксированный `tol` даёт один результат для одной пары значений (без флапа
-   «изменилось/не изменилось» между кадрами). В активные торговые периоды `equity` флуктуирует непрерывно —
-   даже с `tol` журнал в часы торгов плотный: это природа трекинга капитала, `tol` лишь ограничивает поток,
-   но не устраняет его полностью.
+   **Все числовые сравнения — строгая decimal-арифметика с конфигурируемыми эпсилонами (конвенция t-34,
+   R4.2/§9):** два значения считаются равными, если `|a−b| ≤ tol`. Используются **два** параметра редуктора:
+   - **`PriceTolerance`** — общий денежный/ценовой эпсилон для `equity`/`unrealized_profit`, значений активной
+     ветки `portfolio` (`MC{AvailableCash,InitialMargin,MaintenanceMargin}` / `FORTS{AvailableCash,MoneyReserved}`)
+     и элементов `cash` (по валюте). Дефолт — `1e-6` (порядок минимальной доли цены/размера);
+   - **`PriceThreshold`** — эпсилон для ценовых/пл-полей **позиции** (`CurrentPrice`, `MaintenanceMargin`,
+     `DailyPnl`, `UnrealizedPnl`); дефолт `0` (точное числовое сравнение), ненулевой выставляется настройкой,
+     чтобы price-jitter не порождал непрерывный поток событий. `Quantity`/`AveragePrice` — всегда изменение
+     (порог не применяется, см. ниже).
+   Оба параметра `shopspring.Decimal`, выносятся в конфигурацию с задокументированными дефолтами.
+   Для `positions` ключ сравнения — `Symbol` (в `Position` proto нет поля «класс», только `Symbol`); на ЕТС
+   символы разных рынков в одном срезе различаются самим `Symbol`, отдельных опций/разметки не требуется.
+   Исключение из `tol` — **`Quantity` и `AveragePrice`: любое их изменение — всегда изменение** (персистим
+   безусловно, без порога; это требований и AC-EDGE.1).
+   Ценовые/пл-поля (`CurrentPrice`, `MaintenanceMargin`, `DailyPnl`, `UnrealizedPnl`) сравниваются с
+   `PriceThreshold`; иначе обычный price-jitter порождал бы непрерывный поток событий (противоречит цели
+   «только изменения»). Детерминизм: фиксированный эпсилон даёт один результат для одной пары значений (без
+   флапа «изменилось/не изменилось» между кадрами). В активные торговые периоды `equity` флуктуирует
+   непрерывно — даже с `PriceTolerance` журнал в часы торгов плотный: это природа трекинга капитала,
+   эпсилон лишь ограничивает поток, но не устраняет его полностью.
 3. **Без изменений → пропуск** (это и есть «сохранять только события с изменениями относительно
    сохранённого состояния»).
 4. **Изменилось** → в **одной транзакции**: insert в `account_events` (`seq = last_seq + 1`)
    + upsert в `account_snapshots` (`seq = seq события`, `payload = payload` события);
    обновить in-memory `lastState`.
+
+**Нормализация nil (обязательный шаг).** Все отслеживаемые величины — указатели (`*decimal.Decimal`,
+`*money.Money`, `[]*Position`), и брокер может оставить часть полей пустыми (например, `AveragePrice`/
+`MaintenanceMargin`/`DailyPnl` для FORTS-позиций, отдельные поля `MC`/`FORTS`/`cash`). Перед сравнением и
+сериализацией каждый nil приводится к детерминированному значению, чтобы детектор и снепшот были
+однозначными:
+- числовые decimal-поля (equity, unrealized_profit, поля позиции/portfolio/cash-значение) — nil → нулевой
+  `decimal.Zero` (по валюте для money);
+- `cash`/`positions` — nil-срез эквивалентен пустому `[]` (не создаём события при nil↔пусто);
+- активная ветка `portfolio` отсутствует (oneof не выставлен) → трактуется как отдельное детерминированное
+  состояние «нет ветки» (равное самому себе, отличное от MC/FORTS).
+Правило фиксируется в разд. «Нормализация» (constraints), покрыто AC-HAPPY.5.
 
 Идемпотентность: стрим может переотправить кадр — сравнительный дедупликатор отсеет идентичное
 состояние. Порядок в рамках одного стрима сохраняется; на реконнекте сравниваем с последним
@@ -215,13 +237,18 @@ CREATE TABLE account_snapshots (
 
 **Гидрация reducer'а при старте процесса (обязательный шаг).** При запуске reducer инициализирует in-memory
 `lastState`/`lastSeq` из БД, прежде чем принимать первый кадр стрима:
-1. `GetLatestSnapshot(accountID)` — при наличии: `lastState = snapshot.payload`, `lastSeq = snapshot.seq`;
-2. если снепшота ещё нет (новый счёт) — прочитать `MAX(seq)` из `account_events` по счёту (либо 0 при пустом
-   журнале);
+1. источник `lastSeq` — всегда `MAX(seq)` из `account_events` по счёту (0 при пустом журнале): это гарантирует
+   монотонность `seq` и защищает даже от «отстающего» снепшота (`snapshot.seq < MAX(accounts.seq)` после
+   частичного/ручного воздействия);
+2. `lastState` — из последнего снепшота (`snapshot.payload`) для корректного дедупа «от последнего
+   сохранённого»; если снепшота/данных нет (новый счёт) — `lastState = nil` (первый кадр запишется как
+   изменение);
 3. `nextSeq = lastSeq + 1`.
 Без гидрации первый кадр после рестарта сравнялся бы с пустым состоянием и записался бы как «изменение»,
 а `seq` мог бы начаться заново с 1 → конфликт `UNIQUE(account_id, seq)` либо дубль-снепшот. Гидрация
-однократна: повторная установка стрима (реконнект) её не перезапускает — состояние уже в памяти.
+однократна: повторная установка стрима (реконнект) её не перезапускает — состояние уже в памяти. Инвариант
+на нормальном пути: снепшот пишется в той же транзакции, что и событие, поэтому `snapshot.seq == MAX(seq)`;
+взятие `MAX(seq)` как источника `lastSeq` делает гидрацию устойчивой к рассинхрону.
 
 ### 5. Ответы на ключевые вопросы
 
@@ -251,41 +278,55 @@ go-finam-grpc; используем имеющиеся `lib/pq`, `squirrel`, `sh
   `GetLatestSnapshot(ctx, accountID)` — текущий размер счёта; `Replay(ctx, accountID, fromSeq)`.
 - **Живой поток**: `SubscribeAccount` → провайдер → reducer → store, плюс опциональная публикация
   на in-memory шину событий (`internal/events`) для других потребителей (риск-аллокация, мониторинг).
-  `AccountEvent` — **новый** тип в `internal/events`; если публиковать его на шину, он должен реализовать
-  `Event.Topic()`. Образец bus-события — `PositionEvent` (`TopicPositionUpdated`), а **не** `OrderStateEvent`:
-  у того нет `Topic()` и он на шину не публикуется (идёт провайдер→подписчик напрямую).
+  Локация типов зафиксирована однозначно:
+  - **`AccountState`** — доменный тип (в `internal/account_stream/state.go`): нормализованный срез,
+    которым обмениваются адаптер/провайдер/reducer по каналу; не является bus-событием;
+  - **`AccountEvent`** — **новый** bus-тип в `internal/events` (по образцу `PositionEvent`,
+    `TopicPositionUpdated`), реализует `Event.Topic()`; reducer публикует его на шину **опционально**
+    (для риск-аллокации/мониторинга). Образец — `PositionEvent`, а **не** `OrderStateEvent`: у того нет
+    `Topic()` и он на шину не публикуется (идёт провайдер→подписчик напрямую).
+  Если на этом этапе потребители шины не требуются — публикацию можно отложить в «Отложенные задачи»,
+  сохранив `AccountEvent` в `internal/events` для будущей проводки.
 
 ### 7. Промышленные проверки / риски
 
 - Точность: никакого float; decimal->строка; money->decimal **в decimal-арифметике**, НЕ через float-деление:
   `decimal.NewFromInt(Units).Add(decimal.NewFromInt(int64(Nanos)).Div(1e9))` (учёт валюты).
 - Реконнект владеет провайдер (onLost/метрики) поверх вендорского стрима — без двойного backoff.
+- **Readiness/наблюдаемость — по образцу t-34** (`TradeStreamOK`): добавить флаг `AccountStreamOK` в
+  `ProcessHealth` и `SetAccountStreamOK(true/false)` на успешный reconnect / onLost (исчерпание) в
+  `robot_process.go`, чтобы потеря потока счёта (источника истины для риск-аллокации) деградировала `/readyz`
+  (liveness/healthz остаётся зелёным). Метрики — только счётчики, readiness нужен дополнительно.
 - Один счёт на процесс (B5); провайдер держит карту `accounts` для общности.
 - `finam_positions` / `position_events` не трогаем — независимый счёт-лог по `account_id`.
 - Reducer — одна горутина на счёт (безопасная `seq`-генерация).
 
 ### 8. Этапы реализации
 
-1. Миграции: `20260916000001_create_account_events.sql`, `20260916000002_create_account_snapshots.sql`.
+1. Миграции: `20260926000001_create_account_events.sql`, `20260926000002_create_account_snapshots.sql`
+   (префикс выше последней применённой — `20260916...` занят, goose требует монотонный рост).
 2. `AccountStreaming` интерфейс + `RealAccountStreaming` (адаптер над
    `finam.Client.NewAccountStreamWithCallback`), gomock, тесты.
 3. Провайдер `internal/account_stream`: на базе order_stream_provider (частичное копирование
    каркаса), владение reconnect/onLost, метрики.
-4. Домен + reducer: `AccountEvent`, `AccountState`, детектор изменений (деcimal-сравнение с точностью `tol`,
-   конвенция t-34) + unit-тесты.
+4. Домен + reducer: `AccountEvent` (internal/events), `AccountState` (state.go), детектор изменений
+   (decimal-сравнение с эпсилонами `PriceTolerance`/`PriceThreshold`, конвенция t-34) + unit-тесты.
 5. Store: `account_events_store.go` / `account_snapshot_store.go` (inTx, seq-генерация,
    upsert, list/replay/get) + тесты.
 6. Wiring/DI:
    - в finam-блоке `internal/di/factory.go` (гейт `FINAM_API_KEY`) создать аккаунт-провайдер
      (`NewRealAccountStreaming` + провайдер по образцу `order_stream.NewOrderStreamProvider`) и
-     зарегистрировать в контейнере; **здесь же зарегистрировать `AccountEventStore`/`AccountSnapshotStore`
-     (над `DB()`) и добавить типизированные аксессоры в `internal/di/container.go`**;
-   - `FINAM_ACCOUNT_ID` читается в `internal/di/robot_process.go:214` (там же fail-fast), старт аккаунт-стрима
-     рядом с `orderStreamProvider.Start(accountID, onLost)` в `internal/di/robot_process.go` (после :277),
-     Stop — `cmd/trading_robot/main.go:100`;
-   - метрики `AccountStreamMetrics` в `internal/monitoring/order_stream_metrics.go` по образцу
-     `OrderStreamMetrics`; **новый** префикс Прометея `trading_account_stream_*` (модель — существующий
-     `trading_order_stream_*`), а не существующая конвенция репо.
+     зарегистрировать в контейнере; `AccountEventStore`/`AccountSnapshotStore` — **самостоятельные сторы**
+     (по конвенции вынесения сторов из deprecated `store.Store`, как `Positions`/`Orders`/`Trades`/`Executions`):
+     создать над `DB()` в `factory.go`, зарегистрировать отдельно от `store.Store`, добавить типизированные
+     аксессоры `AccountEvents()`/`AccountSnapshots()` в `internal/di/container.go`**;
+   - `FINAM_ACCOUNT_ID` читается в `internal/di/robot_process.go` (~:232, там же fail-fast ~:234), старт
+     аккаунт-стрима рядом с `orderStreamProvider.Start(accountID, onLost)` в
+     `internal/di/robot_process.go` (после ~:344, где стартует ордерный, и ~:372 — трейд-провайдер t-34),
+     Stop — `cmd/trading_robot/main.go` (после ~:106/`:110`, где гаснут order/trade-стримы);
+   - метрики `AccountStreamMetrics` в `internal/monitoring/account_stream_metrics.go` по образцу
+     `OrderStreamMetrics`; **новый** префикс Прометея `trading_account_stream_*` — по модели существующего
+     `trading_order_stream_*` (свой префикс для счёта, не переиспользуем ордерный).
 7. Дополнить requirements / acceptance_criteria / constraints / plan.yaml по конвенции `spec/howto.md`.
 
 ### 9. Отложенные задачи (backlog)
@@ -297,8 +338,6 @@ go-finam-grpc; используем имеющиеся `lib/pq`, `squirrel`, `sh
 - **Retention/компакция `account_events`:** журнал растёт неограниченно (каждый кадр-изменение). При наличии
   снепшота старые события чисто для «текущего капитала» не нужны — политика архивирования/prune (например,
   снепшот + события последних N дней) выносится в отдельную задачу, в текущем скоупе не реализуется.
-- Учесть этот же нюанс в t-34 (трейды): вендорская обёртка `SubscribeTrades`/`TradeStream` в go-finam-grpc
-  v0.8.1 уже существует (`trade_stream.go`, авто-реконнект 2с→50с). t-34 говорил про **локальный** слой
-  `internal/finam/client.OrderService` — там `SubscribeTrades` действительно отсутствует; но в решение t-34
-  стоит добавить явное упоминание готового вендорского стрима поверх `OrdersService.SubscribeTrades`, чтобы
-  клиентский слой реализовывался как тонкий адаптер, а не с нуля.
+- ~~Учесть этот же нюанс в t-34 (трейды)~~ — **выполнено**: t-34 реализован как тонкий адаптер над
+  вендорским `TradeStream` (`trade_stream_provider.go`, `real_trade_streaming.go`, `internal/trading_robot/order_stream`),
+  авто-реконнект go-finam-grpc (2с→50с) сохранился.

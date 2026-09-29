@@ -1,0 +1,26 @@
+# Checkpoint phase-4: AccountStreamProvider
+Задача: t-35. account-streaming
+Статус фазы: ✅ ВЫПОЛНЕНО
+Дата: 2026-09-26
+
+## Прогресс по задачам
+- task-4.1: ✅ internal/account_stream/account_stream_provider.go — каркас order_stream_provider:
+  - Start(accountID, consumer, onLost)/Stop, IsRunning; карта accounts на жизнь процесса (require 4-6);
+  - подписка через очередь+воркера (dispatchWorker → AccountConsumer), реконнект/backoff ≤ MaxAttempts
+    (ReconnectConfig{1s,30s,5}), onLost (будет провязан в DI на readiness/риск), метрики
+    StreamLost/StreamReconnected/StreamReconnectExhausted (account-wide);
+  - владелец реконнекта — провайдер (решение (а), AC-ERR.1);
+  - SetAccountConsumer/SetAccountStreamMetrics/WithReconnect/WithClock/WithLogger.
+
+## Тесты
+- ✅ internal/account_stream/account_stream_provider_test.go (unit, fake transport по образцу
+  order_stream_provider_test): StartIdempotentDelivers (AC-HAPPY.1), ReconnectRestoresOnFrame (AC-HAPPY.8),
+  ReconnectExhaustedOnLost (AC-ERR.1: onLost + метрика, процесс не падает), NoDataOnStartNoCrash (AC-ERR.5).
+  Все — PASS.
+
+## Изменения в рамках фазы
+- Провайдер рассылает доменные *AccountState редуктору (consumer), не proto; очередь развязывает
+  медленный персист редуктора от чтения стрима.
+
+## Соответствие требованиям/AC/constraints
+- require 4-6; AC-HAPPY.1/8; AC-ERR.1/5; constraints «Провайдер/реконнект», «Структура» (account_stream_provider.go).

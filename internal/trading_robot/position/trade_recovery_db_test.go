@@ -22,6 +22,8 @@ import (
 // позиции в РЕАЛЬНОЙ БД (finam_trades + finam_positions). Эквивалент live-пути — агрегаты сходятся.
 func TestDB_Recovery_ReconcilesTradesPersist(t *testing.T) {
 	st, db := setupDBTestDB(t)
+	positions := store.NewPositionStore(db)
+	trades := store.NewTradeStore(db)
 	ctx := context.Background()
 
 	robot, err := st.Robots.CreateOrGetByName(ctx, &store.Robot{
@@ -47,7 +49,7 @@ func TestDB_Recovery_ReconcilesTradesPersist(t *testing.T) {
 		Exchange: "finam", OpenOrderID: ptrStr("o-open-rec"), CloseOrderID: ptrStr("o-close-rec"),
 		SignalEntryPrice: &entry, SignalExitPrice: &exit,
 	}
-	require.NoError(t, st.Positions.CreatePosition(ctx, p))
+	require.NoError(t, positions.CreatePosition(ctx, p))
 	// CreatePosition персистит только open_order_id/signal_entry_price; закрытая позиция получает
 	// close_order_id/signal_exit_price в проде через MarkClosing/ClosePosition. Здесь симулируем переход
 	// в closed с проставлением этих полей (как сделал бы штатный путь до «рестарта»).
@@ -61,8 +63,8 @@ func TestDB_Recovery_ReconcilesTradesPersist(t *testing.T) {
 	lo.addOrderFilled(p.ID, "o-open-rec", "BUY", 5)
 	lo.addOrderFilled(p.ID, "o-close-rec", "SELL", 5)
 
-	book := NewPositionBook(st.Positions, lo, dbOrdersReader{}, testRisk(), nil, zap.NewNop())
-	book.SetTradeStore(st.Trades)
+	book := NewPositionBook(positions, lo, dbOrdersReader{}, testRisk(), nil, zap.NewNop())
+	book.SetTradeStore(trades)
 
 	// Источник трейдов счёта (адаптер GetTrades + конвертация AccountTrade→TradeEvent в DI фазы 6 сделал бы
 	// то же самое): сделки входа и выхода по метке.
@@ -77,12 +79,12 @@ func TestDB_Recovery_ReconcilesTradesPersist(t *testing.T) {
 	require.NoError(t, book.ReconcileFromTrades(ctx, "acc-1"))
 
 	// Трейды персистнуты в finam_trades.
-	tr, err := st.Trades.FindByPositionID(ctx, p.ID)
+	tr, err := trades.FindByPositionID(ctx, p.ID)
 	require.NoError(t, err)
 	require.Len(t, tr, 3, "восстановленные сделки в трейд-ленте")
 
 	// Агрегаты пересчитаны в БД на догоне.
-	got, err := st.Positions.GetPositionByID(ctx, p.ID)
+	got, err := positions.GetPositionByID(ctx, p.ID)
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	require.NotNil(t, got.EntryFillPrice)

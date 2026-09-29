@@ -15,6 +15,7 @@ import (
 // Metrics собирает и экспонирует метрики роботов из БД (R6.3).
 type Metrics struct {
 	store *store.Store
+	pos   *store.PositionStore // самостоятельный стор позиций (deprecated store.Store)
 
 	reg *prometheus.Registry
 
@@ -31,11 +32,14 @@ type Metrics struct {
 }
 
 // NewMetrics создаёт Metrics с зарегистрированными коллекторами.
-func NewMetrics(st *store.Store) *Metrics {
+// positions — самостоятельный стор позиций (deprecated store.Store его больше не держит); может быть
+// nil, если метрики позиций не собираются (например, в юнит-тестах с disabled-Collect).
+func NewMetrics(st *store.Store, positions *store.PositionStore) *Metrics {
 	reg := prometheus.NewRegistry()
 
 	m := &Metrics{
 		store: st,
+		pos:   positions,
 		reg:   reg,
 		robotsStatus: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "trading_robots_status",
@@ -135,17 +139,19 @@ func (m *Metrics) Collect(ctx context.Context) (err error) {
 	}
 	m.runsErrored.Set(errorsTotal)
 
-	// Позиции
-	open, err := m.store.Positions.CountByStatus(ctx, store.PositionStatusOpen)
-	if err != nil {
-		return errors.Wrap(err, "failed to count open positions for metrics")
+	// Позиции (самостоятельный стор; при отсутствии — пропускаем блок, не роняя /metrics)
+	if m.pos != nil {
+		open, err := m.pos.CountByStatus(ctx, store.PositionStatusOpen)
+		if err != nil {
+			return errors.Wrap(err, "failed to count open positions for metrics")
+		}
+		closed, err := m.pos.CountByStatus(ctx, store.PositionStatusClosed)
+		if err != nil {
+			return errors.Wrap(err, "failed to count closed positions for metrics")
+		}
+		m.openPositions.Set(float64(open))
+		m.closedPosit.Set(float64(closed))
 	}
-	closed, err := m.store.Positions.CountByStatus(ctx, store.PositionStatusClosed)
-	if err != nil {
-		return errors.Wrap(err, "failed to count closed positions for metrics")
-	}
-	m.openPositions.Set(float64(open))
-	m.closedPosit.Set(float64(closed))
 
 	return nil
 }

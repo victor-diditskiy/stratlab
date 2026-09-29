@@ -17,7 +17,7 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/testdb"
 )
 
-func setupMetricsTestDB(t *testing.T) *store.Store {
+func setupMetricsTestDB(t *testing.T) (*store.Store, *store.PositionStore) {
 	if testing.Short() {
 		t.Skip("skipping integration test in short mode")
 	}
@@ -29,7 +29,7 @@ func setupMetricsTestDB(t *testing.T) *store.Store {
 		_, _ = db.Exec("DELETE FROM robots")
 		db.Close()
 	})
-	return store.NewStore(db)
+	return store.NewStore(db), store.NewPositionStore(db)
 }
 
 // getBody вызывает Handler() и возвращает тело ответа.
@@ -58,7 +58,7 @@ func assertAbsentMetric(t *testing.T, body, name string) {
 
 // TestMetricsHandler_ExposesRobotMetrics проверяет, что /metrics отдаёт метрики роботов (AC-HAPPY.13).
 func TestMetricsHandler_ExposesRobotMetrics(t *testing.T) {
-	st := setupMetricsTestDB(t)
+	st, positions := setupMetricsTestDB(t)
 	ctx := context.Background()
 
 	// Саморегистрируем двух роботов для проверки статусов и количества
@@ -78,9 +78,9 @@ func TestMetricsHandler_ExposesRobotMetrics(t *testing.T) {
 	_, err = st.Runs.AcquireRun(ctx, robot.ID, "", 0, time.Now().UTC())
 	require.NoError(t, err)
 	pos := &store.FinamPosition{RobotID: robot.ID, Symbol: "CRU6@RTSX", Side: "BUY", Status: store.PositionStatusOpen, OpenedAt: time.Now().UTC()}
-	require.NoError(t, st.Positions.CreatePosition(ctx, pos))
+	require.NoError(t, positions.CreatePosition(ctx, pos))
 
-	m := NewMetrics(st)
+	m := NewMetrics(st, positions)
 	require.NoError(t, m.Collect(ctx))
 
 	body := getBody(t, m.Handler())
@@ -96,7 +96,7 @@ func TestMetricsHandler_ExposesRobotMetrics(t *testing.T) {
 // работает штатно без ошибки и паники, отдавая нулевые метрики (AC-EDGE.7).
 func TestMetricsHandler_EmptyRegistry(t *testing.T) {
 	// Пустой store-инстанс без данных в реестре роботов
-	m := NewMetrics(setupEmptyStore(t))
+	m := NewMetrics(setupEmptyStore(t), nil)
 	ctx := context.Background()
 	require.NoError(t, m.Collect(ctx))
 
@@ -109,7 +109,7 @@ func TestMetricsHandler_EmptyRegistry(t *testing.T) {
 // счётчики и они попадают в /metrics. Чистый юнит-тест: БД не нужна, т.к. реестр рекордера не
 // зависит от store (store требуется только в Collect для состояния роботов).
 func TestTradingRecorder_EmitsMetrics(t *testing.T) {
-	m := NewMetrics(nil) // store не используется, пока не вызван Collect
+	m := NewMetrics(nil, nil) // store не используется, пока не вызван Collect
 	r := m.NewTradingRecorder()
 
 	r.SignalPublished("robot-a", "CRU6@RTSX")
@@ -147,7 +147,7 @@ func TestTradingRecorder_EmitsMetrics(t *testing.T) {
 // (shared-stream, t-24) и публикуют сигналы — каждый сигнал атрибутируется своим robot. Ряды НЕ
 // сливаются: {robot=A,symbol=S} и {robot=B,symbol=S} существуют раздельно.
 func TestTradingRecorder_M2_SharedStreamRobotAttribution(t *testing.T) {
-	m := NewMetrics(nil)
+	m := NewMetrics(nil, nil)
 	r := m.NewTradingRecorder()
 
 	const symbol = "CRU6@RTSX"
@@ -185,7 +185,7 @@ func setupEmptyStore(t *testing.T) *store.Store {
 // экспонируются в /metrics с robotID как значением-лейблом; drop-счётчиков нет (глубина — gauge).
 // Не требует БД: заполняем рекордер через narrow-интерфейс async-шины и проверяем тело /metrics.
 func TestTradingRecorder_AsyncMetrics_RobotIDLabel(t *testing.T) {
-	m := NewMetrics(nil)
+	m := NewMetrics(nil, nil)
 	rec := m.NewTradingRecorder()
 
 	// Имитация сигналов async-шины (интерфейс events.asyncMetrics): глубина/лаг/HOLD/применённые.

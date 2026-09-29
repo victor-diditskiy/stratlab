@@ -22,6 +22,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/shopspring/decimal"
+	"github.com/victor-diditskiy/finam-downloader/internal/account_stream"
 	"github.com/victor-diditskiy/finam-downloader/internal/config"
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
 	finamclient "github.com/victor-diditskiy/finam-downloader/internal/finam/client"
@@ -210,6 +211,10 @@ type RobotProcess struct {
 	// t-34, фаза 6 (task-6.1): поток сделок счёта → трейд-лента (жизнь = процесс), по образцу заявок.
 	TradeStream  *order_stream.TradeStreamProvider
 	TradeHandler *order_stream.TradeStreamHandler
+	// t-35: поток счёта → журнал/снепшот размера счёта (жизнь = процесс). AccountReducer — single-author
+	// состояния; стартует в DIY-слоении, Stop из main (require 6/17).
+	AccountStream  *account_stream.AccountStreamProvider
+	AccountReducer *account_stream.AccountReducer
 	// StopCancel — единственный механизм «реального стопа» процесса (t-34/8.1, AC-ERR.1): при фатальном
 	// сбое персиста трейда вызывает корневой cancel() процесса (main), Supervisor.Run возвращается и идёт
 	// graceful shutdown. Nil до регистрации из main. Ре-арм TradeStreamOK/TradeLensOK — через Health.
@@ -241,13 +246,13 @@ func (c *Container) BuildRobotProcess(ctx context.Context, cfg *RobotProcessConf
 	// Метрики торгового пути (R6.26, обратная совместимость): единый рекордер регистрируется в общий
 	// /metrics и провязывается в фасад (per-робот, через RunnerProcessDeps.Recorder), Executor и
 	// async-слой (AC-HAPPY.13). Новые коллекторы/хелсчеки не добавляются (t-26).
-	metricsM := monitoring.NewMetrics(c.Store())
+	metricsM := monitoring.NewMetrics(c.Store(), c.Positions())
 	rec := metricsM.NewTradingRecorder()
 	supMetrics := metricsM.NewSupervisorMetrics()          // control-plane (t-26, AC-HAPPY.3)
 	priceStreamMetrics := metricsM.NewPriceStreamMetrics() // ценовые метрики (t-26, AC-HAPPY.4)
 	orderStreamMetrics := metricsM.NewOrderStreamMetrics() // метрики стрима заявок (t-32, AC-HAPPY-STREAM.9)
 	tradeStreamMetrics := metricsM.NewTradeStreamMetrics() // метрики потока сделок (t-34, task-6.1, AC-HAPPY.9)
-	tradeLensMetrics := metricsM.NewTradeLensMetrics() // метрики трейд-ленты (t-34, task-6.4, треб. 21)
+	tradeLensMetrics := metricsM.NewTradeLensMetrics()     // метрики трейд-ленты (t-34, task-6.4, треб. 21)
 	panicMetrics := metricsM.NewPanicMetrics()             // паник-счётчики (t-26, D.11/D.12)
 	runMetrics := metricsM.NewRunMetrics()                 // учёт запусков (t-26, J.29/AC-HAPPY.14)
 	c.RunManager().SetRunsMetrics(runMetrics)
@@ -259,6 +264,9 @@ func (c *Container) BuildRobotProcess(ctx context.Context, cfg *RobotProcessConf
 		// t-34, task-6.4: трейд-лента в норме по умолчанию; деградацию (exhausted/unconverged) отражаем
 		// через SetTradeStreamOK/SetTradeLensOK (T-38/T-39 — grace-граница).
 		TradeStreamOK: true, TradeLensOK: true,
+		// t-35, require 16/AC-HAPPY.9: поток счёта в норме по умолчанию; деградацию отражаем
+		// через SetAccountStreamOK (reconnect → true, onLost/исчерпание → false).
+		AccountStreamOK: true,
 	})
 
 	// Асинхронная in-memory шина торгового пути: общий воркер-слой; recorder/метрики (AC-HAPPY.13).
@@ -269,7 +277,7 @@ func (c *Container) BuildRobotProcess(ctx context.Context, cfg *RobotProcessConf
 	orderPlacer := order_management.NewOrderPlacer(c.FinamClient(), accountID)
 
 	// Executor — единственный исполнитель заявок (общий на процесс, M4); вызывается воркером фасада inline.
-	ex, err := executor.NewExecutor(orderPlacer, c.Store().Orders, logger)
+	ex, err := executor.NewExecutor(orderPlacer, c.Orders(), logger)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to build executor")
 	}
@@ -281,10 +289,10 @@ func (c *Container) BuildRobotProcess(ctx context.Context, cfg *RobotProcessConf
 	// Позиционная книга + per-робот фасады (фасады создаёт Runner через BuildFacade). ОДНА книга на процесс.
 	// lastDayGate — предохранитель «не открывать в последний день обращения» (t-46): книга отклоняет
 	// IntentOpen в день LastDayOfAppeal независимо от стратегии (fail-open при сбое/отсутствии security).
-	book := position.NewPositionBook(c.Store().Positions, c.Store().Orders, brokerOrderReader{placer: orderPlacer}, risk_management.NewFixedAllocationRisk(), &lastDayNoOpenGate{securities: c.SecuritiesStore(), logger: logger}, logger)
+	book := position.NewPositionBook(c.Positions(), c.Orders(), brokerOrderReader{placer: orderPlacer}, risk_management.NewFixedAllocationRisk(), &lastDayNoOpenGate{securities: c.SecuritiesStore(), logger: logger}, logger)
 	// Трейд-лента (t-34, провязка → фаза 6): стор, источник восстановления исполнений, наблюдаемость.
 	// Единый автор агрегатов позиции — трейд-лента (треб. 8/20); без стора ApplyTrade фатальны.
-	book.SetTradeStore(c.Store().Trades) // finam_trades (task-4.1; AC-ERR.1: персист трейда обязателен)
+	book.SetTradeStore(c.Trades()) // finam_trades (task-4.1; AC-ERR.1: персист трейда обязателен)
 	// Восстановление исполнений счёта (task-5.1, AC-HAPPY.9): адаптер AccountService.GetTrades →
 	// []*events.TradeEvent через ToTradeEvent; окно/лимит из конфига recovery (8.6, треб. 16, best-effort).
 	book.SetTradesReader(brokerTradesReader{
@@ -292,7 +300,7 @@ func (c *Container) BuildRobotProcess(ctx context.Context, cfg *RobotProcessConf
 		window: tradesRecoveryWindow(cfg.Recovery.Window),
 		limit:  cfg.Recovery.Limit,
 	})
-	book.SetTradeRecoveryMetrics(rec) // AC-HAPPY.10: retried_total / duration_seconds
+	book.SetTradeRecoveryMetrics(rec)          // AC-HAPPY.10: retried_total / duration_seconds
 	book.SetTradeLensMetrics(tradeLensMetrics) // task-6.4, треб. 21
 	// Параметры bounded-окна восстановления исполнений из конфига recovery (t-34/8.6, Доработка 3).
 	// Единый источник; связь recovery_retry_budget ≤ grace — T-38/T-39.
@@ -377,6 +385,35 @@ func (c *Container) BuildRobotProcess(ctx context.Context, cfg *RobotProcessConf
 		return nil, errors.Wrap(err, "failed to start account trade stream")
 	}
 
+	// Поток счёта — размер счёта (t-35, require 6/16/17, AC-HAPPY.1/8/9): поток SubscribeAccount +
+	// редуктор (single-author состояния). Жизнь стрима = жизнь ПРОЦЕССА: Start один раз здесь (после
+	// ордерного/трейд-стрима), Stop — при остановке процесса (main). Reducer — приёмник кадров (провайдер
+	// рассылает через очередь), стартует с процессом. readyz: AccountStreamOK (per t-34 TradeStreamOK) —
+	// потеря потока счёта (источника истины риск-аллокации) деградирует /readyz, liveness зелёный.
+	accountStreamMetrics := metricsM.NewAccountStreamMetrics() // t-35, AC-HAPPY.8
+	accountStreamProvider := c.AccountStreamProvider()
+	accountStreamProvider.SetLogger(logger)
+	accountStreamProvider.SetAccountStreamMetrics(accountStreamMetrics)
+	reducer := account_stream.NewAccountReducer(accountID, c.AccountEvents(), c.AccountSnapshots(),
+		account_stream.WithReducerLogger(logger),
+		account_stream.WithMetrics(accountStreamMetrics)) // пороги — дефолт (PriceTolerance 1e-6, PriceThreshold 0);
+	// метрики saved/deduped событий по счёту (trading_account_events_*).
+	reducer.Start()
+	accountStreamProvider.SetConsumer(reducer)
+	// re-arm readiness на успешный reconnect (AC-HAPPY.9): иначе деградировавший /readyz остался бы KO.
+	accountStreamProvider.SetOnReconnected(func() {
+		healthReg.SetAccountStreamOK(true)
+	})
+	// onLost — исчерпание reconnect потока счёта → деградация РЕADINESS (AccountStreamOK=false,
+	// AC-HAPPY.9/AC-ERR.1; liveness зелёный — робот жив, не крашится).
+	if err := accountStreamProvider.Start(accountID, reducer, func() {
+		healthReg.SetAccountStreamOK(false)
+		logger.Warn("account stream lost: account-size source (SubscribeAccount) degraded — readiness KO, liveness green",
+			zap.String("account", accountID))
+	}); err != nil {
+		return nil, errors.Wrap(err, "failed to start account stream")
+	}
+
 	// Восстановление исполнений счёта при старте процесса (task-5.1, AC-HAPPY.9): одноразовый
 	// GetTrades-pull (sync.Once) с bounded-ретраем brokerretry; нефатально (AC-ERR.2) — при сбое
 	// роботы продолжают live-обработку, агрегаты догоняются позиционной сверкой (T-38/T-39).
@@ -429,6 +466,9 @@ func (c *Container) BuildRobotProcess(ctx context.Context, cfg *RobotProcessConf
 		OrderHandler: orderStreamHandler,
 		TradeStream:  tradeStreamProvider,
 		TradeHandler: tradeStreamHandler,
+		// t-35: поток счёта (размер счёта) — жизнь процесса; Stop из main (require 6).
+		AccountStream:  accountStreamProvider,
+		AccountReducer: reducer,
 	}
 	return proc, nil
 }

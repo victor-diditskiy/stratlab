@@ -9,16 +9,25 @@ import (
 	"time"
 )
 
+// Deprecated: Store — устаревший агрегатор сторов. Позиции/ордера/трейды/исполнения вынесены в
+// отдельные сторы, регистрируемые в DI по одному (см. store.PositionStore/OrderStore/TradeStore/
+// ExecutionStore и аксессоры Container.Positions()/Orders()/Trades()/Executions()). Оставшиеся поля
+// (Reports/Deals/Robots/Runs) сохраняются для переходного периода; новые сторы не добавляйте сюда.
 type Store struct {
-	db         *sql.DB
-	Reports    *ReportStore
-	Deals      *DealStore
-	Executions *ExecutionStore
-	Robots     *RobotStore    // реестр роботов (R1)
-	Runs       *RobotRunStore // история запусков (R2)
-	Positions  *PositionStore // позиции (R3)
-	Orders     *OrderStore    // ордера (R3.3)
-	Trades     *TradeStore    // трейд-лента (t-34, task-1.2; единый автор метрик)
+	db      *sql.DB
+	Reports *ReportStore
+	Deals   *DealStore
+	Robots  *RobotStore    // реестр роботов (R1)
+	Runs    *RobotRunStore // история запусков (R2)
+}
+
+func NewStore(db *sql.DB) *Store {
+	s := &Store{db: db}
+	s.Reports = NewReportStore(db)
+	s.Deals = NewDealStore(db)
+	s.Robots = NewRobotStore(db)
+	s.Runs = NewRobotRunStore(db)
+	return s
 }
 
 type MomentumKoefs struct {
@@ -57,19 +66,6 @@ type MomentumPrice struct {
 	Period180dOpenPrice   float64
 	Period180dClosePrice  float64
 	Period180dProfit      float64
-}
-
-func NewStore(db *sql.DB) *Store {
-	s := &Store{db: db}
-	s.Reports = NewReportStore(db)
-	s.Deals = NewDealStore(db)
-	s.Executions = NewExecutionStore(db)
-	s.Robots = NewRobotStore(db)
-	s.Runs = NewRobotRunStore(db)
-	s.Positions = NewPositionStore(db)
-	s.Orders = NewOrderStore(db)
-	s.Trades = NewTradeStore(db)
-	return s
 }
 
 func (s *Store) GetMomentumKoefs(ctx context.Context, ticker string) ([]*MomentumKoefs, error) {

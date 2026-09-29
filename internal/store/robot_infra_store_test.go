@@ -174,6 +174,7 @@ func TestPositionStore_OpenCloseAndRecovery(t *testing.T) {
 	defer cleanup()
 
 	stores := NewStore(db)
+	positions := NewPositionStore(db)
 	ctx := context.Background()
 	robot := insertRobot(t, ctx, stores, "pos-robot")
 
@@ -187,12 +188,12 @@ func TestPositionStore_OpenCloseAndRecovery(t *testing.T) {
 		OpenOrderID: strPtr("order-1"),
 		Exchange:    "finam",
 	}
-	err := stores.Positions.CreatePosition(ctx, pos)
+	err := positions.CreatePosition(ctx, pos)
 	require.NoError(t, err)
 	require.NotEmpty(t, pos.ID)
 
 	// Восстановление открытых позиций (AC-HAPPY.10/14)
-	open, err := stores.Positions.GetOpenPositionsByRobot(ctx, robot.ID)
+	open, err := positions.GetOpenPositionsByRobot(ctx, robot.ID)
 	require.NoError(t, err)
 	require.Len(t, open, 1)
 	assert.Equal(t, PositionStatusOpen, open[0].Status)
@@ -200,10 +201,10 @@ func TestPositionStore_OpenCloseAndRecovery(t *testing.T) {
 
 	// Закрытие позиции. Цена/комиссия/PnL на реальном пути NULL (AC-HAPPY.8); с t-34 ClosePosition
 	// НЕ пишет их вовсе (единый автор агрегатов — трейд-лента, треб. 20) — close_price остаётся NULL.
-	err = stores.Positions.ClosePosition(ctx, pos.ID, "order-2", time.Now().UTC())
+	err = positions.ClosePosition(ctx, pos.ID, "order-2", time.Now().UTC())
 	require.NoError(t, err)
 
-	closed, err := stores.Positions.GetPositionByID(ctx, pos.ID)
+	closed, err := positions.GetPositionByID(ctx, pos.ID)
 	require.NoError(t, err)
 	require.NotNil(t, closed)
 	assert.Equal(t, PositionStatusClosed, closed.Status)
@@ -215,7 +216,7 @@ func TestPositionStore_OpenCloseAndRecovery(t *testing.T) {
 	assert.Nil(t, closed.Pnl)
 
 	// После закрытия открытых позиций для восстановления нет (AC-EDGE.1)
-	open, err = stores.Positions.GetOpenPositionsByRobot(ctx, robot.ID)
+	open, err = positions.GetOpenPositionsByRobot(ctx, robot.ID)
 	require.NoError(t, err)
 	assert.Len(t, open, 0)
 }
@@ -225,18 +226,19 @@ func TestPositionStore_CloseKeepsNullOnRealPath(t *testing.T) {
 	defer cleanup()
 
 	stores := NewStore(db)
+	positions := NewPositionStore(db)
 	ctx := context.Background()
 	robot := insertRobot(t, ctx, stores, "pos-null")
 
 	// Открытие без заданных полей
 	pos := &FinamPosition{RobotID: robot.ID, Symbol: "CRU6@RTSX", Side: "SELL", Status: PositionStatusOpen, OpenedAt: time.Now().UTC(), Exchange: "finam"}
-	require.NoError(t, stores.Positions.CreatePosition(ctx, pos))
+	require.NoError(t, positions.CreatePosition(ctx, pos))
 
 	// Закрытие с NULL-данными (реальный путь)
-	err := stores.Positions.ClosePosition(ctx, pos.ID, "order-9", time.Now().UTC(),)
+	err := positions.ClosePosition(ctx, pos.ID, "order-9", time.Now().UTC(),)
 	require.NoError(t, err)
 
-	closed, err := stores.Positions.GetPositionByID(ctx, pos.ID)
+	closed, err := positions.GetPositionByID(ctx, pos.ID)
 	require.NoError(t, err)
 	assert.Equal(t, PositionStatusClosed, closed.Status)
 	assert.Nil(t, closed.ClosePrice)
@@ -252,6 +254,7 @@ func TestPositionStore_TwoPhaseDraftToOpenAndAudit(t *testing.T) {
 	defer cleanup()
 
 	stores := NewStore(db)
+	positions := NewPositionStore(db)
 	ctx := context.Background()
 	robot := insertRobot(t, ctx, stores, "pos-twophase")
 
@@ -263,23 +266,23 @@ func TestPositionStore_TwoPhaseDraftToOpenAndAudit(t *testing.T) {
 		Status:   PositionStatusDraft,
 		Exchange: "finam",
 	}
-	require.NoError(t, stores.Positions.CreatePosition(ctx, draft))
+	require.NoError(t, positions.CreatePosition(ctx, draft))
 	require.NotEmpty(t, draft.ID)
 
 	// 2. Draft числится в GetDraftPositionsByRobot (обработка «зависших», AC-EDGE.6),
 	// но НЕ в открытых (источник восстановления незатронут).
-	drafts, err := stores.Positions.GetDraftPositionsByRobot(ctx, robot.ID)
+	drafts, err := positions.GetDraftPositionsByRobot(ctx, robot.ID)
 	require.NoError(t, err)
 	require.Len(t, drafts, 1)
 	assert.Equal(t, PositionStatusDraft, drafts[0].Status)
-	open, err := stores.Positions.GetOpenPositionsByRobot(ctx, robot.ID)
+	open, err := positions.GetOpenPositionsByRobot(ctx, robot.ID)
 	require.NoError(t, err)
 	assert.Empty(t, open)
 
 	// 3. MarkOpen: draft → open с простановкой open_order_id и opened_at.
-	require.NoError(t, stores.Positions.MarkOpen(ctx, draft.ID, "order-open", time.Now().UTC()))
+	require.NoError(t, positions.MarkOpen(ctx, draft.ID, "order-open", time.Now().UTC()))
 
-	openAfter, err := stores.Positions.GetOpenPositionsByRobot(ctx, robot.ID)
+	openAfter, err := positions.GetOpenPositionsByRobot(ctx, robot.ID)
 	require.NoError(t, err)
 	require.Len(t, openAfter, 1)
 	assert.Equal(t, PositionStatusOpen, openAfter[0].Status)
@@ -287,10 +290,10 @@ func TestPositionStore_TwoPhaseDraftToOpenAndAudit(t *testing.T) {
 	assert.Equal(t, "order-open", *openAfter[0].OpenOrderID)
 
 	// 4. Закрытие open → closed.
-	require.NoError(t, stores.Positions.ClosePosition(ctx, draft.ID, "order-close", time.Now().UTC()))
+	require.NoError(t, positions.ClosePosition(ctx, draft.ID, "order-close", time.Now().UTC()))
 
 	// 5. Аудит зафиксировал последовательность переходов (треб. 26e, AC-RACE.5).
-	events, err := stores.Positions.GetPositionEventsByPositionID(ctx, draft.ID)
+	events, err := positions.GetPositionEventsByPositionID(ctx, draft.ID)
 	require.NoError(t, err)
 	require.Len(t, events, 3, "создание + open + closed = 3 события")
 
@@ -310,10 +313,10 @@ func TestPositionStore_TwoPhaseDraftToOpenAndAudit(t *testing.T) {
 	assert.Equal(t, "order-close", *events[2].OrderID)
 
 	// 6. Счётчик по статусам (замена CountByIsOpen, [B]).
-	openN, err := stores.Positions.CountByStatus(ctx, PositionStatusOpen)
+	openN, err := positions.CountByStatus(ctx, PositionStatusOpen)
 	require.NoError(t, err)
 	assert.Zero(t, openN)
-	closedN, err := stores.Positions.CountByStatus(ctx, PositionStatusClosed)
+	closedN, err := positions.CountByStatus(ctx, PositionStatusClosed)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), closedN)
 }
@@ -325,24 +328,25 @@ func TestPositionStore_TransitionsIdempotentAndInvalid(t *testing.T) {
 	defer cleanup()
 
 	stores := NewStore(db)
+	positions := NewPositionStore(db)
 	ctx := context.Background()
 	robot := insertRobot(t, ctx, stores, "pos-idem")
 
 	pos := &FinamPosition{RobotID: robot.ID, Symbol: "CRU6@RTSX", Side: "BUY", Status: PositionStatusDraft, Exchange: "finam"}
-	require.NoError(t, stores.Positions.CreatePosition(ctx, pos))
+	require.NoError(t, positions.CreatePosition(ctx, pos))
 
 	// Идемпотентность: повторные MarkOpen/ClosePosition — no-op без дублей аудита.
-	require.NoError(t, stores.Positions.MarkOpen(ctx, pos.ID, "o1", time.Now().UTC()))
-	require.NoError(t, stores.Positions.MarkOpen(ctx, pos.ID, "o1", time.Now().UTC()))
-	require.NoError(t, stores.Positions.ClosePosition(ctx, pos.ID, "c1", time.Now().UTC()))
-	require.NoError(t, stores.Positions.ClosePosition(ctx, pos.ID, "c1", time.Now().UTC()))
+	require.NoError(t, positions.MarkOpen(ctx, pos.ID, "o1", time.Now().UTC()))
+	require.NoError(t, positions.MarkOpen(ctx, pos.ID, "o1", time.Now().UTC()))
+	require.NoError(t, positions.ClosePosition(ctx, pos.ID, "c1", time.Now().UTC()))
+	require.NoError(t, positions.ClosePosition(ctx, pos.ID, "c1", time.Now().UTC()))
 
-	events, err := stores.Positions.GetPositionEventsByPositionID(ctx, pos.ID)
+	events, err := positions.GetPositionEventsByPositionID(ctx, pos.ID)
 	require.NoError(t, err)
 	require.Len(t, events, 3, "повторные no-op не создают лишних событий аудита")
 
 	// Из закрытого состояния переход в open недопустим (AC-ERR.1).
-	err = stores.Positions.MarkOpen(ctx, pos.ID, "o2", time.Now().UTC())
+	err = positions.MarkOpen(ctx, pos.ID, "o2", time.Now().UTC())
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrPositionInvalidTransition)
 }
@@ -354,21 +358,22 @@ func TestPositionStore_MarkFailedFromDraft(t *testing.T) {
 	defer cleanup()
 
 	stores := NewStore(db)
+	positions := NewPositionStore(db)
 	ctx := context.Background()
 	robot := insertRobot(t, ctx, stores, "pos-fail")
 
 	pos := &FinamPosition{RobotID: robot.ID, Symbol: "CRU6@RTSX", Side: "BUY", Status: PositionStatusDraft, Exchange: "finam"}
-	require.NoError(t, stores.Positions.CreatePosition(ctx, pos))
+	require.NoError(t, positions.CreatePosition(ctx, pos))
 
-	require.NoError(t, stores.Positions.MarkFailed(ctx, pos.ID, "order-rejected"))
+	require.NoError(t, positions.MarkFailed(ctx, pos.ID, "order-rejected"))
 
-	failed, err := stores.Positions.GetPositionByID(ctx, pos.ID)
+	failed, err := positions.GetPositionByID(ctx, pos.ID)
 	require.NoError(t, err)
 	require.NotNil(t, failed)
 	assert.Equal(t, PositionStatusFailed, failed.Status)
 
 	// Переход из failed в open недопустим.
-	err = stores.Positions.MarkOpen(ctx, pos.ID, "o1", time.Now().UTC())
+	err = positions.MarkOpen(ctx, pos.ID, "o1", time.Now().UTC())
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrPositionInvalidTransition)
 }
@@ -378,6 +383,7 @@ func TestOrderStore_IdempotentByOrderID(t *testing.T) {
 	defer cleanup()
 
 	stores := NewStore(db)
+	orders := NewOrderStore(db)
 	ctx := context.Background()
 	robot := insertRobot(t, ctx, stores, "ord-robot")
 
@@ -390,7 +396,7 @@ func TestOrderStore_IdempotentByOrderID(t *testing.T) {
 		Quantity:       decimal.NewFromInt(1),
 		FilledQuantity:       decimal.NewFromInt(1),
 	}
-	ok, err := stores.Orders.CreateOrder(ctx, o)
+	ok, err := orders.CreateOrder(ctx, o)
 	require.NoError(t, err)
 	assert.True(t, ok, "первая вставка должна пройти")
 	require.NotEmpty(t, o.ID)
@@ -404,11 +410,11 @@ func TestOrderStore_IdempotentByOrderID(t *testing.T) {
 		Quantity:       decimal.NewFromInt(1),
 		FilledQuantity:       decimal.NewFromInt(1),
 	}
-	ok, err = stores.Orders.CreateOrder(ctx, dup)
+	ok, err = orders.CreateOrder(ctx, dup)
 	require.NoError(t, err)
 	assert.False(t, ok, "повторная вставка должна быть подавлена уникальным ключом")
 
-	got, err := stores.Orders.GetOrderByID(ctx, "exchange-order-1", "")
+	got, err := orders.GetOrderByID(ctx, "exchange-order-1", "")
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.Equal(t, o.ID, got.ID, "должна сохраниться ровно одна запись")

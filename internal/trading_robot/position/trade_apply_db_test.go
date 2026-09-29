@@ -22,6 +22,8 @@ import (
 // их единственный автор трейд-лента.
 func TestDB_ApplyTrade_RecalcPersist(t *testing.T) {
 	st, db := setupDBTestDB(t)
+	positions := store.NewPositionStore(db)
+	trades := store.NewTradeStore(db)
 	ctx := context.Background()
 
 	robot, err := st.Robots.CreateOrGetByName(ctx, &store.Robot{
@@ -47,7 +49,7 @@ func TestDB_ApplyTrade_RecalcPersist(t *testing.T) {
 		Exchange: "finam", OpenOrderID: ptrStr("o-open-db"), CloseOrderID: ptrStr("o-close-db"),
 		SignalEntryPrice: &entry, SignalExitPrice: &exit,
 	}
-	require.NoError(t, st.Positions.CreatePosition(ctx, p))
+	require.NoError(t, positions.CreatePosition(ctx, p))
 	// CreatePosition персистит open_order_id, но НЕ close_order_id/signal_exit_price (position_store.go:
 	// колонки INSERT — subset). Доставляем их напрямую, иначе выходной трейд не классифицируется
 	// (order_id != close_order_id → метрики NULL) и slippage_exit не вычисляется.
@@ -60,8 +62,8 @@ func TestDB_ApplyTrade_RecalcPersist(t *testing.T) {
 	lo.addOrderFilled(p.ID, "o-open-db", "BUY", 5)
 	lo.addOrderFilled(p.ID, "o-close-db", "SELL", 5)
 
-	book := NewPositionBook(st.Positions, lo, dbOrdersReader{}, testRisk(), nil, zap.NewNop())
-	book.SetTradeStore(st.Trades)
+	book := NewPositionBook(positions, lo, dbOrdersReader{}, testRisk(), nil, zap.NewNop())
+	book.SetTradeStore(trades)
 
 	label := robot.ID + ":" + p.ID + ":BUY"
 	require.NoError(t, book.ApplyTrade(ctx, tradeEvent("db-t1", "o-open-db", label, 100, 2, v1.Side_SIDE_BUY)))
@@ -69,12 +71,12 @@ func TestDB_ApplyTrade_RecalcPersist(t *testing.T) {
 	require.NoError(t, book.ApplyTrade(ctx, tradeEvent("db-t3", "o-close-db", robot.ID+":"+p.ID+":SELL", 200, 5, v1.Side_SIDE_SELL)))
 
 	// Трейды персистнуты в finam_trades (position_id NOT NULL).
-	tr, err := st.Trades.FindByPositionID(ctx, p.ID)
+	tr, err := trades.FindByPositionID(ctx, p.ID)
 	require.NoError(t, err)
 	require.Len(t, tr, 3, "три сделки в трейд-ленте")
 
 	// Агрегаты пересчитаны в БД на догоне.
-	got, err := st.Positions.GetPositionByID(ctx, p.ID)
+	got, err := positions.GetPositionByID(ctx, p.ID)
 	require.NoError(t, err)
 	require.NotNil(t, got.EntryFillPrice)
 	require.InDelta(t, 100.6, *got.EntryFillPrice, 1e-6, "VWAP входа из трейдов (100·2+101·3)/5")
@@ -95,6 +97,8 @@ func TestDB_ApplyTrade_RecalcPersist(t *testing.T) {
 // Финальное значение НЕ зависит от порядка прихода трейда и заявки.
 func TestDB_ApplyTrade_EntryBeforeOpenOrderID(t *testing.T) {
 	st, db := setupDBTestDB(t)
+	positions := store.NewPositionStore(db)
+	trades := store.NewTradeStore(db)
 	ctx := context.Background()
 
 	robot, err := st.Robots.CreateOrGetByName(ctx, &store.Robot{
@@ -120,41 +124,41 @@ func TestDB_ApplyTrade_EntryBeforeOpenOrderID(t *testing.T) {
 		RobotID: robot.ID, RunID: &run.ID, Symbol: testSymbol, Side: "BUY", Status: store.PositionStatusOpening,
 		Exchange: "finam", SignalEntryPrice: &sigEntry,
 	}
-	require.NoError(t, st.Positions.CreatePosition(ctx, p))
+	require.NoError(t, positions.CreatePosition(ctx, p))
 
 	// Локальные заявки — источник полноты закрывающей (инвариант §9).
 	lo := newFakeLocalOrders()
 	lo.addOrderFilled(p.ID, "o-open", "BUY", 5)
 	lo.addOrderFilled(p.ID, "o-close", "SELL", 5)
 
-	book := NewPositionBook(st.Positions, lo, dbOrdersReader{}, testRisk(), nil, zap.NewNop())
-	book.SetTradeStore(st.Trades)
+	book := NewPositionBook(positions, lo, dbOrdersReader{}, testRisk(), nil, zap.NewNop())
+	book.SetTradeStore(trades)
 
 	label := robot.ID + ":" + p.ID + ":BUY"
 	// (1) Трейд входа приходит РАНЬШЕ простановки open_order_id: сохраняется, классифицируется лениво.
 	require.NoError(t, book.ApplyTrade(ctx, tradeEvent("e1", "o-open", label, 100, 5, v1.Side_SIDE_BUY)))
-	tr, err := st.Trades.FindByPositionID(ctx, p.ID)
+	tr, err := trades.FindByPositionID(ctx, p.ID)
 	require.NoError(t, err)
 	require.Len(t, tr, 1, "трейд входа сохранён до простановки связи")
-	got, err := st.Positions.GetPositionByID(ctx, p.ID)
+	got, err := positions.GetPositionByID(ctx, p.ID)
 	require.NoError(t, err)
 	require.Nil(t, got.OpenOrderID, "предусловие AC-EDGE.1: связи open_order_id ещё НЕТ (трейд раньше заявки)")
 
 	// (2) MarkOpen проставляет open_order_id (связь). (В live-пути это делает стрим заявок.)
-	require.NoError(t, st.Positions.MarkOpen(ctx, p.ID, "o-open", time.Now().UTC()))
+	require.NoError(t, positions.MarkOpen(ctx, p.ID, "o-open", time.Now().UTC()))
 
 	// (3) Закрытие: closing + close_order_id, затем closed (статус-лента), сигнальная цена выхода.
 	sigExit := float64(200)
-	require.NoError(t, st.Positions.MarkClosing(ctx, p.ID, "o-close", time.Now().UTC()))
+	require.NoError(t, positions.MarkClosing(ctx, p.ID, "o-close", time.Now().UTC()))
 	_, err = db.Exec(`UPDATE finam_positions SET signal_exit_price=$1 WHERE id=$2`, sigExit, p.ID)
 	require.NoError(t, err)
-	require.NoError(t, st.Positions.ClosePosition(ctx, p.ID, "o-close", time.Now().UTC()))
+	require.NoError(t, positions.ClosePosition(ctx, p.ID, "o-close", time.Now().UTC()))
 
 	// (4) Приход трейда выхода по закрытой позиции → точка (а) догона: полный пересчёт классифицирует И вход
 	// (ранее сохранившийся), И выход по order_id↔open/close_order_id — порядок прихода не влияет на финал.
 	require.NoError(t, book.ApplyTrade(ctx, tradeEvent("e2", "o-close", robot.ID+":"+p.ID+":SELL", 200, 5, v1.Side_SIDE_SELL)))
 
-	got, err = st.Positions.GetPositionByID(ctx, p.ID)
+	got, err = positions.GetPositionByID(ctx, p.ID)
 	require.NoError(t, err)
 	require.Equal(t, store.PositionStatusClosed, got.Status)
 	require.NotNil(t, got.EntryFillPrice, "ранний трейд входа классифицирован в вход после простановки open_order_id")

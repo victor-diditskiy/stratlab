@@ -45,7 +45,7 @@ func TestTradeStore_Insert_And_FindByPositionID(t *testing.T) {
 	db, cleanup := setupTradeTestDB(t)
 	defer cleanup()
 
-	stores := NewStore(db)
+	stores := NewTradeStore(db)
 	ctx := context.Background()
 	robotID := uuid.NewString()
 	positionID := uuid.NewString()
@@ -58,11 +58,11 @@ func TestTradeStore_Insert_And_FindByPositionID(t *testing.T) {
 		Symbol: "CRU6@RTSX", Side: "BUY", Price: 123.45,
 		Size: decimal.NewFromFloat(2.5), TransactAt: at,
 	}
-	inserted, err := stores.Trades.Insert(ctx, tk)
+	inserted, err := stores.Insert(ctx, tk)
 	require.NoError(t, err)
 	assert.True(t, inserted, "первая вставка трейда должна пройти")
 
-	got, err := stores.Trades.FindByPositionID(ctx, positionID)
+	got, err := stores.FindByPositionID(ctx, positionID)
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	assert.Equal(t, "tr-1", got[0].TradeID)
@@ -109,7 +109,7 @@ func TestTradeStore_DuplicateTradeID_NoDuplicate(t *testing.T) {
 	db, cleanup := setupTradeTestDB(t)
 	defer cleanup()
 
-	stores := NewStore(db)
+	stores := NewTradeStore(db)
 	ctx := context.Background()
 	robotID := uuid.NewString()
 	positionID := uuid.NewString()
@@ -121,14 +121,14 @@ func TestTradeStore_DuplicateTradeID_NoDuplicate(t *testing.T) {
 			Price: 100, Size: decimal.NewFromInt(1), TransactAt: time.Now().UTC(),
 		}
 	}
-	inserted, err := stores.Trades.Insert(ctx, mk())
+	inserted, err := stores.Insert(ctx, mk())
 	require.NoError(t, err)
 	assert.True(t, inserted)
-	inserted, err = stores.Trades.Insert(ctx, mk())
+	inserted, err = stores.Insert(ctx, mk())
 	require.NoError(t, err)
 	assert.False(t, inserted, "повторный trade_id не создаёт дубль (DO NOTHING)")
 
-	got, err := stores.Trades.FindByPositionID(ctx, positionID)
+	got, err := stores.FindByPositionID(ctx, positionID)
 	require.NoError(t, err)
 	assert.Len(t, got, 1, "в позиции одна строка, несмотря на две вставки")
 }

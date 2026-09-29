@@ -203,10 +203,13 @@ func TestRenewLeases_ExtendAndPartial(t *testing.T) {
 	stores := NewStore(db)
 	ctx := context.Background()
 	robot := insertRobot(t, ctx, stores, "lease-renew")
+	// runB на ОТДЕЛЬНОМ роботе: два живых run на одного робота запрещены (robot_runs_one_live_per_robot),
+	// поэтому истёкший к продвижению run создаём на втором, не затрагивая живой runA.
+	robotB := insertRobot(t, ctx, stores, "lease-renew-b")
 
 	runA, err := stores.Runs.AcquireRun(ctx, robot.ID, "inst-1", testLeaseTTL, time.Now().UTC())
 	require.NoError(t, err)
-	runB, err := stores.Runs.AcquireRun(ctx, robot.ID, "inst-1", -time.Second, time.Now().UTC())
+	runB, err := stores.Runs.AcquireRun(ctx, robotB.ID, "inst-1", -time.Second, time.Now().UTC())
 	require.NoError(t, err)
 
 	// Непродлённый (истёкший) id не должен попасть в результат.
@@ -234,8 +237,10 @@ func TestSweepExpiredLeases(t *testing.T) {
 	ctx := context.Background()
 	robotA := insertRobot(t, ctx, stores, "sweep-a")
 	robotB := insertRobot(t, ctx, stores, "sweep-b")
+	robotC := insertRobot(t, ctx, stores, "sweep-c")
 
-	// Истёкший lease у A, живой у B, NULL-lease (lease-off) у C.
+	// Истёкший lease у A, живой у B, NULL-lease (lease-off) у C (три РАЗНЫХ робота — иначе один
+	// живой run на робота (robot_runs_one_live_per_robot) заблокирует INSERT второго для того же робота).
 	expired, err := stores.Runs.AcquireRun(ctx, robotA.ID, "i", -time.Second, time.Now().UTC())
 	require.NoError(t, err)
 	alive, err := stores.Runs.AcquireRun(ctx, robotB.ID, "i", testLeaseTTL, time.Now().UTC())
@@ -245,11 +250,11 @@ func TestSweepExpiredLeases(t *testing.T) {
 	require.NoError(t, db.QueryRowContext(ctx, `
 		UPDATE robot_runs SET lease_until = now() - interval '5 seconds' WHERE id = $1`, expired.ID).Err())
 
-	// NULL-lease run (lease-off).
-	off := &RobotRun{RobotID: robotA.ID, Status: RobotRunRunning, StartedAt: time.Now().UTC()}
+	// NULL-lease run (lease-off) у робота C.
+	off := &RobotRun{RobotID: robotC.ID, Status: RobotRunRunning, StartedAt: time.Now().UTC()}
 	require.NoError(t, db.QueryRowContext(ctx, `
 		INSERT INTO robot_runs (robot_id, status, started_at) VALUES ($1,$2,$3) RETURNING id`,
-		robotA.ID, string(RobotRunRunning), off.StartedAt).Scan(&off.ID))
+		robotC.ID, string(RobotRunRunning), off.StartedAt).Scan(&off.ID))
 
 	n, err := stores.Runs.SweepExpiredLeases(ctx)
 	require.NoError(t, err)
@@ -325,15 +330,17 @@ func TestAmIOwner(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, owner, "владелец running-run'а должен быть подтверждён")
 
-	// Истёкший lease → false (AC-EDGE.2).
-	expired, err := stores.Runs.AcquireRun(ctx, robot.ID, "inst-1", 100*time.Millisecond, time.Now().UTC())
-	require.NoError(t, err)
-	time.Sleep(200 * time.Millisecond)
-	owner, err = stores.Runs.AmIOwner(ctx, expired.ID, "inst-1")
+	// Истёкший lease → false (AC-EDGE.2). Один живой run на робота (robot_runs_one_live_per_robot):
+	// второй захват пока первый жив → ErrLeaseHeld, поэтому истекаем lease текущего живого run'а напрямую
+	// (полный эквивалент проверки, как инвалидация lease в бытовом сроке).
+	require.NoError(t, db.QueryRowContext(ctx, `
+		UPDATE robot_runs SET lease_until = now() - interval '2 seconds' WHERE id = $1`, run.ID).Err())
+	owner, err = stores.Runs.AmIOwner(ctx, run.ID, "inst-1")
 	require.NoError(t, err)
 	assert.False(t, owner, "run с истёкшим lease не принадлежит владельцу")
 
-	// После TakeRun-перехвата (смена владельца) старый владелец → false (AC-EDGE.3).
+	// После TakeRun-перехвата (смена владельца) старый владелец → false (AC-EDGE.3): AcquireRun зачищает
+	// живой run с истёкшим lease (run.ID) и создаёт новый для inst-2.
 	taken, err := stores.Runs.AcquireRun(ctx, robot.ID, "inst-2", testLeaseTTL, time.Now().UTC())
 	require.NoError(t, err)
 	owner, err = stores.Runs.AmIOwner(ctx, taken.ID, "inst-1")

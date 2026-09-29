@@ -2,6 +2,7 @@ package events
 
 import (
 	"context"
+	"sort"
 	"sync"
 	"time"
 
@@ -90,9 +91,17 @@ func (b *InMemoryBus) handlersOf(topic string) []Handler {
 	if len(m) == 0 {
 		return nil
 	}
+	// Доставка — в порядке регистрации (треб. 4, V-21): nextSubID монотонно растёт, поэтому сортируем
+	// ключи по id. Ранее обход map давал случайный порядок (Go-итерация map), что ломало
+	// TestPublish_HandlerError_ContinuesOthersAndReturnsError и контракт «в порядке регистрации».
+	ids := make([]uint64, 0, len(m))
+	for id := range m {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 	out := make([]Handler, 0, len(m))
-	for _, s := range m {
-		out = append(out, s.handler)
+	for _, id := range ids {
+		out = append(out, m[id].handler)
 	}
 	return out
 }

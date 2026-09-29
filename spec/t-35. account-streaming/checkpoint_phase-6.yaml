@@ -1,0 +1,22 @@
+# Checkpoint phase-6: Наблюдаемость (метрики + readiness)
+Задача: t-35. account-streaming
+Статус фазы: ✅ ВЫПОЛНЕНО
+Дата: 2026-09-26
+
+## Прогресс по задачам
+- task-6.1 (метрики): ✅ internal/monitoring/account_stream_metrics.go — AccountStreamMetrics
+  (trading_account_stream_{lost,reconnected,reconnect_exhausted}_total{account}); структурно реализует
+  контракт account_stream.AccountStreamMetrics без импорта пакета (нет цикла).
+- task-6.2 (readiness): ✅ internal/monitoring/health_registry.go — ProcessHealth.AccountStreamOK +
+  SetAccountStreamOK (по образцу TradeStreamOK, t-34), включён в ProcessHealth.Ready() (деградация /readyz).
+
+## Тесты
+- ✅ internal/monitoring/account_stream_metrics_test.go: эмиссия с {account} + структурный контракт.
+- ✅ internal/monitoring/health_registry_test.go: AccountStreamOK в Ready(); SetAccountStreamOK(false/true)
+  → /readyz KO/OK; liveness не затрагивается. Все — PASS.
+
+## Изменения в рамках фазы
+- Обновлён health_registry_test.go (добавлен AccountStreamOK в healthy-литералы + проверка setter).
+
+## Соответствие требованиям/AC/constraints
+- require 16; AC-HAPPY.8/9; constraints «Readiness» (по образцу t-34 TradeStreamOK), «Компоненты» (метрики).

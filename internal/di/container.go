@@ -9,6 +9,7 @@ import (
 
 	"github.com/pkg/errors"
 	finamclient "github.com/victor-diditskiy/finam-downloader/internal/finam/client"
+	"github.com/victor-diditskiy/finam-downloader/internal/account_stream"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/provider"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/order_stream"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
@@ -170,9 +171,30 @@ func (c *Container) LatestCandlesProvider() finamclient.LatestCandlesProvider {
 	return c.MustResolve("latestCandlesProvider").(finamclient.LatestCandlesProvider)
 }
 
-// Store возвращает корневой store-доступ (роботы, запуски, позиции, ордера) (t-20, R1–R3).
+// Deprecated: Store возвращает устаревший корневой store-доступ (роботы, запуски, отчёты).
+// Для позиций/ордеров/трейдов/исполнений используйте отдельные аксессоры Positions()/Orders()/Trades()/Executions().
 func (c *Container) Store() *store.Store {
 	return c.MustResolve("store").(*store.Store)
+}
+
+// Positions возвращает стор позиций (R3, самостоятельный — см. deprecated store.Store).
+func (c *Container) Positions() *store.PositionStore {
+	return c.MustResolve("positionStore").(*store.PositionStore)
+}
+
+// Orders возвращает стор ордеров (R3.3, самостоятельный).
+func (c *Container) Orders() *store.OrderStore {
+	return c.MustResolve("orderStore").(*store.OrderStore)
+}
+
+// Trades возвращает стор трейд-ленты (t-34, task-1.2; единый автор метрик).
+func (c *Container) Trades() *store.TradeStore {
+	return c.MustResolve("tradeStore").(*store.TradeStore)
+}
+
+// Executions возвращает стор исполнений (самостоятельный).
+func (c *Container) Executions() *store.ExecutionStore {
+	return c.MustResolve("executionStore").(*store.ExecutionStore)
 }
 
 // RobotService возвращает сервис жизненного цикла робота (t-20, R1).
@@ -198,4 +220,19 @@ func (c *Container) OrderStreamProvider() *order_stream.OrderStreamProvider {
 // TradeStreamProvider возвращает провайдер потока сделок счёта (t-34, фаза 6).
 func (c *Container) TradeStreamProvider() *order_stream.TradeStreamProvider {
 	return c.MustResolve("tradeStreamProvider").(*order_stream.TradeStreamProvider)
+}
+
+// AccountEvents возвращает стор журнала событий счёта (t-35, require 12, самостоятельный).
+func (c *Container) AccountEvents() *store.AccountEventStore {
+	return c.MustResolve("accountEventStore").(*store.AccountEventStore)
+}
+
+// AccountSnapshots возвращает стор снепшотов счёта (t-35, require 12, самостоятельный).
+func (c *Container) AccountSnapshots() *store.AccountSnapshotStore {
+	return c.MustResolve("accountSnapshotStore").(*store.AccountSnapshotStore)
+}
+
+// AccountStreamProvider возвращает провайдер потока счёта (t-35, за гейтом FINAM_API_KEY).
+func (c *Container) AccountStreamProvider() *account_stream.AccountStreamProvider {
+	return c.MustResolve("accountStreamProvider").(*account_stream.AccountStreamProvider)
 }

@@ -70,6 +70,9 @@ func (dbOrdersReader) GetOrders(context.Context, string) ([]BrokerOrder, error) 
 //   - после close — позиция переведена в closed, из in-memory канона удалена.
 func TestDB_AsyncWorker_OpenClosePersist(t *testing.T) {
 	st, db := setupDBTestDB(t)
+	positions := store.NewPositionStore(db)
+	ordStore := store.NewOrderStore(db)
+	trades := store.NewTradeStore(db)
 	ctx := context.Background()
 
 	// Регистрируем робота (избегаем возможных FK robot_id → robots).
@@ -93,10 +96,10 @@ func TestDB_AsyncWorker_OpenClosePersist(t *testing.T) {
 	// Композиция (как в main): общий Executor inline + фасад, владеющий воркером.
 	asyncBus := events.NewAsyncBus(ctx, zap.NewNop())
 	defer asyncBus.Close(ctx, 3*time.Second)
-	ex, err := executor.NewExecutor(dbPlacer{}, st.Orders, zap.NewNop())
+	ex, err := executor.NewExecutor(dbPlacer{}, ordStore, zap.NewNop())
 	require.NoError(t, err)
-	book := NewPositionBook(st.Positions, st.Orders, dbOrdersReader{}, testRisk(), nil, zap.NewNop())
-	book.SetTradeStore(st.Trades) // подтверждение close запускает recalc из трейд-ленты (единый автор)
+	book := NewPositionBook(positions, ordStore, dbOrdersReader{}, testRisk(), nil, zap.NewNop())
+	book.SetTradeStore(trades) // подтверждение close запускает recalc из трейд-ленты (единый автор)
 	f := NewRobotPositionFacade(book, asyncBus, ex, robot.ID, robot.Name, "acc-1", zap.NewNop())
 	f.SetRunID(run.ID)
 	require.NoError(t, f.Start())
@@ -107,7 +110,7 @@ func TestDB_AsyncWorker_OpenClosePersist(t *testing.T) {
 	require.NoError(t, asyncBus.Publish(ctx, robotOpenSignal(robot.ID, testSymbol, uuid.New())))
 	var openPos *store.FinamPosition
 	require.Eventually(t, func() bool {
-		ps, err := st.Positions.GetHeldPositionsByRobot(ctx, robot.ID)
+		ps, err := positions.GetHeldPositionsByRobot(ctx, robot.ID)
 		if err != nil || len(ps) != 1 {
 			return false
 		}
@@ -116,7 +119,7 @@ func TestDB_AsyncWorker_OpenClosePersist(t *testing.T) {
 	}, 3*time.Second, 20*time.Millisecond, "воркер размещает заявку и ставит opening в finam_positions")
 
 	// (1a) Заявка в БД свазана с позицией (finam_orders.position_id).
-	ord, err := st.Orders.GetOrdersByPositionID(ctx, openPos.ID)
+	ord, err := ordStore.GetOrdersByPositionID(ctx, openPos.ID)
 	require.NoError(t, err)
 	require.Len(t, ord, 1, "размещённая заявка персистнута и привязана к позиции")
 	require.NoError(t, book.ApplyOrderState(ctx, events.OrderStateEvent{
@@ -125,7 +128,7 @@ func TestDB_AsyncWorker_OpenClosePersist(t *testing.T) {
 		Status:  orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: openPos.Size.IntPart(),
 	}))
 	require.Eventually(t, func() bool {
-		p, err := st.Positions.GetOpenPositionsByRobot(ctx, robot.ID)
+		p, err := positions.GetOpenPositionsByRobot(ctx, robot.ID)
 		return err == nil && len(p) == 1
 	}, 3*time.Second, 20*time.Millisecond, "open должен быть персистнут в finam_positions (status open)")
 	openPos = f.GetPosition(testSymbol)
@@ -137,7 +140,7 @@ func TestDB_AsyncWorker_OpenClosePersist(t *testing.T) {
 	require.NoError(t, asyncBus.Publish(ctx, robotCloseSignal(robot.ID, openPos.ID, testSymbol, uuid.New())))
 	var closing *store.FinamPosition
 	require.Eventually(t, func() bool {
-		p, err := st.Positions.GetPositionByID(ctx, openPos.ID)
+		p, err := positions.GetPositionByID(ctx, openPos.ID)
 		if err != nil || p == nil || p.Status != store.PositionStatusClosing || p.CloseOrderID == nil {
 			return false
 		}
@@ -151,7 +154,7 @@ func TestDB_AsyncWorker_OpenClosePersist(t *testing.T) {
 		Status:  orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: closing.Size.IntPart(),
 	}))
 	require.Eventually(t, func() bool {
-		p, err := st.Positions.GetPositionByID(ctx, openPos.ID)
+		p, err := positions.GetPositionByID(ctx, openPos.ID)
 		return err == nil && p != nil && p.Status == store.PositionStatusClosed
 	}, 3*time.Second, 20*time.Millisecond, "close должен перевести позицию в closed в БД (стрим заявок)")
 	require.Nil(t, f.GetPosition(testSymbol), "позиция удалена из in-memory канона")
@@ -164,6 +167,8 @@ func TestDB_AsyncWorker_OpenClosePersist(t *testing.T) {
 // управления) (t-43, T-2).
 func TestDB_Restore_CloseOrderViaLocalFallback(t *testing.T) {
 	st, db := setupDBTestDB(t)
+	positions := store.NewPositionStore(db)
+	ordStore := store.NewOrderStore(db)
 	ctx := context.Background()
 
 	robot, err := st.Robots.CreateOrGetByName(ctx, &store.Robot{
@@ -184,24 +189,24 @@ func TestDB_Restore_CloseOrderViaLocalFallback(t *testing.T) {
 	// (1) Открытая позиция (сторона BUY) с реальной открывающей заявкой.
 	pos := &store.FinamPosition{RobotID: robot.ID, RunID: &run.ID, Symbol: testSymbol,
 		Side: "BUY", Status: store.PositionStatusDraft, Exchange: "finam"}
-	require.NoError(t, st.Positions.CreatePosition(ctx, pos))
+	require.NoError(t, positions.CreatePosition(ctx, pos))
 	openOrder := "open-" + pos.ID
-	require.NoError(t, st.Positions.MarkOpen(ctx, pos.ID, openOrder, time.Now().UTC()))
+	require.NoError(t, positions.MarkOpen(ctx, pos.ID, openOrder, time.Now().UTC()))
 
 	// (2) Локальная НЕисполненная закрывающая заявка (SELL), привязана позиции; брокерский срез пуст.
 	newStatus := orders.OrderStatus_ORDER_STATUS_NEW.String()
-	_, err = st.Orders.CreateOrder(ctx, &store.FinamOrder{
+	_, err = ordStore.CreateOrder(ctx, &store.FinamOrder{
 		OrderID: "close-" + pos.ID, PositionID: pos.ID, RobotID: &robot.ID, RunID: &run.ID,
 		Symbol: testSymbol, Side: "SELL", Quantity: decimal.NewFromInt(10), Status: &newStatus,
 	})
 	require.NoError(t, err)
 
 	// (3) Свежий сегмент (имитация рестарта), брокерские заявки недоступны — только локальный fallback.
-	book := NewPositionBook(st.Positions, st.Orders, dbOrdersReader{}, testRisk(), nil, zap.NewNop())
+	book := NewPositionBook(positions, ordStore, dbOrdersReader{}, testRisk(), nil, zap.NewNop())
 	seg := book.Segment(robot.ID)
 	require.NoError(t, seg.RestorePositions(ctx, run.ID, "acc-1", testSymbol))
 
-	stored, err := st.Positions.GetPositionByID(ctx, pos.ID)
+	stored, err := positions.GetPositionByID(ctx, pos.ID)
 	require.NoError(t, err)
 	require.Equal(t, store.PositionStatusClosing, stored.Status,
 		"рестарт-окно: локальная активная закрывающая заявка восстанавливает позицию в closing (не failed)")
@@ -217,6 +222,9 @@ func TestDB_Restore_CloseOrderViaLocalFallback(t *testing.T) {
 // процессный order-стрим доводит closing→closed → трейд-лента пишет агрегаты (profit/slippage) на догоне.
 func TestDB_LastDay_TradeFinalizedAfterRobotStop(t *testing.T) {
 	st, db := setupDBTestDB(t)
+	positions := store.NewPositionStore(db)
+	ordStore := store.NewOrderStore(db)
+	trades := store.NewTradeStore(db)
 	ctx := context.Background()
 
 	robot, err := st.Robots.CreateOrGetByName(ctx, &store.Robot{
@@ -236,10 +244,10 @@ func TestDB_LastDay_TradeFinalizedAfterRobotStop(t *testing.T) {
 
 	asyncBus := events.NewAsyncBus(ctx, zap.NewNop())
 	t.Cleanup(func() { _ = asyncBus.Close(ctx, 3*time.Second) })
-	ex, err := executor.NewExecutor(e2ePlacer{}, st.Orders, zap.NewNop())
+	ex, err := executor.NewExecutor(e2ePlacer{}, ordStore, zap.NewNop())
 	require.NoError(t, err)
-	book := NewPositionBook(st.Positions, st.Orders, dbOrdersReader{}, testRisk(), nil, zap.NewNop())
-	book.SetTradeStore(st.Trades)
+	book := NewPositionBook(positions, ordStore, dbOrdersReader{}, testRisk(), nil, zap.NewNop())
+	book.SetTradeStore(trades)
 	f := NewRobotPositionFacade(book, asyncBus, ex, robot.ID, robot.Name, "acc-1", zap.NewNop())
 	f.SetRunID(run.ID)
 	require.NoError(t, f.Start())
@@ -248,14 +256,14 @@ func TestDB_LastDay_TradeFinalizedAfterRobotStop(t *testing.T) {
 	require.NoError(t, asyncBus.Publish(ctx, e2eOpenSig(robot.ID, testSymbol, uuid.New(), 100)))
 	var openPos *store.FinamPosition
 	require.Eventually(t, func() bool {
-		ps, err := st.Positions.GetHeldPositionsByRobot(ctx, robot.ID)
+		ps, err := positions.GetHeldPositionsByRobot(ctx, robot.ID)
 		if err != nil || len(ps) != 1 || ps[0].SignalEntryPrice == nil {
 			return false
 		}
 		openPos = ps[0]
 		return true
 	}, 5*time.Second, 20*time.Millisecond, "воркер размещает и ставит opening")
-	posOrders, err := st.Orders.GetOrdersByPositionID(ctx, openPos.ID)
+	posOrders, err := ordStore.GetOrdersByPositionID(ctx, openPos.ID)
 	require.NoError(t, err)
 	require.Len(t, posOrders, 1)
 	require.NoError(t, book.ApplyOrderState(ctx, events.OrderStateEvent{
@@ -264,10 +272,10 @@ func TestDB_LastDay_TradeFinalizedAfterRobotStop(t *testing.T) {
 		Status:  orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: openPos.Size.IntPart(),
 	}))
 	require.Eventually(t, func() bool {
-		p, err := st.Positions.GetPositionByID(ctx, openPos.ID)
+		p, err := positions.GetPositionByID(ctx, openPos.ID)
 		return err == nil && p != nil && p.Status == store.PositionStatusOpen
 	}, 3*time.Second, 20*time.Millisecond, "open подтверждён стримом")
-	openPos, _ = st.Positions.GetPositionByID(ctx, openPos.ID)
+	openPos, _ = positions.GetPositionByID(ctx, openPos.ID)
 
 	// (2) Трейд входа — база для profit на закрытии.
 	require.NoError(t, book.ApplyTrade(ctx, tradeEvent("ld-e1", posOrders[0].OrderID, robot.ID+":"+openPos.ID+":BUY", 100, 4, v1.Side_SIDE_BUY)))
@@ -276,7 +284,7 @@ func TestDB_LastDay_TradeFinalizedAfterRobotStop(t *testing.T) {
 	require.NoError(t, asyncBus.Publish(ctx, e2eCloseSig(robot.ID, openPos.ID, testSymbol, uuid.New(), 200)))
 	var closing *store.FinamPosition
 	require.Eventually(t, func() bool {
-		p, err := st.Positions.GetPositionByID(ctx, openPos.ID)
+		p, err := positions.GetPositionByID(ctx, openPos.ID)
 		if err != nil || p == nil || p.Status != store.PositionStatusClosing || p.CloseOrderID == nil {
 			return false
 		}
@@ -297,13 +305,13 @@ func TestDB_LastDay_TradeFinalizedAfterRobotStop(t *testing.T) {
 		Status:  orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: closing.Size.IntPart(),
 	}))
 	require.Eventually(t, func() bool {
-		p, err := st.Positions.GetPositionByID(ctx, openPos.ID)
+		p, err := positions.GetPositionByID(ctx, openPos.ID)
 		return err == nil && p != nil && p.Status == store.PositionStatusClosed
 	}, 3*time.Second, 20*time.Millisecond, "даже после Stop воркера позиция доходит до closed")
 
 	// (6) Трейд-лента пишет агрегаты НА ДОГОНЕ (трейд выхода по close_order_id), независимо от воркера.
 	require.NoError(t, book.ApplyTrade(ctx, tradeEvent("ld-x1", closeOrderID, robot.ID+":"+openPos.ID+":SELL", 200, 4, v1.Side_SIDE_SELL)))
-	final, _ := st.Positions.GetPositionByID(ctx, openPos.ID)
+	final, _ := positions.GetPositionByID(ctx, openPos.ID)
 	require.NotNil(t, final.EntryFillPrice)
 	require.InEpsilon(t, 100.0, *final.EntryFillPrice, 1e-9)
 	require.NotNil(t, final.ExitFillPrice)
@@ -316,6 +324,9 @@ func TestDB_LastDay_TradeFinalizedAfterRobotStop(t *testing.T) {
 // = close-цена свечи форс-решения (не 0/nil); расхождение с фактическим исполнением — норма, не сверка.
 func TestDB_ForceClose_WritesSignalExitPrice(t *testing.T) {
 	st, db := setupDBTestDB(t)
+	positions := store.NewPositionStore(db)
+	ordStore := store.NewOrderStore(db)
+	trades := store.NewTradeStore(db)
 	ctx := context.Background()
 
 	robot, err := st.Robots.CreateOrGetByName(ctx, &store.Robot{
@@ -334,10 +345,10 @@ func TestDB_ForceClose_WritesSignalExitPrice(t *testing.T) {
 
 	asyncBus := events.NewAsyncBus(ctx, zap.NewNop())
 	t.Cleanup(func() { _ = asyncBus.Close(ctx, 3*time.Second) })
-	ex, err := executor.NewExecutor(e2ePlacer{}, st.Orders, zap.NewNop())
+	ex, err := executor.NewExecutor(e2ePlacer{}, ordStore, zap.NewNop())
 	require.NoError(t, err)
-	book := NewPositionBook(st.Positions, st.Orders, dbOrdersReader{}, testRisk(), nil, zap.NewNop())
-	book.SetTradeStore(st.Trades)
+	book := NewPositionBook(positions, ordStore, dbOrdersReader{}, testRisk(), nil, zap.NewNop())
+	book.SetTradeStore(trades)
 	f := NewRobotPositionFacade(book, asyncBus, ex, robot.ID, robot.Name, "acc-1", zap.NewNop())
 	f.SetRunID(run.ID)
 	require.NoError(t, f.Start())
@@ -346,14 +357,14 @@ func TestDB_ForceClose_WritesSignalExitPrice(t *testing.T) {
 	require.NoError(t, asyncBus.Publish(ctx, e2eOpenSig(robot.ID, testSymbol, uuid.New(), 100)))
 	var openPos *store.FinamPosition
 	require.Eventually(t, func() bool {
-		ps, err := st.Positions.GetHeldPositionsByRobot(ctx, robot.ID)
+		ps, err := positions.GetHeldPositionsByRobot(ctx, robot.ID)
 		if err != nil || len(ps) != 1 {
 			return false
 		}
 		openPos = ps[0]
 		return true
 	}, 5*time.Second, 20*time.Millisecond, "opening")
-	posOrders, err := st.Orders.GetOrdersByPositionID(ctx, openPos.ID)
+	posOrders, err := ordStore.GetOrdersByPositionID(ctx, openPos.ID)
 	require.NoError(t, err)
 	require.Len(t, posOrders, 1)
 	require.NoError(t, book.ApplyOrderState(ctx, events.OrderStateEvent{
@@ -362,7 +373,7 @@ func TestDB_ForceClose_WritesSignalExitPrice(t *testing.T) {
 		Status:  orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: openPos.Size.IntPart(),
 	}))
 	require.Eventually(t, func() bool {
-		p, err := st.Positions.GetPositionByID(ctx, openPos.ID)
+		p, err := positions.GetPositionByID(ctx, openPos.ID)
 		return err == nil && p != nil && p.Status == store.PositionStatusOpen
 	}, 3*time.Second, 20*time.Millisecond, "open")
 
@@ -371,7 +382,7 @@ func TestDB_ForceClose_WritesSignalExitPrice(t *testing.T) {
 	require.NoError(t, asyncBus.Publish(ctx, e2eCloseSig(robot.ID, openPos.ID, testSymbol, uuid.New(), forcePrice)))
 	var closing *store.FinamPosition
 	require.Eventually(t, func() bool {
-		p, err := st.Positions.GetPositionByID(ctx, openPos.ID)
+		p, err := positions.GetPositionByID(ctx, openPos.ID)
 		if err != nil || p == nil || p.Status != store.PositionStatusClosing || p.SignalExitPrice == nil {
 			return false
 		}
@@ -385,6 +396,9 @@ func TestDB_ForceClose_WritesSignalExitPrice(t *testing.T) {
 // ДО создания позиции/заявки → полный no-op лент: ни finam_positions, ни finam_orders, ни finam_trades.
 func TestDB_LastDayGate_NoOpOnLents(t *testing.T) {
 	st, db := setupDBTestDB(t)
+	positions := store.NewPositionStore(db)
+	ordStore := store.NewOrderStore(db)
+	trades := store.NewTradeStore(db)
 	ctx := context.Background()
 
 	robot, err := st.Robots.CreateOrGetByName(ctx, &store.Robot{
@@ -400,11 +414,11 @@ func TestDB_LastDayGate_NoOpOnLents(t *testing.T) {
 
 	asyncBus := events.NewAsyncBus(ctx, zap.NewNop())
 	t.Cleanup(func() { _ = asyncBus.Close(ctx, 3*time.Second) })
-	ex, err := executor.NewExecutor(e2ePlacer{}, st.Orders, zap.NewNop())
+	ex, err := executor.NewExecutor(e2ePlacer{}, ordStore, zap.NewNop())
 	require.NoError(t, err)
 	// Книжный gate возвращает «последний день обращения» → open отклоняется ДО draft.
-	book := NewPositionBook(st.Positions, st.Orders, dbOrdersReader{}, testRisk(), &stubLastDayGate{lastDay: true}, zap.NewNop())
-	book.SetTradeStore(st.Trades)
+	book := NewPositionBook(positions, ordStore, dbOrdersReader{}, testRisk(), &stubLastDayGate{lastDay: true}, zap.NewNop())
+	book.SetTradeStore(trades)
 	f := NewRobotPositionFacade(book, asyncBus, ex, robot.ID, robot.Name, "acc-1", zap.NewNop())
 	f.SetRunID("")
 	require.NoError(t, f.Start())
@@ -413,10 +427,10 @@ func TestDB_LastDayGate_NoOpOnLents(t *testing.T) {
 	// Даём воркеру обработать отказ, затем проверяем полный no-op лент.
 	time.Sleep(300 * time.Millisecond)
 
-	drafts, err := st.Positions.GetDraftPositionsByRobot(ctx, robot.ID)
+	drafts, err := positions.GetDraftPositionsByRobot(ctx, robot.ID)
 	require.NoError(t, err)
 	require.Empty(t, drafts, "last_day_no_open не создаёт draft в finam_positions")
-	held, err := st.Positions.GetHeldPositionsByRobot(ctx, robot.ID)
+	held, err := positions.GetHeldPositionsByRobot(ctx, robot.ID)
 	require.NoError(t, err)
 	require.Empty(t, held, "нет held-позиций после отказа gate")
 

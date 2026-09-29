@@ -45,6 +45,7 @@ func TestGetGeneralReportsV2_Functional(t *testing.T) {
 	}
 
 	st := store.NewStore(db)
+	execs := store.NewExecutionStore(db)
 	ctx := context.Background()
 
 	// Создаем execution с parameters (JSONB)
@@ -58,7 +59,7 @@ func TestGetGeneralReportsV2_Functional(t *testing.T) {
 			"keep_period": []string{"3"},
 		},
 	}
-	createdExec, err := st.Executions.CreateExecution(ctx, exec)
+	createdExec, err := execs.CreateExecution(ctx, exec)
 	require.NoError(t, err)
 
 	// Сохраняем отчет
@@ -263,6 +264,7 @@ func TestGetGeneralReportsV2_ParametersFilter(t *testing.T) {
 	}
 
 	st := store.NewStore(db)
+	execs := store.NewExecutionStore(db)
 	ctx := context.Background()
 
 	// Создаем executions с разными parameters
@@ -275,7 +277,7 @@ func TestGetGeneralReportsV2_ParametersFilter(t *testing.T) {
 			"ts": []string{"futures"},
 		},
 	}
-	createdExec1, err := st.Executions.CreateExecution(ctx, exec1)
+	createdExec1, err := execs.CreateExecution(ctx, exec1)
 	require.NoError(t, err)
 
 	exec2 := &store.TradingSystemExecution{
@@ -287,7 +289,7 @@ func TestGetGeneralReportsV2_ParametersFilter(t *testing.T) {
 			"ts": []string{"options"},
 		},
 	}
-	createdExec2, err := st.Executions.CreateExecution(ctx, exec2)
+	createdExec2, err := execs.CreateExecution(ctx, exec2)
 	require.NoError(t, err)
 
 	// Сохраняем отчеты
@@ -450,6 +452,7 @@ func TestGetGeneralReportsV2_DateFilter(t *testing.T) {
 	}
 
 	st := store.NewStore(db)
+	execs := store.NewExecutionStore(db)
 	ctx := context.Background()
 
 	// Создаем execution в определенном диапазоне дат
@@ -460,7 +463,7 @@ func TestGetGeneralReportsV2_DateFilter(t *testing.T) {
 		ToDate:         time.Date(2024, 6, 30, 0, 0, 0, 0, time.UTC),
 		Parameters:     map[string]any{},
 	}
-	createdExec, err := st.Executions.CreateExecution(ctx, exec)
+	createdExec, err := execs.CreateExecution(ctx, exec)
 	require.NoError(t, err)
 
 	reportData := &store.GeneralReportData{
@@ -619,6 +622,7 @@ func TestGetGeneralReportsV2_ResponseFormat(t *testing.T) {
 	}
 
 	st := store.NewStore(db)
+	execs := store.NewExecutionStore(db)
 	ctx := context.Background()
 
 	exec := &store.TradingSystemExecution{
@@ -628,7 +632,7 @@ func TestGetGeneralReportsV2_ResponseFormat(t *testing.T) {
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 		Parameters:     map[string]any{},
 	}
-	createdExec, err := st.Executions.CreateExecution(ctx, exec)
+	createdExec, err := execs.CreateExecution(ctx, exec)
 	require.NoError(t, err)
 
 	reportData := &store.GeneralReportData{

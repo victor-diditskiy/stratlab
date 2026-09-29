@@ -19,19 +19,24 @@
 - `internal/account_stream/account_stream_provider.go` — `AccountStreamProvider`: каркас
   `order_stream_provider` (Start/Stop/подписка через очередь+воркер/reconnect/onLost/метрики),
   `ReconnectConfig{1s,30s,MaxAttempts=5}`, `WithReconnect/WithClock/WithLogger`, setter метрик.
-- `internal/account_stream/state.go` — доменные `AccountState`/`AccountEvent` (нормализованный
-  срез: equity, unrealized_profit, positions[], cash[], portfolio{MCT игнор}). Детерминированная
+- `internal/account_stream/state.go` — доменный `AccountState` (нормализованный срез: equity,
+  unrealized_profit, positions[], cash[], portfolio{MCT игнор}) + сериализация/детектор. Детерминированная
   сериализация (стабильный порядок, decimal как строка) — чтобы «снепшот = payload события».
+  `AccountEvent` (bus-событие, `Event.Topic()`) — в `internal/events` по образцу `PositionEvent` (require 17).
 - `internal/account_stream/reducer.go` — редуктор: одиночный воркер на счёт, синхронная запись
   в store; гидрация lastSeq/lastState при старте (снепшот+MAX(seq)); детектор изменений
   (дедуп, мультимножество, порог, смена ветки); генерация `seq`.
 - `internal/store/account_event.go` — сущности `AccountEvent`/`AccountSnapshot`.
 - `internal/store/account_event_store.go` — `AccountEventStore` (inTx: insert event + upsert
-  snapshot одной транзакцией; ListEvents/Replay/GetLatestSnapshot/maxSeq).
+  snapshot одной транзакцией; ListEvents/Replay/GetLatestSnapshot/maxSeq), а также
+  `AccountSnapshotStore`. Оба — **самостоятельные сторы** (по конвенции выделения из deprecated
+  `store.Store`, как `Positions`/`Orders`/`Trades`/`Executions`): в `store.Store` не добавляются.
 - `internal/monitoring/account_stream_metrics.go` — `AccountStreamMetrics`
   (`trading_account_stream_{lost,reconnected,reconnect_exhausted}_total{account}`).
-- `migrations/20260916000001_create_account_events.sql`,
-  `migrations/20260916000002_create_account_snapshots.sql`.
+- `migrations/20260926000001_create_account_events.sql`,
+  `migrations/20260926000002_create_account_snapshots.sql`
+  (префикс строго выше последней применённой миграции — `20260925000001`; `20260916...` занят
+  `add_finam_orders_exec_id.sql`, goose требует монотонный рост версий).
 
 **Изменить:**
 - `internal/finam/client/services.go` — **НЕ расширяем** `AccountService` (унарный) — AC-HAPPY.1;
@@ -39,7 +44,8 @@
   образцу `OrderStreaming`, который живёт в `order_stream`). `services.go` в этой задаче не меняем.
 - `internal/di/factory.go` — в finam-блоке (за гейтом `FINAM_API_KEY`) создать и зарегистрировать
   `accountStreamProvider`.
-- `internal/di/container.go` — типизированный доступ `AccountStreamProvider()`.
+- `internal/di/container.go` — типизированный доступ `AccountStreamProvider()`, а также
+  `AccountEvents()`/`AccountSnapshots()` (самостоятельные сторы счёта).
 - `internal/di/robot_process.go` — старт `accountStreamProvider.Start(accountID, onLost)` рядом с
   `orderStreamProvider.Start(...)`; onLost учёта — независимый (счёт-лог не трогает гейты заявок).
 - `cmd/trading_robot/main.go` — `proc.AccountStream.Stop()` при остановке (после/рядом с ордерным).
@@ -50,16 +56,32 @@
   (после гидрации `MAX(seq)+1`), НЕ через SQL-последовательность — AC-HAPPY.7/AC-EDGE.
 - **Атомарность:** событие + снепшот пишутся **в одной транзакции** (`inTx`); частичная запись
   невозможна — AC-HAPPY.2/AC-ERR.2.
-- **Гидрация:** при старте редуктор читает снепшот (lastState) и `MAX(seq)` (lastSeq); если снепшота
-  нет — lastState = nil, lastSeq = MAX(seq); дедуп от восстановленного. — AC-HAPPY.7/AC-EDGE.4.
+- **Гидрация:** при старте редуктор читает `lastState` через `GetLatestSnapshot` (self-heal: при потере
+  снепшота — ребилд от `MAX(seq)`, AC-EDGE.4) и `lastSeq = MAX(seq)` из `account_events` (0 при пустом
+  журнале). `lastState` — payload снепшота, для дедупа; `nil` только при действительно пустом журнале.
+  Дедуп от восстановленного состояния; гидрация через `GetLatestSnapshot` исключает дубль-событие на
+  первом кадре после рестарта в lost-snapshot-кейсе (AC-EDGE.6). Устойчиво к «отстающему» снепшоту. —
+  AC-HAPPY.7/AC-EDGE.4/AC-EDGE.6.
 - **Нормализация:** `occurred_at := time.Now()` ставится в reducer при получении кадра (proto не даёт
   времени среза) — require 12. Деньги: decimal — shopspring (числовое сравнение, не строковое);
   money → `{currency, units, nanos}`, значение = Units + Nanos/1e9. Никакого float — AC-HAPPY.5.
-- **Порог позиций:** параметр редуктора `PriceThreshold` (shopspring), дефолт `0` (точное числовое
-  сравнение); ненулевой дефолт для подавления price-jitter — настройкой. `quantity`/`average_price`
-  — всегда изменение — AC-EDGE.1.
+- **Nil-нормализация:** все числовые указатели nil → нулевое `0` (по валюте для money); nil-срезы
+  `positions`/`cash` → пустой `[]`; отсутствие ветки `portfolio` → состояние «нет ветки». Детерминизм
+  сравнения и «снепшот = payload события» — require 15, бюджет детектора не зависит от пустых полей брокера.
+- **Пороги точности (параметры, конвенция t-34 R4.2/§9):**
+  - `PriceTolerance` (shopspring) — общий денежный/ценовой эпсилон для `equity`/`unrealized_profit`,
+    активной ветки `portfolio` и `cash` (по валюте); дефолт `1e-6`;
+  - `PriceThreshold` (shopspring) — эпсилон для ценовых/пл-полей позиции (`unrealized_pnl`, а также
+    `maintenance_margin`/`daily_pnl`); дефолт `0` (точное сравнение), ненулевой — настройкой против
+    price-jitter. `quantity`/`average_price` — всегда изменение (порог не применяется) — AC-EDGE.1.
+  - **`current_price` позиции в детекторе изменений НЕ участвует** (игнорируется) — это котировочный шум
+    без экономического сигнала; экономический срез (equity/маржа) уже выражен в top-level
+    `equity`/`unrealized_profit`. Событие создаётся только при изменении остальных полей (в т.ч. изменение
+    только `current_price` на флэте не пишет событие) — против price-jitter на неподерживаемых/флэтовых позициях.
 - **Провайдер/реконнект:** владелец — провайдер (решение (а)); onLost учёта — собственный колбэк,
   НЕ задевает reconciled-гейты заявок (у счёт-лога нет реконсиляции позиций) — AC-ERR.1/AC-HAPPY.8.
+- **Readiness:** по образцу t-34 — флаг `AccountStreamOK` в `ProcessHealth` + `SetAccountStreamOK` на
+  reconnect/onLost (деградация `/readyz`, liveness зелёный) — require 16.
 
 ### Тестирование
 
@@ -76,7 +98,7 @@
 **Создать:** `internal/account_stream/*` (streaming, provider, state, reducer),
 `internal/store/{account_event.go, account_event_store.go}`,
 `internal/monitoring/account_stream_metrics.go`,
-`migrations/2026091600000{1,2}_*.sql`.
+`migrations/2026092600000{1,2}_*.sql`.
 
 **Изменить:** `internal/di/{factory.go, container.go, robot_process.go}`, `cmd/trading_robot/main.go`
 (+ при необходимости конфиг порога редуктора).

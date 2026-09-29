@@ -9,7 +9,7 @@ import (
 // TestSupervisorMetrics_Emits проверяет, что control-plane коллекторы супервизора (t-26, AC-HAPPY.3)
 // экспонируются в /metrics, а ClearRobot убирает label-сет удалённого робота (AC-HAPPY.16, J.30).
 func TestSupervisorMetrics_Emits(t *testing.T) {
-	m := NewMetrics(nil)
+	m := NewMetrics(nil, nil)
 	sm := m.NewSupervisorMetrics()
 
 	sm.Reconcile("ok", 0.01)
@@ -45,4 +45,33 @@ func TestSupervisorMetrics_Emits(t *testing.T) {
 	assertAbsentMetric(t, body2, "trading_robot_active")
 	assertAbsentMetric(t, body2, "trading_robot_desired_running")
 	assertAbsentMetric(t, body2, "trading_robot_restart_backoff_seconds")
+}
+
+// TestSupervisorMetrics_RetryGauges (t-37 R7, AC-HAPPY.7/EDGE.7): флап при желаемом running виден per-робот
+// gauge'ами in_retry/retry_budget_remaining; ClearRobot чистит их label-сеты (J.30), не вводя процессный
+// флаг /readyz-гейт (R8).
+func TestSupervisorMetrics_RetryGauges(t *testing.T) {
+	m := NewMetrics(nil, nil)
+	sm := m.NewSupervisorMetrics()
+
+	sm.SetInRetry("r1", 1)
+	sm.SetRetryBudget("r1", 3)
+	sm.SetInRetry("r2", 1)
+	sm.SetRetryBudget("r2", 1)
+
+	body := getBody(t, m.Handler())
+	assert.Contains(t, body, `trading_robot_in_retry{robot="r1"} 1`)
+	assert.Contains(t, body, `trading_robot_retry_budget_remaining{robot="r1"} 3`)
+	assert.Contains(t, body, `trading_robot_in_retry{robot="r2"} 1`)
+	assert.Contains(t, body, `trading_robot_retry_budget_remaining{robot="r2"} 1`)
+
+	// AC-HAPPY.7: флап не гейтит /readyz и не вводит процессный gauge any_in_retry.
+	assertAbsentMetric(t, body, "trading_robot_any_in_retry")
+
+	// AC-EDGE.7/J.30: чистка label-сетов удалённого робота (очищаем обоих — после r1 остаётся r2).
+	sm.ClearRobot("r1")
+	sm.ClearRobot("r2")
+	body2 := getBody(t, m.Handler())
+	assertAbsentMetric(t, body2, "trading_robot_in_retry")
+	assertAbsentMetric(t, body2, "trading_robot_retry_budget_remaining")
 }

@@ -64,6 +64,7 @@ func TestMetricsFilterV2_ProfitPercent(t *testing.T) {
 			defer db.Close()
 
 			store := NewStore(db)
+			execs := NewExecutionStore(db)
 			ctx := context.Background()
 
 			uniqueSuffix := time.Now().UnixNano()
@@ -78,7 +79,7 @@ func TestMetricsFilterV2_ProfitPercent(t *testing.T) {
 					FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 					ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 				}
-				createdExec, _ := store.Executions.CreateExecution(ctx, exec)
+				createdExec, _ := execs.CreateExecution(ctx, exec)
 				store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
 					ProfitPercent: profit,
 				})
@@ -155,6 +156,7 @@ func TestMetricsFilterV2_AnnualReturn(t *testing.T) {
 			defer db.Close()
 
 			store := NewStore(db)
+			execs := NewExecutionStore(db)
 			ctx := context.Background()
 
 			uniqueSuffix := time.Now().UnixNano()
@@ -169,7 +171,7 @@ func TestMetricsFilterV2_AnnualReturn(t *testing.T) {
 					FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 					ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 				}
-				createdExec, _ := store.Executions.CreateExecution(ctx, exec)
+				createdExec, _ := execs.CreateExecution(ctx, exec)
 				store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
 					AnnualReturn: val,
 				})
@@ -233,6 +235,7 @@ func TestMetricsFilterV2_AvgProfitPercent(t *testing.T) {
 			defer db.Close()
 
 			store := NewStore(db)
+			execs := NewExecutionStore(db)
 			ctx := context.Background()
 
 			uniqueSuffix := time.Now().UnixNano()
@@ -247,7 +250,7 @@ func TestMetricsFilterV2_AvgProfitPercent(t *testing.T) {
 					FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 					ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 				}
-				createdExec, _ := store.Executions.CreateExecution(ctx, exec)
+				createdExec, _ := execs.CreateExecution(ctx, exec)
 				store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
 					AvgProfitPercent: val,
 				})
@@ -317,6 +320,7 @@ func TestMetricsFilterV2_DealCount(t *testing.T) {
 			defer db.Close()
 
 			store := NewStore(db)
+			execs := NewExecutionStore(db)
 			ctx := context.Background()
 
 			uniqueSuffix := time.Now().UnixNano()
@@ -331,7 +335,7 @@ func TestMetricsFilterV2_DealCount(t *testing.T) {
 					FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 					ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 				}
-				createdExec, _ := store.Executions.CreateExecution(ctx, exec)
+				createdExec, _ := execs.CreateExecution(ctx, exec)
 				store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
 					DealCount: val,
 				})
@@ -407,6 +411,7 @@ func TestMetricsFilterV2_ProfitFactor(t *testing.T) {
 			defer db.Close()
 
 			store := NewStore(db)
+			execs := NewExecutionStore(db)
 			ctx := context.Background()
 
 			uniqueSuffix := time.Now().UnixNano()
@@ -421,7 +426,7 @@ func TestMetricsFilterV2_ProfitFactor(t *testing.T) {
 					FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 					ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 				}
-				createdExec, _ := store.Executions.CreateExecution(ctx, exec)
+				createdExec, _ := execs.CreateExecution(ctx, exec)
 				store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
 					ProfitFactor: val,
 				})
@@ -497,6 +502,7 @@ func TestMetricsFilterV2_RecoveryFactor(t *testing.T) {
 			defer db.Close()
 
 			store := NewStore(db)
+			execs := NewExecutionStore(db)
 			ctx := context.Background()
 
 			uniqueSuffix := time.Now().UnixNano()
@@ -511,7 +517,7 @@ func TestMetricsFilterV2_RecoveryFactor(t *testing.T) {
 					FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 					ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 				}
-				createdExec, _ := store.Executions.CreateExecution(ctx, exec)
+				createdExec, _ := execs.CreateExecution(ctx, exec)
 				store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
 					RecoveryFactor: val,
 				})
@@ -575,6 +581,7 @@ func TestMetricsFilterV2_MaxDrawdownPercent(t *testing.T) {
 			defer db.Close()
 
 			store := NewStore(db)
+			execs := NewExecutionStore(db)
 			ctx := context.Background()
 
 			uniqueSuffix := time.Now().UnixNano()
@@ -589,7 +596,7 @@ func TestMetricsFilterV2_MaxDrawdownPercent(t *testing.T) {
 					FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 					ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 				}
-				createdExec, _ := store.Executions.CreateExecution(ctx, exec)
+				createdExec, _ := execs.CreateExecution(ctx, exec)
 				store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
 					MaxDrawdownPercent: val,
 				})
@@ -653,6 +660,7 @@ func TestMetricsFilterV2_FixedMaxDrawdownPercent(t *testing.T) {
 			defer db.Close()
 
 			store := NewStore(db)
+			execs := NewExecutionStore(db)
 			ctx := context.Background()
 
 			uniqueSuffix := time.Now().UnixNano()
@@ -667,7 +675,7 @@ func TestMetricsFilterV2_FixedMaxDrawdownPercent(t *testing.T) {
 					FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 					ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 				}
-				createdExec, _ := store.Executions.CreateExecution(ctx, exec)
+				createdExec, _ := execs.CreateExecution(ctx, exec)
 				store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
 					FixedMaxDrawdownPercent: val,
 				})
@@ -731,6 +739,7 @@ func TestMetricsFilterV2_MaxDrawdownPeriodDays(t *testing.T) {
 			defer db.Close()
 
 			store := NewStore(db)
+			execs := NewExecutionStore(db)
 			ctx := context.Background()
 
 			uniqueSuffix := time.Now().UnixNano()
@@ -745,7 +754,7 @@ func TestMetricsFilterV2_MaxDrawdownPeriodDays(t *testing.T) {
 					FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 					ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 				}
-				createdExec, _ := store.Executions.CreateExecution(ctx, exec)
+				createdExec, _ := execs.CreateExecution(ctx, exec)
 				store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
 					MaxDrawdownPeriodDays: val,
 				})
@@ -775,6 +784,7 @@ func TestMetricsFilterV2_CombinedFilters(t *testing.T) {
 	defer db.Close()
 
 	store := NewStore(db)
+	execs := NewExecutionStore(db)
 	ctx := context.Background()
 
 	uniqueSuffix := time.Now().UnixNano()
@@ -808,7 +818,7 @@ func TestMetricsFilterV2_CombinedFilters(t *testing.T) {
 			FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 			ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 		}
-		createdExec, _ := store.Executions.CreateExecution(ctx, exec)
+		createdExec, _ := execs.CreateExecution(ctx, exec)
 		store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
 			ProfitPercent:      td.profitPercent,
 			AnnualReturn:       td.annualReturn,

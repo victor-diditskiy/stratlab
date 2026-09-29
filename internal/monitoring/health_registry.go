@@ -38,12 +38,16 @@ type ProcessHealth struct {
 	// а liveness (/healthz) остаётся зелёной при живом процессе. Grace-граница — T-38/T-39.
 	TradeStreamOK bool // поток сделок счёта не исчерпал реконнекты
 	TradeLensOK   bool // трейд-лента сходится (нет застрявших unconverged-позиций дольше grace)
+	// t-35, require 16/AC-HAPPY.9: поток счёта (account-stream). AccountStreamOK=false при исчерпании
+	// реконнектов потока счёта (источника истины для риск-аллокации) → деградация /readyz; liveness
+	// (/healthz) остаётся зелёной при живом процессе (как TradeStreamOK).
+	AccountStreamOK bool // поток счёта не исчерпал реконнекты
 }
 
 // Ready возвращает true, только когда все критичные singleton'ы в норме.
 func (p ProcessHealth) Ready() bool {
 	return p.DBUp && p.BrokerOK && p.AsyncAlive && p.BookOK && p.ProviderOK && p.SupervisorAlive &&
-		p.TradeStreamOK && p.TradeLensOK
+		p.TradeStreamOK && p.TradeLensOK && p.AccountStreamOK
 }
 
 // HealthRegistry — общий реестр здоровья процесса (E.14). Потокобезопасен: слои публикуют из горутин.
@@ -181,6 +185,18 @@ func (h *HealthRegistry) SetTradeLensOK(ok bool) {
 	}
 	h.mu.Lock()
 	h.process.TradeLensOK = ok
+	h.mu.Unlock()
+}
+
+// SetAccountStreamOK обновляет готовность потока счёта (t-35, require 16/AC-HAPPY.9): false — поток
+// счёта исчерпал реконнекты (source_of_truth риск-аллокации потерян) → /readyz KO; true — успешный
+// (пере)подключание/норма. По образцу SetTradeStreamOK (t-34).
+func (h *HealthRegistry) SetAccountStreamOK(ok bool) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	h.process.AccountStreamOK = ok
 	h.mu.Unlock()
 }
 

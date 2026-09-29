@@ -66,6 +66,7 @@ func TestStore_SaveGeneralReport(t *testing.T) {
 	defer cleanup()
 
 	store := NewStore(db)
+	execs := NewExecutionStore(db)
 	ctx := context.Background()
 
 	// Create execution first
@@ -75,7 +76,7 @@ func TestStore_SaveGeneralReport(t *testing.T) {
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 	}
-	createdExec, err := store.Executions.CreateExecution(ctx, exec)
+	createdExec, err := execs.CreateExecution(ctx, exec)
 	require.NoError(t, err)
 
 	// Save general report
@@ -137,6 +138,7 @@ func TestStore_SaveCapitalReport(t *testing.T) {
 	defer cleanup()
 
 	store := NewStore(db)
+	execs := NewExecutionStore(db)
 	ctx := context.Background()
 
 	// Create execution first
@@ -146,7 +148,7 @@ func TestStore_SaveCapitalReport(t *testing.T) {
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 	}
-	createdExec, err := store.Executions.CreateExecution(ctx, exec)
+	createdExec, err := execs.CreateExecution(ctx, exec)
 	require.NoError(t, err)
 
 	// Save capital report
@@ -196,6 +198,7 @@ func TestStore_SaveDealListReport(t *testing.T) {
 	defer cleanup()
 
 	store := NewStore(db)
+	execs := NewExecutionStore(db)
 	ctx := context.Background()
 
 	// Create execution first
@@ -205,7 +208,7 @@ func TestStore_SaveDealListReport(t *testing.T) {
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 	}
-	createdExec, err := store.Executions.CreateExecution(ctx, exec)
+	createdExec, err := execs.CreateExecution(ctx, exec)
 	require.NoError(t, err)
 
 	// Save deal list report
@@ -285,6 +288,7 @@ func TestStore_SaveDivDispersionReport(t *testing.T) {
 	defer cleanup()
 
 	store := NewStore(db)
+	execs := NewExecutionStore(db)
 	ctx := context.Background()
 
 	// Create execution first
@@ -294,7 +298,7 @@ func TestStore_SaveDivDispersionReport(t *testing.T) {
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 	}
-	createdExec, err := store.Executions.CreateExecution(ctx, exec)
+	createdExec, err := execs.CreateExecution(ctx, exec)
 	require.NoError(t, err)
 
 	// Save div dispersion report
@@ -344,6 +348,7 @@ func TestStore_GetReportsByExecutionID(t *testing.T) {
 	defer cleanup()
 
 	store := NewStore(db)
+	execs := NewExecutionStore(db)
 	ctx := context.Background()
 
 	// Create execution first
@@ -353,7 +358,7 @@ func TestStore_GetReportsByExecutionID(t *testing.T) {
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 	}
-	createdExec, err := store.Executions.CreateExecution(ctx, exec)
+	createdExec, err := execs.CreateExecution(ctx, exec)
 	require.NoError(t, err)
 
 	// Save multiple reports (SaveGeneralReport saves to reports_general, not reports table)
@@ -386,6 +391,7 @@ func TestStore_GetReportNotFound(t *testing.T) {
 	defer cleanup()
 
 	store := NewStore(db)
+	execs := NewExecutionStore(db)
 	ctx := context.Background()
 
 	// Create execution first
@@ -395,7 +401,7 @@ func TestStore_GetReportNotFound(t *testing.T) {
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 	}
-	createdExec, err := store.Executions.CreateExecution(ctx, exec)
+	createdExec, err := execs.CreateExecution(ctx, exec)
 	require.NoError(t, err)
 
 	// Try to get non-existent report
@@ -414,6 +420,7 @@ func TestStore_ReportFindBy(t *testing.T) {
 	defer cleanup()
 
 	store := NewStore(db)
+	execs := NewExecutionStore(db)
 	labelStore := NewExecutionLabelStore(db)
 	ctx := context.Background()
 
@@ -424,7 +431,7 @@ func TestStore_ReportFindBy(t *testing.T) {
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 	}
-	createdExec, err := store.Executions.CreateExecution(ctx, exec)
+	createdExec, err := execs.CreateExecution(ctx, exec)
 	require.NoError(t, err)
 
 	// Create labels
@@ -498,6 +505,7 @@ func TestStore_FindGeneralByKeyset(t *testing.T) {
 	defer cleanup()
 
 	store := NewStore(db)
+	execs := NewExecutionStore(db)
 	ctx := context.Background()
 
 	// Use unique TS name to avoid conflicts with existing data
@@ -514,7 +522,7 @@ func TestStore_FindGeneralByKeyset(t *testing.T) {
 			FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 			ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 		}
-		createdExec, err := store.Executions.CreateExecution(ctx, exec)
+		createdExec, err := execs.CreateExecution(ctx, exec)
 		require.NoError(t, err)
 
 		// Small delay to ensure different created_at timestamps
@@ -603,6 +611,7 @@ func TestStore_FindGeneralByCursor(t *testing.T) {
 	defer cleanup()
 
 	store := NewStore(db)
+	execs := NewExecutionStore(db)
 	ctx := context.Background()
 
 	// Use unique TS name to avoid conflicts with existing data
@@ -619,7 +628,7 @@ func TestStore_FindGeneralByCursor(t *testing.T) {
 			FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 			ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 		}
-		createdExec, err := store.Executions.CreateExecution(ctx, exec)
+		createdExec, err := execs.CreateExecution(ctx, exec)
 		require.NoError(t, err)
 
 		// Small delay to ensure different created_at timestamps
@@ -680,6 +689,7 @@ func TestStore_FindGeneralByV2(t *testing.T) {
 	defer cleanup()
 
 	store := NewStore(db)
+	execs := NewExecutionStore(db)
 	ctx := context.Background()
 
 	// Используем уникальный TS name
@@ -702,7 +712,7 @@ func TestStore_FindGeneralByV2(t *testing.T) {
 			ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 			Parameters:     params,
 		}
-		createdExec, err := store.Executions.CreateExecution(ctx, exec)
+		createdExec, err := execs.CreateExecution(ctx, exec)
 		require.NoError(t, err)
 		createdExecIDs = append(createdExecIDs, createdExec.ID)
 
@@ -782,6 +792,7 @@ func TestStore_FindGeneralByMetrics_V2(t *testing.T) {
 	defer cleanup()
 
 	store := NewStore(db)
+	execs := NewExecutionStore(db)
 	ctx := context.Background()
 
 	uniqueSuffix := time.Now().UnixNano()
@@ -819,7 +830,7 @@ func TestStore_FindGeneralByMetrics_V2(t *testing.T) {
 			FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 			ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 		}
-		createdExec, err := store.Executions.CreateExecution(ctx, exec)
+		createdExec, err := execs.CreateExecution(ctx, exec)
 		require.NoError(t, err)
 		createdExecIDs = append(createdExecIDs, createdExec.ID)
 

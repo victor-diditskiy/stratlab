@@ -58,6 +58,9 @@ func e2eCloseSig(robotID, positionID, symbol string, requestID uuid.UUID, price 
 // сигнал→заявка→трейд→закрытие→догон на реальной БД.
 func TestE2E_TradeLens_FullFlow(t *testing.T) {
 	st, db := setupDBTestDB(t)
+	positions := store.NewPositionStore(db)
+	ordStore := store.NewOrderStore(db)
+	trades := store.NewTradeStore(db)
 	ctx := context.Background()
 
 	robot, err := st.Robots.CreateOrGetByName(ctx, &store.Robot{
@@ -78,10 +81,10 @@ func TestE2E_TradeLens_FullFlow(t *testing.T) {
 
 	asyncBus := events.NewAsyncBus(ctx, zap.NewNop())
 	t.Cleanup(func() { _ = asyncBus.Close(ctx, 3*time.Second) })
-	ex, err := executor.NewExecutor(e2ePlacer{}, st.Orders, zap.NewNop())
+	ex, err := executor.NewExecutor(e2ePlacer{}, ordStore, zap.NewNop())
 	require.NoError(t, err)
-	book := NewPositionBook(st.Positions, st.Orders, dbOrdersReader{}, testRisk(), nil, zap.NewNop())
-	book.SetTradeStore(st.Trades)
+	book := NewPositionBook(positions, ordStore, dbOrdersReader{}, testRisk(), nil, zap.NewNop())
+	book.SetTradeStore(trades)
 	f := NewRobotPositionFacade(book, asyncBus, ex, robot.ID, robot.Name, "acc-1", zap.NewNop())
 	f.SetRunID(run.ID)
 	require.NoError(t, f.Start())
@@ -93,7 +96,7 @@ func TestE2E_TradeLens_FullFlow(t *testing.T) {
 	// Ожидаем opening с size и signal_entry_price (open_order_id появится только при MarkOpen из стрима).
 	var openPos *store.FinamPosition
 	require.Eventually(t, func() bool {
-		ps, err := st.Positions.GetHeldPositionsByRobot(ctx, robot.ID)
+		ps, err := positions.GetHeldPositionsByRobot(ctx, robot.ID)
 		if err != nil || len(ps) != 1 {
 			return false
 		}
@@ -109,7 +112,7 @@ func TestE2E_TradeLens_FullFlow(t *testing.T) {
 	require.Equal(t, 100.0, *openPos.SignalEntryPrice, "draft хранит signal_entry_price = close-цена")
 	// Реальный биржевой id открывающей заявки — из персистентного finam_orders (executor сохранил её по
 	// position_id). Стрим заявок атрибутируется по этому id (localOrders.GetOrderByID) либо метке.
-	posOrders, err := st.Orders.GetOrdersByPositionID(ctx, openPos.ID)
+	posOrders, err := ordStore.GetOrdersByPositionID(ctx, openPos.ID)
 	require.NoError(t, err)
 	require.Len(t, posOrders, 1, "размещённая открывающая заявка персистентна (finam_orders)")
 	openOrderID := posOrders[0].OrderID
@@ -122,18 +125,18 @@ func TestE2E_TradeLens_FullFlow(t *testing.T) {
 		Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: openPos.Size.IntPart(),
 	}))
 	require.Eventually(t, func() bool {
-		p, err := st.Positions.GetPositionByID(ctx, openPos.ID)
+		p, err := positions.GetPositionByID(ctx, openPos.ID)
 		return err == nil && p != nil && p.Status == store.PositionStatusOpen
 	}, 3*time.Second, 20*time.Millisecond, "подтверждено open стримом заявок")
-	openPos, _ = st.Positions.GetPositionByID(ctx, openPos.ID)
+	openPos, _ = positions.GetPositionByID(ctx, openPos.ID)
 
 	// (2) Трейд входа (ApplyTrade, атрибуция по order_id → локальная finam_orders): позиция ещё открыта →
 	// трейд сохраняется, агрегаты NULL (AC-EDGE.3).
 	require.NoError(t, book.ApplyTrade(ctx, tradeEvent("e2e-e1", openOrderID, label, 100, 4, v1.Side_SIDE_BUY)))
-	tr, err := st.Trades.FindByPositionID(ctx, openPos.ID)
+	tr, err := trades.FindByPositionID(ctx, openPos.ID)
 	require.NoError(t, err)
 	require.Len(t, tr, 1, "трейд входа в трейд-ленте")
-	stOpen, _ := st.Positions.GetPositionByID(ctx, openPos.ID)
+	stOpen, _ := positions.GetPositionByID(ctx, openPos.ID)
 	require.Nil(t, stOpen.EntryFillPrice, "агрегаты NULL до закрытия")
 
 	// (3) Close: сигнал с ценой 200 → signal_exit_price на принятом close-сигнале; воркер размещает
@@ -141,7 +144,7 @@ func TestE2E_TradeLens_FullFlow(t *testing.T) {
 	require.NoError(t, asyncBus.Publish(ctx, e2eCloseSig(robot.ID, openPos.ID, testSymbol, uuid.New(), 200)))
 	var closing *store.FinamPosition
 	require.Eventually(t, func() bool {
-		p, err := st.Positions.GetPositionByID(ctx, openPos.ID)
+		p, err := positions.GetPositionByID(ctx, openPos.ID)
 		if err != nil || p == nil || p.Status != store.PositionStatusClosing || p.CloseOrderID == nil {
 			return false
 		}
@@ -161,7 +164,7 @@ func TestE2E_TradeLens_FullFlow(t *testing.T) {
 	}))
 	var closedPos *store.FinamPosition
 	require.Eventually(t, func() bool {
-		p, err := st.Positions.GetPositionByID(ctx, openPos.ID)
+		p, err := positions.GetPositionByID(ctx, openPos.ID)
 		if err != nil || p == nil || p.Status != store.PositionStatusClosed {
 			return false
 		}
@@ -180,7 +183,7 @@ func TestE2E_TradeLens_FullFlow(t *testing.T) {
 	// ExitFill=200, profit=(200-100)*3=300 (неполнота → эскалации нет, AC-EDGE.13/треб.19).
 	require.NoError(t, book.ApplyTrade(ctx,
 		tradeEvent("e2e-x1", closeOrderID, robot.ID+":"+openPos.ID+":SELL", 200, 3, v1.Side_SIDE_SELL)))
-	final, _ := st.Positions.GetPositionByID(ctx, openPos.ID)
+	final, _ := positions.GetPositionByID(ctx, openPos.ID)
 	require.NotNil(t, final.EntryFillPrice)
 	require.InEpsilon(t, 100.0, *final.EntryFillPrice, 1e-9, "entry VWAP=100")
 	require.NotNil(t, final.ExitFillPrice)
@@ -197,7 +200,7 @@ func TestE2E_TradeLens_FullFlow(t *testing.T) {
 	// эскалации нет. Единый автор финала — трейд-лента.
 	require.NoError(t, book.ApplyTrade(ctx,
 		tradeEvent("e2e-x2", closeOrderID, robot.ID+":"+openPos.ID+":SELL", 200, 1, v1.Side_SIDE_SELL)))
-	afterCatchup, _ := st.Positions.GetPositionByID(ctx, openPos.ID)
+	afterCatchup, _ := positions.GetPositionByID(ctx, openPos.ID)
 	require.NotNil(t, afterCatchup.EntryFillPrice)
 	require.NotNil(t, afterCatchup.ExitFillPrice)
 	require.NotNil(t, afterCatchup.Profit)
