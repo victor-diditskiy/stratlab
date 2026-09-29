@@ -530,6 +530,7 @@ func (p *RobotProcess) SeedRobots(ctx context.Context, glob string) error {
 			p.Logger.Warn("seed: робот НЕ будет запущен — желаемый статус не running (ручной стоп/ошибка)",
 				zap.String("file", f), zap.String("robot_id", robot.ID), zap.String("robot_name", robot.Name),
 				zap.String("symbol", robot.Symbol), zap.String("status", string(robot.Status)),
+				zap.Stringp("last_error", robot.LastError), // t-37 R10/AC-HAPPY.9: причина последнего краха
 				zap.String("hint", "stopped/error/pending_stop не воскрешаются seed'ом; для запуска переведите желаемое состояние в running через backoffice/БД"))
 			continue
 		}

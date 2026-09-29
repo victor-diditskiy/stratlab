@@ -55,7 +55,7 @@ stateDiagram-v2
     [*] --> NA : seed/БД — робот в реестре, ещё не поднят
     NA --> ST : reconcile → желаемое running
     ST --> RN : старт OK (StartRun → MarkRunning → provider.Run+Subscribe)
-    ST --> BO : сбой старта → Finish(crashed)+MarkError
+    ST --> BO : сбой старта → Finish(crashed)+scheduleRestart (дефер MarkError, t-37)
     RN --> BO : терминация crash / lost
     RN --> SP : желаемое ≠ running (stopped / pending_stop)
     RN --> NA : last_day / штатный стоп → Finish(stopped)+MarkStopped (без рестарта)
@@ -73,8 +73,12 @@ stateDiagram-v2
 - **не активен** — робот есть в реестре БД, но раннера в `active[]` супервизора нет.
 - **starting / running** — подъём и штатная работа раннера.
 - **stopping** — локальный teardown (желаемое перестало быть `running`).
-- **backoff** — после краша/потери стрима ждёт авто-рестарта.
-- **error** — лимит попыток авто-рестарта исчерпан (требует вмешательства).
+- **backoff** — после краша/потери стрима ждёт авто-рестарта. На ретраях (пока бюджет N не исчерпан)
+  `robot.status` остаётся `running` (дефера `MarkError`, t-37 R2/R6): пишется только `last_error`, желаемое
+  состояние не «отравляется», reconcile-STOP не гасит работающий рестарт. Бюджет дозаправляется до N через
+  `RestartStableTTL` стабильной работы (t-37 R4).
+- **error** — лимит попыток авто-рестарта исчерпан; здесь (не на самом крахе) выполняется `MarkError`
+  с реальной причиной и `robot.status` переходит в `error` — требуется вмешательство (t-37 R3).
 - **terminated** — процессный graceful shutdown.
 
 ## 3. Lease-владение run'ами
