@@ -2,6 +2,18 @@
 
 Консольное приложение для загрузки исторических цен акций с MOEX через Finam Export API.
 
+## Документация
+
+Этот `README.md` — точка входа в документацию проекта:
+
+- [Торговый робот: карта документации](docs/robot/README.md)
+- [Торговый робот: высокоуровневая архитектура](docs/robot/architecture.md)
+- [Архитектурное ревью торгового робота](ARCHTECTURE_REVIEW.md)
+- [Консольное приложение](CONSOLE.md)
+- [Frontend Matador](frontend/docs/README.md)
+
+Корневой [architecture.md](architecture.md) сохранён как указатель для обратной совместимости со старыми ссылками.
+
 ## Возможности
 
 - Интерактивный TUI-интерфейс (BubbleTea)
@@ -72,8 +84,9 @@ host=localhost port=5432 user=vdiditskiy database=shares_analyzer sslmode=disabl
 ## Торговый робот
 
 Промышленная платформа мультироботов `cmd/trading_robot` (несколько роботов на один счёт, супервизор,
-реконсиляция, lease-владение). Каталог документации архитектуры и компонентов:
-**[docs/robot/README.md](docs/robot/README.md)**.
+реконсиляция, lease-владение). Начальная страница — [карта документации](docs/robot/README.md); отдельно
+доступны [высокоуровневая архитектура](docs/robot/architecture.md) и
+[архитектурное ревью](ARCHTECTURE_REVIEW.md).
 
 ## Команды Makefile
 
@@ -101,7 +114,9 @@ internal/
 
 ## Архитектура
 
-Приложение построено на BubbleTea. Подробнее см. [CONSOLE.md](CONSOLE.md).
+- Консольное приложение построено на BubbleTea: [CONSOLE.md](CONSOLE.md).
+- Архитектура торгового робота: [docs/robot/architecture.md](docs/robot/architecture.md).
+- Выводы и приоритеты развития торгового робота: [ARCHTECTURE_REVIEW.md](ARCHTECTURE_REVIEW.md).
 
 ## Frontend — Matador
 
