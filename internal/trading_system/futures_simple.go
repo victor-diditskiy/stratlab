@@ -2,9 +2,9 @@ package trading_system
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"github.com/pkg/errors"
-	"github.com/samber/lo"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/cache"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/gluer"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
@@ -18,7 +18,35 @@ const (
 	// PriceSliceLen длина слайсов EntryPrices, ExitPrices
 	PriceSliceLen          = 30
 	eveningClosingPriceIdx = 90
+	futuresSimpleSMAPeriod = 5
 )
+
+type futuresSimpleSMASampleCount struct {
+	StartWindow int `json:"start_window"`
+	EndWindow   int `json:"end_window"`
+}
+
+type futuresSimpleSignal struct {
+	SignalAt            time.Time
+	StartWindowSMA      float64
+	EndWindowSMA        float64
+	Koef                float64
+	StartWindowPriceIdx int
+	CloseWindowPriceIdx int
+	SMASampleCount      futuresSimpleSMASampleCount
+}
+
+type futuresSimpleDealMetadata struct {
+	SignalAt        time.Time                   `json:"signal_at"`
+	StartWindowSMA  float64                     `json:"start_window_sma"`
+	EndWindowSMA    float64                     `json:"end_window_sma"`
+	Koef            float64                     `json:"koef"`
+	ShortThreshold  float64                     `json:"short_threshold"`
+	LongThreshold   float64                     `json:"long_threshold"`
+	SMAPeriod       int                         `json:"sma_period"`
+	SMASampleCount  futuresSimpleSMASampleCount `json:"sma_sample_count"`
+	StrategyVersion string                      `json:"strategy_version"`
+}
 
 type FutureSimplePosition struct {
 	Type                deals.DealType
@@ -29,6 +57,7 @@ type FutureSimplePosition struct {
 	ExitPriceIdx        int
 	ExitPrices          []*store.PriceCandle
 	Koef                float64
+	Signal              futuresSimpleSignal
 }
 
 func NewFutureSimplePosition(koef float64, shortThreshold, longThreshold float64, startWindowPriceIdx, closeWindowPriceIdx int) *FutureSimplePosition {
@@ -45,6 +74,42 @@ func NewFutureSimplePosition(koef float64, shortThreshold, longThreshold float64
 		StartWindowPriceIdx: startWindowPriceIdx,
 		CloseWindowPriceIdx: closeWindowPriceIdx,
 	}
+}
+
+func consumeFuturesSimpleSignal(signal **futuresSimpleSignal, shortThreshold, longThreshold float64) *FutureSimplePosition {
+	if signal == nil || *signal == nil {
+		return nil
+	}
+
+	snapshot := **signal
+	position := NewFutureSimplePosition(snapshot.Koef, shortThreshold, longThreshold, snapshot.StartWindowPriceIdx, snapshot.CloseWindowPriceIdx)
+	position.Signal = snapshot
+	*signal = nil
+
+	return position
+}
+
+func futuresSimpleSMASampleSize(currentIdx int) int {
+	return min(futuresSimpleSMAPeriod, currentIdx)
+}
+
+func (s futuresSimpleSignal) metadata(config FuturesSimpleConfig) (json.RawMessage, error) {
+	metadata, err := json.Marshal(futuresSimpleDealMetadata{
+		SignalAt:        s.SignalAt,
+		StartWindowSMA:  s.StartWindowSMA,
+		EndWindowSMA:    s.EndWindowSMA,
+		Koef:            s.Koef,
+		ShortThreshold:  config.ShortThreshold,
+		LongThreshold:   config.LongThreshold,
+		SMAPeriod:       futuresSimpleSMAPeriod,
+		SMASampleCount:  s.SMASampleCount,
+		StrategyVersion: config.Version,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal futures simple deal metadata: %w", err)
+	}
+
+	return metadata, nil
 }
 
 func (f *FutureSimplePosition) IsSkipped() bool {
@@ -169,12 +234,12 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*store.Deal, string,
 	// TODO creating map
 
 	var startWindowSMA, endWindowSMA *float64
+	var startWindowSMASampleCount int
 	var startWindowPriceIdx, closeWindowPriceIdx int
-	// shouldOpenDeal := false
+	var pendingSignal *futuresSimpleSignal
 
 	capital := config.StartCapital
 	var position *FutureSimplePosition
-	var koef *float64
 	var maxMFE, maxMAE float64
 	var maxMFEDate, maxMAEDate time.Time
 	for i, price := range gluedPrices {
@@ -183,21 +248,34 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*store.Deal, string,
 		timeInMinutes := fts.getPriceTime(price)
 
 		if timeInMinutes == config.StartWindowTime {
-			startWindowSMA = indicators.CalculateSMA(gluedPrices, i, 5)
+			startWindowSMA = indicators.CalculateSMA(gluedPrices, i, futuresSimpleSMAPeriod)
+			startWindowSMASampleCount = futuresSimpleSMASampleSize(i)
 			startWindowPriceIdx = i
 		}
 
 		if timeInMinutes == config.EndWindowTime {
-			endWindowSMA = indicators.CalculateSMA(gluedPrices, i, 5)
+			endWindowSMA = indicators.CalculateSMA(gluedPrices, i, futuresSimpleSMAPeriod)
 			closeWindowPriceIdx = i
 
 			if startWindowSMA != nil && endWindowSMA != nil && *startWindowSMA > 0 {
-				koef = lo.ToPtr((*endWindowSMA - *startWindowSMA) / *startWindowSMA)
+				koef := (*endWindowSMA - *startWindowSMA) / *startWindowSMA
+				pendingSignal = &futuresSimpleSignal{
+					SignalAt:            price.Datetime,
+					StartWindowSMA:      *startWindowSMA,
+					EndWindowSMA:        *endWindowSMA,
+					Koef:                koef,
+					StartWindowPriceIdx: startWindowPriceIdx,
+					CloseWindowPriceIdx: closeWindowPriceIdx,
+					SMASampleCount: futuresSimpleSMASampleCount{
+						StartWindow: startWindowSMASampleCount,
+						EndWindow:   futuresSimpleSMASampleSize(i),
+					},
+				}
 				startWindowSMA, endWindowSMA = nil, nil
 			}
 		}
 
-		if koef != nil && timeInMinutes == config.OpenDealTime {
+		if pendingSignal != nil && timeInMinutes == config.OpenDealTime {
 			// Берём 30 свечей вперёд от текущей позиции
 			endIdx := i + PriceSliceLen
 			if endIdx > len(gluedPrices) {
@@ -205,7 +283,7 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*store.Deal, string,
 			}
 
 			// TODO: подумать над удалением startWindowPriceIdx и closeWindowPriceIdx
-			position = NewFutureSimplePosition(*koef, config.ShortThreshold, config.LongThreshold, startWindowPriceIdx, closeWindowPriceIdx)
+			position = consumeFuturesSimpleSignal(&pendingSignal, config.ShortThreshold, config.LongThreshold)
 			position.EntryPriceIdx = i
 			position.EntryPrices = gluedPrices[i:endIdx]
 
@@ -213,7 +291,6 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*store.Deal, string,
 			maxMFE = 0
 			maxMAE = 0
 
-			koef = nil
 		}
 
 		if position != nil {
@@ -347,6 +424,11 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*store.Deal, string,
 				// make deal
 				// Создаем сделку
 				// Convert MFE/MAE to total (for all contracts)
+				metadata, err := position.Signal.metadata(config)
+				if err != nil {
+					return nil, "", err
+				}
+
 				deal, err := localDealFactory.
 					WithInPrice(position.EntryPrices).
 					WithOutPrice(position.ExitPrices).
@@ -354,6 +436,7 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*store.Deal, string,
 					WithPositionPrices(history).
 					WithMAEMFE(maxMFE, maxMFEDate, maxMAE, maxMAEDate).
 					WithSecurity(security).
+					WithMetadata(metadata).
 					MakeDeal(ticker, position.Type)
 
 				if err != nil {

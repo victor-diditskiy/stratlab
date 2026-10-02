@@ -2,8 +2,10 @@ package trading_system
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
+	"sort"
 	"testing"
 	"time"
 
@@ -17,10 +19,11 @@ import (
 	mock_store "github.com/victor-diditskiy/finam-downloader/internal/store/mocks"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
 	mock_deals "github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals/mocks"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/indicators"
 )
 
 // TestFuturesSimpleTS_Execute_FiveConsecutiveDeals проверяет, что 5 сделок создаются последовательно день за днём
-func TestFuturesSimpleTS_Execute_FiveConsecutiveDeals(t *testing.T) {
+func TestFuturesSimpleTS_Execute_FiveConsecutiveDealsMetadata(t *testing.T) {
 	ctx := context.Background()
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
@@ -28,6 +31,7 @@ func TestFuturesSimpleTS_Execute_FiveConsecutiveDeals(t *testing.T) {
 	// Create test config
 	configPath := createFuturesSimpleTestConfigFile(t, `
 future_name: "Тестовый фьючерс"
+version: "v1"
 instrument_type: "Тестовый фьючерс"
 start_capital: 100000
 absolute_commission: 0.45
@@ -66,7 +70,7 @@ short_threshold: -0.002
 	mockSecurityStore.EXPECT().FindBy(gomock.Any(), store.SecurityFilter{
 		InstrumentType:      "Тестовый фьючерс",
 		LastDayOfAppealFrom: &lastDayOfAppealFrom,
-	}).Return([]*store.Security{testSecurity}, nil)
+	}).Return([]*store.Security{testSecurity}, nil).AnyTimes()
 
 	// Generate price data
 	// Key insight: calculateSMA uses 5 bars BEFORE current position
@@ -265,13 +269,14 @@ short_threshold: -0.002
 	// Create FuturesSimpleTS
 	fts, err := NewFuturesSimpleTS(configPath, mockSecurityStore, dealFactory, gluerInstance, nil, nil)
 	require.NoError(t, err)
+	setFuturesSimpleTestGluedCache(fts, mockPriceStore, mockSecurityStore, gluerInstance)
 
 	// Execute
 	resultDeals, _, err := fts.Execute(ctx)
 	require.NoError(t, err)
 
 	// Verify 5 deals created
-	assert.Len(t, resultDeals, 5, "expected 5 deals")
+	require.Len(t, resultDeals, 5, "expected 5 deals")
 
 	// Verify first 3 deals are LONG (koef > 0.004), last 2 deals are SHORT (koef < -0.002)
 	expectedTypes := []deals.DealType{
@@ -287,6 +292,29 @@ short_threshold: -0.002
 		assert.Equal(t, "CNYRUBF", deal.Ticker, "deal %d should have correct ticker", i)
 		assert.Greater(t, deal.Size, int64(0), "deal %d should have positive size", i)
 	}
+
+	assertFuturesSimpleMetadata(t, resultDeals[0], futuresSimpleDealMetadata{
+		SignalAt:        time.Date(2025, 1, 6, 14, 30, 0, 0, time.UTC),
+		StartWindowSMA:  12.51,
+		EndWindowSMA:    12.58,
+		Koef:            (12.58 - 12.51) / 12.51,
+		ShortThreshold:  -0.002,
+		LongThreshold:   0.004,
+		SMAPeriod:       futuresSimpleSMAPeriod,
+		SMASampleCount:  futuresSimpleSMASampleCount{StartWindow: 5, EndWindow: 5},
+		StrategyVersion: "v1",
+	})
+	assertFuturesSimpleMetadata(t, resultDeals[4], futuresSimpleDealMetadata{
+		SignalAt:        time.Date(2025, 1, 10, 14, 30, 0, 0, time.UTC),
+		StartWindowSMA:  14.51,
+		EndWindowSMA:    14.42,
+		Koef:            (14.42 - 14.51) / 14.51,
+		ShortThreshold:  -0.002,
+		LongThreshold:   0.004,
+		SMAPeriod:       futuresSimpleSMAPeriod,
+		SMASampleCount:  futuresSimpleSMASampleCount{StartWindow: 5, EndWindow: 5},
+		StrategyVersion: "v1",
+	})
 
 	// Verify sequential dates
 	for i := 1; i < len(resultDeals); i++ {
@@ -346,7 +374,7 @@ short_threshold: -0.002
 	mockSecurityStore.EXPECT().FindBy(gomock.Any(), store.SecurityFilter{
 		InstrumentType:      "Тестовый фьючерс",
 		LastDayOfAppealFrom: &lastDayOfAppealFrom,
-	}).Return([]*store.Security{testSecurity}, nil)
+	}).Return([]*store.Security{testSecurity}, nil).AnyTimes()
 
 	// Generate price data where koef is ~0.001 (between -0.002 and 0.004)
 	var prices []store.PriceCandle
@@ -509,6 +537,7 @@ short_threshold: -0.002
 	// Create FuturesSimpleTS
 	fts, err := NewFuturesSimpleTS(configPath, mockSecurityStore, dealFactory, gluerInstance, nil, nil)
 	require.NoError(t, err)
+	setFuturesSimpleTestGluedCache(fts, mockPriceStore, mockSecurityStore, gluerInstance)
 
 	// Execute
 	resultDeals, _, err := fts.Execute(ctx)
@@ -573,7 +602,7 @@ short_threshold: -0.002
 	mockSecurityStore.EXPECT().FindBy(gomock.Any(), store.SecurityFilter{
 		InstrumentType:      "Тестовый фьючерс",
 		LastDayOfAppealFrom: &lastDayOfAppealFrom,
-	}).Return([]*store.Security{testSecurityOld, testSecurityNew}, nil)
+	}).Return([]*store.Security{testSecurityOld, testSecurityNew}, nil).AnyTimes()
 
 	// Generate price data: entry with old ticker, exit with new ticker
 	var prices []store.PriceCandle
@@ -752,6 +781,7 @@ short_threshold: -0.002
 	// Create FuturesSimpleTS
 	fts, err := NewFuturesSimpleTS(configPath, mockSecurityStore, dealFactory, gluerInstance, nil, nil)
 	require.NoError(t, err)
+	setFuturesSimpleTestGluedCache(fts, mockPriceStore, mockSecurityStore, gluerInstance)
 
 	// Execute
 	resultDeals, _, err := fts.Execute(ctx)
@@ -771,6 +801,144 @@ func createFuturesSimpleTestConfigFile(t *testing.T, content string) string {
 	require.NoError(t, err)
 
 	return tmpFile.Name()
+}
+
+func setFuturesSimpleTestGluedCache(
+	fts *FuturesSimpleTS,
+	priceStore store.PriceCandleStoreInterface,
+	securityStore store.SecuritiesStoreInterface,
+	_ gluer.Gluer,
+) {
+	fts.SetGluedPriceCache(cache.NewGluedPriceCachePool(
+		context.Background(),
+		priceStore,
+		securityStore,
+		futuresSimpleTestGluer{},
+		time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
+		time.Date(2025, 12, 31, 23, 59, 59, 0, time.UTC),
+	))
+}
+
+type futuresSimpleTestGluer struct{}
+
+func (futuresSimpleTestGluer) Glue(groups []gluer.PriceGroup) []*store.PriceCandle {
+	if len(groups) == 0 {
+		return nil
+	}
+
+	prices := append([]store.PriceCandle(nil), groups[0].Prices...)
+	sort.SliceStable(prices, func(i, j int) bool {
+		return prices[i].Datetime.Before(prices[j].Datetime)
+	})
+
+	result := make([]*store.PriceCandle, len(prices))
+	for i := range prices {
+		result[i] = &prices[i]
+	}
+
+	return result
+}
+
+func assertFuturesSimpleMetadata(t *testing.T, deal *store.Deal, expected futuresSimpleDealMetadata) {
+	t.Helper()
+
+	var keys map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(deal.Metadata, &keys))
+	assert.Len(t, keys, 9)
+	for _, key := range []string{
+		"signal_at",
+		"start_window_sma",
+		"end_window_sma",
+		"koef",
+		"short_threshold",
+		"long_threshold",
+		"sma_period",
+		"sma_sample_count",
+		"strategy_version",
+	} {
+		assert.Contains(t, keys, key)
+	}
+
+	var actual futuresSimpleDealMetadata
+	require.NoError(t, json.Unmarshal(deal.Metadata, &actual))
+	assert.Equal(t, expected.SignalAt, actual.SignalAt)
+	assert.InDelta(t, expected.StartWindowSMA, actual.StartWindowSMA, 1e-12)
+	assert.InDelta(t, expected.EndWindowSMA, actual.EndWindowSMA, 1e-12)
+	assert.InDelta(t, expected.Koef, actual.Koef, 1e-12)
+	assert.Equal(t, expected.ShortThreshold, actual.ShortThreshold)
+	assert.Equal(t, expected.LongThreshold, actual.LongThreshold)
+	assert.Equal(t, expected.SMAPeriod, actual.SMAPeriod)
+	assert.Equal(t, expected.SMASampleCount, actual.SMASampleCount)
+	assert.Equal(t, expected.StrategyVersion, actual.StrategyVersion)
+}
+
+func TestFuturesSimpleTS_SMASampleCountMetadata(t *testing.T) {
+	prices := []*store.PriceCandle{
+		{Close: 10},
+		{Close: 20},
+		{Close: 999},
+		{Close: 30},
+		{Close: 40},
+		{Close: 50},
+		{Close: 777},
+	}
+
+	boundarySMA := indicators.CalculateSMA(prices, 2, futuresSimpleSMAPeriod)
+	require.NotNil(t, boundarySMA)
+	assert.Equal(t, 2, futuresSimpleSMASampleSize(2))
+	assert.Equal(t, 15.0, *boundarySMA, "current candle must be excluded at boundary")
+
+	fullSMA := indicators.CalculateSMA(prices, 6, futuresSimpleSMAPeriod)
+	require.NotNil(t, fullSMA)
+	assert.Equal(t, futuresSimpleSMAPeriod, futuresSimpleSMASampleSize(6))
+	assert.Equal(t, (20.0+999.0+30.0+40.0+50.0)/5.0, *fullSMA, "current candle must be excluded for full period")
+}
+
+func TestFuturesSimpleTS_PendingSignalMetadata(t *testing.T) {
+	signal := &futuresSimpleSignal{
+		SignalAt:            time.Date(2026, 10, 2, 14, 30, 0, 0, time.UTC),
+		StartWindowSMA:      100.25,
+		EndWindowSMA:        101.50,
+		Koef:                (101.50 - 100.25) / 100.25,
+		StartWindowPriceIdx: 10,
+		CloseWindowPriceIdx: 20,
+		SMASampleCount:      futuresSimpleSMASampleCount{StartWindow: 5, EndWindow: 5},
+	}
+	pending := signal
+	position := consumeFuturesSimpleSignal(&pending, -0.002, 0.004)
+
+	require.NotNil(t, position)
+	assert.Nil(t, pending, "pending signal must be consumed at OpenDealTime")
+	assert.Equal(t, *signal, position.Signal)
+	assert.Equal(t, deals.LongType, position.Type)
+
+	signal.Koef = -1
+	assert.Greater(t, position.Signal.Koef, 0.0, "position must own the signal snapshot")
+}
+
+func TestFuturesSimpleTS_SkipMetadata(t *testing.T) {
+	skippedSignal := &futuresSimpleSignal{
+		SignalAt:       time.Date(2026, 10, 2, 14, 30, 0, 0, time.UTC),
+		StartWindowSMA: 100,
+		EndWindowSMA:   100.1,
+		Koef:           0.001,
+	}
+	pending := skippedSignal
+	skippedPosition := consumeFuturesSimpleSignal(&pending, -0.002, 0.004)
+	require.True(t, skippedPosition.IsSkipped())
+	assert.Nil(t, pending)
+
+	nextSignal := &futuresSimpleSignal{
+		SignalAt:       time.Date(2026, 10, 3, 14, 30, 0, 0, time.UTC),
+		StartWindowSMA: 101,
+		EndWindowSMA:   102,
+		Koef:           (102.0 - 101.0) / 101.0,
+	}
+	pending = nextSignal
+	nextPosition := consumeFuturesSimpleSignal(&pending, -0.002, 0.004)
+	require.False(t, nextPosition.IsSkipped())
+	assert.Equal(t, nextSignal.SignalAt, nextPosition.Signal.SignalAt)
+	assert.NotEqual(t, skippedSignal.SignalAt, nextPosition.Signal.SignalAt, "skipped signal must not leak into the next position")
 }
 
 // TestFuturesSimpleTS_Execute_SecurityStoreError проверяет, что возвращается ошибка при сбое securityStore
@@ -810,7 +978,7 @@ short_threshold: -0.002
 	mockSecurityStore.EXPECT().FindBy(gomock.Any(), store.SecurityFilter{
 		InstrumentType:      "Тестовый фьючерс",
 		LastDayOfAppealFrom: &lastDayOfAppealFrom,
-	}).Return(nil, testErr)
+	}).Return(nil, testErr).AnyTimes()
 
 	// Create price cache with mock store
 	_ = cache.NewPool(
@@ -828,6 +996,7 @@ short_threshold: -0.002
 	// Create FuturesSimpleTS
 	fts, err := NewFuturesSimpleTS(configPath, mockSecurityStore, dealFactory, gluerInstance, nil, nil)
 	require.NoError(t, err)
+	setFuturesSimpleTestGluedCache(fts, mockPriceStore, mockSecurityStore, gluerInstance)
 
 	// Execute should return error
 	_, _, err = fts.Execute(ctx)
@@ -883,7 +1052,7 @@ short_threshold: -0.002
 	mockSecurityStore.EXPECT().FindBy(gomock.Any(), store.SecurityFilter{
 		InstrumentType:      "Тестовый фьючерс",
 		LastDayOfAppealFrom: &lastDayOfAppealFrom,
-	}).Return([]*store.Security{testSecurity}, nil)
+	}).Return([]*store.Security{testSecurity}, nil).AnyTimes()
 
 	// Generate price data with valid koef (for LONG deal)
 	var prices []store.PriceCandle
@@ -1056,7 +1225,9 @@ short_threshold: -0.002
 	mockDealFactory.EXPECT().WithOutPrice(gomock.Any()).Return(mockDealFactory).AnyTimes()
 	mockDealFactory.EXPECT().WithSize(gomock.Any()).Return(mockDealFactory).AnyTimes()
 	mockDealFactory.EXPECT().WithPositionPrices(gomock.Any()).Return(mockDealFactory).AnyTimes()
+	mockDealFactory.EXPECT().WithMAEMFE(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(mockDealFactory)
 	mockDealFactory.EXPECT().WithSecurity(gomock.Any()).Return(mockDealFactory).AnyTimes()
+	mockDealFactory.EXPECT().WithMetadata(gomock.Any()).Return(mockDealFactory)
 	mockDealFactory.EXPECT().WithAlfaBroker(gomock.Any()).Return(mockDealFactory).AnyTimes()
 	mockDealFactory.EXPECT().WithRelatedCommission(gomock.Any()).Return(mockDealFactory).AnyTimes()
 	mockDealFactory.EXPECT().WithMarginCommission(gomock.Any()).Return(mockDealFactory).AnyTimes()
@@ -1082,6 +1253,7 @@ short_threshold: -0.002
 	// Create FuturesSimpleTS
 	fts, err := NewFuturesSimpleTS(configPath, mockSecurityStore, mockDealFactory, gluerInstance, nil, nil)
 	require.NoError(t, err)
+	setFuturesSimpleTestGluedCache(fts, mockPriceStore, mockSecurityStore, gluerInstance)
 
 	// Execute should return error from dealFactory
 	_, _, err = fts.Execute(ctx)
@@ -1141,7 +1313,7 @@ close_before_weekend: true
 	mockSecurityStore.EXPECT().FindBy(gomock.Any(), store.SecurityFilter{
 		InstrumentType:      "Тестовый фьючерс",
 		LastDayOfAppealFrom: &lastDayOfAppealFrom,
-	}).Return([]*store.Security{testSecurity}, nil)
+	}).Return([]*store.Security{testSecurity}, nil).AnyTimes()
 
 	// Generate price data using same structure as FiveConsecutiveDeals
 	// Jan 5: prev day for SMA
@@ -1364,6 +1536,7 @@ close_before_weekend: true
 	// Create FuturesSimpleTS
 	fts, err := NewFuturesSimpleTS(configPath, mockSecurityStore, dealFactory, gluerInstance, nil, nil)
 	require.NoError(t, err)
+	setFuturesSimpleTestGluedCache(fts, mockPriceStore, mockSecurityStore, gluerInstance)
 
 	// Execute
 	resultDeals, _, err := fts.Execute(ctx)
