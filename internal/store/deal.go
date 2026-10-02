@@ -83,6 +83,7 @@ type Deal struct {
 	SlippageInRel  float64
 	SlippageOut    float64
 	SlippageOutRel float64
+	Metadata       json.RawMessage
 
 	CreatedAt time.Time
 

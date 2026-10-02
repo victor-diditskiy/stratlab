@@ -41,14 +41,20 @@ func (s *DealStore) SaveDeals(ctx context.Context, dealList []*Deal) error {
 			mfe, mfe_single, mfe_rel, mfe_date,
 			mae, mae_single, mae_rel, mae_date,
 			daily_mfe, daily_mae,
-			slippage, slippage_rel, slippage_in, slippage_in_rel, slippage_out, slippage_out_rel
+			slippage, slippage_rel, slippage_in, slippage_in_rel, slippage_out, slippage_out_rel,
+			metadata
 		) VALUES
 	`
 
 	var rows []string
 	var args []any
 	for i, d := range dealList {
-		rows = append(rows, "("+placeholders(28, i*28)+")")
+		rows = append(rows, "("+placeholders(29, i*29)+")")
+
+		metadata := d.Metadata
+		if len(metadata) == 0 {
+			metadata = json.RawMessage(`{}`)
+		}
 
 		args = append(args,
 			d.ExecutionID,
@@ -79,6 +85,7 @@ func (s *DealStore) SaveDeals(ctx context.Context, dealList []*Deal) error {
 			d.SlippageInRel,
 			d.SlippageOut,
 			d.SlippageOutRel,
+			metadata,
 		)
 	}
 
@@ -103,6 +110,7 @@ func (s *DealStore) FindBy(ctx context.Context, filter DealFilter) ([]*Deal, err
 			mae, mae_single, mae_rel, mae_date,
 			daily_mfe, daily_mae,
 			slippage, slippage_rel, slippage_in, slippage_in_rel, slippage_out, slippage_out_rel,
+			metadata,
 			created_at
 		FROM deals
 		WHERE 1=1
@@ -142,6 +150,7 @@ func (s *DealStore) FindBy(ctx context.Context, filter DealFilter) ([]*Deal, err
 	for rows.Next() {
 		d := &Deal{}
 		var dailyMFEStr, dailyMAEStr string
+		var metadata []byte
 		err := rows.Scan(
 			&d.ID,
 			&d.ExecutionID,
@@ -172,6 +181,7 @@ func (s *DealStore) FindBy(ctx context.Context, filter DealFilter) ([]*Deal, err
 			&d.SlippageInRel,
 			&d.SlippageOut,
 			&d.SlippageOutRel,
+			&metadata,
 			&d.CreatedAt,
 		)
 		if err != nil {
@@ -180,6 +190,7 @@ func (s *DealStore) FindBy(ctx context.Context, filter DealFilter) ([]*Deal, err
 		d.DealType = d.Type // алиас: держим оба поля согласованными
 		_ = json.Unmarshal([]byte(dailyMFEStr), &d.DailyMFE)
 		_ = json.Unmarshal([]byte(dailyMAEStr), &d.DailyMAE)
+		d.Metadata = append(json.RawMessage(nil), metadata...)
 		dealList = append(dealList, d)
 	}
 

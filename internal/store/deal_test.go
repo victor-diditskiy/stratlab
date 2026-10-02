@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -118,6 +119,13 @@ func TestStore_SaveDeals(t *testing.T) {
 			SlippageInRel:  0.02,
 			SlippageOut:    3.0,
 			SlippageOutRel: 0.03,
+			Metadata: json.RawMessage(`{
+				"signal_at":"2026-10-02T14:00:00Z",
+				"start_window_sma":100.25,
+				"end_window_sma":101.5,
+				"koef":0.0124688279,
+				"sma_sample_count":{"start_window":5,"end_window":4}
+			}`),
 		},
 		{
 			ExecutionID:    execID,
@@ -158,6 +166,43 @@ func TestStore_SaveDeals(t *testing.T) {
 	assert.Len(t, savedDeals, 2)
 	assert.Equal(t, "SBER", savedDeals[0].Ticker)
 	assert.Equal(t, "GAZP", savedDeals[1].Ticker)
+	assert.JSONEq(t, string(deals[0].Metadata), string(savedDeals[0].Metadata))
+	assert.JSONEq(t, `{}`, string(savedDeals[1].Metadata))
+	assert.NotEqual(t, string(savedDeals[0].Metadata), string(savedDeals[1].Metadata))
+}
+
+func TestStore_SaveDeals_TransactionRollback(t *testing.T) {
+	db, cleanup := setupDealTestDB(t)
+	defer cleanup()
+
+	store := NewStore(db)
+	ctx := context.Background()
+
+	var execID string
+	err := db.QueryRow("SELECT id FROM trading_system_executions WHERE idempotency_key = 'deal_test_key'").Scan(&execID)
+	require.NoError(t, err)
+
+	tx, err := db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+
+	metadata := json.RawMessage(`{"signal_at":"2026-10-02T14:00:00Z","sma_sample_count":{"start_window":5,"end_window":5}}`)
+	err = store.Deals.SaveDeals(WithTx(ctx, tx), []*Deal{
+		{
+			ExecutionID: execID,
+			Ticker:      "SBER",
+			DealType:    DealTypeLong,
+			InDate:      time.Date(2024, 3, 1, 10, 0, 0, 0, time.UTC),
+			OutDate:     time.Date(2024, 3, 2, 10, 0, 0, 0, time.UTC),
+			Size:        1,
+			Metadata:    metadata,
+		},
+	})
+	require.NoError(t, err)
+	require.NoError(t, tx.Rollback())
+
+	savedDeals, err := store.Deals.FindBy(ctx, DealFilter{ExecutionID: execID})
+	require.NoError(t, err)
+	assert.Empty(t, savedDeals)
 }
 
 func TestStore_SaveDeals_Empty(t *testing.T) {
