@@ -7,8 +7,6 @@ import (
 	"github.com/samber/lo"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"time"
-
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
 )
 
 const (
