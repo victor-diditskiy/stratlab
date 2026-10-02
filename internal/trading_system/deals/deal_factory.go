@@ -1,6 +1,7 @@
 package deals
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"sort"
@@ -31,6 +32,10 @@ type DealFactory interface {
 	WithPositionPrices(prices []*store.PriceCandle) DealFactory
 	// WithSlippage enables slippage calculation based on volume
 	WithSlippage() DealFactory
+	// WithFixedSlippagePerContract sets slippage per contract for each side of the deal
+	WithFixedSlippagePerContract(value float64) DealFactory
+	// WithMetadata sets arbitrary JSON metadata copied into the resulting deal
+	WithMetadata(metadata json.RawMessage) DealFactory
 	// WithSecurity sets security information (type and price step)
 	WithSecurity(security *store.Security) DealFactory
 	// WithExecutionID sets the execution ID for the deal
@@ -60,6 +65,8 @@ type dealFactory struct {
 	size                        *int64
 	prices                      []*store.PriceCandle // Price history between entry and exit (for MFE/MAE)
 	slippageEnabled             bool                 // Enable slippage calculation
+	fixedSlippagePerContract    *float64             // Slippage per contract for one execution side
+	metadata                    json.RawMessage
 	securityType                store.SecurityType
 	priceStep                   *float64 // Price step from security
 	executionID                 string   // Execution ID for storing deals
@@ -184,6 +191,7 @@ func (f *dealFactory) MakeDeal(ticker string, dealType DealType) (*Deal, error) 
 		SlippageInRel:  slippageInRel,
 		SlippageOut:    slippageOut,
 		SlippageOutRel: slippageOutRel,
+		Metadata:       append(json.RawMessage(nil), f.metadata...),
 
 		InPrices:  f.inCandles,
 		OutPrices: f.outCandles,
@@ -248,6 +256,18 @@ func (f *dealFactory) WithSlippage() DealFactory {
 	return f
 }
 
+// WithFixedSlippagePerContract sets slippage per contract for each side of the deal.
+func (f *dealFactory) WithFixedSlippagePerContract(value float64) DealFactory {
+	f.fixedSlippagePerContract = &value
+	return f
+}
+
+// WithMetadata stores a defensive copy of arbitrary JSON metadata.
+func (f *dealFactory) WithMetadata(metadata json.RawMessage) DealFactory {
+	f.metadata = append(json.RawMessage(nil), metadata...)
+	return f
+}
+
 // WithSecurity sets security information (type and price step)
 func (f *dealFactory) WithSecurity(security *store.Security) DealFactory {
 	if security != nil {
@@ -293,6 +313,8 @@ func (f *dealFactory) Reset() DealFactory {
 	f.size = nil
 	f.prices = make([]*store.PriceCandle, 0)
 	f.slippageEnabled = false
+	f.fixedSlippagePerContract = nil
+	f.metadata = nil
 	f.executionID = ""
 	f.calculateDailyMFEMAEEnabled = false
 	f.providedMFE = nil
@@ -331,6 +353,11 @@ func (f *dealFactory) Clone() DealFactory {
 	}
 
 	clone.slippageEnabled = f.slippageEnabled
+	if f.fixedSlippagePerContract != nil {
+		value := *f.fixedSlippagePerContract
+		clone.fixedSlippagePerContract = &value
+	}
+	clone.metadata = append(json.RawMessage(nil), f.metadata...)
 	clone.executionID = f.executionID
 	clone.providedMFE = f.providedMFE
 	clone.providedMAE = f.providedMAE
@@ -358,6 +385,18 @@ func (f *dealFactory) validate() error {
 
 	if *f.size <= 0 {
 		return fmt.Errorf("size should be greater than 0, got %d", *f.size)
+	}
+
+	if len(f.metadata) > 0 && !json.Valid(f.metadata) {
+		return fmt.Errorf("invalid deal metadata JSON")
+	}
+
+	if f.fixedSlippagePerContract != nil && *f.fixedSlippagePerContract < 0 {
+		return fmt.Errorf("fixed slippage per contract should not be negative, got %f", *f.fixedSlippagePerContract)
+	}
+
+	if f.slippageEnabled && f.fixedSlippagePerContract != nil {
+		return fmt.Errorf("volume and fixed slippage modes cannot be used together")
 	}
 
 	return nil
@@ -720,7 +759,7 @@ func (f *dealFactory) calculateSideSlippage(candles []*store.PriceCandle, expect
 
 // calculateSlippage calculates total slippage for both entry and exit
 func (f *dealFactory) calculateSlippage(dealType DealType) (slippageIn, slippageOut, slippageInRel, slippageOutRel, totalSlippage, totalSlippageRel float64) {
-	if !f.slippageEnabled || len(f.inCandles) == 0 || len(f.outCandles) == 0 || f.size == nil {
+	if len(f.inCandles) == 0 || len(f.outCandles) == 0 || f.size == nil {
 		return 0, 0, 0, 0, 0, 0
 	}
 
@@ -728,14 +767,23 @@ func (f *dealFactory) calculateSlippage(dealType DealType) (slippageIn, slippage
 	outPrice := getFirstPrice(f.outCandles).Close
 	size := *f.size
 
-	// Calculate entry slippage using inCandles (candles after entry)
-	slippageIn = f.calculateSideSlippage(f.inCandles, inPrice, size, dealType)
+	if f.fixedSlippagePerContract != nil {
+		slippageIn = *f.fixedSlippagePerContract * float64(size)
+		slippageOut = *f.fixedSlippagePerContract * float64(size)
+	} else if f.slippageEnabled {
+		// Calculate entry slippage using inCandles (candles after entry)
+		slippageIn = f.calculateSideSlippage(f.inCandles, inPrice, size, dealType)
+
+		// Calculate exit slippage using outCandles (candles after exit)
+		slippageOut = f.calculateSideSlippage(f.outCandles, outPrice, size, dealType)
+	} else {
+		return 0, 0, 0, 0, 0, 0
+	}
+
 	if inPrice > 0 && size > 0 {
 		slippageInRel = (slippageIn / (inPrice * float64(size)))
 	}
 
-	// Calculate exit slippage using outCandles (candles after exit)
-	slippageOut = f.calculateSideSlippage(f.outCandles, outPrice, size, dealType)
 	if outPrice > 0 && size > 0 {
 		slippageOutRel = (slippageOut / (outPrice * float64(size)))
 	}

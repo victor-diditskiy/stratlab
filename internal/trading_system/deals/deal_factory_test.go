@@ -1,6 +1,7 @@
 package deals
 
 import (
+	"encoding/json"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"testing"
 	"time"
@@ -28,7 +29,7 @@ func TestDealFactory_LongPositionWithRelativeCommission(t *testing.T) {
 	expectedCommission := 100.0 * 0.001 * (100.0 + 150.0)                  // $25
 	expectedProfit := expectedGrossProfit - expectedCommission             // $4975
 	expectedProfitSingle := (150.0 - 100.0) - (expectedCommission / 100.0) // $49.75
-	expectedProfitRel := (expectedProfit / (100.0 * 100.0)) * 100          // 49.75%
+	expectedProfitRel := expectedProfit / (100.0 * 100.0)                  // 0.4975
 
 	if deal.Profit != expectedProfit {
 		t.Errorf("Expected profit $%.2f, got $%.2f", expectedProfit, deal.Profit)
@@ -39,7 +40,7 @@ func TestDealFactory_LongPositionWithRelativeCommission(t *testing.T) {
 	}
 
 	if deal.ProfitRel != expectedProfitRel {
-		t.Errorf("Expected profit rel %.2f%%, got %.2f%%", expectedProfitRel, deal.ProfitRel)
+		t.Errorf("Expected profit rel %.4f, got %.4f", expectedProfitRel, deal.ProfitRel)
 	}
 
 	if deal.Commission != expectedCommission {
@@ -77,11 +78,11 @@ func TestDealFactory_LongPositionWithAbsoluteCommission(t *testing.T) {
 	}
 
 	// Expected calculations
-	expectedGrossProfit := (150.0 - 100.0) * 100                  // $5000
-	expectedCommission := 0.15 * 100                              // $15
-	expectedProfit := expectedGrossProfit - expectedCommission    // $4985
-	expectedProfitSingle := (150.0 - 100.0) - 0.15                // $49.85
-	expectedProfitRel := (expectedProfit / (100.0 * 100.0)) * 100 // 49.85%
+	expectedGrossProfit := (150.0 - 100.0) * 100               // $5000
+	expectedCommission := 0.15 * 100                           // $15
+	expectedProfit := expectedGrossProfit - expectedCommission // $4985
+	expectedProfitSingle := (150.0 - 100.0) - 0.15             // $49.85
+	expectedProfitRel := expectedProfit / (100.0 * 100.0)      // 0.4985
 
 	if deal.Profit != expectedProfit {
 		t.Errorf("Expected profit $%.2f, got $%.2f", expectedProfit, deal.Profit)
@@ -92,7 +93,7 @@ func TestDealFactory_LongPositionWithAbsoluteCommission(t *testing.T) {
 	}
 
 	if deal.ProfitRel != expectedProfitRel {
-		t.Errorf("Expected profit rel %.2f%%, got %.2f%%", expectedProfitRel, deal.ProfitRel)
+		t.Errorf("Expected profit rel %.4f, got %.4f", expectedProfitRel, deal.ProfitRel)
 	}
 
 	if deal.Commission != expectedCommission {
@@ -122,7 +123,7 @@ func TestDealFactory_ShortPositionWithRelativeCommission(t *testing.T) {
 	expectedCommission := 50.0 * 0.001 * (200.0 + 150.0)                  // $17.5
 	expectedProfit := expectedGrossProfit - expectedCommission            // $2482.5
 	expectedProfitSingle := (200.0 - 150.0) - (expectedCommission / 50.0) // $49.65
-	expectedProfitRel := (expectedProfit / (200.0 * 50.0)) * 100          // 24.825%
+	expectedProfitRel := expectedProfit / (200.0 * 50.0)                  // 0.24825
 
 	if deal.Profit != expectedProfit {
 		t.Errorf("Expected profit $%.2f, got $%.2f", expectedProfit, deal.Profit)
@@ -133,7 +134,7 @@ func TestDealFactory_ShortPositionWithRelativeCommission(t *testing.T) {
 	}
 
 	if deal.ProfitRel != expectedProfitRel {
-		t.Errorf("Expected profit rel %.2f%%, got %.2f%%", expectedProfitRel, deal.ProfitRel)
+		t.Errorf("Expected profit rel %.5f, got %.5f", expectedProfitRel, deal.ProfitRel)
 	}
 }
 
@@ -154,11 +155,11 @@ func TestDealFactory_ShortPositionWithAbsoluteCommission(t *testing.T) {
 		t.Fatalf("Failed to create deal: %v", err)
 	}
 
-	expectedGrossProfit := (200.0 - 150.0) * 50                  // $2500
-	expectedCommission := 0.20 * 50                              // $10
-	expectedProfit := expectedGrossProfit - expectedCommission   // $2490
-	expectedProfitSingle := (200.0 - 150.0) - 0.20               // $49.80
-	expectedProfitRel := (expectedProfit / (200.0 * 50.0)) * 100 // 24.9%
+	expectedGrossProfit := (200.0 - 150.0) * 50                // $2500
+	expectedCommission := 0.20 * 50                            // $10
+	expectedProfit := expectedGrossProfit - expectedCommission // $2490
+	expectedProfitSingle := (200.0 - 150.0) - 0.20             // $49.80
+	expectedProfitRel := expectedProfit / (200.0 * 50.0)       // 0.249
 
 	if deal.Profit != expectedProfit {
 		t.Errorf("Expected profit $%.2f, got $%.2f", expectedProfit, deal.Profit)
@@ -169,7 +170,7 @@ func TestDealFactory_ShortPositionWithAbsoluteCommission(t *testing.T) {
 	}
 
 	if deal.ProfitRel != expectedProfitRel {
-		t.Errorf("Expected profit rel %.2f%%, got %.2f%%", expectedProfitRel, deal.ProfitRel)
+		t.Errorf("Expected profit rel %.4f, got %.4f", expectedProfitRel, deal.ProfitRel)
 	}
 }
 
@@ -343,17 +344,17 @@ func TestDealFactory_WithMFEAndMAE(t *testing.T) {
 	// For long position: MFE = highest price - entry price, MAE = lowest price - entry price (negative)
 	// MFE = (120 - 100) * 100 = 2000
 	// MAE = (85 - 100) * 100 = -1500
-	expectedMFE := (120.0 - 100.0) * 100           // $2000
-	expectedMFERel := (20.0 / 100.0) * 100         // 20%
-	expectedMAE := (85.0 - 100.0) * 100            // -$1500
-	expectedMAERel := (-15.0 / 100.0) * 100        // -15%
+	expectedMFE := (120.0 - 100.0) * 100 // $2000
+	expectedMFERel := 20.0 / 100.0       // 0.20
+	expectedMAE := (85.0 - 100.0) * 100  // -$1500
+	expectedMAERel := -15.0 / 100.0      // -0.15
 
 	if deal.MFE != expectedMFE {
 		t.Errorf("Expected MFE $%.2f, got $%.2f", expectedMFE, deal.MFE)
 	}
 
 	if deal.MFERel != expectedMFERel {
-		t.Errorf("Expected MFERel %.2f%%, got %.2f%%", expectedMFERel, deal.MFERel)
+		t.Errorf("Expected MFERel %.2f, got %.2f", expectedMFERel, deal.MFERel)
 	}
 
 	if deal.MAE != expectedMAE {
@@ -361,7 +362,7 @@ func TestDealFactory_WithMFEAndMAE(t *testing.T) {
 	}
 
 	if deal.MAERel != expectedMAERel {
-		t.Errorf("Expected MAERel %.2f%%, got %.2f%%", expectedMAERel, deal.MAERel)
+		t.Errorf("Expected MAERel %.2f, got %.2f", expectedMAERel, deal.MAERel)
 	}
 }
 
@@ -393,17 +394,17 @@ func TestDealFactory_ShortPositionWithMFEAndMAE(t *testing.T) {
 	// For short position: MFE = entry price - lowest price, MAE = entry price - highest price (negative)
 	// MFE = (200 - 165) * 50 = $1750
 	// MAE = (200 - 220) * 50 = -$1000
-	expectedMFE := (200.0 - 165.0) * 50           // $1750
-	expectedMFERel := (35.0 / 200.0) * 100        // 17.5%
-	expectedMAE := (200.0 - 220.0) * 50           // -$1000
-	expectedMAERel := (-20.0 / 200.0) * 100       // -10%
+	expectedMFE := (200.0 - 165.0) * 50 // $1750
+	expectedMFERel := 35.0 / 200.0      // 0.175
+	expectedMAE := (200.0 - 220.0) * 50 // -$1000
+	expectedMAERel := -20.0 / 200.0     // -0.10
 
 	if deal.MFE != expectedMFE {
 		t.Errorf("Expected MFE $%.2f, got $%.2f", expectedMFE, deal.MFE)
 	}
 
 	if deal.MFERel != expectedMFERel {
-		t.Errorf("Expected MFERel %.2f%%, got %.2f%%", expectedMFERel, deal.MFERel)
+		t.Errorf("Expected MFERel %.3f, got %.3f", expectedMFERel, deal.MFERel)
 	}
 
 	if deal.MAE != expectedMAE {
@@ -411,7 +412,7 @@ func TestDealFactory_ShortPositionWithMFEAndMAE(t *testing.T) {
 	}
 
 	if deal.MAERel != expectedMAERel {
-		t.Errorf("Expected MAERel %.2f%%, got %.2f%%", expectedMAERel, deal.MAERel)
+		t.Errorf("Expected MAERel %.2f, got %.2f", expectedMAERel, deal.MAERel)
 	}
 }
 
@@ -667,8 +668,8 @@ func TestDealFactory_WithMarginCommissionAndRelativeCommission(t *testing.T) {
 		WithInPrice([]*store.PriceCandle{{Datetime: inDate, Close: 100.0}}).
 		WithOutPrice([]*store.PriceCandle{{Datetime: outDate, Close: 150.0}}).
 		WithSize(100).
-		WithRelatedCommission(0.001).   // 0.1% relative commission
-		WithMarginCommission(0.25).     // 25% per year
+		WithRelatedCommission(0.001). // 0.1% relative commission
+		WithMarginCommission(0.25).   // 25% per year
 		MakeDeal("AAPL", LongType)
 
 	if err != nil {
@@ -977,7 +978,7 @@ func TestDealFactory_Slippage_LongPosition(t *testing.T) {
 	// Exit slippage: (150 - 150) * 100 = 0 (price matches exactly)
 	expectedSlippageIn := 150.0
 	expectedTotalSlippage := 150.0
-	expectedSlippageRel := (150.0 / (100.0 * 100.0)) * 100 // 1.5%
+	expectedSlippageRel := 150.0 / (100.0 * 100.0) // 0.015
 
 	if deal.SlippageIn != expectedSlippageIn {
 		t.Errorf("Expected SlippageIn %.2f, got %.2f", expectedSlippageIn, deal.SlippageIn)
@@ -988,7 +989,7 @@ func TestDealFactory_Slippage_LongPosition(t *testing.T) {
 	}
 
 	if deal.SlippageRel != expectedSlippageRel {
-		t.Errorf("Expected SlippageRel %.2f%%, got %.2f%%", expectedSlippageRel, deal.SlippageRel)
+		t.Errorf("Expected SlippageRel %.3f, got %.3f", expectedSlippageRel, deal.SlippageRel)
 	}
 
 	// Check that Profit accounts for slippage
@@ -996,16 +997,16 @@ func TestDealFactory_Slippage_LongPosition(t *testing.T) {
 	// Commission = 100 * 0.001 * (100 + 150) = 25 (default relative commission is 0 when not set)
 	// Slippage = 150
 	// Net profit = 5000 - 25 - 150 = 4825
-	// ProfitRel = 4825 / 10000 * 100 = 48.25%
+	// ProfitRel = 4850 / 10000 = 0.485
 	expectedProfit := 5000.0 - 150.0 // Without commission (not set), just slippage
-	expectedProfitRel := (expectedProfit / (100.0 * 100.0)) * 100
+	expectedProfitRel := expectedProfit / (100.0 * 100.0)
 
 	if deal.Profit != expectedProfit {
 		t.Errorf("Expected Profit %.2f, got %.2f", expectedProfit, deal.Profit)
 	}
 
 	if deal.ProfitRel != expectedProfitRel {
-		t.Errorf("Expected ProfitRel %.2f%%, got %.2f%%", expectedProfitRel, deal.ProfitRel)
+		t.Errorf("Expected ProfitRel %.3f, got %.3f", expectedProfitRel, deal.ProfitRel)
 	}
 }
 
@@ -1072,16 +1073,16 @@ func TestDealFactory_Slippage_ShortPosition(t *testing.T) {
 	// Gross profit for SHORT = (100 - 50) * 100 = 5000
 	// Slippage = 400
 	// Net profit = 5000 - 400 = 4600
-	// ProfitRel = 4600 / 10000 * 100 = 46%
+	// ProfitRel = 4600 / 10000 = 0.46
 	expectedProfit := 5000.0 - 400.0
-	expectedProfitRel := (expectedProfit / (100.0 * 100.0)) * 100
+	expectedProfitRel := expectedProfit / (100.0 * 100.0)
 
 	if deal.Profit != expectedProfit {
 		t.Errorf("Expected Profit %.2f, got %.2f", expectedProfit, deal.Profit)
 	}
 
 	if deal.ProfitRel != expectedProfitRel {
-		t.Errorf("Expected ProfitRel %.2f%%, got %.2f%%", expectedProfitRel, deal.ProfitRel)
+		t.Errorf("Expected ProfitRel %.2f, got %.2f", expectedProfitRel, deal.ProfitRel)
 	}
 }
 
@@ -1350,5 +1351,193 @@ func TestDealFactory_WithExecutionID_Clone(t *testing.T) {
 	// Cloned factory should have execution ID
 	if deal.ExecutionID != executionID {
 		t.Errorf("Expected execution ID %s, got %s", executionID, deal.ExecutionID)
+	}
+}
+
+func TestDealFactory_Metadata_DefensiveCopies(t *testing.T) {
+	metadata := json.RawMessage(`{"signal_at":"2026-10-02T14:00:00Z","nested":{"count":5}}`)
+	factory := NewFactory().
+		WithInPrice([]*store.PriceCandle{{Close: 100}}).
+		WithOutPrice([]*store.PriceCandle{{Close: 110}}).
+		WithSize(1).
+		WithMetadata(metadata)
+
+	cloned := factory.Clone()
+	metadata[2] = 'X'
+
+	deal, err := factory.MakeDeal("SBER", LongType)
+	if err != nil {
+		t.Fatalf("MakeDeal() error = %v", err)
+	}
+	if !json.Valid(deal.Metadata) {
+		t.Fatalf("deal metadata was aliased with input: %q", deal.Metadata)
+	}
+
+	deal.Metadata[2] = 'Y'
+	secondDeal, err := factory.MakeDeal("SBER", LongType)
+	if err != nil {
+		t.Fatalf("second MakeDeal() error = %v", err)
+	}
+	if !json.Valid(secondDeal.Metadata) {
+		t.Fatalf("factory metadata was aliased with deal: %q", secondDeal.Metadata)
+	}
+
+	originalFactory := factory.(*dealFactory)
+	clonedFactory := cloned.(*dealFactory)
+	originalFactory.metadata[2] = 'Z'
+	if !json.Valid(clonedFactory.metadata) {
+		t.Fatalf("clone metadata was aliased with original: %q", clonedFactory.metadata)
+	}
+}
+
+func TestDealFactory_Metadata_ValidationAndReset(t *testing.T) {
+	factory := NewFactory().
+		WithInPrice([]*store.PriceCandle{{Close: 100}}).
+		WithOutPrice([]*store.PriceCandle{{Close: 110}}).
+		WithSize(1).
+		WithMetadata(json.RawMessage(`{"broken":`))
+
+	if _, err := factory.MakeDeal("SBER", LongType); err == nil {
+		t.Fatal("MakeDeal() expected invalid metadata error")
+	}
+
+	factory.Reset()
+	deal, err := factory.
+		WithInPrice([]*store.PriceCandle{{Close: 100}}).
+		WithOutPrice([]*store.PriceCandle{{Close: 110}}).
+		WithSize(1).
+		MakeDeal("SBER", LongType)
+	if err != nil {
+		t.Fatalf("MakeDeal() after Reset error = %v", err)
+	}
+	if len(deal.Metadata) != 0 {
+		t.Fatalf("Metadata after Reset = %q, want empty", deal.Metadata)
+	}
+}
+
+func TestDealFactory_FixedSlippage_LongShortAndCommission(t *testing.T) {
+	tests := []struct {
+		name     string
+		dealType DealType
+		inPrice  float64
+		outPrice float64
+	}{
+		{name: "long", dealType: LongType, inPrice: 100, outPrice: 110},
+		{name: "short", dealType: ShortType, inPrice: 110, outPrice: 100},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			const (
+				size       = int64(4)
+				fixed      = 1.5
+				commission = 2.0
+			)
+			deal, err := NewFactory().
+				WithInPrice([]*store.PriceCandle{{Close: tt.inPrice}}).
+				WithOutPrice([]*store.PriceCandle{{Close: tt.outPrice}}).
+				WithSize(size).
+				WithAbsoluteCommission(commission).
+				WithFixedSlippagePerContract(fixed).
+				MakeDeal("SBER", tt.dealType)
+			if err != nil {
+				t.Fatalf("MakeDeal() error = %v", err)
+			}
+
+			if deal.SlippageIn != fixed*float64(size) || deal.SlippageOut != fixed*float64(size) {
+				t.Fatalf("side slippage = (%v, %v), want (%v, %v)", deal.SlippageIn, deal.SlippageOut, fixed*float64(size), fixed*float64(size))
+			}
+			if deal.Slippage != fixed*float64(size)*2 {
+				t.Fatalf("Slippage = %v, want %v", deal.Slippage, fixed*float64(size)*2)
+			}
+			if deal.SlippageInRel != fixed/tt.inPrice || deal.SlippageOutRel != fixed/tt.outPrice {
+				t.Fatalf("relative side slippage = (%v, %v)", deal.SlippageInRel, deal.SlippageOutRel)
+			}
+			if deal.SlippageRel != fixed*2/tt.inPrice {
+				t.Fatalf("SlippageRel = %v, want %v", deal.SlippageRel, fixed*2/tt.inPrice)
+			}
+			if deal.Commission != commission*float64(size) {
+				t.Fatalf("Commission = %v, want %v", deal.Commission, commission*float64(size))
+			}
+			if deal.Profit != 20 || deal.ProfitSingle != 5 {
+				t.Fatalf("profit = (%v, %v), want (20, 5)", deal.Profit, deal.ProfitSingle)
+			}
+		})
+	}
+}
+
+func TestDealFactory_FixedSlippage_ValidationAndZero(t *testing.T) {
+	newFactory := func() DealFactory {
+		return NewFactory().
+			WithInPrice([]*store.PriceCandle{{Close: 100}}).
+			WithOutPrice([]*store.PriceCandle{{Close: 110}}).
+			WithSize(2)
+	}
+
+	if _, err := newFactory().WithFixedSlippagePerContract(-1).MakeDeal("SBER", LongType); err == nil {
+		t.Fatal("MakeDeal() expected negative fixed slippage error")
+	}
+	if _, err := newFactory().WithSlippage().WithFixedSlippagePerContract(1).MakeDeal("SBER", LongType); err == nil {
+		t.Fatal("MakeDeal() expected conflicting slippage modes error")
+	}
+	deal, err := newFactory().WithFixedSlippagePerContract(0).MakeDeal("SBER", LongType)
+	if err != nil {
+		t.Fatalf("MakeDeal() with zero fixed slippage error = %v", err)
+	}
+	if deal.Slippage != 0 || deal.Profit != 20 || deal.ProfitSingle != 10 {
+		t.Fatalf("zero fixed slippage changed baseline: %+v", deal)
+	}
+}
+
+func TestDealFactory_FixedSlippage_ResetAndClone(t *testing.T) {
+	factory := NewFactory().
+		WithInPrice([]*store.PriceCandle{{Close: 100}}).
+		WithOutPrice([]*store.PriceCandle{{Close: 110}}).
+		WithSize(2).
+		WithFixedSlippagePerContract(1)
+	cloned := factory.Clone()
+
+	originalFactory := factory.(*dealFactory)
+	clonedFactory := cloned.(*dealFactory)
+	*originalFactory.fixedSlippagePerContract = 3
+	cloneDeal, err := cloned.MakeDeal("SBER", LongType)
+	if err != nil {
+		t.Fatalf("clone MakeDeal() error = %v", err)
+	}
+	if cloneDeal.Slippage != 4 {
+		t.Fatalf("clone Slippage = %v, want 4", cloneDeal.Slippage)
+	}
+
+	factory.Reset()
+	resetDeal, err := factory.
+		WithInPrice([]*store.PriceCandle{{Close: 100}}).
+		WithOutPrice([]*store.PriceCandle{{Close: 110}}).
+		WithSize(2).
+		MakeDeal("SBER", LongType)
+	if err != nil {
+		t.Fatalf("MakeDeal() after Reset error = %v", err)
+	}
+	if resetDeal.Slippage != 0 || resetDeal.ProfitSingle != 10 {
+		t.Fatalf("Reset retained fixed slippage: %+v", resetDeal)
+	}
+	if clonedFactory.fixedSlippagePerContract == originalFactory.fixedSlippagePerContract {
+		t.Fatal("clone fixed slippage pointer aliases original")
+	}
+}
+
+func TestDealFactory_FixedSlippage_DoesNotUsePriceStep(t *testing.T) {
+	priceStep := 0.01
+	deal, err := NewFactory().
+		WithInPrice([]*store.PriceCandle{{Close: 100}}).
+		WithOutPrice([]*store.PriceCandle{{Close: 101}}).
+		WithSize(1).
+		WithSecurity(&store.Security{Supertype: string(store.FuturesSecurityType), PriceStep: &priceStep}).
+		WithFixedSlippagePerContract(0.5).
+		MakeDeal("Si", LongType)
+	if err != nil {
+		t.Fatalf("MakeDeal() error = %v", err)
+	}
+	if deal.SlippageIn != 0.5 || deal.SlippageOut != 0.5 || deal.Slippage != 1 {
+		t.Fatalf("fixed slippage was converted by price step: %+v", deal)
 	}
 }

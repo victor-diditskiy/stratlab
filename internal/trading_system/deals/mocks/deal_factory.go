@@ -5,6 +5,7 @@
 package mock_deals
 
 import (
+	json "encoding/json"
 	reflect "reflect"
 	time "time"
 
@@ -149,6 +150,20 @@ func (mr *MockDealFactoryMockRecorder) WithExecutionID(id interface{}) *gomock.C
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithExecutionID", reflect.TypeOf((*MockDealFactory)(nil).WithExecutionID), id)
 }
 
+// WithFixedSlippagePerContract mocks base method.
+func (m *MockDealFactory) WithFixedSlippagePerContract(value float64) deals.DealFactory {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "WithFixedSlippagePerContract", value)
+	ret0, _ := ret[0].(deals.DealFactory)
+	return ret0
+}
+
+// WithFixedSlippagePerContract indicates an expected call of WithFixedSlippagePerContract.
+func (mr *MockDealFactoryMockRecorder) WithFixedSlippagePerContract(value interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithFixedSlippagePerContract", reflect.TypeOf((*MockDealFactory)(nil).WithFixedSlippagePerContract), value)
+}
+
 // WithInPrice mocks base method.
 func (m *MockDealFactory) WithInPrice(candles []*store.PriceCandle) deals.DealFactory {
 	m.ctrl.T.Helper()
@@ -189,6 +204,20 @@ func (m *MockDealFactory) WithMarginCommission(rate float64) deals.DealFactory {
 func (mr *MockDealFactoryMockRecorder) WithMarginCommission(rate interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithMarginCommission", reflect.TypeOf((*MockDealFactory)(nil).WithMarginCommission), rate)
+}
+
+// WithMetadata mocks base method.
+func (m *MockDealFactory) WithMetadata(metadata json.RawMessage) deals.DealFactory {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "WithMetadata", metadata)
+	ret0, _ := ret[0].(deals.DealFactory)
+	return ret0
+}
+
+// WithMetadata indicates an expected call of WithMetadata.
+func (mr *MockDealFactoryMockRecorder) WithMetadata(metadata interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WithMetadata", reflect.TypeOf((*MockDealFactory)(nil).WithMetadata), metadata)
 }
 
 // WithOutPrice mocks base method.
