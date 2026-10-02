@@ -6,6 +6,11 @@
 
 ## Оглавление
 
+- [t-66 deal-metadata](#t-66)
+  - [Фаза 1 — Metadata factory и persistence](#t-66-1)
+    - [task-1.1 · JSONB metadata в DealStore](#t-66-1-1)
+    - [task-1.2 · DealFactory metadata и fixed slippage](#t-66-1-2)
+    - [task-1.3 · SMA metadata сделок FuturesSimpleTS](#t-66-1-3)
 - [Архитектурная документация торгового робота](#architecture-review)
 - [t-37 robot-startup-retries](#t-37)
   - [Фаза 1 — Конфиг: RestartStableTTL](#t-37-1)
@@ -547,6 +552,38 @@
 
 
 ---
+
+<a id="t-66"></a>
+## [t-66] deal-metadata
+
+Добавлены произвольные JSON-метаданные сделок, воспроизводимый SMA-контекст сигналов `FuturesSimpleTS`
+и фиксированное проскальзывание на контракт. Спецификация: `spec/t-66. deal-metadata/`.
+
+<a id="t-66-1"></a>
+### Фаза 1 — Metadata factory и persistence
+
+<a id="t-66-1-1"></a>
+#### task-1.1 · JSONB metadata в DealStore
+
+- Добавлена миграция `deals.metadata JSONB NOT NULL DEFAULT '{}'::jsonb` с обратимым Down.
+- `DealStore` сохраняет metadata в batch INSERT, нормализует пустое значение в `{}` и читает JSONB обратно.
+- Integration-тесты покрывают nested JSON, независимость batch rows и rollback borrowed transaction.
+
+<a id="t-66-1-2"></a>
+#### task-1.2 · DealFactory metadata и fixed slippage
+
+- Добавлен `WithMetadata` с JSON-валидацией и defensive copies для input/result/clone.
+- Добавлен `WithFixedSlippagePerContract`: стоимость применяется отдельно ко входу и выходу,
+  масштабируется на size и не преобразуется через `PriceStep`.
+- Volume-based и fixed slippage взаимоисключающие; проверены P&L, commission, Reset/Clone и ошибки конфигурации.
+
+<a id="t-66-1-3"></a>
+#### task-1.3 · SMA metadata сделок FuturesSimpleTS
+
+- Сделка получает `signal_at`, start/end SMA, `koef`, thresholds, SMA period/sample counts и strategy version.
+- Контекст сигнала переносится snapshot-ом из EndWindow через OpenDeal до закрытия позиции; skipped signal не течёт
+  в следующую сделку.
+- SMA metadata соответствует exclude-current диапазону `[currentIdx-period,currentIdx)`.
 
 <a id="architecture-review"></a>
 ## Архитектурная документация торгового робота
