@@ -6,6 +6,7 @@
 
 ## Оглавление
 
+- [Процессы разработки: task-flow и short-task-flow](#task-flow-20261004)
 - [t-66 deal-metadata](#t-66)
   - [Фаза 1 — Metadata factory и persistence](#t-66-1)
     - [task-1.1 · JSONB metadata в DealStore](#t-66-1-1)
@@ -552,6 +553,13 @@
 
 
 ---
+
+<a id="task-flow-20261004"></a>
+## Процессы разработки: task-flow и short-task-flow
+
+- Единые владельцы правил, отметка Flow, scoped evidence и стабильный ID ревью.
+- Независимый этап 03, итоговая проверка исполнителем, один approval correction cycle.
+- Коммиты выполняются по отдельному запросу; короткий flow сохраняет проверку связей, границ и угловых случаев.
 
 <a id="t-66"></a>
 ## [t-66] deal-metadata

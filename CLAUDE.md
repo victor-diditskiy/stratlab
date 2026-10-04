@@ -74,16 +74,11 @@
 | Заявки/поток счёта (T-31/32) | .claude/skills/domain/order-management.md |
 | Риск-менеджер (T-33)        | .claude/skills/domain/risk-manager.md |
 
-## Рабочий процесс задач
-- Работой по задачам руководит **`AGENTS.md`** (протокол реализации: init сессии, цикл задач, checkpoint, блокеры).
-- Каждая задача — директория **`spec/t-NN.<slug>/`** c артефактами: `proposal.md`, `requirements.md`,
-  `acceptance_criteria.md`, `constraints.md`, `plan.yaml` (задачи с `skills_to_load`), `status.md`.
-- Сверить закрытые/отложенные пункты можно в `spec/upcoming_backlog.md`.
+## Рабочий процесс и восстановление
 
-## Контекст: экономия
-Читай только skills нужные для текущей задачи.
-Сброс контекста: CLAUDE.md → skills задачи → `spec/t-NN.<slug>/plan.yaml` → `spec/t-NN.<slug>/status.md`
-(если `status.md` нет — создать с первой задачей `task-1.1 NOT_STARTED`).
+Вход в работу и восстановление контекста — [AGENTS.md](AGENTS.md).
+Выбор процесса — [spec/howto.md](spec/howto.md); отложенная работа — `spec/upcoming_backlog.md`.
+Читай только skills затрагиваемых областей.
 
 ## Разработка (команды)
 ```bash
