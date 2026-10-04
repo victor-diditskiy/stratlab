@@ -13,6 +13,8 @@
   - [Фаза 2 — AccountReducer: эмиссия, notional и lifecycle](#t-39-2)
     - [task-2.1 · AccountReducer metrics и securities map](#t-39-2-1)
     - [task-2.2 · Unit-тесты AccountReducer](#t-39-2-2)
+  - [Фаза 3 — PositionBook position_size](#t-39-3)
+    - [task-3.1 · PositionMetrics helper и unit-тесты](#t-39-3-1)
 - [Методы исследования торговых неэффективностей](#research-inefficiencies)
 - [Исследование десяти конфигураций FuturesSimple](#research-ten-robots)
 - [Постановки будущих задач](#backlog-20261004)
@@ -600,6 +602,14 @@
 #### task-2.2 · Unit-тесты AccountReducer
 
 - Unit-тесты AccountReducer.
+
+<a id="t-39-3"></a>
+### Фаза 3 — PositionBook position_size
+
+<a id="t-39-3-1"></a>
+#### task-3.1 · PositionMetrics helper и unit-тесты
+
+- PositionMetrics helper и unit-тесты.
 
 
 <a id="research-inefficiencies"></a>
