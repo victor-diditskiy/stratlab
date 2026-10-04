@@ -26,6 +26,7 @@
     - [task-5.2 · Shutdown provider → reducer](#t-39-5-2)
   - [Фаза 6 — Grafana и retention](#t-39-6)
     - [task-6.1 · Обновление существующих dashboard](#t-39-6-1)
+    - [task-6.2 · Dashboard Позиции и утилизация](#t-39-6-2)
 - [Методы исследования торговых неэффективностей](#research-inefficiencies)
 - [Исследование десяти конфигураций FuturesSimple](#research-ten-robots)
 - [Постановки будущих задач](#backlog-20261004)
@@ -670,6 +671,11 @@
 #### task-6.1 · Обновление существующих dashboard
 
 - Обновление существующих dashboard.
+
+<a id="t-39-6-2"></a>
+#### task-6.2 · Dashboard Позиции и утилизация
+
+- Dashboard Позиции и утилизация.
 
 
 <a id="research-inefficiencies"></a>
