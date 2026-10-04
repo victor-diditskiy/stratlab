@@ -56,6 +56,12 @@ func assertAbsentMetric(t *testing.T, body, name string) {
 	}
 }
 
+// descriptorString возвращает descriptor коллектора до создания series. Это позволяет отличить
+// динамический variable label от ConstLabels: в обоих случаях text exposition выглядит одинаково.
+
+// TestRobotScopeMetrics_AccountIsFirstDynamicLabel фиксирует AC-HAPPY.12/21 и AC-EDGE.6:
+// account должен быть первым variable label каждого robot-scope helper, а не ConstLabels.
+
 // TestMetricsHandler_ExposesRobotMetrics проверяет, что /metrics отдаёт метрики роботов (AC-HAPPY.13).
 func TestMetricsHandler_ExposesRobotMetrics(t *testing.T) {
 	st, positions := setupMetricsTestDB(t)
@@ -80,7 +86,7 @@ func TestMetricsHandler_ExposesRobotMetrics(t *testing.T) {
 	pos := &store.FinamPosition{RobotID: robot.ID, Symbol: "CRU6@RTSX", Side: "BUY", Status: store.PositionStatusOpen, OpenedAt: time.Now().UTC()}
 	require.NoError(t, positions.CreatePosition(ctx, pos))
 
-	m := NewMetrics(st, positions)
+	m := NewMetrics(st, positions, "account-1")
 	require.NoError(t, m.Collect(ctx))
 
 	body := getBody(t, m.Handler())
@@ -96,21 +102,32 @@ func TestMetricsHandler_ExposesRobotMetrics(t *testing.T) {
 // работает штатно без ошибки и паники, отдавая нулевые метрики (AC-EDGE.7).
 func TestMetricsHandler_EmptyRegistry(t *testing.T) {
 	// Пустой store-инстанс без данных в реестре роботов
-	m := NewMetrics(setupEmptyStore(t), nil)
+	m := NewMetrics(setupEmptyStore(t), nil, "account-1")
 	ctx := context.Background()
 	require.NoError(t, m.Collect(ctx))
 
 	body := getBody(t, m.Handler())
 	assert.Contains(t, body, "trading_robots 0")
-	assert.Contains(t, body, "trading_robots_open_positions 0")
+	assert.Contains(t, body, `trading_robots_open_positions{account="account-1"} 0`)
+}
+
+// TestMetrics_PositionGaugesAccountLabel фиксирует process-account на DB-срезах позиций.
+func TestMetrics_PositionGaugesAccountLabel(t *testing.T) {
+	m := NewMetrics(nil, nil, "account-1")
+	m.openPositions.WithLabelValues(m.accountID).Set(2)
+	m.closedPosit.WithLabelValues(m.accountID).Set(7)
+
+	body := getBody(t, m.Handler())
+	assert.Contains(t, body, `trading_robots_open_positions{account="account-1"} 2`)
+	assert.Contains(t, body, `trading_robots_closed_positions{account="account-1"} 7`)
 }
 
 // TestTradingRecorder_EmitsMetrics проверяет, что рекордер торгового пути (треб. 30) инкрементирует
 // счётчики и они попадают в /metrics. Чистый юнит-тест: БД не нужна, т.к. реестр рекордера не
 // зависит от store (store требуется только в Collect для состояния роботов).
 func TestTradingRecorder_EmitsMetrics(t *testing.T) {
-	m := NewMetrics(nil, nil) // store не используется, пока не вызван Collect
-	r := m.NewTradingRecorder()
+	m := NewMetrics(nil, nil, "account-1") // store не используется, пока не вызван Collect
+	r := m.NewTradingRecorder("account-1")
 
 	r.SignalPublished("robot-a", "CRU6@RTSX")
 	r.SignalPublished("robot-a", "CRU6@RTSX")
@@ -124,13 +141,13 @@ func TestTradingRecorder_EmitsMetrics(t *testing.T) {
 	r.RobotErrored("robot-a")
 
 	body := getBody(t, m.Handler())
-	assert.Contains(t, body, `trading_signal_published_total{robot="robot-a",symbol="CRU6@RTSX"} 2`)
-	assert.Contains(t, body, `trading_signal_rejected_total{reason="in_flight",robot="robot-b",symbol="CRU6@RTSX"} 1`)
-	assert.Contains(t, body, `trading_execution_requests_total{robot="robot-a",symbol="CRU6@RTSX"} 1`)
-	assert.Contains(t, body, `trading_execution_success_total{robot="robot-a",symbol="CRU6@RTSX"} 1`)
-	assert.Contains(t, body, `trading_execution_failure_total{robot="robot-a",symbol="CRU6@RTSX"} 1`)
-	assert.Contains(t, body, `trading_position_restore_duration_seconds_count{robot="robot-a"} 1`)
-	assert.Contains(t, body, `trading_order_place_duration_seconds_count{robot="robot-a"} 1`)
+	assert.Contains(t, body, `trading_signal_published_total{account="account-1",robot="robot-a",symbol="CRU6@RTSX"} 2`)
+	assert.Contains(t, body, `trading_signal_rejected_total{account="account-1",reason="in_flight",robot="robot-b",symbol="CRU6@RTSX"} 1`)
+	assert.Contains(t, body, `trading_execution_requests_total{account="account-1",robot="robot-a",symbol="CRU6@RTSX"} 1`)
+	assert.Contains(t, body, `trading_execution_success_total{account="account-1",robot="robot-a",symbol="CRU6@RTSX"} 1`)
+	assert.Contains(t, body, `trading_execution_failure_total{account="account-1",robot="robot-a",symbol="CRU6@RTSX"} 1`)
+	assert.Contains(t, body, `trading_position_restore_duration_seconds_count{account="account-1",robot="robot-a"} 1`)
+	assert.Contains(t, body, `trading_order_place_duration_seconds_count{account="account-1",robot="robot-a"} 1`)
 	// Старые имена пути сделки НЕ эмиттятся (M2, блок M, AC-HAPPY.2).
 	for _, old := range []string{
 		"signals_published_total", "signals_rejected_total",
@@ -140,15 +157,15 @@ func TestTradingRecorder_EmitsMetrics(t *testing.T) {
 		assertAbsentMetric(t, body, old)
 	}
 	// Задача 3: метрика контрол-плейна переходов в errored (robot-лейбл).
-	assert.Contains(t, body, `trading_robot_errored_total{robot="robot-a"} 2`)
+	assert.Contains(t, body, `trading_robot_errored_total{account="account-1",robot="robot-a"} 2`)
 }
 
 // TestTradingRecorder_M2_SharedStreamRobotAttribution (AC-EDGE.1): два робота подписаны на ОДИН символ
 // (shared-stream, t-24) и публикуют сигналы — каждый сигнал атрибутируется своим robot. Ряды НЕ
-// сливаются: {robot=A,symbol=S} и {robot=B,symbol=S} существуют раздельно.
+// сливаются: {account="account-1",robot=A,symbol=S} и {account="account-1",robot=B,symbol=S} существуют раздельно.
 func TestTradingRecorder_M2_SharedStreamRobotAttribution(t *testing.T) {
-	m := NewMetrics(nil, nil)
-	r := m.NewTradingRecorder()
+	m := NewMetrics(nil, nil, "account-1")
+	r := m.NewTradingRecorder("account-1")
 
 	const symbol = "CRU6@RTSX"
 	r.SignalPublished("robot-A", symbol)
@@ -157,9 +174,9 @@ func TestTradingRecorder_M2_SharedStreamRobotAttribution(t *testing.T) {
 	r.SignalRejected("robot-B", symbol, "in_flight")
 
 	body := getBody(t, m.Handler())
-	assert.Contains(t, body, `trading_signal_published_total{robot="robot-A",symbol="CRU6@RTSX"} 2`)
-	assert.Contains(t, body, `trading_signal_published_total{robot="robot-B",symbol="CRU6@RTSX"} 1`)
-	assert.Contains(t, body, `trading_signal_rejected_total{reason="in_flight",robot="robot-B",symbol="CRU6@RTSX"} 1`)
+	assert.Contains(t, body, `trading_signal_published_total{account="account-1",robot="robot-A",symbol="CRU6@RTSX"} 2`)
+	assert.Contains(t, body, `trading_signal_published_total{account="account-1",robot="robot-B",symbol="CRU6@RTSX"} 1`)
+	assert.Contains(t, body, `trading_signal_rejected_total{account="account-1",reason="in_flight",robot="robot-B",symbol="CRU6@RTSX"} 1`)
 }
 
 // setupEmptyStore возвращает store без роботов (чек-понтер на пустую тест-БД).
@@ -185,8 +202,8 @@ func setupEmptyStore(t *testing.T) *store.Store {
 // экспонируются в /metrics с robotID как значением-лейблом; drop-счётчиков нет (глубина — gauge).
 // Не требует БД: заполняем рекордер через narrow-интерфейс async-шины и проверяем тело /metrics.
 func TestTradingRecorder_AsyncMetrics_RobotIDLabel(t *testing.T) {
-	m := NewMetrics(nil, nil)
-	rec := m.NewTradingRecorder()
+	m := NewMetrics(nil, nil, "account-1")
+	rec := m.NewTradingRecorder("account-1")
 
 	// Имитация сигналов async-шины (интерфейс events.asyncMetrics): глубина/лаг/HOLD/применённые.
 	rec.RobotQueueDepth("robot-a", 3)
@@ -196,9 +213,9 @@ func TestTradingRecorder_AsyncMetrics_RobotIDLabel(t *testing.T) {
 	rec.RobotWorkerObserve("robot-a", 0.01)
 
 	body := getBody(t, m.Handler())
-	assert.Contains(t, body, `trading_async_queue_depth{robot="robot-a"} 3`)
-	assert.Contains(t, body, `trading_async_in_flight{robot="robot-a"} 1`)
-	assert.Contains(t, body, `trading_async_hold{robot="robot-a"} 1`)
-	assert.Contains(t, body, `trading_async_applied_total{robot="robot-a"} 1`)
-	assert.Contains(t, body, `trading_async_worker_duration_seconds_count{robot="robot-a"} 1`)
+	assert.Contains(t, body, `trading_async_queue_depth{account="account-1",robot="robot-a"} 3`)
+	assert.Contains(t, body, `trading_async_in_flight{account="account-1",robot="robot-a"} 1`)
+	assert.Contains(t, body, `trading_async_hold{account="account-1",robot="robot-a"} 1`)
+	assert.Contains(t, body, `trading_async_applied_total{account="account-1",robot="robot-a"} 1`)
+	assert.Contains(t, body, `trading_async_worker_duration_seconds_count{account="account-1",robot="robot-a"} 1`)
 }

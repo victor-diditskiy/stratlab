@@ -16,6 +16,8 @@
   - [Фаза 3 — PositionBook position_size](#t-39-3)
     - [task-3.1 · PositionMetrics helper и unit-тесты](#t-39-3-1)
     - [task-3.2 · PositionBook metric integration и тесты held-state](#t-39-3-2)
+  - [Фаза 4 — Account label во всех robot-scope метриках](#t-39-4)
+    - [task-4.1 · TradingRecorder и DB position gauges](#t-39-4-1)
 - [Методы исследования торговых неэффективностей](#research-inefficiencies)
 - [Исследование десяти конфигураций FuturesSimple](#research-ten-robots)
 - [Постановки будущих задач](#backlog-20261004)
@@ -616,6 +618,14 @@
 #### task-3.2 · PositionBook metric integration и тесты held-state
 
 - PositionBook metric integration и тесты held-state.
+
+<a id="t-39-4"></a>
+### Фаза 4 — Account label во всех robot-scope метриках
+
+<a id="t-39-4-1"></a>
+#### task-4.1 · TradingRecorder и DB position gauges
+
+- TradingRecorder и DB position gauges.
 
 
 <a id="research-inefficiencies"></a>
