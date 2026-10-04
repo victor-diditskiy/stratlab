@@ -8,12 +8,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/engine"
 )
 
 // TestStrategyFactory_DefaultEmpty — дефолтная фабрика ПУСТА: типы регистрируются на этапе проводки
 // (wireStrategyFactory) и в тестах; unknown-тип по умолчанию → ошибка (AC-ERR.8).
 func TestStrategyFactory_DefaultEmpty(t *testing.T) {
+	require.True(t, trading_robot.IsSupportedStrategyType(string(StrategyFuturesUniversalClassic)))
 	f := newStrategyFactory()
 
 	require.Empty(t, f.Types(), "дефолтная фабрика не содержит конструкторов до регистрации в проводке")

@@ -1,13 +1,17 @@
 package supervisor
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/engine"
@@ -432,6 +436,59 @@ func runningRobot(id, symbol string) *store.Robot {
 
 func terminatedRobot(id, symbol string) *store.Robot {
 	return &store.Robot{ID: id, Name: id, Symbol: symbol, Exchange: "finam", Status: store.RobotStatusTerminated}
+}
+
+func TestT63_AC_STATE_003_Unit(t *testing.T) {
+	e := newEnv(t)
+	e.s.pending["r1"] = &restartIntent{robot: runningRobot("r1", "SBER@MISX"), at: e.now}
+	e.s.reconcile(e.ctx)
+	if _, ok := e.s.pending["r1"]; ok || e.runs.runSeq != 0 || e.factory.count() != 0 {
+		t.Fatalf("удалённый UUID должен удалить intent без start: pending=%v runs=%d runners=%d", ok, e.runs.runSeq, e.factory.count())
+	}
+	e.s.reconcile(e.ctx)
+	if e.runs.runSeq != 0 {
+		t.Fatalf("cached robot не должен стартовать на следующем тике")
+	}
+}
+
+func TestT63_AC_STATE_004_Unit(t *testing.T) {
+	r := runningRobot("r1", "SBER@MISX")
+	e := newEnv(t, r)
+	e.s.pending[r.ID] = &restartIntent{robot: r, at: e.now}
+	stopped := *r
+	stopped.Status = store.RobotStatusStopped
+	e.state.setDesired(r.ID, &stopped)
+	e.s.reconcile(e.ctx)
+	if e.runs.runSeq != 0 || e.factory.count() != 0 {
+		t.Fatalf("актуальный stopped обязан запретить acquire/runner")
+	}
+}
+
+func TestT63_AC_ERR_005_Unit(t *testing.T) {
+	r := runningRobot("r1", "SBER@MISX")
+	e := newEnv(t, r)
+	e.s.pending[r.ID] = &restartIntent{robot: r, at: e.now}
+	e.state.readErr = fmt.Errorf("registry unavailable")
+	e.s.reconcile(e.ctx)
+	if _, ok := e.s.pending[r.ID]; !ok || e.runs.runSeq != 0 {
+		t.Fatalf("read error должен сохранить intent без старта")
+	}
+	e.state.readErr = nil
+	e.s.reconcile(e.ctx)
+	if e.runs.runSeq != 1 || e.factory.count() != 1 {
+		t.Fatalf("последующее успешное чтение должно снова определить право запуска")
+	}
+}
+
+func TestT63_AC_SEC_003_Component(t *testing.T) {
+	r := runningRobot("foreign", "SBER@MISX")
+	r.AccountID = "account-b"
+	e := newEnv(t, r)
+	e.s.deps.AccountID = "account-a"
+	e.s.reconcile(e.ctx)
+	if e.runs.runSeq != 0 || e.runs.markRunningCalls != 0 || e.factory.count() != 0 {
+		t.Fatalf("чужой persisted account должен быть отклонён до run/lease/runner")
+	}
 }
 
 // ---- Реконсиляция: подъём running (AC-HAPPY.3/15) ----
@@ -1356,5 +1413,71 @@ func TestSupervisor_Lost_UsesSameBudget(t *testing.T) {
 	}
 	if e.state.marksError != 1 {
 		t.Errorf("MarkError должен писаться ровно один раз (парковка общим бюджетом), got=%d", e.state.marksError)
+	}
+}
+
+func TestT63R11SupervisorDiagnostics(t *testing.T) {
+	t.Run("AC_OBS_004", func(t *testing.T) {
+		r := runningRobot("foreign", "SBER@MISX")
+		r.AccountID = "B"
+		e := newEnv(t, r)
+		e.s.deps.AccountID = "A"
+		var output bytes.Buffer
+		e.s.deps.Logger = zap.New(zapcore.NewCore(zapcore.NewJSONEncoder(zap.NewProductionEncoderConfig()), zapcore.AddSync(&output), zapcore.DebugLevel))
+		e.s.reconcile(e.ctx)
+		require.Zero(t, e.runs.runSeq)
+		require.Zero(t, e.factory.count())
+		found := false
+		for _, line := range bytes.Split(bytes.TrimSpace(output.Bytes()), []byte("\n")) {
+			var entry map[string]any
+			require.NoError(t, json.Unmarshal(line, &entry))
+			if entry["actual_account"] != "B" {
+				continue
+			}
+			found = true
+			require.Equal(t, "error", entry["level"])
+			require.Equal(t, "A", entry["expected_account"])
+			require.Equal(t, r.ID, entry["robot_id"])
+			require.Equal(t, r.Name, entry["robot_name"])
+			require.Equal(t, "owner_mismatch", entry["reason"])
+		}
+		require.True(t, found)
+	})
+}
+
+// Отмена process context не должна терять handle до graceful финализации run/lease.
+type t63CancelOwnership struct {
+	*fakeRuns
+	cancel context.CancelFunc
+}
+
+func (r *t63CancelOwnership) AmIOwner(ctx context.Context, _, _ string) (bool, error) {
+	r.cancel()
+	return false, ctx.Err()
+}
+func TestT63ShutdownRetainsTerminatedHandle(t *testing.T) {
+	for _, duringLookup := range []bool{false, true} {
+		t.Run(fmt.Sprintf("during_lookup_%t", duringLookup), func(t *testing.T) {
+			e := newEnv(t, runningRobot("r1", "SBER@MISX"))
+			e.s.reconcile(e.ctx)
+			for _, r := range e.factory.created {
+				r.terminate(RobotTermination{Reason: ReasonStopped})
+			}
+			ctx, cancel := context.WithCancel(e.ctx)
+			defer cancel()
+			if duringLookup {
+				e.s.deps.Runs = &t63CancelOwnership{fakeRuns: e.runs, cancel: cancel}
+			} else {
+				cancel()
+			}
+			e.s.onTerm(ctx, RobotTermination{RobotID: "r1", RunID: "run-1", Reason: ReasonStopped})
+			require.Contains(t, e.s.active, "r1")
+			require.Equal(t, 0, e.runs.finishCount())
+			e.s.deps.Runs = e.runs
+			require.NoError(t, e.s.gracefulShutdown(ctx))
+			require.Empty(t, e.s.active)
+			require.Equal(t, 1, e.runs.finishCount())
+			require.Equal(t, 1, e.state.marksTerminated)
+		})
 	}
 }

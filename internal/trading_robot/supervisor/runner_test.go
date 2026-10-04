@@ -156,7 +156,7 @@ func newTestRunner(t *testing.T, factory *strategyFactory, fac *fakeFacade, eng 
 	}
 	r := NewRunner(deps)
 	robot := &store.Robot{
-		ID: "r1", Name: "robot-1", StrategyType: "Fake",
+		ID: "r1", AccountID: "acc-1", Name: "robot-1", StrategyType: "Fake",
 		Symbol: testSymbol, Exchange: "finam",
 	}
 	return r, robot
@@ -343,8 +343,8 @@ func TestRunner_TwoRobotsSameSymbol_BothStart(t *testing.T) {
 	engA, engB := (&fakeEngine{}).setAutoClose(), (&fakeEngine{}).setAutoClose()
 	factory := newTestFactory(t)
 
-	robotA := &store.Robot{ID: "rA", StrategyType: "Fake", Symbol: testSymbol, Exchange: "finam"}
-	robotB := &store.Robot{ID: "rB", StrategyType: "Fake", Symbol: testSymbol, Exchange: "finam"}
+	robotA := &store.Robot{ID: "rA", AccountID: "acc-1", StrategyType: "Fake", Symbol: testSymbol, Exchange: "finam"}
+	robotB := &store.Robot{ID: "rB", AccountID: "acc-1", StrategyType: "Fake", Symbol: testSymbol, Exchange: "finam"}
 
 	mk := func(fac *fakeFacade, eng *fakeEngine) *Runner {
 		return NewRunner(RunnerDeps{
@@ -467,4 +467,30 @@ func TestConverge_JitterOffsetsStart(t *testing.T) {
 	// Детерминированность: повторный вызов того же robotID даёт то же смещение (стабильный тест).
 	require.Equal(t, j1, convergeStartJitter("robot-1", interval))
 	require.Equal(t, j2, convergeStartJitter("robot-2", interval))
+}
+
+func TestT63R11RunnerScope(t *testing.T) {
+	t.Run("AC_SEC_003", func(t *testing.T) {
+		fac := &fakeFacade{}
+		eng := (&fakeEngine{}).setAutoClose()
+		prov := &fakeProvider{}
+		r, robot := newTestRunner(t, newTestFactory(t), fac, eng, prov)
+		builds := 0
+		build := r.deps.BuildFacade
+		r.deps.BuildFacade = func(id, name, account string) runnerFacade { builds++; return build(id, name, account) }
+		foreign := *robot
+		foreign.AccountID = "B"
+		require.Error(t, r.Start(context.Background(), &foreign, "foreign-run"))
+		require.Zero(t, builds)
+		require.Empty(t, fac.snapshot())
+		require.False(t, eng.runCalled)
+		require.False(t, prov.runCalled)
+		require.False(t, prov.subCalled)
+		require.NoError(t, r.Start(context.Background(), robot, "own-run"))
+		require.Equal(t, 1, builds)
+		require.True(t, eng.runCalled)
+		require.True(t, prov.runCalled)
+		r.Stop(ReasonStopped, nil)
+		require.Equal(t, "own-run", waitDone(t, r).RunID)
+	})
 }

@@ -3,6 +3,11 @@ package trading_robot
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"github.com/google/uuid"
+	"net/url"
+	"os/exec"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -16,21 +21,36 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
 )
 
+// Каждый lifecycle case имеет отдельную БД: guarded delete не позволяет чистить
+// робота с историей, поэтому игнорируемый DELETE больше не изолирует fixtures.
 func setupLifecycleTestDB(t *testing.T) (*store.Store, *sql.DB) {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("skipping integration test in short mode")
 	}
-	dsn := testdb.URL(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
+	base, err := url.Parse(testdb.URL(t))
+	require.NoError(t, err)
+	adminURL := *base
+	adminURL.Path = "/postgres"
+	admin, err := sql.Open("postgres", adminURL.String())
+	require.NoError(t, err)
+	name := "t63_lifecycle_" + strings.ReplaceAll(uuid.NewString(), "-", "_") + "_test"
+	_, err = admin.Exec(`CREATE DATABASE "` + name + `"`)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, err := admin.Exec(`DROP DATABASE "` + name + `" WITH (FORCE)`)
+		require.NoError(t, err)
+		require.NoError(t, admin.Close())
+	})
+	base.Path = "/" + name
+	dsn := base.String()
 	db, err := sql.Open("postgres", dsn)
 	require.NoError(t, err)
-	require.NoError(t, db.Ping())
-	t.Cleanup(func() {
-		_, _ = db.Exec("DELETE FROM robots")
-		db.Close()
-	})
-	st := store.NewStore(db)
-	_, _ = db.Exec("DELETE FROM robots")
-	return st, db
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	cmd := exec.Command("goose", "-dir", "../../migrations", "postgres", dsn, "up-to", "20261002000001")
+	output, err := cmd.CombinedOutput()
+	require.NoError(t, err, "%s", strings.ReplaceAll(string(output), dsn, "[test DSN]"))
+	return store.NewStore(db), db
 }
 
 // testRunLeaseTTL — lease для интеграционных тестов run'ов (T-28).
@@ -45,11 +65,12 @@ func robotCount(t *testing.T, db *sql.DB) int {
 
 func validRobotConfig() *RobotConfig {
 	return &RobotConfig{
+		AccountID:    "account-1",
 		Name:         "lifecycle-robot",
 		StrategyType: "FuturesUniversalClassic",
 		Symbol:       "CRU6@RTSX",
 		Exchange:     "finam",
-		Config:       &trading_system.FuturesSimpleConfig{Version: "1", LongThreshold: 0.5, ShortThreshold: -0.5},
+		Config:       &trading_system.FuturesSimpleConfig{Version: "1", InstrumentType: "CNY", StartCapital: 100, LongThreshold: 0.5, ShortThreshold: -0.5},
 	}
 }
 
@@ -57,7 +78,7 @@ func validRobotConfig() *RobotConfig {
 func TestRobotService_EnsureRunning_NoDuplicate(t *testing.T) {
 	st, db := setupLifecycleTestDB(t)
 	ctx := context.Background()
-	svc := NewRobotService(st.Robots)
+	svc := NewRobotService("account-1", st.Robots)
 
 	rc := validRobotConfig()
 	robot, err := svc.EnsureRunning(ctx, rc)
@@ -79,7 +100,7 @@ func TestRobotService_EnsureRunning_NoDuplicate(t *testing.T) {
 func TestRobotService_EnsureRunning_ResurrectsTerminated(t *testing.T) {
 	st, _ := setupLifecycleTestDB(t)
 	ctx := context.Background()
-	svc := NewRobotService(st.Robots)
+	svc := NewRobotService("account-1", st.Robots)
 
 	rc := validRobotConfig()
 	robot, err := svc.EnsureRunning(ctx, rc)
@@ -88,7 +109,7 @@ func TestRobotService_EnsureRunning_ResurrectsTerminated(t *testing.T) {
 
 	// graceful-завершение процесса → terminated.
 	require.NoError(t, svc.MarkTerminated(ctx, robot.ID))
-	got, err := st.Robots.GetByID(ctx, robot.ID)
+	got, err := st.Robots.GetByID(ctx, "account-1", robot.ID)
 	require.NoError(t, err)
 	assert.Equal(t, store.RobotStatusTerminated, got.Status)
 
@@ -104,7 +125,7 @@ func TestRobotService_EnsureRunning_ResurrectsTerminated(t *testing.T) {
 func TestRobotService_EnsureRunning_DoesNotResurrectStopped(t *testing.T) {
 	st, _ := setupLifecycleTestDB(t)
 	ctx := context.Background()
-	svc := NewRobotService(st.Robots)
+	svc := NewRobotService("account-1", st.Robots)
 
 	rc := validRobotConfig()
 	robot, err := svc.EnsureRunning(ctx, rc)
@@ -123,13 +144,13 @@ func TestRobotService_EnsureRunning_DoesNotResurrectStopped(t *testing.T) {
 func TestRobotService_MarkError(t *testing.T) {
 	st, _ := setupLifecycleTestDB(t)
 	ctx := context.Background()
-	svc := NewRobotService(st.Robots)
+	svc := NewRobotService("account-1", st.Robots)
 
 	robot, err := svc.EnsureRunning(ctx, validRobotConfig())
 	require.NoError(t, err)
 
 	require.NoError(t, svc.MarkError(ctx, robot.ID, "boom"))
-	got, err := st.Robots.GetByID(ctx, robot.ID)
+	got, err := st.Robots.GetByID(ctx, "account-1", robot.ID)
 	require.NoError(t, err)
 	assert.Equal(t, store.RobotStatusError, got.Status)
 	require.NotNil(t, got.LastError)
@@ -141,8 +162,8 @@ func TestRobotService_MarkError(t *testing.T) {
 func TestRunManager_StartRun_ClosesStuck(t *testing.T) {
 	st, db := setupLifecycleTestDB(t)
 	ctx := context.Background()
-	robotService := NewRobotService(st.Robots)
-	manager := NewRunManager(st.Runs)
+	robotService := NewRobotService("account-1", st.Robots)
+	manager := NewRunManager("account-1", st.Runs)
 
 	robot, err := robotService.EnsureRunning(ctx, validRobotConfig())
 	require.NoError(t, err)
@@ -158,7 +179,7 @@ func TestRunManager_StartRun_ClosesStuck(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEqual(t, stuck.ID, run.ID)
 
-	stuckAfter, err := st.Runs.GetRunByID(ctx, stuck.ID)
+	stuckAfter, err := st.Runs.GetRunByID(ctx, "account-1", stuck.ID)
 	require.NoError(t, err)
 	require.NotNil(t, stuckAfter)
 	assert.Equal(t, store.RobotRunCrashed, stuckAfter.Status, "«зависший» запуск переведён в crashed")
@@ -173,8 +194,8 @@ func TestRunManager_StartRun_ClosesStuck(t *testing.T) {
 func TestRunManager_Finish(t *testing.T) {
 	st, _ := setupLifecycleTestDB(t)
 	ctx := context.Background()
-	robotService := NewRobotService(st.Robots)
-	manager := NewRunManager(st.Runs)
+	robotService := NewRobotService("account-1", st.Robots)
+	manager := NewRunManager("account-1", st.Runs)
 
 	robot, err := robotService.EnsureRunning(ctx, validRobotConfig())
 	require.NoError(t, err)
@@ -185,7 +206,7 @@ func TestRunManager_Finish(t *testing.T) {
 	finished := time.Now().UTC()
 	require.NoError(t, manager.Finish(ctx, run.ID, store.RobotRunCompleted, &reason, nil, finished))
 
-	after, err := st.Runs.GetRunByID(ctx, run.ID)
+	after, err := st.Runs.GetRunByID(ctx, "account-1", run.ID)
 	require.NoError(t, err)
 	assert.Equal(t, store.RobotRunCompleted, after.Status)
 	require.NotNil(t, after.FinishedAt)
@@ -229,8 +250,8 @@ func (s *spyRunsMetrics) finishedCount() int {
 func TestRunManager_RunsMetrics_Emitted(t *testing.T) {
 	st, _ := setupLifecycleTestDB(t)
 	ctx := context.Background()
-	robotService := NewRobotService(st.Robots)
-	manager := NewRunManager(st.Runs)
+	robotService := NewRobotService("account-1", st.Robots)
+	manager := NewRunManager("account-1", st.Runs)
 	spy := newSpyRunsMetrics()
 	manager.SetRunsMetrics(spy)
 
@@ -248,4 +269,37 @@ func TestRunManager_RunsMetrics_Emitted(t *testing.T) {
 
 	require.Equal(t, 0.0, spy.activeOf(store.RobotRunRunning), "после Finish активных running нет")
 	require.Equal(t, 1, spy.finishedCount())
+}
+
+func TestT63RunMetricsTerminalBalance(t *testing.T) {
+	for _, running := range []bool{false, true} {
+		t.Run(fmt.Sprint(running), func(t *testing.T) {
+			st, _ := setupLifecycleTestDB(t)
+			ctx := context.Background()
+			robot, err := NewRobotService("account-1", st.Robots).EnsureRunning(ctx, validRobotConfig())
+			require.NoError(t, err)
+			manager := NewRunManager("account-1", st.Runs)
+			spy := newSpyRunsMetrics()
+			manager.SetRunsMetrics(spy)
+			run, err := manager.StartRun(ctx, robot.ID, "owner", testRunLeaseTTL, time.Now().UTC())
+			require.NoError(t, err)
+			if running {
+				require.NoError(t, manager.MarkRunning(ctx, run.ID, "owner"))
+				require.ErrorIs(t, manager.MarkRunning(ctx, run.ID, "owner"), ErrLeaseLost)
+				require.Equal(t, 1.0, spy.activeOf(store.RobotRunRunning))
+			}
+			require.NoError(t, manager.Finish(ctx, run.ID, store.RobotRunCompleted, nil, nil, time.Now().UTC()))
+			require.NoError(t, manager.Finish(ctx, run.ID, store.RobotRunCompleted, nil, nil, time.Now().UTC()))
+			require.Zero(t, spy.activeOf(store.RobotRunStarted))
+			require.Zero(t, spy.activeOf(store.RobotRunRunning))
+			require.Zero(t, spy.activeOf(store.RobotRunCompleted))
+			require.Equal(t, 1, spy.finishedCount())
+			other := NewRunManager("foreign", st.Runs)
+			otherSpy := newSpyRunsMetrics()
+			other.SetRunsMetrics(otherSpy)
+			require.NoError(t, other.Finish(ctx, run.ID, store.RobotRunCrashed, nil, nil, time.Now().UTC()))
+			require.Zero(t, otherSpy.finishedCount())
+			require.Zero(t, otherSpy.activeOf(store.RobotRunCrashed))
+		})
+	}
 }

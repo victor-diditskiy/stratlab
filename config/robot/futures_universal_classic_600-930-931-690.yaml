@@ -2,6 +2,7 @@
 # Верхний уровень — robot-метаданные; блок `config` — стратегическая конфигурация
 # FuturesSimpleConfig, которая хранится в robots.config (JSONB) и восстанавливается при перезапуске.
 
+account_id: "1993176"
 name: "cny-fuc-600/930/931/690"
 strategy_type: "FuturesUniversalClassic"
 symbol: "CRZ6@RTSX"

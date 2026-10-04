@@ -4,16 +4,17 @@ import (
 	"github.com/pkg/errors"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/engine"
 )
 
 // StrategyType — идентификатор типа стратегии робота. Значение — из `RobotConfig.StrategyType` (yaml
 // `strategy_type`, напр. "FuturesUniversalClassic").
-type StrategyType string
+type StrategyType = trading_robot.StrategyType
 
 // Единственный на текущий момент тип стратегии (config `FuturesSimpleConfig`).
 const (
-	StrategyFuturesUniversalClassic StrategyType = "FuturesUniversalClassic"
+	StrategyFuturesUniversalClassic = trading_robot.StrategyFuturesUniversalClassic
 )
 
 // StrategyConstructor создаёт стратегию заданного типа. Принимает per-run контекст:

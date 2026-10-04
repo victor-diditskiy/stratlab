@@ -13,6 +13,7 @@ import (
 )
 
 const validRobotConfigYAML = `
+account_id: "00123"
 name: "cny-classic-robot"
 strategy_type: "FuturesUniversalClassic"
 symbol: "CRU6@RTSX"
@@ -49,6 +50,7 @@ func TestLoadRobotConfig_Valid(t *testing.T) {
 	require.NotNil(t, rc)
 
 	assert.Equal(t, "cny-classic-robot", rc.Name)
+	assert.Equal(t, "00123", rc.AccountID)
 	assert.Equal(t, "FuturesUniversalClassic", rc.StrategyType)
 	assert.Equal(t, "CRU6@RTSX", rc.Symbol)
 	assert.Equal(t, "finam", rc.Exchange)
@@ -64,10 +66,11 @@ func TestLoadRobotConfig_InvalidMissingFields(t *testing.T) {
 		yaml    string
 		wantSub string
 	}{
-		{"no name", "strategy_type: S\nsymbol: X\nconfig: {}", "name"},
-		{"no strategy_type", "name: N\nsymbol: X\nconfig: {}", "strategy_type"},
-		{"no symbol", "name: N\nstrategy_type: S\nconfig: {}", "symbol"},
-		{"no config", "name: N\nstrategy_type: S\nsymbol: X", "config"},
+		{"no account_id", "name: N\nstrategy_type: FuturesUniversalClassic\nsymbol: X\nconfig: {}", "account_id"},
+		{"no name", "account_id: A\nstrategy_type: FuturesUniversalClassic\nsymbol: X\nconfig: {}", "name"},
+		{"no strategy_type", "account_id: A\nname: N\nsymbol: X\nconfig: {}", "strategy_type"},
+		{"no symbol", "account_id: A\nname: N\nstrategy_type: FuturesUniversalClassic\nconfig: {}", "symbol"},
+		{"no config", "account_id: A\nname: N\nstrategy_type: FuturesUniversalClassic\nsymbol: X", "config"},
 		{"missing file", "", "read robot config"},
 	}
 	for _, tc := range cases {
@@ -87,7 +90,8 @@ func TestLoadRobotConfig_InvalidMissingFields(t *testing.T) {
 
 func TestRobotConfig_Validate(t *testing.T) {
 	assert.NoError(t, (&RobotConfig{
-		Name: "n", StrategyType: "s", Symbol: "x", Config: &trading_system.FuturesSimpleConfig{},
+		AccountID: "A", Name: "n", StrategyType: string(StrategyFuturesUniversalClassic), Symbol: "x",
+		Config: &trading_system.FuturesSimpleConfig{InstrumentType: "CNY", StartCapital: 1},
 	}).Validate())
 
 	assert.Error(t, (&RobotConfig{}).Validate())
