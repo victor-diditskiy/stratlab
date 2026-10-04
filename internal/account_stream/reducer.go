@@ -10,9 +10,12 @@ package account_stream
 
 import (
 	"context"
+	"math"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/shopspring/decimal"
 	"go.uber.org/zap"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
@@ -27,6 +30,46 @@ type AccountEventsWriter interface {
 // AccountSnapshotsReader — чтение актуального снепшота (self-heal); реализация — store.AccountSnapshotStore.
 type AccountSnapshotsReader interface {
 	GetLatestSnapshot(ctx context.Context, accountID string) (*store.AccountSnapshot, error)
+}
+
+// AccountStateMetrics — бизнес-gauge среза счёта. Транспортные AccountStreamMetrics намеренно
+// не расширяются: lifecycle потока и состояние счёта остаются разными контрактами.
+type AccountStateMetrics interface {
+	SetEquity(value float64)
+	SetUnrealized(value float64)
+	SetAvailableCash(value float64)
+	ClearAvailableCash()
+	SetMarginUsed(value float64)
+	ClearMarginUsed()
+	SetMaintenanceMargin(value float64)
+	ClearMaintenanceMargin()
+	SetStateTimestamp(timestampSeconds float64)
+	SetPositionNotional(symbol string, value float64)
+	ClearPositionNotional()
+}
+
+type nopAccountStateMetrics struct{}
+
+func (nopAccountStateMetrics) SetEquity(float64)                   {}
+func (nopAccountStateMetrics) SetUnrealized(float64)               {}
+func (nopAccountStateMetrics) SetAvailableCash(float64)            {}
+func (nopAccountStateMetrics) ClearAvailableCash()                 {}
+func (nopAccountStateMetrics) SetMarginUsed(float64)               {}
+func (nopAccountStateMetrics) ClearMarginUsed()                    {}
+func (nopAccountStateMetrics) SetMaintenanceMargin(float64)        {}
+func (nopAccountStateMetrics) ClearMaintenanceMargin()             {}
+func (nopAccountStateMetrics) SetStateTimestamp(float64)           {}
+func (nopAccountStateMetrics) SetPositionNotional(string, float64) {}
+func (nopAccountStateMetrics) ClearPositionNotional()              {}
+
+// AccountSecuritiesReader — минимальный store-контракт для preload/reload instrument metadata.
+type AccountSecuritiesReader interface {
+	GetSecurities(ctx context.Context, supertype string) ([]*store.Security, error)
+}
+
+type instrumentMetadata struct {
+	supertype string
+	priceStep *float64
 }
 
 // AccountReducerOption — функциональная опция конструктора.
@@ -56,15 +99,36 @@ func WithMetrics(m AccountStreamMetrics) AccountReducerOption {
 	}
 }
 
+// WithAccountStateMetrics подключает account-level gauges; по умолчанию используется no-op.
+func WithAccountStateMetrics(m AccountStateMetrics) AccountReducerOption {
+	return func(r *AccountReducer) {
+		if m != nil {
+			r.stateMetrics = m
+		}
+	}
+}
+
+// WithAccountSecurities подключает источник instrument metadata для расчёта notional.
+func WithAccountSecurities(securities AccountSecuritiesReader) AccountReducerOption {
+	return func(r *AccountReducer) { r.securities = securities }
+}
+
 // AccountReducer — редуктор среза счёта (single-author текущего состояния, require 7). Реализует
 // AccountConsumer (провайдер рассылает кадры), обрабатывает их ровно одной горутиной (run).
 type AccountReducer struct {
-	accountID string
-	events    AccountEventsWriter
-	snapshots AccountSnapshotsReader
-	tol       Tolerance
-	logger    *zap.Logger
-	metrics   AccountStreamMetrics
+	accountID    string
+	events       AccountEventsWriter
+	snapshots    AccountSnapshotsReader
+	tol          Tolerance
+	logger       *zap.Logger
+	metrics      AccountStreamMetrics
+	stateMetrics AccountStateMetrics
+	securities   AccountSecuritiesReader
+
+	instruments     map[string]instrumentMetadata
+	reloadAttempted map[string]struct{}
+	warnedSymbols   map[string]struct{}
+	liveNotional    map[string]struct{}
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -80,15 +144,20 @@ type AccountReducer struct {
 func NewAccountReducer(accountID string, events AccountEventsWriter, snapshots AccountSnapshotsReader, opts ...AccountReducerOption) *AccountReducer {
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &AccountReducer{
-		accountID: accountID,
-		events:    events,
-		snapshots: snapshots,
-		tol:       DefaultTolerance(),
-		logger:    zap.NewNop(),
-		metrics:   nopAccountStreamMetrics{},
-		ctx:       ctx,
-		cancel:    cancel,
-		queue:     make(chan *AccountState, 100),
+		accountID:       accountID,
+		events:          events,
+		snapshots:       snapshots,
+		tol:             DefaultTolerance(),
+		logger:          zap.NewNop(),
+		metrics:         nopAccountStreamMetrics{},
+		stateMetrics:    nopAccountStateMetrics{},
+		instruments:     make(map[string]instrumentMetadata),
+		reloadAttempted: make(map[string]struct{}),
+		warnedSymbols:   make(map[string]struct{}),
+		liveNotional:    make(map[string]struct{}),
+		ctx:             ctx,
+		cancel:          cancel,
+		queue:           make(chan *AccountState, 100),
 	}
 	for _, opt := range opts {
 		opt(r)
@@ -115,16 +184,29 @@ func (r *AccountReducer) Start() {
 func (r *AccountReducer) Stop() {
 	r.cancel()
 	r.wg.Wait()
+	r.stateMetrics.ClearPositionNotional()
 }
 
 // run — ровно одна горутина на счёт (require 7): гидрация при старте, затем обработка кадров.
 func (r *AccountReducer) run() {
 	defer r.wg.Done()
+	if err := r.reloadSecurities(r.ctx); err != nil {
+		r.logger.Warn("не удалось загрузить metadata инструментов; notional работает fail-open",
+			zap.String("account", r.accountID), zap.Error(err))
+	}
 	r.hydrate(r.ctx)
 	for {
 		select {
 		case <-r.ctx.Done():
-			return
+			// Provider должен быть остановлен первым. Уже принятые кадры дренируем до cleanup.
+			for {
+				select {
+				case st := <-r.queue:
+					r.process(context.Background(), st)
+				default:
+					return
+				}
+			}
 		case st := <-r.queue:
 			r.process(r.ctx, st)
 		}
@@ -144,6 +226,7 @@ func (r *AccountReducer) hydrate(ctx context.Context) {
 			r.mu.Lock()
 			r.lastState = st
 			r.mu.Unlock()
+			r.emitStateMetrics(ctx, st, snap.CalculatedAt)
 		} else {
 			r.logger.Warn("не удалось распарсить payload снепшота; дедуп от последнего события неактивен",
 				zap.String("account", r.accountID), zap.Error(derr))
@@ -164,6 +247,13 @@ func (r *AccountReducer) hydrate(ctx context.Context) {
 
 // process — обработка одного кадра: дедуп, при изменении — сохранение event+snapshot одной транзакцией.
 func (r *AccountReducer) process(ctx context.Context, st *AccountState) {
+	receivedAt := time.Now().UTC()
+	if st == nil {
+		st = &AccountState{}
+	}
+	// Account gauges отражают каждый доставленный кадр, включая дедуплицированный.
+	r.emitStateMetrics(ctx, st, receivedAt)
+
 	r.mu.Lock()
 	lastState := r.lastState
 	lastSeq := r.lastSeq
@@ -176,7 +266,6 @@ func (r *AccountReducer) process(ctx context.Context, st *AccountState) {
 	}
 
 	seq := lastSeq + 1
-	occurredAt := time.Now().UTC() // proto времени среза не даёт; ставится в reducer (require 12)
 	payload, err := st.Serialize()
 	if err != nil {
 		r.logger.Error("не удалось сериализовать срез счёта; кадр пропущен", zv(err), zap.String("account", r.accountID))
@@ -186,7 +275,7 @@ func (r *AccountReducer) process(ctx context.Context, st *AccountState) {
 	ev := &store.AccountEvent{
 		AccountID:  r.accountID,
 		Seq:        seq,
-		OccurredAt: occurredAt,
+		OccurredAt: receivedAt,
 		Payload:    payload,
 	}
 	snap := &store.AccountSnapshot{
@@ -194,7 +283,7 @@ func (r *AccountReducer) process(ctx context.Context, st *AccountState) {
 		Equity:           st.Equity,
 		UnrealizedProfit: st.UnrealizedProfit,
 		Payload:          payload, // единая сериализация (снепшот == payload события)
-		CalculatedAt:     occurredAt,
+		CalculatedAt:     receivedAt,
 	}
 	if err := r.events.SaveEventAndSnapshot(ctx, ev, snap); err != nil {
 		// AC-ERR.2: ошибка персиста не роняет стрим; состояние НЕ продвигаем (следующий изменённый кадр
@@ -209,6 +298,166 @@ func (r *AccountReducer) process(ctx context.Context, st *AccountState) {
 	r.lastState = st
 	r.mu.Unlock()
 	r.metrics.EventSaved(r.accountID)
+}
+
+func (r *AccountReducer) emitStateMetrics(ctx context.Context, st *AccountState, stateTime time.Time) {
+	r.stateMetrics.SetEquity(st.Equity.InexactFloat64())
+	r.stateMetrics.SetUnrealized(st.UnrealizedProfit.InexactFloat64())
+	r.stateMetrics.SetStateTimestamp(float64(stateTime.UnixNano()) / float64(time.Second))
+
+	switch st.Portfolio {
+	case PortfolioMC:
+		if st.PortfolioMC != nil {
+			r.stateMetrics.SetAvailableCash(st.PortfolioMC.AvailableCash.InexactFloat64())
+			r.stateMetrics.SetMarginUsed(st.PortfolioMC.InitialMargin.InexactFloat64())
+			r.stateMetrics.SetMaintenanceMargin(st.PortfolioMC.MaintenanceMargin.InexactFloat64())
+		} else {
+			r.clearBranchMetrics()
+		}
+	case PortfolioFORTS:
+		if st.PortfolioFORTS != nil {
+			r.stateMetrics.SetAvailableCash(st.PortfolioFORTS.AvailableCash.InexactFloat64())
+			r.stateMetrics.SetMarginUsed(st.PortfolioFORTS.MoneyReserved.InexactFloat64())
+			r.stateMetrics.ClearMaintenanceMargin()
+		} else {
+			r.clearBranchMetrics()
+		}
+	default:
+		r.clearBranchMetrics()
+	}
+
+	r.emitPositionNotional(ctx, st.Positions)
+}
+
+func (r *AccountReducer) clearBranchMetrics() {
+	r.stateMetrics.ClearAvailableCash()
+	r.stateMetrics.ClearMarginUsed()
+	r.stateMetrics.ClearMaintenanceMargin()
+}
+
+func (r *AccountReducer) emitPositionNotional(ctx context.Context, positions []*Position) {
+	values := make(map[string]decimal.Decimal)
+	invalid := make(map[string]struct{})
+	for _, position := range positions {
+		if position == nil {
+			continue
+		}
+		symbol := normalizeAccountSymbol(position.Symbol)
+		if symbol == "" {
+			continue
+		}
+		meta, ok := r.instrumentForSymbol(ctx, symbol)
+		if !ok {
+			invalid[symbol] = struct{}{}
+			delete(values, symbol)
+			continue
+		}
+
+		contribution := position.Quantity.Mul(position.CurrentPrice)
+		if meta.supertype == string(store.FuturesSecurityType) {
+			if !validPriceStep(meta.priceStep) {
+				invalid[symbol] = struct{}{}
+				delete(values, symbol)
+				r.warnSymbolOnce(symbol, "некорректный price_step; notional фьючерса пропущен")
+				continue
+			}
+			contribution = contribution.Div(decimal.NewFromFloat(*meta.priceStep))
+		}
+		if _, bad := invalid[symbol]; !bad {
+			values[symbol] = values[symbol].Add(contribution)
+		}
+	}
+
+	nextLive := make(map[string]struct{}, len(values))
+	for symbol, value := range values {
+		r.stateMetrics.SetPositionNotional(symbol, value.Abs().InexactFloat64())
+		nextLive[symbol] = struct{}{}
+	}
+	for symbol := range r.liveNotional {
+		if _, ok := nextLive[symbol]; !ok {
+			r.stateMetrics.SetPositionNotional(symbol, 0)
+		}
+	}
+	r.liveNotional = nextLive
+}
+
+func (r *AccountReducer) instrumentForSymbol(ctx context.Context, symbol string) (instrumentMetadata, bool) {
+	if meta, ok := r.instruments[symbol]; ok {
+		return meta, true
+	}
+	if _, attempted := r.reloadAttempted[symbol]; attempted {
+		return instrumentMetadata{}, false
+	}
+	r.reloadAttempted[symbol] = struct{}{}
+	if err := r.reloadSecurities(ctx); err != nil {
+		r.warnSymbolOnce(symbol, "lazy reload securities завершился ошибкой; notional пропущен", zap.Error(err))
+		return instrumentMetadata{}, false
+	}
+	if meta, ok := r.instruments[symbol]; ok {
+		return meta, true
+	}
+	r.warnSymbolOnce(symbol, "инструмент отсутствует в securities; notional пропущен")
+	return instrumentMetadata{}, false
+}
+
+func (r *AccountReducer) reloadSecurities(ctx context.Context) error {
+	if r.securities == nil {
+		return nil
+	}
+	all := make([]*store.Security, 0)
+	for _, supertype := range []store.SecurityType{store.FuturesSecurityType, store.SharesSecurityType} {
+		securities, err := r.securities.GetSecurities(ctx, string(supertype))
+		if err != nil {
+			return err
+		}
+		all = append(all, securities...)
+	}
+
+	next := make(map[string]instrumentMetadata, len(all))
+	duplicates := make(map[string]struct{})
+	for _, security := range all {
+		if security == nil {
+			continue
+		}
+		symbol := normalizeAccountSymbol(security.TradeCode)
+		if symbol == "" {
+			continue
+		}
+		if _, exists := next[symbol]; exists {
+			duplicates[symbol] = struct{}{}
+			delete(next, symbol)
+			continue
+		}
+		if _, duplicate := duplicates[symbol]; duplicate {
+			continue
+		}
+		next[symbol] = instrumentMetadata{supertype: security.Supertype, priceStep: security.PriceStep}
+	}
+	for symbol := range duplicates {
+		r.warnSymbolOnce(symbol, "неоднозначный trade_code исключён из securities map")
+	}
+	r.instruments = next
+	return nil
+}
+
+func (r *AccountReducer) warnSymbolOnce(symbol, message string, fields ...zap.Field) {
+	if _, warned := r.warnedSymbols[symbol]; warned {
+		return
+	}
+	r.warnedSymbols[symbol] = struct{}{}
+	fields = append([]zap.Field{zap.String("account", r.accountID), zap.String("symbol", symbol)}, fields...)
+	r.logger.Warn(message, fields...)
+}
+
+func normalizeAccountSymbol(symbol string) string {
+	if index := strings.IndexByte(symbol, '@'); index >= 0 {
+		return symbol[:index]
+	}
+	return symbol
+}
+
+func validPriceStep(priceStep *float64) bool {
+	return priceStep != nil && !math.IsNaN(*priceStep) && !math.IsInf(*priceStep, 0) && *priceStep > 0
 }
 
 // zv — сокращение zap-ошибки.

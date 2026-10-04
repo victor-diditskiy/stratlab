@@ -10,6 +10,8 @@
   - [Фаза 1 — Account metrics и freshness persistence](#t-39-1)
     - [task-1.1 · AccountStateMetrics и unit-тесты](#t-39-1-1)
     - [task-1.2 · Self-heal freshness и тест](#t-39-1-2)
+  - [Фаза 2 — AccountReducer: эмиссия, notional и lifecycle](#t-39-2)
+    - [task-2.1 · AccountReducer metrics и securities map](#t-39-2-1)
 - [Методы исследования торговых неэффективностей](#research-inefficiencies)
 - [Исследование десяти конфигураций FuturesSimple](#research-ten-robots)
 - [Постановки будущих задач](#backlog-20261004)
@@ -584,6 +586,14 @@
 #### task-1.2 · Self-heal freshness и тест
 
 - Self-heal freshness и тест.
+
+<a id="t-39-2"></a>
+### Фаза 2 — AccountReducer: эмиссия, notional и lifecycle
+
+<a id="t-39-2-1"></a>
+#### task-2.1 · AccountReducer metrics и securities map
+
+- AccountReducer metrics и securities map.
 
 
 <a id="research-inefficiencies"></a>
