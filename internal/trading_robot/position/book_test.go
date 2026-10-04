@@ -38,6 +38,77 @@ func newTestBookFull(positions *fakePositions, lo *fakeLocalOrders, fo *fakeOrde
 	return seg
 }
 
+type positionSizeMetricsSpy struct {
+	values []positionSizeMetricValue
+}
+
+type positionSizeMetricValue struct {
+	robot  string
+	symbol string
+	value  float64
+}
+
+func (s *positionSizeMetricsSpy) SetPositionSize(robotID, symbol string, value float64) {
+	s.values = append(s.values, positionSizeMetricValue{robot: robotID, symbol: symbol, value: value})
+}
+
+func (s *positionSizeMetricsSpy) ClearRobot(string) {}
+
+func positionWithSize(id, symbol, side, status, size string) *store.FinamPosition {
+	value := decimal.RequireFromString(size)
+	return &store.FinamPosition{
+		ID: id, RobotID: "robot-1", Symbol: symbol, Side: side, Status: status, Size: &value,
+	}
+}
+
+func TestPositionSizeMetric_HeldSignsNormalizationAndCloseZero(t *testing.T) {
+	seg, _ := newTestBook()
+	metrics := &positionSizeMetricsSpy{}
+	seg.book.SetPositionMetrics(metrics)
+
+	long := positionWithSize("long", "CRU6@RTSX", "BUY", store.PositionStatusOpen, "2")
+	require.True(t, seg.addOpen(long))
+	require.Equal(t, positionSizeMetricValue{robot: "robot-1", symbol: "CRU6", value: 2}, metrics.values[len(metrics.values)-1])
+
+	// В рамках single-venue ключа тот же нормализованный символ агрегируется знаково.
+	short := positionWithSize("short", "CRU6@OTHER", "SELL", store.PositionStatusClosing, "0.5")
+	require.True(t, seg.addClosing(short))
+	require.Equal(t, 1.5, metrics.values[len(metrics.values)-1].value)
+
+	seg.removeFromHeld("long")
+	require.Equal(t, -0.5, metrics.values[len(metrics.values)-1].value)
+	seg.removeFromHeld("short")
+	require.Equal(t, float64(0), metrics.values[len(metrics.values)-1].value, "полное закрытие обязательно ставит 0")
+}
+
+func TestPositionSizeMetric_OpeningAndPendingAreNotHeld(t *testing.T) {
+	seg, _ := newTestBook()
+	metrics := &positionSizeMetricsSpy{}
+	seg.book.SetPositionMetrics(metrics)
+
+	opening := positionWithSize("opening", "SBER@TQBR", "BUY", store.PositionStatusOpening, "10")
+	require.True(t, seg.addOpening(opening))
+	require.Equal(t, float64(0), metrics.values[len(metrics.values)-1].value)
+
+	before := len(metrics.values)
+	seg.segMu.Lock()
+	seg.pending["GAZP@TQBR"] = pendingEntry{requestID: uuid.New(), intent: events.IntentOpen}
+	seg.pendingPos["GAZP@TQBR"] = positionWithSize("pending", "GAZP@TQBR", "BUY", store.PositionStatusDraft, "5")
+	seg.segMu.Unlock()
+	require.Len(t, metrics.values, before, "pending-only mutation не пишет held gauge")
+}
+
+func TestPositionSizeMetric_ApplyTradeWithoutHeldMutationDoesNotWrite(t *testing.T) {
+	seg, _ := newTestBook()
+	metrics := &positionSizeMetricsSpy{}
+	seg.book.SetPositionMetrics(metrics)
+
+	require.NoError(t, seg.book.ApplyTrade(context.Background(), &events.TradeEvent{
+		TradeID: "external-trade", OrderID: "external-order", Comment: "manual",
+	}))
+	require.Empty(t, metrics.values, "ApplyTrade без мутации held-state не является вторым автором gauge")
+}
+
 // closeSig строит закрывающий сигнал с PositionID (N5/AC-EDGE.4).
 func closeSig(requestID uuid.UUID, positionID string) *events.StrategySignal {
 	return &events.StrategySignal{
@@ -237,17 +308,22 @@ func TestBook_UnknownResultIgnored(t *testing.T) {
 // restoreOpenConfirmed → open).
 func TestBook_RestoreLoadsOpenIntoCanon(t *testing.T) {
 	positions := newFakePositions()
+	size := decimal.NewFromInt(3)
 	positions.pos["pos-open"] = &store.FinamPosition{
 		ID: "pos-open", RobotID: "robot-1", Symbol: testSymbol, Status: store.PositionStatusOpen, Side: "BUY",
+		Size: &size,
 	}
 	fo := newFakeOrders()
 	fo.orders = []BrokerOrder{brokerOrder("robot-1", "pos-open", "o-open", orders.OrderStatus_ORDER_STATUS_FILLED)}
 	seg := newTestBookFull(positions, newFakeLocalOrders(), fo)
+	metrics := &positionSizeMetricsSpy{}
+	seg.book.SetPositionMetrics(metrics)
 
 	require.NoError(t, seg.RestorePositions(context.Background(), "run-1", "acc-1", testSymbol))
 	p := seg.GetPosition(testSymbol)
 	require.NotNil(t, p)
 	require.Equal(t, "pos-open", p.ID)
+	require.Equal(t, float64(3), metrics.values[len(metrics.values)-1].value, "restore сидит held gauge")
 }
 
 // TestBook_RestoreTwice_Idempotent — повторный Restore того же снимка (рестарт робота в

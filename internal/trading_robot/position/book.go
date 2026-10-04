@@ -18,6 +18,7 @@ package position
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"time"
 
@@ -53,6 +54,16 @@ type SignalOutcome struct {
 type lastDayGate interface {
 	IsLastDayOfAppeal(symbol string, now time.Time) (bool, error)
 }
+
+type positionSizeMetrics interface {
+	SetPositionSize(robotID, symbol string, value float64)
+	ClearRobot(robotID string)
+}
+
+type nopPositionSizeMetrics struct{}
+
+func (nopPositionSizeMetrics) SetPositionSize(string, string, float64) {}
+func (nopPositionSizeMetrics) ClearRobot(string)                       {}
 
 type PositionBook struct {
 	mu       sync.Mutex // защищает segments (короткая секция)
@@ -90,10 +101,11 @@ type PositionBook struct {
 	tradeRecoveryAttempts int
 	tradeRecoveryBase     time.Duration
 	tradeRecoveryCap      time.Duration
-	risk            risk_management.RiskManager // риск-слой: размер открытия (Раздел 1)
+	risk                  risk_management.RiskManager // риск-слой: размер открытия (Раздел 1)
 	// lastDay — предохранитель «не открывать в последний день обращения» (t-46); nil → отключён.
-	lastDay lastDayGate
-	logger  *zap.Logger
+	lastDay         lastDayGate
+	logger          *zap.Logger
+	positionMetrics positionSizeMetrics
 }
 
 // NewPositionBook создаёт позиционную книгу с общими (процессными) зависимостями. Один на процесс.
@@ -104,14 +116,34 @@ type PositionBook struct {
 // занимается воркер робота (фасад).
 func NewPositionBook(positions positionStore, localOrders localOrders, orders ordersReader, risk risk_management.RiskManager, lastDay lastDayGate, logger *zap.Logger) *PositionBook {
 	return &PositionBook{
-		positions:   positions,
-		localOrders: localOrders,
-		orders:      orders,
-		risk:        risk,
-		lastDay:     lastDay,
-		logger:      logger,
-		segments:    map[string]*bookSegment{},
+		positions:       positions,
+		localOrders:     localOrders,
+		orders:          orders,
+		risk:            risk,
+		lastDay:         lastDay,
+		logger:          logger,
+		positionMetrics: nopPositionSizeMetrics{},
+		segments:        map[string]*bookSegment{},
 	}
+}
+
+// SetPositionMetrics подключает process-wide метрику held-размера. nil возвращает no-op.
+func (b *PositionBook) SetPositionMetrics(metrics positionSizeMetrics) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if metrics == nil {
+		metrics = nopPositionSizeMetrics{}
+	}
+	b.positionMetrics = metrics
+}
+
+func (b *PositionBook) positionMetricsOrNil() positionSizeMetrics {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.positionMetrics == nil {
+		return nopPositionSizeMetrics{}
+	}
+	return b.positionMetrics
 }
 
 // SetTradeStore подключает трейд-ленту (t-34 task-4.1): вызывается при DI-сборке процесса (фаза 6),
@@ -770,6 +802,7 @@ func (s *bookSegment) applyOpenResult(ctx context.Context, res *events.Execution
 	s.bySymbol[symbol] = append(s.bySymbol[symbol], p)
 	delete(s.pending, symbol)
 	s.segMu.Unlock()
+	s.syncPositionSizeMetric(symbol)
 	s.book.logger.Info("position opening (accepted, awaiting fill confirmation)",
 		zap.String("robot_id", s.robotID), zap.String("robot_name", s.robotName), zap.String("run_id", s.runID),
 		zap.String("request_id", res.RequestID.String()),
@@ -826,6 +859,7 @@ func (s *bookSegment) applyCloseResult(ctx context.Context, res *events.Executio
 	}
 	delete(s.pending, symbol)
 	s.segMu.Unlock()
+	s.syncPositionSizeMetric(symbol)
 	s.book.logger.Info("position closing (order placed)",
 		zap.String("robot_id", s.robotID), zap.String("robot_name", s.robotName), zap.String("run_id", s.runID),
 		zap.String("request_id", res.RequestID.String()),
@@ -916,13 +950,15 @@ func (s *bookSegment) resetReconciled() {
 // добавлена сейчас, false — уже лежала в каноне (идемпотентный no-op).
 func (s *bookSegment) addOpening(p *store.FinamPosition) bool {
 	s.segMu.Lock()
-	defer s.segMu.Unlock()
 	if _, ok := s.byPos[p.ID]; ok {
+		s.segMu.Unlock()
 		return false
 	}
 	s.byPos[p.ID] = p
 	s.bySymbol[p.Symbol] = append(s.bySymbol[p.Symbol], p)
 	delete(s.pendingPos, p.Symbol)
+	s.segMu.Unlock()
+	s.syncPositionSizeMetric(p.Symbol)
 	return true
 }
 
@@ -934,14 +970,53 @@ func (s *bookSegment) addOpening(p *store.FinamPosition) bool {
 // это позволяет вызывающему не логировать повторное подтверждение фоновой сверки (см. restoreOpenConfirmed).
 func (s *bookSegment) addOpen(p *store.FinamPosition) bool {
 	s.segMu.Lock()
-	defer s.segMu.Unlock()
 	if _, ok := s.byPos[p.ID]; ok {
+		s.segMu.Unlock()
 		return false
 	}
 	s.byPos[p.ID] = p
 	s.bySymbol[p.Symbol] = append(s.bySymbol[p.Symbol], p)
 	delete(s.pendingPos, p.Symbol)
+	s.segMu.Unlock()
+	s.syncPositionSizeMetric(p.Symbol)
 	return true
+}
+
+// syncPositionSizeMetric — единственный автор trading_position_size. Он читает канонический
+// held-state после успешной мутации и не учитывает pending/opening без подтверждённого fill.
+func (s *bookSegment) syncPositionSizeMetric(symbol string) {
+	normalized := normalizePositionMetricSymbol(symbol)
+	total := decimal.Zero
+
+	s.segMu.Lock()
+	for _, position := range s.byPos {
+		if position == nil || normalizePositionMetricSymbol(position.Symbol) != normalized {
+			continue
+		}
+		if position.Status != store.PositionStatusOpen && position.Status != store.PositionStatusClosing {
+			continue
+		}
+		if position.Size == nil {
+			continue
+		}
+		size := position.Size.Abs()
+		switch strings.ToUpper(position.Side) {
+		case "BUY":
+			total = total.Add(size)
+		case "SELL":
+			total = total.Sub(size)
+		}
+	}
+	s.segMu.Unlock()
+
+	s.book.positionMetricsOrNil().SetPositionSize(s.robotID, normalized, total.InexactFloat64())
+}
+
+func normalizePositionMetricSymbol(symbol string) string {
+	if index := strings.IndexByte(symbol, '@'); index >= 0 {
+		return symbol[:index]
+	}
+	return symbol
 }
 
 // removeByID возвращает срез без элемента с positionID (для bySymbol закрытия/пересоздания).

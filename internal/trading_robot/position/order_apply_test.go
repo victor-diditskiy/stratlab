@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/orders"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
@@ -52,8 +53,13 @@ func createPosition(t *testing.T, positions *fakePositions, seg *bookSegment, st
 // TestApplyOpenFilledConfirmed — AC-HAPPY-STREAM.4: открывающая FILLED подтверждает open (opening → open).
 func TestApplyOpenFilledConfirmed(t *testing.T) {
 	seg, positions := newTestBook()
+	metrics := &positionSizeMetricsSpy{}
+	seg.book.SetPositionMetrics(metrics)
 	ctx := context.Background()
 	fresh := createPosition(t, positions, seg, store.PositionStatusOpening)
+	size := decimal.NewFromInt(5)
+	fresh.Size = &size
+	positions.pos[fresh.ID].Size = &size
 	seedHeld(seg, fresh)
 
 	require.NoError(t, seg.book.ApplyOrderState(ctx, orderEvent(fresh.ID, "BUY", orders.OrderStatus_ORDER_STATUS_FILLED, 5)))
@@ -61,6 +67,7 @@ func TestApplyOpenFilledConfirmed(t *testing.T) {
 	got := seg.GetPosition(testSymbol)
 	require.NotNil(t, got)
 	require.Equal(t, store.PositionStatusOpen, got.Status, "open подтверждён стримом (single-author)")
+	require.Equal(t, float64(5), metrics.values[len(metrics.values)-1].value)
 	if got.OpenOrderID == nil {
 		t.Fatal("open_order_id должен быть проставлен")
 	}
@@ -70,8 +77,12 @@ func TestApplyOpenFilledConfirmed(t *testing.T) {
 // (phantom-open), позиция удалена из held.
 func TestApplyOpenTerminalPhantom(t *testing.T) {
 	seg, positions := newTestBook()
+	metrics := &positionSizeMetricsSpy{}
+	seg.book.SetPositionMetrics(metrics)
 	ctx := context.Background()
 	fresh := createPosition(t, positions, seg, store.PositionStatusOpening)
+	size := decimal.NewFromInt(5)
+	fresh.Size = &size
 	seedHeld(seg, fresh)
 
 	require.NoError(t, seg.book.ApplyOrderState(ctx, orderEvent(fresh.ID, "BUY", orders.OrderStatus_ORDER_STATUS_CANCELED, 0)))
@@ -79,6 +90,7 @@ func TestApplyOpenTerminalPhantom(t *testing.T) {
 	stored, _ := positions.GetPositionByID(ctx, fresh.ID)
 	require.Equal(t, store.PositionStatusFailed, stored.Status)
 	require.Nil(t, seg.GetPosition(testSymbol), "phantom-open удалён из held")
+	require.Equal(t, float64(0), metrics.values[len(metrics.values)-1].value)
 }
 
 // TestApplyOpenStaleNoRegress — треб. 29/монотонность: старая терминальная открывающая НЕ откатывает уже
@@ -104,7 +116,11 @@ func TestApplyCloseFilledFull(t *testing.T) {
 	seg := newTestBookFull(positions, lo, newFakeOrders())
 	ctx := context.Background()
 	fresh := createPosition(t, positions, seg, store.PositionStatusClosing)
+	size := decimal.NewFromInt(5)
+	fresh.Size = &size
 	seedHeld(seg, fresh)
+	metrics := &positionSizeMetricsSpy{}
+	seg.book.SetPositionMetrics(metrics)
 	lo.addOrderFilled(fresh.ID, "o-open", "BUY", 5)
 	lo.addOrder(fresh.ID, "o-x", "SELL") // закрывающая заявка (write-through проставит fill 5)
 
@@ -113,6 +129,7 @@ func TestApplyCloseFilledFull(t *testing.T) {
 	stored, _ := positions.GetPositionByID(ctx, fresh.ID)
 	require.Equal(t, store.PositionStatusClosed, stored.Status)
 	require.Nil(t, seg.GetPosition(testSymbol), "закрытая позиция удалена из held")
+	require.Equal(t, float64(0), metrics.values[len(metrics.values)-1].value)
 }
 
 // TestApplyClosePartialCloses — t-34 task-4.4 (AC-EDGE.5, треб. 19/R4.3): закрывающая заявка FILLED/EXECUTED
@@ -143,8 +160,12 @@ func TestApplyClosePartialCloses(t *testing.T) {
 // вместо прежнего тихого nil).
 func TestApplyCloseRejectedReverts(t *testing.T) {
 	seg, positions := newTestBook()
+	metrics := &positionSizeMetricsSpy{}
+	seg.book.SetPositionMetrics(metrics)
 	ctx := context.Background()
 	fresh := createPosition(t, positions, seg, store.PositionStatusClosing)
+	size := decimal.NewFromInt(5)
+	fresh.Size = &size
 	seedHeld(seg, fresh)
 
 	err := seg.book.ApplyOrderState(ctx, orderEvent(fresh.ID, "SELL", orders.OrderStatus_ORDER_STATUS_CANCELED, 0))
@@ -154,6 +175,7 @@ func TestApplyCloseRejectedReverts(t *testing.T) {
 	require.Equal(t, store.PositionStatusOpen, stored.Status)
 	require.Nil(t, stored.CloseOrderID, "revert чистит close_order_id")
 	require.NotNil(t, seg.GetPosition(testSymbol), "после отмены закрытия позиция остаётся held-open")
+	require.Equal(t, float64(5), metrics.values[len(metrics.values)-1].value, "rollback closing→open сохраняет held size")
 }
 
 // TestApplyIgnoreUnknownRobot — AC-EDGE-STREAM.1: неизвестный/чужой робот → ignore без создания позиции.

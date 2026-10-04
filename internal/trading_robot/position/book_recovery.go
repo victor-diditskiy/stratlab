@@ -373,14 +373,14 @@ func (s *bookSegment) LoadHeld(ctx context.Context, symbol string) error {
 //     - FILLED/EXECUTED → ClosePosition (closed), удалить из held;
 //     - активная → привести к closing + close_order_id (SetCloseOrderID) БЕЗ повторного размещения;
 //     - терминальная → для closing → restoreCloseTerminal (t-43 T-4: RevertClosing → open +
-//       критическая эскалация, НЕ failed — прямого closing→failed не вводим T-4.2);
-//       для open → отказ закрытия, статус не меняется → перейти к (2);
+//     критическая эскалация, НЕ failed — прямого closing→failed не вводим T-4.2);
+//     для open → отказ закрытия, статус не меняется → перейти к (2);
 //  2. сверка открывающего ордера (side == Side, последний по времени):
 //     - FILLED/EXECUTED → подтверждена открытой → open;
 //     - активная → консервативно остаёмся held (open|closing) + Warn (не откатываем);
 //     - терминальная (видна сегодня) → phantom-open → MarkFailed(open_not_confirmed), удалить из held;
 //     - отсутствует вовсе → доверие персист-состоянию (open → keep, held) / рассинхрон (closing → failed +
-//       эскалация) → restoreKeptHeld.
+//     эскалация) → restoreKeptHeld.
 func (s *bookSegment) reconcileOpenClosing(ctx context.Context, p *store.FinamPosition, byPos map[string][]BrokerOrder) error {
 	// (0) t-32 task-5.3: opening-ветка восстанавливается по ОТКРЫВАЮЩЕЙ заявке (сторона == p.Side);
 	// прежняя логика (закрывающая/открывающая) — только для open|closing.
@@ -723,23 +723,30 @@ func (s *bookSegment) failOpeningUnconfirmed(ctx context.Context, p *store.Finam
 // если позиция добавлена сейчас, false — уже лежала в каноне (идемпотентный no-op).
 func (s *bookSegment) addClosing(p *store.FinamPosition) bool {
 	s.segMu.Lock()
-	defer s.segMu.Unlock()
 	if _, ok := s.byPos[p.ID]; ok {
+		s.segMu.Unlock()
 		return false
 	}
 	s.byPos[p.ID] = p
 	s.bySymbol[p.Symbol] = append(s.bySymbol[p.Symbol], p)
 	delete(s.pendingPos, p.Symbol)
+	s.segMu.Unlock()
+	s.syncPositionSizeMetric(p.Symbol)
 	return true
 }
 
 // removeFromHeld удаляет позицию из канона сегмента (byPos/bySymbol) — для закрытой/failed.
 func (s *bookSegment) removeFromHeld(id string) {
 	s.segMu.Lock()
-	defer s.segMu.Unlock()
+	var symbol string
 	if p, ok := s.byPos[id]; ok {
+		symbol = p.Symbol
 		s.bySymbol[p.Symbol] = removeByID(s.bySymbol[p.Symbol], id)
 		delete(s.byPos, id)
+	}
+	s.segMu.Unlock()
+	if symbol != "" {
+		s.syncPositionSizeMetric(symbol)
 	}
 }
 

@@ -15,6 +15,7 @@
     - [task-2.2 · Unit-тесты AccountReducer](#t-39-2-2)
   - [Фаза 3 — PositionBook position_size](#t-39-3)
     - [task-3.1 · PositionMetrics helper и unit-тесты](#t-39-3-1)
+    - [task-3.2 · PositionBook metric integration и тесты held-state](#t-39-3-2)
 - [Методы исследования торговых неэффективностей](#research-inefficiencies)
 - [Исследование десяти конфигураций FuturesSimple](#research-ten-robots)
 - [Постановки будущих задач](#backlog-20261004)
@@ -610,6 +611,11 @@
 #### task-3.1 · PositionMetrics helper и unit-тесты
 
 - PositionMetrics helper и unit-тесты.
+
+<a id="t-39-3-2"></a>
+#### task-3.2 · PositionBook metric integration и тесты held-state
+
+- PositionBook metric integration и тесты held-state.
 
 
 <a id="research-inefficiencies"></a>

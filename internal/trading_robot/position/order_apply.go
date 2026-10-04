@@ -136,14 +136,17 @@ func nowUTC() time.Time { return time.Now().UTC() }
 // Single-author: стрим — единственный владелец подтверждающего перехода, конфликта записи нет.
 func (s *bookSegment) upsertHeld(p *store.FinamPosition) {
 	s.segMu.Lock()
-	defer s.segMu.Unlock()
 	if cur, ok := s.byPos[p.ID]; ok {
 		*cur = *p
+		s.segMu.Unlock()
+		s.syncPositionSizeMetric(p.Symbol)
 		return
 	}
 	s.byPos[p.ID] = p
 	s.bySymbol[p.Symbol] = append(s.bySymbol[p.Symbol], p)
 	delete(s.pendingPos, p.Symbol)
+	s.segMu.Unlock()
+	s.syncPositionSizeMetric(p.Symbol)
 }
 
 // ApplyOrderState применяет факт заявки счёта (стрим/GetOrders) к позиции сегмента нужного робота
@@ -460,6 +463,7 @@ func (s *bookSegment) applyCloseRejected(ctx context.Context, p *store.FinamPosi
 		in.CloseOrderID = nil
 	}
 	s.segMu.Unlock()
+	s.syncPositionSizeMetric(p.Symbol)
 	s.book.logger.Warn("close order rejected, position reverted to open + critical escalation (stream)",
 		zap.String("robot_id", s.robotID), zap.String("robot_name", s.robotName), zap.String("run_id", s.runID),
 		zap.String("symbol", p.Symbol), zap.String("position_id", positionID),
