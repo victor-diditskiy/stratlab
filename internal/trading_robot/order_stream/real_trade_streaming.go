@@ -12,6 +12,7 @@ package order_stream
 
 import (
 	"context"
+	"fmt"
 
 	v1 "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1"
 	"github.com/Ruvad39/go-finam-grpc"
@@ -48,15 +49,7 @@ func (a *RealTradeStreaming) NewTradeStream(ctx context.Context, accountID strin
 	evCh := make(chan *events.TradeEvent, 100)
 	convertedCh := make(chan *events.TradeEvent, 100)
 
-	stream := a.client.NewTradeStreamWithCallback(ctx, accountID, func(t *v1.AccountTrade) {
-		ev := convertTrade(accountID, t)
-		if ev != nil {
-			select {
-			case evCh <- ev:
-			case <-ctx.Done():
-			}
-		}
-	})
+	stream := a.client.NewTradeStreamWithCallback(ctx, accountID, a.eventCallback(ctx, accountID, evCh))
 	h := tradeStreamHandleCloser{s: stream}
 
 	// Мост callback → исходящий канал: закрываем convertedCh, когда вендорский стрим завершился
@@ -86,7 +79,21 @@ func (a *RealTradeStreaming) NewTradeStream(ctx context.Context, accountID strin
 // ToTradeEvent — экспортируемая конвертация AccountTrade → TradeEvent (t-34, фаза 5). Используется
 // и стримом сделок (NewTradeStream), и восстановлением исполнений заявок (position.ReconcileFromTrades,
 // task-5.1): единый источник преобразования вендорной сделки в событие трейд-ленты.
-func ToTradeEvent(accID string, t *v1.AccountTrade) *events.TradeEvent { return convertTrade(accID, t) }
+func ToTradeEvent(accID string, t *v1.AccountTrade) *events.TradeEvent {
+	ev, _ := ValidateTradeEvent(accID, t)
+	return ev
+}
+
+// ValidateTradeEvent проверяет обязательный AccountTrade.AccountId до conversion/stamping.
+func ValidateTradeEvent(accID string, t *v1.AccountTrade) (*events.TradeEvent, error) {
+	if t == nil {
+		return nil, nil
+	}
+	if t.GetAccountId() == "" || t.GetAccountId() != accID {
+		return nil, fmt.Errorf("trade payload account %q does not match request account %q", t.GetAccountId(), accID)
+	}
+	return convertTrade(accID, t), nil
+}
 
 // convertTrade приводит брокерскую сделку AccountTrade к TradeEvent (only нужные поля для трейд-ленты).
 // Цена — float64 (R4.1), размер — decimal.Decimal (§10): дробные лоты переносятся без потери. Nil-trade
@@ -119,4 +126,21 @@ func convertTrade(accID string, t *v1.AccountTrade) *events.TradeEvent {
 	}
 	ev.Size = decimal.Zero
 	return ev
+}
+
+// eventCallback связывает scope подписки с каждым payload до диагностики и доставки.
+func (a *RealTradeStreaming) eventCallback(ctx context.Context, accountID string, evCh chan<- *events.TradeEvent) func(*v1.AccountTrade) {
+	return func(t *v1.AccountTrade) {
+		ev, err := ValidateTradeEvent(accountID, t)
+		if err != nil {
+			a.logger.Warn("trade stream payload account mismatch", zap.String("account", accountID), zap.Error(err))
+			return
+		}
+		if ev != nil {
+			select {
+			case evCh <- ev:
+			case <-ctx.Done():
+			}
+		}
+	}
 }

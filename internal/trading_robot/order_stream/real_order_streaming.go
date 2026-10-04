@@ -10,9 +10,10 @@ package order_stream
 
 import (
 	"context"
+	"fmt"
 
-	"github.com/Ruvad39/go-finam-grpc"
 	orders_service "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/orders"
+	"github.com/Ruvad39/go-finam-grpc"
 	"github.com/shopspring/decimal"
 	"go.uber.org/zap"
 
@@ -46,15 +47,7 @@ func (a *RealOrderStreaming) NewOrderStream(ctx context.Context, accountID strin
 	evCh := make(chan *events.OrderStateEvent, 100)
 	convertedCh := make(chan *events.OrderStateEvent, 100)
 
-	stream := a.client.NewOrderStreamWithCallback(ctx, accountID, func(st *orders_service.OrderState) {
-		ev := convertOrderState(accountID, st)
-		if ev != nil {
-			select {
-			case evCh <- ev:
-			case <-ctx.Done():
-			}
-		}
-	})
+	stream := a.client.NewOrderStreamWithCallback(ctx, accountID, a.eventCallback(ctx, accountID, evCh))
 	h := orderStreamHandleCloser{s: stream}
 
 	// Мост callback → исходящий канал: закрываем convertedCh, когда вендорский transport завершился
@@ -86,8 +79,20 @@ func (a *RealOrderStreaming) NewOrderStream(ctx context.Context, accountID strin
 // Комментарий (метка robotID:positionID:side) копируется, чтобы атрибуция осталась у handler'а
 // (пакет order_stream знает формат метки, но не владеет реестром роботов). Nil дер не шлём.
 func convertOrderState(accID string, st *orders_service.OrderState) *events.OrderStateEvent {
+	ev, _ := validateAndConvertOrderState(accID, st)
+	return ev
+}
+
+// validateAndConvertOrderState проверяет account вложенного Order до stamping subscription scope.
+// OrderState без Order — допустимая форма протокола; её scope задаёт проверенная подписка.
+func validateAndConvertOrderState(accID string, st *orders_service.OrderState) (*events.OrderStateEvent, error) {
 	if st == nil {
-		return nil
+		return nil, nil
+	}
+	if order := st.GetOrder(); order != nil {
+		if order.GetAccountId() == "" || order.GetAccountId() != accID {
+			return nil, fmt.Errorf("order payload account %q does not match subscription account %q", order.GetAccountId(), accID)
+		}
 	}
 	ev := &events.OrderStateEvent{
 		AccountID: accID,
@@ -109,5 +114,22 @@ func convertOrderState(accID string, st *orders_service.OrderState) *events.Orde
 	if ts := st.GetAcceptAt(); ts != nil {
 		ev.AcceptAt = ts.AsTime().UTC()
 	}
-	return ev
+	return ev, nil
+}
+
+// eventCallback связывает scope подписки с каждым payload до диагностики и доставки.
+func (a *RealOrderStreaming) eventCallback(ctx context.Context, accountID string, evCh chan<- *events.OrderStateEvent) func(*orders_service.OrderState) {
+	return func(st *orders_service.OrderState) {
+		ev, err := validateAndConvertOrderState(accountID, st)
+		if err != nil {
+			a.logger.Warn("order stream payload account mismatch", zap.String("account", accountID), zap.Error(err))
+			return
+		}
+		if ev != nil {
+			select {
+			case evCh <- ev:
+			case <-ctx.Done():
+			}
+		}
+	}
 }

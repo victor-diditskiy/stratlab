@@ -3,6 +3,11 @@
 package order_stream
 
 import (
+	"bytes"
+	"context"
+	"github.com/victor-diditskiy/finam-downloader/internal/events"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 	"testing"
 	"time"
 
@@ -66,4 +71,41 @@ func TestConvertTrade_FractionalSize(t *testing.T) {
 	require.NotNil(t, ev)
 	assert.Equal(t, 0.00012345, ev.Price)
 	assert.True(t, ev.Size.Equal(decimal.NewFromFloat(0.000005)), "очень малый дробный размер без потери")
+}
+
+func TestT63TradePayloadScope(t *testing.T) {
+	ev, err := ValidateTradeEvent("account-a", &v1.AccountTrade{AccountId: "account-a", TradeId: "trade-a"})
+	require.NoError(t, err)
+	require.Equal(t, "account-a", ev.AccountID)
+
+	for _, payload := range []string{"", "account-b"} {
+		ev, err = ValidateTradeEvent("account-a", &v1.AccountTrade{AccountId: payload, TradeId: "rejected"})
+		require.Error(t, err)
+		require.Nil(t, ev)
+	}
+}
+
+func TestT63R11LiveTradeScope(t *testing.T) {
+	t.Run("AC_SEC_001", func(t *testing.T) {
+		for _, account := range []string{"", "B", "A"} {
+			t.Run("payload_"+account, func(t *testing.T) {
+				var logs bytes.Buffer
+				core := zapcore.NewCore(zapcore.NewJSONEncoder(zap.NewProductionEncoderConfig()), zapcore.AddSync(&logs), zap.WarnLevel)
+				adapter := NewRealTradeStreaming(nil, zap.New(core))
+				out := make(chan *events.TradeEvent, 1)
+				callback := adapter.eventCallback(context.Background(), "A", out)
+				callback(&v1.AccountTrade{AccountId: account, TradeId: "T"})
+				if account != "A" {
+					require.Empty(t, out)
+					require.Equal(t, 1, bytes.Count(logs.Bytes(), []byte("\n")))
+					require.Contains(t, logs.String(), "account mismatch")
+				} else {
+					require.Len(t, out, 1)
+					require.Equal(t, "A", (<-out).AccountID)
+					require.Zero(t, logs.Len())
+				}
+			})
+		}
+
+	})
 }
