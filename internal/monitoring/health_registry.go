@@ -14,14 +14,14 @@ import (
 
 // HealthRecord — per-робот сводка для /health/robots (E.17) и готовности (F.21).
 type HealthRecord struct {
-	RobotID         string    `json:"robot_id"`
-	Symbol          string    `json:"symbol"`
-	Phase           string    `json:"phase"` // running / stopping (liveness-фаза реестра)
-	Up              bool      `json:"up"`    // liveness: физически жив (в реестре)
-	Ready           bool      `json:"ready"` // readiness: способен выполнять работу
-	LastProcessedAt time.Time `json:"last_processed_at"`
-	StalenessSeconds float64  `json:"staleness_seconds"`
-	InBackoff       bool      `json:"in_backoff"`
+	RobotID          string    `json:"robot_id"`
+	Symbol           string    `json:"symbol"`
+	Phase            string    `json:"phase"` // running / stopping (liveness-фаза реестра)
+	Up               bool      `json:"up"`    // liveness: физически жив (в реестре)
+	Ready            bool      `json:"ready"` // readiness: способен выполнять работу
+	LastProcessedAt  time.Time `json:"last_processed_at"`
+	StalenessSeconds float64   `json:"staleness_seconds"`
+	InBackoff        bool      `json:"in_backoff"`
 }
 
 // ProcessHealth — готовность критических singleton'ов процесса для /readyz (E.17).
@@ -52,31 +52,33 @@ func (p ProcessHealth) Ready() bool {
 
 // HealthRegistry — общий реестр здоровья процесса (E.14). Потокобезопасен: слои публикуют из горутин.
 type HealthRegistry struct {
-	mu      sync.Mutex
-	records map[string]HealthRecord
-	process ProcessHealth
+	mu        sync.Mutex
+	records   map[string]HealthRecord
+	process   ProcessHealth
+	accountID string
 
-	up      *prometheus.GaugeVec   // trading_robot_up{robot} (liveness)
-	ready   *prometheus.GaugeVec   // trading_robot_ready{robot} (readiness)
+	up        *prometheus.GaugeVec // trading_robot_up{robot} (liveness)
+	ready     *prometheus.GaugeVec // trading_robot_ready{robot} (readiness)
 	staleness *prometheus.GaugeVec // trading_robot_price_staleness_seconds{robot,symbol} (F.18)
 }
 
 // NewHealthRegistry создаёт реестр с gauges в общий /metrics (один раз при старте).
-func (m *Metrics) NewHealthRegistry() *HealthRegistry {
+func (m *Metrics) NewHealthRegistry(accountID string) *HealthRegistry {
 	h := &HealthRegistry{
-		records: map[string]HealthRecord{},
+		records:   map[string]HealthRecord{},
+		accountID: accountID,
 		up: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "trading_robot_up",
 			Help: "Liveness of a robot: 1 if physically alive (in supervisor registry), 0 otherwise",
-		}, []string{"robot"}),
+		}, []string{"account", "robot"}),
 		ready: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "trading_robot_ready",
 			Help: "Readiness of a robot: 1 if able to perform trading work, 0 otherwise",
-		}, []string{"robot"}),
+		}, []string{"account", "robot"}),
 		staleness: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "trading_robot_price_staleness_seconds",
 			Help: "Seconds since the last processed price bar (per trading session; 0/absent outside session)",
-		}, []string{"robot", "symbol"}),
+		}, []string{"account", "robot", "symbol"}),
 	}
 	m.reg.MustRegister(h.up, h.ready, h.staleness)
 	return h
@@ -93,8 +95,8 @@ func (h *HealthRegistry) RegisterRobot(robotID string) {
 		return
 	}
 	h.records[robotID] = HealthRecord{RobotID: robotID}
-	h.up.WithLabelValues(robotID).Set(0)
-	h.ready.WithLabelValues(robotID).Set(0)
+	h.up.WithLabelValues(h.accountID, robotID).Set(0)
+	h.ready.WithLabelValues(h.accountID, robotID).Set(0)
 }
 
 // UpdateRobot публикует per-робот сводку: обновляет gauges up/ready и хранит запись для /health/robots.
@@ -113,9 +115,9 @@ func (h *HealthRegistry) UpdateRobot(rec HealthRecord) {
 	if rec.Ready {
 		ready = 1
 	}
-	h.up.WithLabelValues(rec.RobotID).Set(up)
-	h.ready.WithLabelValues(rec.RobotID).Set(ready)
-	h.staleness.WithLabelValues(rec.RobotID, rec.Symbol).Set(rec.StalenessSeconds)
+	h.up.WithLabelValues(h.accountID, rec.RobotID).Set(up)
+	h.ready.WithLabelValues(h.accountID, rec.RobotID).Set(ready)
+	h.staleness.WithLabelValues(h.accountID, rec.RobotID, rec.Symbol).Set(rec.StalenessSeconds)
 }
 
 // ClearRobot удаляет робота из реестра и чистит его label-сеты (J.30: кардинальность ограничена живыми).
@@ -130,10 +132,10 @@ func (h *HealthRegistry) ClearRobot(robotID string) {
 	}
 	delete(h.records, robotID)
 	h.mu.Unlock()
-	h.up.DeleteLabelValues(robotID)
-	h.ready.DeleteLabelValues(robotID)
+	h.up.DeleteLabelValues(h.accountID, robotID)
+	h.ready.DeleteLabelValues(h.accountID, robotID)
 	// staleness-вектор с {robot,symbol}: чистим полным набором лейблов (symbol из записи).
-	h.staleness.DeleteLabelValues(robotID, symbol)
+	h.staleness.DeleteLabelValues(h.accountID, robotID, symbol)
 }
 
 // SetProcess публикует готовность критических singleton'ов (для /readyz). Идемпотентно.

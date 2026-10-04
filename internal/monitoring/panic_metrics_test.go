@@ -13,8 +13,8 @@ import (
 // TestPanicMetrics_EmitsRobotShared — после инкрементов per-робот и shared-паник соответствующие
 // счётчики попадают в /metrics с атрибуцией {robot}/{component} (D.11/D.12).
 func TestPanicMetrics_EmitsRobotShared(t *testing.T) {
-	m := NewMetrics(nil, nil)
-	pm := m.NewPanicMetrics()
+	m := NewMetrics(nil, nil, "account-1")
+	pm := m.NewPanicMetrics("account-1")
 
 	pm.IncRobot("robot-A")
 	pm.IncRobot("robot-A")
@@ -24,8 +24,8 @@ func TestPanicMetrics_EmitsRobotShared(t *testing.T) {
 
 	body := getBody(t, m.Handler())
 
-	assert.Contains(t, body, `trading_robot_panic_total{robot="robot-A"} 2`)
-	assert.Contains(t, body, `trading_robot_panic_total{robot="robot-B"} 1`)
+	assert.Contains(t, body, `trading_robot_panic_total{account="account-1",robot="robot-A"} 2`)
+	assert.Contains(t, body, `trading_robot_panic_total{account="account-1",robot="robot-B"} 1`)
 	assert.Contains(t, body, `trading_shared_panic_total{component="supervisor.reconcile"} 1`)
 	assert.Contains(t, body, `trading_shared_panic_total{component="main"} 1`)
 }
@@ -38,14 +38,14 @@ func TestPanicMetrics_NilSafe(t *testing.T) {
 		pm.IncShared("main")
 	})
 	// Пустой robotID/component не должны создавать ряд.
-	m := NewMetrics(nil, nil)
-	p := m.NewPanicMetrics()
+	m := NewMetrics(nil, nil, "account-1")
+	p := m.NewPanicMetrics("account-1")
 	p.IncRobot("")
 	p.IncShared("")
 	body := getBody(t, m.Handler())
-	// Никакого ряда {robot=""} быть не должно (пустые лейблы отброшены).
+	// Никакого ряда {account="account-1",robot=""} быть не должно (пустые лейблы отброшены).
 	for _, line := range strings.Split(body, "\n") {
-		if line == `trading_robot_panic_total{robot=""}` ||
+		if line == `trading_robot_panic_total{account="account-1",robot=""}` ||
 			line == `trading_shared_panic_total{component=""}` {
 			t.Fatalf("нежелательный пустой ряд: %q", line)
 		}

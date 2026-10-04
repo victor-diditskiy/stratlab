@@ -11,26 +11,28 @@ import (
 
 // PriceStreamMetrics — ценовые метрики провайдера (trading_price_stream_*).
 type PriceStreamMetrics struct {
+	accountID string
 	lost      *prometheus.CounterVec // trading_price_stream_lost_total{robot,symbol}
 	reconnect *prometheus.CounterVec // trading_price_stream_reconnected_total{robot,symbol}
 	exhausted *prometheus.CounterVec // trading_price_stream_reconnect_exhausted_total{robot,symbol}
 }
 
 // NewPriceStreamMetrics создаёт ценовые коллекторы в общий реестр /metrics.
-func (m *Metrics) NewPriceStreamMetrics() *PriceStreamMetrics {
+func (m *Metrics) NewPriceStreamMetrics(accountID string) *PriceStreamMetrics {
 	ps := &PriceStreamMetrics{
+		accountID: accountID,
 		lost: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "trading_price_stream_lost_total",
 			Help: "Number of price stream losses per robot and symbol",
-		}, []string{"robot", "symbol"}),
+		}, []string{"account", "robot", "symbol"}),
 		reconnect: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "trading_price_stream_reconnected_total",
 			Help: "Number of successful price stream reconnects per robot and symbol",
-		}, []string{"robot", "symbol"}),
+		}, []string{"account", "robot", "symbol"}),
 		exhausted: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "trading_price_stream_reconnect_exhausted_total",
 			Help: "Number of price stream reconnect exhaustions per robot and symbol",
-		}, []string{"robot", "symbol"}),
+		}, []string{"account", "robot", "symbol"}),
 	}
 	m.reg.MustRegister(ps.lost, ps.reconnect, ps.exhausted)
 	return ps
@@ -38,15 +40,15 @@ func (m *Metrics) NewPriceStreamMetrics() *PriceStreamMetrics {
 
 // StreamLost — потеря ценового потока символа (AC-HAPPY.4).
 func (p *PriceStreamMetrics) StreamLost(robotID, symbol string) {
-	p.lost.WithLabelValues(robotID, symbol).Inc()
+	p.lost.WithLabelValues(p.accountID, robotID, symbol).Inc()
 }
 
 // StreamReconnected — успешный реконнект ценового потока символа.
 func (p *PriceStreamMetrics) StreamReconnected(robotID, symbol string) {
-	p.reconnect.WithLabelValues(robotID, symbol).Inc()
+	p.reconnect.WithLabelValues(p.accountID, robotID, symbol).Inc()
 }
 
 // StreamReconnectExhausted — исчерпание попыток реконнекта ценового потока символа.
 func (p *PriceStreamMetrics) StreamReconnectExhausted(robotID, symbol string) {
-	p.exhausted.WithLabelValues(robotID, symbol).Inc()
+	p.exhausted.WithLabelValues(p.accountID, robotID, symbol).Inc()
 }

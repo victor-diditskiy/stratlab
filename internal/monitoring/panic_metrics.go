@@ -17,17 +17,19 @@ import (
 
 // PanicMetrics — счётчики паник/recovery (per-robot граница и общее ядро).
 type PanicMetrics struct {
-	robot  *prometheus.CounterVec // trading_robot_panic_total{robot}
-	shared *prometheus.CounterVec // trading_shared_panic_total{component}
+	accountID string
+	robot     *prometheus.CounterVec // trading_robot_panic_total{robot}
+	shared    *prometheus.CounterVec // trading_shared_panic_total{component}
 }
 
 // NewPanicMetrics создаёт паник-счётчики в общий реестр /metrics (один раз при старте).
-func (m *Metrics) NewPanicMetrics() *PanicMetrics {
+func (m *Metrics) NewPanicMetrics(accountID string) *PanicMetrics {
 	pm := &PanicMetrics{
+		accountID: accountID,
 		robot: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "trading_robot_panic_total",
 			Help: "Number of recovered panics on per-robot boundaries, attributed by robot",
-		}, []string{"robot"}),
+		}, []string{"account", "robot"}),
 		shared: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "trading_shared_panic_total",
 			Help: "Number of recovered panics across shared cores, attributed by component",
@@ -43,7 +45,7 @@ func (p *PanicMetrics) IncRobot(robotID string) {
 	if p == nil || robotID == "" {
 		return
 	}
-	p.robot.WithLabelValues(robotID).Inc()
+	p.robot.WithLabelValues(p.accountID, robotID).Inc()
 }
 
 // IncShared инкрементирует паник-счётчик общего ядра (D.12) по имени компонента

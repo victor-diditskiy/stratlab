@@ -19,6 +19,7 @@
   - [Фаза 4 — Account label во всех robot-scope метриках](#t-39-4)
     - [task-4.1 · TradingRecorder и DB position gauges](#t-39-4-1)
     - [task-4.2 · TradeLens account labels](#t-39-4-2)
+    - [task-4.3 · PriceStream, Health и Panic account labels](#t-39-4-3)
 - [Методы исследования торговых неэффективностей](#research-inefficiencies)
 - [Исследование десяти конфигураций FuturesSimple](#research-ten-robots)
 - [Постановки будущих задач](#backlog-20261004)
@@ -632,6 +633,11 @@
 #### task-4.2 · TradeLens account labels
 
 - TradeLens account labels.
+
+<a id="t-39-4-3"></a>
+#### task-4.3 · PriceStream, Health и Panic account labels
+
+- PriceStream, Health и Panic account labels.
 
 
 <a id="research-inefficiencies"></a>
