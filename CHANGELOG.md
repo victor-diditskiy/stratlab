@@ -23,6 +23,7 @@
     - [task-4.4 · Supervisor и reconcile account labels](#t-39-4-4)
   - [Фаза 5 — DI и корректный shutdown](#t-39-5)
     - [task-5.1 · Проводка accountID/helpers и тест DI](#t-39-5-1)
+    - [task-5.2 · Shutdown provider → reducer](#t-39-5-2)
 - [Методы исследования торговых неэффективностей](#research-inefficiencies)
 - [Исследование десяти конфигураций FuturesSimple](#research-ten-robots)
 - [Постановки будущих задач](#backlog-20261004)
@@ -654,6 +655,11 @@
 #### task-5.1 · Проводка accountID/helpers и тест DI
 
 - Проводка accountID/helpers и тест DI.
+
+<a id="t-39-5-2"></a>
+#### task-5.2 · Shutdown provider → reducer
+
+- Shutdown provider → reducer.
 
 
 <a id="research-inefficiencies"></a>
