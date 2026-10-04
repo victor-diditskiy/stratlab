@@ -7,7 +7,7 @@ groups:
     rules:
       # Робот «running, но слеп» (readiness) — ключевой индикатор.
       - alert: RobotNotReady
-        expr: min by (robot) (trading_robot_ready) == 0
+        expr: min by (account, robot) (trading_robot_ready) == 0
         for: 5m
         labels:
           severity: critical
@@ -73,7 +73,7 @@ groups:
           severity: critical
         annotations:
           summary: "БД недоступна для /metrics"
-          description: "trading_db_up=0 — метрики реестра/запусков пустеют; админка/история пострадают."
+          description: "trading_db_up=0 — gauges сохраняют последний успешный снимок; текущие данные БД недоступны."
 
       # Сам процесс недоступен для скрейпа.
       - alert: ScrapeTargetDown
