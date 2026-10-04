@@ -11,9 +11,10 @@ import (
 
 // SupervisorMetrics — control-plane метрики супервизора (префикс trading_*, единый шаблон блока M).
 type SupervisorMetrics struct {
+	accountID           string
 	reconcileRuns       *prometheus.CounterVec   // trading_reconcile_runs_total{result}
 	reconcileDuration   *prometheus.HistogramVec // trading_reconcile_duration_seconds{result}
-	reconcileErrors     prometheus.Counter       // trading_reconcile_errors_total
+	reconcileErrors     *prometheus.CounterVec   // trading_reconcile_errors_total{account}
 	robotActive         *prometheus.GaugeVec     // trading_robot_active{robot}
 	robotDesiredRunning *prometheus.GaugeVec     // trading_robot_desired_running{robot}
 	startAttempts       prometheus.Counter       // trading_robot_start_attempts_total
@@ -29,29 +30,30 @@ type SupervisorMetrics struct {
 
 // NewSupervisorMetrics создаёт control-plane коллекторы супервизора в общий реестр /metrics.
 // Однократная регистрация (MustRegister паникует на дубле — гарантия от повторного New* при старте).
-func (m *Metrics) NewSupervisorMetrics() *SupervisorMetrics {
+func (m *Metrics) NewSupervisorMetrics(accountID string) *SupervisorMetrics {
 	sm := &SupervisorMetrics{
+		accountID: accountID,
 		reconcileRuns: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "trading_reconcile_runs_total",
 			Help: "Number of reconcile ticks by result (ok/error)",
-		}, []string{"result"}),
+		}, []string{"account", "result"}),
 		reconcileDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "trading_reconcile_duration_seconds",
 			Help:    "Duration of one reconcile tick by result",
 			Buckets: prometheus.DefBuckets,
-		}, []string{"result"}),
-		reconcileErrors: prometheus.NewCounter(prometheus.CounterOpts{
+		}, []string{"account", "result"}),
+		reconcileErrors: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "trading_reconcile_errors_total",
 			Help: "Number of reconcile ticks that failed to read desired state",
-		}),
+		}, []string{"account"}),
 		robotActive: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "trading_robot_active",
 			Help: "1 if the robot is currently active in the supervisor registry, 0 otherwise",
-		}, []string{"robot"}),
+		}, []string{"account", "robot"}),
 		robotDesiredRunning: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "trading_robot_desired_running",
 			Help: "1 if the robot desired state is running (from DB ListRunning), 0 otherwise",
-		}, []string{"robot"}),
+		}, []string{"account", "robot"}),
 		startAttempts: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "trading_robot_start_attempts_total",
 			Help: "Total number of robot start attempts by the supervisor",
@@ -59,15 +61,15 @@ func (m *Metrics) NewSupervisorMetrics() *SupervisorMetrics {
 		startErrors: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "trading_robot_start_errors_total",
 			Help: "Number of robot start failures by reason",
-		}, []string{"robot", "reason"}),
+		}, []string{"account", "robot", "reason"}),
 		stopTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "trading_robot_stop_total",
 			Help: "Number of robot stops by reason",
-		}, []string{"robot", "reason"}),
+		}, []string{"account", "robot", "reason"}),
 		crashTotal: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "trading_robot_crash_total",
 			Help: "Number of robot crashes (crash/lost) by reason",
-		}, []string{"robot", "reason"}),
+		}, []string{"account", "robot", "reason"}),
 		restartTotal: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "trading_robot_restart_total",
 			Help: "Total number of automatic robot restarts",
@@ -75,19 +77,19 @@ func (m *Metrics) NewSupervisorMetrics() *SupervisorMetrics {
 		restartBackoff: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "trading_robot_restart_backoff_seconds",
 			Help: "Current backoff delay before the next automatic robot restart",
-		}, []string{"robot"}),
+		}, []string{"account", "robot"}),
 		robotInRetry: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "trading_robot_in_retry",
 			Help: "1 while the robot is in a pending auto-restart retry window (not active running, not parked in error), 0 otherwise",
-		}, []string{"robot"}),
+		}, []string{"account", "robot"}),
 		robotRetryBudget: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "trading_robot_retry_budget_remaining",
 			Help: "Remaining auto-restart budget (1..N) within a retry window, 0 outside",
-		}, []string{"robot"}),
+		}, []string{"account", "robot"}),
 		c4Rejected: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "trading_robot_c4_rejected_total",
 			Help: "Number of C4-rejected signals (robot trades a symbol the provider/facade refuses)",
-		}, []string{"robot", "symbol"}),
+		}, []string{"account", "robot", "symbol"}),
 	}
 
 	m.reg.MustRegister(
@@ -103,13 +105,13 @@ func (m *Metrics) NewSupervisorMetrics() *SupervisorMetrics {
 
 // Reconcile — успешный/ошибочный тик реконсиляции: счётчик + длительность по result (B.5).
 func (s *SupervisorMetrics) Reconcile(result string, seconds float64) {
-	s.reconcileRuns.WithLabelValues(result).Inc()
-	s.reconcileDuration.WithLabelValues(result).Observe(seconds)
+	s.reconcileRuns.WithLabelValues(s.accountID, result).Inc()
+	s.reconcileDuration.WithLabelValues(s.accountID, result).Observe(seconds)
 }
 
 // ReconcileError — ошибка чтения желаемого состояния на тике (B.5, AC-ERR.2).
 func (s *SupervisorMetrics) ReconcileError() {
-	s.reconcileErrors.Inc()
+	s.reconcileErrors.WithLabelValues(s.accountID).Inc()
 }
 
 // ResetActiveDesired — сброс per-robot gauge'ов желаемого/активного перед пересчётом тика
@@ -129,12 +131,12 @@ func (s *SupervisorMetrics) ResetRetryGauges() {
 
 // SetActive — фактическое «в реестре активных» (B.6).
 func (s *SupervisorMetrics) SetActive(robotID string, v int) {
-	s.robotActive.WithLabelValues(robotID).Set(float64(v))
+	s.robotActive.WithLabelValues(s.accountID, robotID).Set(float64(v))
 }
 
 // SetDesiredRunning — желаемое «running из БД ListRunning» (B.6).
 func (s *SupervisorMetrics) SetDesiredRunning(robotID string, v int) {
-	s.robotDesiredRunning.WithLabelValues(robotID).Set(float64(v))
+	s.robotDesiredRunning.WithLabelValues(s.accountID, robotID).Set(float64(v))
 }
 
 // StartAttempt — попытка старта робота (B.7).
@@ -144,17 +146,17 @@ func (s *SupervisorMetrics) StartAttempt() {
 
 // StartError — сбой старта робота по reason (B.7).
 func (s *SupervisorMetrics) StartError(robotID, reason string) {
-	s.startErrors.WithLabelValues(robotID, reason).Inc()
+	s.startErrors.WithLabelValues(s.accountID, robotID, reason).Inc()
 }
 
 // Stop — остановка робота по reason (B.7).
 func (s *SupervisorMetrics) Stop(robotID, reason string) {
-	s.stopTotal.WithLabelValues(robotID, reason).Inc()
+	s.stopTotal.WithLabelValues(s.accountID, robotID, reason).Inc()
 }
 
 // Crash — аварийное завершение робота по reason (crash/lost) (B.7).
 func (s *SupervisorMetrics) Crash(robotID, reason string) {
-	s.crashTotal.WithLabelValues(robotID, reason).Inc()
+	s.crashTotal.WithLabelValues(s.accountID, robotID, reason).Inc()
 }
 
 // Restart — авто-рестарт робота по backoff (B.7).
@@ -164,35 +166,35 @@ func (s *SupervisorMetrics) Restart() {
 
 // SetRestartBackoff — текущая backoff-задержка робота (B.7).
 func (s *SupervisorMetrics) SetRestartBackoff(robotID string, seconds float64) {
-	s.restartBackoff.WithLabelValues(robotID).Set(seconds)
+	s.restartBackoff.WithLabelValues(s.accountID, robotID).Set(seconds)
 }
 
 // SetInRetry — флап робота в окне авто-ретрая (t-37 R7, AC-HAPPY.7/EDGE.7). =1 ТОЛЬКО пока робот в
 // pending-ретрае (не парковка, не активный running), иначе 0. Компенсирующая наблюдаемость при
 // желаемом running — флап виден не статусом, а этим gauge'ом.
 func (s *SupervisorMetrics) SetInRetry(robotID string, v int) {
-	s.robotInRetry.WithLabelValues(robotID).Set(float64(v))
+	s.robotInRetry.WithLabelValues(s.accountID, robotID).Set(float64(v))
 }
 
 // SetRetryBudget — остаток бюджета авто-рестарта робота (t-37 R7, AC-HAPPY.7/EDGE.7): 1..N в окне
 // ретраев (pending), 0 вне окна. Пересчитывается каждый тик (J.30), label-сеты чистятся в ClearRobot.
 func (s *SupervisorMetrics) SetRetryBudget(robotID string, v int) {
-	s.robotRetryBudget.WithLabelValues(robotID).Set(float64(v))
+	s.robotRetryBudget.WithLabelValues(s.accountID, robotID).Set(float64(v))
 }
 
 // ClearRobot — чистка per-robot in-memory gauge'ов при удалении робота (J.30, AC-HAPPY.16):
 // временные ряды мёртвого робота исчезают, кардинальность не копит label-сеты месяцами.
 func (s *SupervisorMetrics) ClearRobot(robotID string) {
-	s.robotActive.DeleteLabelValues(robotID)
-	s.robotDesiredRunning.DeleteLabelValues(robotID)
-	s.restartBackoff.DeleteLabelValues(robotID)
-	s.robotInRetry.DeleteLabelValues(robotID)     // t-37 R7: очистка новых label-сетов (AC-EDGE.7)
-	s.robotRetryBudget.DeleteLabelValues(robotID) // t-37 R7: очистка новых label-сетов (AC-EDGE.7)
+	s.robotActive.DeleteLabelValues(s.accountID, robotID)
+	s.robotDesiredRunning.DeleteLabelValues(s.accountID, robotID)
+	s.restartBackoff.DeleteLabelValues(s.accountID, robotID)
+	s.robotInRetry.DeleteLabelValues(s.accountID, robotID)     // t-37 R7: очистка новых label-сетов (AC-EDGE.7)
+	s.robotRetryBudget.DeleteLabelValues(s.accountID, robotID) // t-37 R7: очистка новых label-сетов (AC-EDGE.7)
 }
 
 // C4Rejected — отвергнутый C4-сигнал (B.8): робот торгует символ, в который провайдер/фасад
 // не пускают. Счётчик зарегистрирован в наборе супервизора; точка эмиссии — слой сигналов/фасада
 // (расхождение владения символом), супервизор сам его не вызывает.
 func (s *SupervisorMetrics) C4Rejected(robotID, symbol string) {
-	s.c4Rejected.WithLabelValues(robotID, symbol).Inc()
+	s.c4Rejected.WithLabelValues(s.accountID, robotID, symbol).Inc()
 }
