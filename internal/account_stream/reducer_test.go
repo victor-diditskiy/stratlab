@@ -3,13 +3,14 @@ package account_stream
 import (
 	"context"
 	"errors"
+	"math"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/shopspring/decimal"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 )
@@ -73,6 +74,115 @@ type fakeSnapshots struct {
 	mu   sync.Mutex
 	snap *store.AccountSnapshot
 	err  error
+}
+
+type accountStateMetricsSpy struct {
+	mu                sync.Mutex
+	equity            []float64
+	unrealized        []float64
+	availableCash     []float64
+	marginUsed        []float64
+	maintenanceMargin []float64
+	timestamps        []float64
+	notional          map[string][]float64
+	clearAvailable    int
+	clearMargin       int
+	clearMaintenance  int
+	clearNotional     int
+}
+
+func newAccountStateMetricsSpy() *accountStateMetricsSpy {
+	return &accountStateMetricsSpy{notional: make(map[string][]float64)}
+}
+
+func (s *accountStateMetricsSpy) SetEquity(v float64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.equity = append(s.equity, v)
+}
+func (s *accountStateMetricsSpy) SetUnrealized(v float64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.unrealized = append(s.unrealized, v)
+}
+func (s *accountStateMetricsSpy) SetAvailableCash(v float64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.availableCash = append(s.availableCash, v)
+}
+func (s *accountStateMetricsSpy) ClearAvailableCash() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.clearAvailable++
+}
+func (s *accountStateMetricsSpy) SetMarginUsed(v float64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.marginUsed = append(s.marginUsed, v)
+}
+func (s *accountStateMetricsSpy) ClearMarginUsed() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.clearMargin++
+}
+func (s *accountStateMetricsSpy) SetMaintenanceMargin(v float64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.maintenanceMargin = append(s.maintenanceMargin, v)
+}
+func (s *accountStateMetricsSpy) ClearMaintenanceMargin() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.clearMaintenance++
+}
+func (s *accountStateMetricsSpy) SetStateTimestamp(v float64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.timestamps = append(s.timestamps, v)
+}
+func (s *accountStateMetricsSpy) SetPositionNotional(symbol string, v float64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.notional[symbol] = append(s.notional[symbol], v)
+}
+func (s *accountStateMetricsSpy) ClearPositionNotional() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.clearNotional++
+}
+
+type fakeAccountSecurities struct {
+	mu     sync.Mutex
+	loads  int
+	err    error
+	byLoad []map[string][]*store.Security
+}
+
+func (f *fakeAccountSecurities) GetSecurities(_ context.Context, supertype string) ([]*store.Security, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	load := f.loads / 2
+	f.loads++
+	if f.err != nil {
+		return nil, f.err
+	}
+	if len(f.byLoad) == 0 {
+		return nil, nil
+	}
+	if load >= len(f.byLoad) {
+		load = len(f.byLoad) - 1
+	}
+	return f.byLoad[load][supertype], nil
+}
+
+func decimalValue(value string) decimal.Decimal {
+	return decimal.RequireFromString(value)
+}
+
+func reducerWithStateMetrics(metrics *accountStateMetricsSpy) (*AccountReducer, *fakeEvents) {
+	events := &fakeEvents{}
+	r := NewAccountReducer("acc-test", events, &fakeSnapshots{}, WithAccountStateMetrics(metrics))
+	return r, events
 }
 
 func (f *fakeSnapshots) GetLatestSnapshot(_ context.Context, _ string) (*store.AccountSnapshot, error) {
@@ -256,4 +366,224 @@ func TestReducer_PersistErrorDoesNotAdvance(t *testing.T) {
 	r.SendAccountState(ctx, frame("200")) // следующий изменённый кадр повторяет seq=1
 	require.Eventually(t, func() bool { return ev.count() == 1 }, time.Second, 5*time.Millisecond)
 	assert.Equal(t, int64(1), ev.seqAt(0), "state не продвинут при ошибке; повтор с seq=1")
+}
+
+func TestReducer_EmitsMetricsBeforeDedupAndUsesSingleReceivedAt(t *testing.T) {
+	metrics := newAccountStateMetricsSpy()
+	r, events := reducerWithStateMetrics(metrics)
+	st := frame("1000")
+
+	r.process(context.Background(), st)
+	r.process(context.Background(), st)
+
+	assert.Equal(t, 1, events.count(), "второй кадр дедуплицирован только после gauge emission")
+	require.Len(t, metrics.equity, 2)
+	require.Len(t, metrics.timestamps, 2)
+	events.mu.Lock()
+	firstEvent := events.events[0]
+	firstSnapshot := events.snapshots[0]
+	events.mu.Unlock()
+	assert.Equal(t, firstEvent.OccurredAt, firstSnapshot.CalculatedAt)
+	assert.InDelta(t, float64(firstEvent.OccurredAt.UnixNano())/float64(time.Second), metrics.timestamps[0], 1e-6)
+}
+
+func TestReducer_EmitsPortfolioBranchesAsFullSlice(t *testing.T) {
+	metrics := newAccountStateMetricsSpy()
+	r, _ := reducerWithStateMetrics(metrics)
+
+	r.process(context.Background(), &AccountState{
+		Equity: decimalValue("100"), UnrealizedProfit: decimalValue("2"), Portfolio: PortfolioMC,
+		PortfolioMC: &PortfolioMCValues{AvailableCash: decimalValue("80"), InitialMargin: decimalValue("20"), MaintenanceMargin: decimalValue("10")},
+	})
+	r.process(context.Background(), &AccountState{
+		Equity: decimalValue("101"), UnrealizedProfit: decimalValue("3"), Portfolio: PortfolioFORTS,
+		PortfolioFORTS: &PortfolioFORTSValues{AvailableCash: decimalValue("70"), MoneyReserved: decimalValue("30")},
+	})
+	r.process(context.Background(), &AccountState{Equity: decimalValue("102"), Portfolio: PortfolioUnset})
+
+	assert.Equal(t, []float64{80, 70}, metrics.availableCash)
+	assert.Equal(t, []float64{20, 30}, metrics.marginUsed)
+	assert.Equal(t, []float64{10}, metrics.maintenanceMargin)
+	assert.Equal(t, 1, metrics.clearAvailable)
+	assert.Equal(t, 1, metrics.clearMargin)
+	assert.Equal(t, 2, metrics.clearMaintenance, "FORTS и unset удаляют maintenance series")
+	assert.Equal(t, []float64{2, 3, 0}, metrics.unrealized, "unrealized эмитится для любой ветки")
+}
+
+func TestReducer_PositionNotionalFormulasAndNormalization(t *testing.T) {
+	priceStep := 10.0
+	zeroStep := 0.0
+	negativeStep := -1.0
+	nanStep := math.NaN()
+	infStep := math.Inf(1)
+	tests := []struct {
+		name       string
+		metadata   map[string]instrumentMetadata
+		positions  []*Position
+		symbol     string
+		want       float64
+		wantAbsent bool
+	}{
+		{
+			name:     "futures net with own prices",
+			metadata: map[string]instrumentMetadata{"CRU6": {supertype: string(store.FuturesSecurityType), priceStep: &priceStep}},
+			positions: []*Position{
+				{Symbol: "CRU6@RTSX", Quantity: decimalValue("2"), CurrentPrice: decimalValue("100")},
+				{Symbol: "CRU6@RTSX", Quantity: decimalValue("-1"), CurrentPrice: decimalValue("80")},
+			},
+			symbol: "CRU6", want: 12,
+		},
+		{
+			name:      "share ignores price step",
+			metadata:  map[string]instrumentMetadata{"SBER": {supertype: string(store.SharesSecurityType), priceStep: &priceStep}},
+			positions: []*Position{{Symbol: "SBER@TQBR", Quantity: decimalValue("3"), CurrentPrice: decimalValue("250")}},
+			symbol:    "SBER", want: 750,
+		},
+		{
+			name:      "invalid futures step",
+			metadata:  map[string]instrumentMetadata{"CRU6": {supertype: string(store.FuturesSecurityType)}},
+			positions: []*Position{{Symbol: "CRU6", Quantity: decimalValue("1"), CurrentPrice: decimalValue("100")}},
+			symbol:    "CRU6", wantAbsent: true,
+		},
+		{
+			name:      "zero futures step",
+			metadata:  map[string]instrumentMetadata{"CRU6": {supertype: string(store.FuturesSecurityType), priceStep: &zeroStep}},
+			positions: []*Position{{Symbol: "CRU6", Quantity: decimalValue("1"), CurrentPrice: decimalValue("100")}},
+			symbol:    "CRU6", wantAbsent: true,
+		},
+		{
+			name:      "negative futures step",
+			metadata:  map[string]instrumentMetadata{"CRU6": {supertype: string(store.FuturesSecurityType), priceStep: &negativeStep}},
+			positions: []*Position{{Symbol: "CRU6", Quantity: decimalValue("1"), CurrentPrice: decimalValue("100")}},
+			symbol:    "CRU6", wantAbsent: true,
+		},
+		{
+			name:      "nan futures step",
+			metadata:  map[string]instrumentMetadata{"CRU6": {supertype: string(store.FuturesSecurityType), priceStep: &nanStep}},
+			positions: []*Position{{Symbol: "CRU6", Quantity: decimalValue("1"), CurrentPrice: decimalValue("100")}},
+			symbol:    "CRU6", wantAbsent: true,
+		},
+		{
+			name:      "infinite futures step",
+			metadata:  map[string]instrumentMetadata{"CRU6": {supertype: string(store.FuturesSecurityType), priceStep: &infStep}},
+			positions: []*Position{{Symbol: "CRU6", Quantity: decimalValue("1"), CurrentPrice: decimalValue("100")}},
+			symbol:    "CRU6", wantAbsent: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			metrics := newAccountStateMetricsSpy()
+			r, _ := reducerWithStateMetrics(metrics)
+			r.instruments = tt.metadata
+			r.process(context.Background(), &AccountState{Positions: tt.positions})
+			if tt.wantAbsent {
+				assert.Empty(t, metrics.notional[tt.symbol])
+				return
+			}
+			require.Len(t, metrics.notional[tt.symbol], 1)
+			assert.InDelta(t, tt.want, metrics.notional[tt.symbol][0], 1e-9)
+		})
+	}
+}
+
+func TestReducer_PositionNotionalOrderIndependentAndStaleZero(t *testing.T) {
+	metrics := newAccountStateMetricsSpy()
+	r, _ := reducerWithStateMetrics(metrics)
+	r.instruments["SBER"] = instrumentMetadata{supertype: string(store.SharesSecurityType)}
+	positions := []*Position{
+		{Symbol: "SBER", Quantity: decimalValue("2"), CurrentPrice: decimalValue("100")},
+		{Symbol: "SBER", Quantity: decimalValue("-1"), CurrentPrice: decimalValue("50")},
+	}
+	r.process(context.Background(), &AccountState{Positions: positions})
+	r.process(context.Background(), &AccountState{Positions: []*Position{positions[1], positions[0]}})
+	r.process(context.Background(), &AccountState{Positions: []*Position{}})
+
+	assert.Equal(t, []float64{150, 150, 0}, metrics.notional["SBER"])
+}
+
+func TestReducer_HydrationSeedsMetricsWithSnapshotTimestamp(t *testing.T) {
+	metrics := newAccountStateMetricsSpy()
+	state := &AccountState{
+		Equity: decimalValue("500"), UnrealizedProfit: decimalValue("7"), Portfolio: PortfolioMC,
+		PortfolioMC: &PortfolioMCValues{AvailableCash: decimalValue("400"), InitialMargin: decimalValue("100"), MaintenanceMargin: decimalValue("50")},
+		Positions:   []*Position{{Symbol: "SBER@TQBR", Quantity: decimalValue("2"), CurrentPrice: decimalValue("100")}},
+	}
+	payload, err := state.Serialize()
+	require.NoError(t, err)
+	calculatedAt := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	snapshots := &fakeSnapshots{snap: &store.AccountSnapshot{Payload: payload, CalculatedAt: calculatedAt}}
+	r := NewAccountReducer("acc-test", &fakeEvents{}, snapshots, WithAccountStateMetrics(metrics))
+	r.instruments["SBER"] = instrumentMetadata{supertype: string(store.SharesSecurityType)}
+
+	r.hydrate(context.Background())
+
+	assert.Equal(t, []float64{500}, metrics.equity)
+	assert.Equal(t, []float64{7}, metrics.unrealized)
+	assert.Equal(t, []float64{400}, metrics.availableCash)
+	assert.Equal(t, []float64{100}, metrics.marginUsed)
+	assert.Equal(t, []float64{50}, metrics.maintenanceMargin)
+	assert.Equal(t, []float64{200}, metrics.notional["SBER"])
+	assert.Equal(t, []float64{float64(calculatedAt.Unix())}, metrics.timestamps)
+}
+
+func TestReducer_LazyReloadOnceFindsNewSymbol(t *testing.T) {
+	metrics := newAccountStateMetricsSpy()
+	securities := &fakeAccountSecurities{byLoad: []map[string][]*store.Security{
+		{},
+		{string(store.SharesSecurityType): {{TradeCode: "SBER", Supertype: string(store.SharesSecurityType)}}},
+	}}
+	r, _ := reducerWithStateMetrics(metrics)
+	r.securities = securities
+	require.NoError(t, r.reloadSecurities(context.Background()))
+
+	state := &AccountState{Positions: []*Position{{Symbol: "SBER@TQBR", Quantity: decimalValue("2"), CurrentPrice: decimalValue("100")}}}
+	r.process(context.Background(), state)
+	r.process(context.Background(), state)
+
+	assert.Equal(t, []float64{200, 200}, metrics.notional["SBER"])
+	assert.Equal(t, 4, securities.loads, "startup preload + ровно один lazy reload")
+}
+
+func TestReducer_UnknownDuplicateAndReloadErrorSkipNotional(t *testing.T) {
+	t.Run("duplicate trade code", func(t *testing.T) {
+		metrics := newAccountStateMetricsSpy()
+		securities := &fakeAccountSecurities{byLoad: []map[string][]*store.Security{{
+			string(store.SharesSecurityType): {
+				{TradeCode: "SBER", Supertype: string(store.SharesSecurityType)},
+				{TradeCode: "SBER", Supertype: string(store.SharesSecurityType)},
+			},
+		}}}
+		r, _ := reducerWithStateMetrics(metrics)
+		r.securities = securities
+		require.NoError(t, r.reloadSecurities(context.Background()))
+		r.process(context.Background(), &AccountState{Positions: []*Position{{Symbol: "SBER", Quantity: decimalValue("1"), CurrentPrice: decimalValue("100")}}})
+		r.process(context.Background(), &AccountState{Positions: []*Position{{Symbol: "SBER", Quantity: decimalValue("1"), CurrentPrice: decimalValue("100")}}})
+		assert.Empty(t, metrics.notional["SBER"])
+		assert.Equal(t, 4, securities.loads, "startup preload + один lazy reload, затем negative set")
+	})
+
+	t.Run("reload error is fail open and attempted once", func(t *testing.T) {
+		metrics := newAccountStateMetricsSpy()
+		securities := &fakeAccountSecurities{err: errors.New("securities unavailable")}
+		r, _ := reducerWithStateMetrics(metrics)
+		r.securities = securities
+		state := &AccountState{Positions: []*Position{{Symbol: "UNKNOWN", Quantity: decimalValue("1"), CurrentPrice: decimalValue("100")}}}
+		r.process(context.Background(), state)
+		r.process(context.Background(), state)
+		assert.Empty(t, metrics.notional["UNKNOWN"])
+		assert.Equal(t, 1, securities.loads, "ошибка на первом запросе завершает reload; повторов для symbol нет")
+	})
+}
+
+func TestReducer_StopDrainsQueueCleansNotionalAndIsIdempotent(t *testing.T) {
+	metrics := newAccountStateMetricsSpy()
+	r, events := reducerWithStateMetrics(metrics)
+	r.Start()
+	r.SendAccountState(context.Background(), frame("100"))
+	r.Stop()
+	r.Stop()
+
+	assert.Equal(t, 1, events.count(), "принятый до Stop кадр дренирован")
+	assert.Equal(t, 2, metrics.clearNotional, "повторная cleanup безопасна")
 }
