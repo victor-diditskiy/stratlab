@@ -28,6 +28,7 @@
     - [task-6.1 · Обновление существующих dashboard](#t-39-6-1)
     - [task-6.2 · Dashboard Позиции и утилизация](#t-39-6-2)
     - [task-6.3 · Dashboard Капитал](#t-39-6-3)
+    - [task-6.4 · Prometheus retention 365d](#t-39-6-4)
 - [Методы исследования торговых неэффективностей](#research-inefficiencies)
 - [Исследование десяти конфигураций FuturesSimple](#research-ten-robots)
 - [Постановки будущих задач](#backlog-20261004)
@@ -682,6 +683,11 @@
 #### task-6.3 · Dashboard Капитал
 
 - Dashboard Капитал.
+
+<a id="t-39-6-4"></a>
+#### task-6.4 · Prometheus retention 365d
+
+- Prometheus retention 365d.
 
 
 <a id="research-inefficiencies"></a>
