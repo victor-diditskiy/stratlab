@@ -73,6 +73,7 @@
 | Метрики/наблюдаемость (T-26) | .claude/skills/domain/robot-metrics.md |
 | Заявки/поток счёта (T-31/32) | .claude/skills/domain/order-management.md |
 | Риск-менеджер (T-33)        | .claude/skills/domain/risk-manager.md |
+| Детальное ревью постановки против кода | .agents/skills/spec-code-review/SKILL.md |
 | Чтение основной БД после апрува в треде | .agents/skills/production-db-readonly/SKILL.md |
 
 ## Рабочий процесс и восстановление
