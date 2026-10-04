@@ -1,0 +1,47 @@
+phase: 4
+name: "Account label во всех robot-scope метриках"
+task: "t-39"
+tasks: "4/4"
+
+artifacts:
+  - task: task-4.1
+    files:
+      - internal/monitoring/metrics.go
+      - internal/monitoring/metrics_test.go
+  - task: task-4.2
+    files:
+      - internal/monitoring/trade_lens_metrics.go
+      - internal/monitoring/trade_lens_metrics_test.go
+  - task: task-4.3
+    files:
+      - internal/monitoring/price_stream_metrics.go
+      - internal/monitoring/price_stream_metrics_test.go
+      - internal/monitoring/health_registry.go
+      - internal/monitoring/health_registry_test.go
+      - internal/monitoring/panic_metrics.go
+      - internal/monitoring/panic_metrics_test.go
+  - task: task-4.4
+    files:
+      - internal/monitoring/supervisor_metrics.go
+      - internal/monitoring/supervisor_metrics_test.go
+
+ac_covered:
+  - AC-HAPPY.12
+  - AC-HAPPY.13
+  - AC-HAPPY.14
+  - AC-HAPPY.21
+  - AC-EDGE.6
+
+validation:
+  compilation: PASS
+  tests:
+    - "go test -race ./internal/monitoring/...: PASS"
+    - "go test ./internal/events/... ./internal/price/provider/... ./internal/trading_robot/supervisor/...: PASS"
+  linter: "PASS (gofmt, git diff --check)"
+
+notes:
+  - "accountID хранится в process-scope Metrics; публичные emitter-методы не изменены."
+  - "ConstLabels добавляют account в helpers с существующими cleanup/reset API; TradingRecorder и DB position gauges используют явный label-set."
+  - "Глобальные metrics из требования 20 не изменены."
+
+approval: "АПРУВ / АПРУВ С ПРИМЕЧАНИЯМИ: / ДОРАБОТКА: task-4.M - / ЗАБЛОКИРОВАНО:"

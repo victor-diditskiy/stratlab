@@ -1,0 +1,43 @@
+checkpoint: phase-1
+name: "Account metrics и freshness persistence"
+status: DONE_AWAITING_APPROVAL
+tasks:
+  - id: task-1.1
+    status: COMPLETE
+    artifacts:
+      - internal/monitoring/account_state_metrics.go
+      - internal/monitoring/account_state_metrics_test.go
+  - id: task-1.2
+    status: COMPLETE
+    artifacts:
+      - internal/store/account_event_store.go
+      - internal/store/account_event_store_test.go
+ac_coverage:
+  - AC-HAPPY.1
+  - AC-HAPPY.2
+  - AC-HAPPY.3
+  - AC-HAPPY.4
+  - AC-HAPPY.5
+  - AC-HAPPY.15
+  - AC-EDGE.1
+  - AC-EDGE.5
+  - AC-EDGE.7
+  - AC-EDGE.9
+  - AC-EDGE.12
+  - AC-ERR.6
+validation:
+  compilation_scoped: PASS
+  compilation_full: "FAIL — несвязанные предсуществующие ошибки вне t-39 в trading_system/trengin/cmd"
+  tests: "3/3 unit PASS; 1 integration SKIP — TEST_DATABASE_URL не задан"
+  linter: NOT_RUN
+  commands:
+    - "go test ./internal/monitoring/... -run AccountStateMetrics -count=1"
+    - "go test -v ./internal/store -run TestAccountEventStore_GetLatestSnapshotRebuild -count=1"
+    - "go test ./internal/monitoring/..."
+    - "go build ./internal/monitoring ./internal/store"
+notes:
+  - "AccountStateMetrics регистрируется один раз в общем registry и хранит accountID в инстансе."
+  - "Условные gauge удаляются через DeleteLabelValues; notional cleanup идемпотентен."
+  - "Self-heal переносит AccountEvent.OccurredAt в AccountSnapshot.CalculatedAt."
+  - "Интеграционный тест не подключался ни к какой БД из-за отсутствия TEST_DATABASE_URL."
+approval: "АПРУВ / АПРУВ С ПРИМЕЧАНИЯМИ: / ДОРАБОТКА: task-1.N - / ЗАБЛОКИРОВАНО:"

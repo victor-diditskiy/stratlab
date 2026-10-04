@@ -1,0 +1,41 @@
+checkpoint: phase-3
+name: "PositionBook position_size"
+status: DONE_AWAITING_APPROVAL
+tasks:
+  - id: task-3.1
+    status: COMPLETE
+    artifacts:
+      - internal/monitoring/position_metrics.go
+      - internal/monitoring/position_metrics_test.go
+  - id: task-3.2
+    status: COMPLETE
+    artifacts:
+      - internal/trading_robot/position/book.go
+      - internal/trading_robot/position/order_apply.go
+      - internal/trading_robot/position/book_recovery.go
+      - internal/trading_robot/position/book_test.go
+      - internal/trading_robot/position/order_apply_test.go
+      - internal/trading_robot/position/book_reconciled_test.go
+ac_coverage:
+  - AC-HAPPY.8
+  - AC-HAPPY.10
+  - AC-HAPPY.11
+  - AC-HAPPY.12
+  - AC-EDGE.6
+  - AC-EDGE.13
+validation:
+  compilation_scoped: PASS
+  tests: "PositionMetrics PASS; полный internal/trading_robot/position PASS с -race"
+  linter: NOT_RUN
+  commands:
+    - "go test ./internal/monitoring/... -run PositionMetrics -count=1"
+    - "go test -race ./internal/trading_robot/position -count=1"
+    - "go build ./internal/monitoring ./internal/trading_robot/position"
+notes:
+  - "Account хранится в PositionMetrics; публичная очистка — ClearRobot(robot)."
+  - "syncPositionSizeMetric — единственный production-вызов SetPositionSize."
+  - "Размер считается только из подтверждённых open|closing; opening/pending исключены."
+  - "BUY положительный, SELL отрицательный, symbol нормализован, полное закрытие ставит 0."
+  - "Restore/order-state/rollback синхронизируют gauge; ApplyTrade без held mutation его не пишет."
+  - "Стабилизирован TestLoadHeld_NoGetOrders: проверяет все held-статусы напрямую, не полагаясь на порядок map."
+approval: "АПРУВ / АПРУВ С ПРИМЕЧАНИЯМИ: / ДОРАБОТКА: task-3.N - / ЗАБЛОКИРОВАНО:"

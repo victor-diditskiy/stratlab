@@ -1,5 +1,5 @@
 # Domain skill: robot-metrics (наблюдаемость торгового пути)
-_Для AI-агента. Обновлено: 2026-09-12 (по коду T-26: единая схема trading_* с robot-лейблом)._
+_Для AI-агента. Обновлено: 2026-09-30 (T-39: обязательный account-first dynamic label contract)._
 
 ## Суть домена
 Наблюдаемость роботов: Prometheus-метрики экспонируются на `/metrics`, делятся на **два уровня**:
@@ -17,10 +17,10 @@ _Для AI-агента. Обновлено: 2026-09-12 (по коду T-26: е�
 
 ### Metrics (`internal/monitoring/metrics.go`)
 ```go
-m := monitoring.NewMetrics(store)   // свой prometheus.Registry
+m := monitoring.NewMetrics(store, positions, accountID) // свой prometheus.Registry
 m.Collect(ctx)                      // опрос БД, наполнение
 m.Handler()                         // promhttp /metrics
-rec := m.NewTradingRecorder()       // events-счётчики в ТОТ ЖЕ реестр
+rec := m.NewTradingRecorder(accountID) // events-счётчики в ТОТ ЖЕ реестр
 rm := m.NewRunMetrics()             // metrika запусков
 ```
 - DB-коллекторы: `trading_robots_status{status}`, `trading_robots`, `trading_runs_status{status}`,
@@ -58,6 +58,9 @@ panic). Создаётся в main/di и провазывается в PM/Execut
 
 ## Грабли
 - **Один `NewTradingRecorder`/`NewMetrics` на процесс** — дубли коллекторов → panic.
+- `accountID` обязателен в `NewMetrics` и robot-scope helper-фабриках. `account` — первый
+  **динамический** Vec-label; `ConstLabels` не используется. Emit/delete передают полный
+  label-set с `accountID` первым; порядок проверяется descriptor-тестом, а не text exposition.
 - Метрики — процессные; per-роботная атрибуция через **лейбл**, а не через per-robot объекты метрик.
 - `robotID` у сигналов/исполнения брать из события/запроса per-call (не `.With(robot_id)` в общих
   синглтонах — см. [[logger]]).

@@ -24,8 +24,8 @@ description: Метрики, здоровье/readiness и Grafana-дашбор�
   единый реестр `Metrics` (`reg prometheus.Registry`), один раз при старте.
 - Именование по назначению:
   - статус-лента заявок / стрим заявок — `trading_order_stream_*{account}`,
-  - цены — `trading_price_stream_*{robot,symbol}`,
-  - паники — `trading_robot_panic_total{robot}` / `trading_shared_panic_total{component}`,
+  - цены — `trading_price_stream_*{account,robot,symbol}`,
+  - паники — `trading_robot_panic_total{account,robot}` / `trading_shared_panic_total{component}`,
   - **трейд-лента (t-34)** — `trading_trade_*`, quality — `trading_slippage_*`/`trading_profit`, сверка —
     `trading_positions_unconverged`/`trading_volume_mismatch_total`, восстановление —
     `trading_trade_recovery_*`, персист — `trading_trade_persist_fail_total`, задержка/очередь —
@@ -35,7 +35,8 @@ description: Метрики, здоровье/readiness и Grafana-дашбор�
 ### Как добавить новую метрику
 1. Найди подходящий файл в `internal/monitoring/` (примеры: `price_stream_metrics.go`,
    `order_stream_metrics.go`, `panic_metrics.go`) и повтори паттерн: `type XMetrics struct` + метод-фабрика
-   `func (m *Metrics) NewXMetrics() *XMetrics`, регистрирующий коллекторы в `m.reg.MustRegister(...)`.
+   `func (m *Metrics) NewXMetrics(accountID string) *XMetrics`, регистрирующий коллекторы в
+   `m.reg.MustRegister(...)`. Для robot-scope Vec `account` — первый dynamic label; `ConstLabels` запрещён.
 2. Проводка — **setter'ом через DI** (например, `provider.SetPriceStreamMetrics(m)`), no-op-реализация по умолчанию
    (`nopXMetrics`), чтобы тесты/внешние сборки не падали.
 3. Гистограммы проскальзывания — **модуль `|fill − signal|`, всегда ≥ 0**; бакеты — аккуратные (для
@@ -61,7 +62,8 @@ description: Метрики, здоровье/readiness и Grafana-дашбор�
   - `./grafana/dashboards:/var/lib/grafana/dashboards:ro` — **JSON-файлы дашбордов**.
 - Чтобы добавить дашборд: положи JSON в **`deploy/observability/grafana/dashboards/`** и перезапусти
   `make observability-up` (или ре-конфиг provisioning).
-- Датасорс — Prometheus (uid подставляется template-переменной `${DS_PROMETHEUS}`).
+- Датасорс — Prometheus. UID панелей и template-переменных должен разрешаться одинаково:
+  фиксированный `finam-prom` либо реально объявленная `${DS_PROMETHEUS}`; не ссылаться на несуществующую variable.
 - Дашборд трейд-ленты (t-34): `deploy/observability/grafana/dashboards/t-34-trade-stream-metrics.json`.
 
 ## Дашборд трейд-ленты (t-34)

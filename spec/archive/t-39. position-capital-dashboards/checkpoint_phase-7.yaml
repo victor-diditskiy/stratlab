@@ -1,0 +1,54 @@
+phase: 7
+name: "Доработки финальной верификации"
+task: "t-39"
+tasks: "2/2"
+
+artifacts:
+  - task: task-7.1
+    files:
+      - internal/monitoring/metrics.go
+      - internal/monitoring/metrics_test.go
+      - internal/monitoring/trade_lens_metrics.go
+      - internal/monitoring/trade_lens_metrics_test.go
+      - internal/monitoring/price_stream_metrics.go
+      - internal/monitoring/price_stream_metrics_test.go
+      - internal/monitoring/health_registry.go
+      - internal/monitoring/health_registry_test.go
+      - internal/monitoring/panic_metrics.go
+      - internal/monitoring/panic_metrics_test.go
+      - internal/monitoring/supervisor_metrics.go
+      - internal/monitoring/supervisor_metrics_test.go
+      - internal/di/robot_process.go
+      - cmd/trading_robot/main_test.go
+      - internal/trading_robot/supervisor/health_test.go
+      - internal/monitoring/account_state_metrics_test.go
+      - internal/monitoring/position_metrics_test.go
+      - internal/monitoring/account_stream_metrics_test.go
+      - internal/monitoring/order_stream_metrics_test.go
+      - internal/monitoring/run_metrics_test.go
+  - task: task-7.2
+    files:
+      - deploy/observability/grafana/dashboards/robots-overview.json
+      - deploy/observability/grafana/dashboards/robots-health.json
+
+ac_covered:
+  - AC-HAPPY.12
+  - AC-HAPPY.14
+  - AC-HAPPY.21
+  - AC-EDGE.6
+
+validation:
+  compilation: "PASS: scoped packages compile in go test"
+  tests: "PASS: go test -race ./internal/monitoring/... ./internal/di/... ./cmd/trading_robot ./internal/trading_robot/supervisor/..."
+  descriptor_labels: "PASS: account is the first variable label; constLabels are empty for representative robot-scope collectors"
+  json: "PASS: python3 -m json.tool for robots-overview.json and robots-health.json"
+  dashboard_datasource: "PASS: jq reports account -> finam-prom in both dashboards"
+  promql_review: "PASS: robot-scope queries retain account matcher; intentionally global series remain unfiltered"
+  linter: "PASS: git diff --check"
+
+notes:
+  - "NewMetrics requires exactly one process account; all robot-scope helper factories receive the same accountID explicitly from DI."
+  - "Global recovery/replay/shared/run/status/start-attempt/restart metrics retain their previous label sets without account."
+  - "Supervisor reconcile errors is now CounterVec{account}; emit and cleanup paths pass the complete account-first label set."
+
+approval: "АПРУВ / АПРУВ С ПРИМЕЧАНИЯМИ: / ДОРАБОТКА: task-7.M - / ЗАБЛОКИРОВАНО:"

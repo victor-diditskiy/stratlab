@@ -1,0 +1,48 @@
+phase: 5
+name: "DI и корректный shutdown"
+task: "t-39"
+tasks: "2/2"
+
+artifacts:
+  - task: task-5.1
+    files:
+      - internal/di/robot_process.go
+      - internal/di/robot_process_test.go
+  - task: task-5.2
+    files:
+      - cmd/trading_robot/main.go
+
+ac_covered:
+  - AC-HAPPY.1
+  - AC-HAPPY.7
+  - AC-HAPPY.10
+  - AC-HAPPY.11
+  - AC-HAPPY.12
+  - AC-HAPPY.13
+  - AC-HAPPY.14
+  - AC-HAPPY.15
+  - AC-EDGE.9
+  - AC-ERR.6
+
+validation:
+  compilation:
+    scoped: "PASS: go build ./cmd/trading_robot"
+    full: "FAIL: pre-existing unrelated compile errors outside t-39 scope"
+  tests:
+    - "go test -race ./internal/di/... ./cmd/trading_robot: PASS"
+    - "go test ./internal/monitoring/... ./internal/account_stream/... ./internal/trading_robot/position/...: PASS"
+  linter: "PASS (gofmt, git diff --check)"
+
+known_external_build_failures:
+  - "cmd/app/feature_importance/wlattner: outdated SaveFeatureImportance call"
+  - "cmd/app/trading_system/fund_index: incomplete DI method/import"
+  - "cmd/strategy_comparison_tests/filtered_trend_v1: stale LatestCandlesProvider implementation"
+  - "cmd/trading_robot_deprecated: stale provider.Run signature"
+  - "internal/trading_system/backtests/fund/index_outsiders: unused import"
+  - "internal/trengin/filtered_trend_v1: stale provider API/types"
+
+notes:
+  - "Account-scoped helpers создаются ровно один раз на process scope и используют общий Prometheus registry."
+  - "Account provider останавливается до reducer, поэтому send-after-stop исключён, а принятые кадры дренируются."
+
+approval: "АПРУВ / АПРУВ С ПРИМЕЧАНИЯМИ: / ДОРАБОТКА: task-5.M - / ЗАБЛОКИРОВАНО:"

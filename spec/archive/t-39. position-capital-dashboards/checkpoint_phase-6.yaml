@@ -1,0 +1,54 @@
+phase: 6
+name: "Grafana и retention"
+task: "t-39"
+tasks: "4/4"
+
+artifacts:
+  - task: task-6.1
+    files:
+      - deploy/observability/grafana/dashboards/overview.json
+      - deploy/observability/grafana/dashboards/robots-overview.json
+      - deploy/observability/grafana/dashboards/robots-health.json
+      - deploy/observability/grafana/dashboards/t-34-trade-stream-metrics.json
+      - deploy/grafana/dashboards/t-34-trade-stream-metrics.json
+  - task: task-6.2
+    files:
+      - deploy/observability/grafana/dashboards/positions-utilization.json
+  - task: task-6.3
+    files:
+      - deploy/observability/grafana/dashboards/capital.json
+  - task: task-6.4
+    files:
+      - deploy/observability/docker-compose.yml
+
+ac_covered:
+  - AC-HAPPY.15
+  - AC-HAPPY.16
+  - AC-HAPPY.17
+  - AC-HAPPY.18
+  - AC-HAPPY.19
+  - AC-HAPPY.21
+  - AC-EDGE.6
+  - AC-EDGE.8
+  - AC-EDGE.11
+  - AC-ERR.4
+
+validation:
+  json: "PASS: python3 -m json.tool for 7 changed/created dashboard files"
+  t34_copies: "PASS: cmp reports identical files"
+  promql_review:
+    account_matchers: PASS
+    separate_utilization: PASS
+    equity_zero_guard: PASS
+    capital_instant_offset: PASS
+    capital_default_7d: PASS
+    missing_history_na: PASS
+  compose: "PASS: docker-compose -f deploy/observability/docker-compose.yml config"
+  linter: "PASS: git diff --check"
+
+notes:
+  - "Dashboard позиций не смешивает margin/equity и notional/equity; equity=0 возвращает пустой ряд (N/A), а не Inf."
+  - "Capital time range и capital_offset независимы; историческая точка берётся last_over_time[1h] offset в instant query."
+  - "Глобальные recovery/replay/shared/run/status series оставлены без account matcher."
+
+approval: "АПРУВ / АПРУВ С ПРИМЕЧАНИЯМИ: / ДОРАБОТКА: task-6.M - / ЗАБЛОКИРОВАНО:"

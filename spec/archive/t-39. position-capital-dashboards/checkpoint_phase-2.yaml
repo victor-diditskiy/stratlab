@@ -1,0 +1,53 @@
+checkpoint: phase-2
+name: "AccountReducer: эмиссия, notional и lifecycle"
+status: DONE_AWAITING_APPROVAL
+tasks:
+  - id: task-2.1
+    status: COMPLETE
+    artifacts:
+      - internal/account_stream/reducer.go
+  - id: task-2.2
+    status: COMPLETE
+    artifacts:
+      - internal/account_stream/reducer_test.go
+ac_coverage:
+  - AC-HAPPY.1
+  - AC-HAPPY.2
+  - AC-HAPPY.3
+  - AC-HAPPY.4
+  - AC-HAPPY.5
+  - AC-HAPPY.6
+  - AC-HAPPY.7
+  - AC-HAPPY.8
+  - AC-HAPPY.9
+  - AC-HAPPY.15
+  - AC-HAPPY.20
+  - AC-EDGE.1
+  - AC-EDGE.2
+  - AC-EDGE.3
+  - AC-EDGE.4
+  - AC-EDGE.5
+  - AC-EDGE.7
+  - AC-EDGE.9
+  - AC-EDGE.10
+  - AC-ERR.1
+  - AC-ERR.2
+  - AC-ERR.3
+  - AC-ERR.5
+  - AC-ERR.6
+validation:
+  compilation_scoped: PASS
+  tests: "account_stream package PASS; все TestReducer* PASS с -race"
+  race_full_package: "FAIL — предсуществующая гонка account_stream_provider_test.go:178/188 вне артефактов phase-2"
+  linter: NOT_RUN
+  commands:
+    - "go test -race ./internal/account_stream -run '^TestReducer' -count=1"
+    - "go test ./internal/account_stream/... -count=1"
+    - "go build ./internal/account_stream"
+notes:
+  - "Gauge эмитятся до дедупа и сидятся при hydration с timestamp snapshot."
+  - "Notional использует знаковые вклады, нормализованный symbol и строгий valid price_step."
+  - "Preload заменяет карту атомарно; lazy reload выполняется не более одного раза на неизвестный symbol."
+  - "MC/FORTS/unset синхронизируют полный branch-срез; stale notional получает Set(0)."
+  - "Stop дренирует принятые кадры и идемпотентно очищает notional series."
+approval: "АПРУВ / АПРУВ С ПРИМЕЧАНИЯМИ: / ДОРАБОТКА: task-2.N - / ЗАБЛОКИРОВАНО:"

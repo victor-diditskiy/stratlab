@@ -1,0 +1,246 @@
+plan:
+  name: "Метрики позиций/капитала и account-aware дашборды"
+  jira_id: "t-39"
+  service: "finam-downloader"
+  spec_dir: "spec/t-39. position-capital-dashboards"
+  phases:
+    - id: phase-1
+      name: "Account metrics и freshness persistence"
+      description: "Ввести зарегистрированный один раз account-level metrics helper и сохранить исходный возраст account-state при self-heal."
+      tasks:
+        - id: task-1.1
+          name: "AccountStateMetrics и unit-тесты"
+          description: "Создать helper для equity/unrealized/branch/freshness/notional gauges с account первым лейблом, удалением условных и notional-серий и идемпотентной очисткой; проверить точные label-set, значения, Set(0) и повторную очистку."
+          artifact: "internal/monitoring/account_state_metrics.go; internal/monitoring/account_state_metrics_test.go"
+          depends_on: []
+          skills_to_load: ["core/code-style", "core/testing", "domain/robot-metrics"]
+          context_budget: medium
+          ac_coverage: ["AC-HAPPY.1", "AC-HAPPY.2", "AC-HAPPY.3", "AC-HAPPY.4", "AC-HAPPY.5", "AC-HAPPY.15", "AC-EDGE.1", "AC-EDGE.5", "AC-EDGE.7", "AC-EDGE.9", "AC-ERR.6"]
+          validation: "go test ./internal/monitoring/... -run AccountStateMetrics"
+        - id: task-1.2
+          name: "Self-heal freshness и тест"
+          description: "При восстановлении snapshot из AccountEvent переносить OccurredAt в CalculatedAt вместо времени восстановления; тестом зафиксировать исходный возраст snapshot через testdb-гейт."
+          artifact: "internal/store/account_event_store.go; internal/store/account_event_store_test.go"
+          depends_on: []
+          skills_to_load: ["core/code-style", "core/testing", "domain/store"]
+          context_budget: medium
+          ac_coverage: ["AC-HAPPY.15", "AC-EDGE.12"]
+          validation: "TEST_DATABASE_URL=postgresql://localhost:5432/shares_analyzer_test?sslmode=disable go test ./internal/store/... -run AccountEvent"
+      checkpoint:
+        description: "Account-level коллекторы и persistence freshness готовы независимо от редуктора."
+        criteria:
+          - "Новые collectors регистрируются ровно один раз и имеют точные label-set"
+          - "Branch/notional cleanup идемпотентен"
+          - "Self-heal сохраняет OccurredAt как CalculatedAt"
+
+    - id: phase-2
+      name: "AccountReducer: эмиссия, notional и lifecycle"
+      description: "Подключить метрики к редуктору, preload/lazy reload securities, расчёт notional, гидрацию, дедуп и Stop cleanup."
+      tasks:
+        - id: task-2.1
+          name: "AccountReducer metrics и securities map"
+          description: "Добавить узкий AccountStateMetrics/nop, preload нормализованного trade_code, duplicate detection, единственный lazy reload/negative set, MC/FORTS/unset mapping, notional с валидным price_step, эмиссию до дедупа, hydration seed, stale Set(0) и Stop cleanup. Live receivedAt использовать также для event/snapshot."
+          artifact: "internal/account_stream/reducer.go"
+          depends_on: ["task-1.1", "task-1.2"]
+          skills_to_load: ["core/code-style", "core/logger", "domain/order-management", "domain/robot-metrics", "domain/store"]
+          context_budget: high
+          ac_coverage: ["AC-HAPPY.1", "AC-HAPPY.2", "AC-HAPPY.3", "AC-HAPPY.4", "AC-HAPPY.5", "AC-HAPPY.6", "AC-HAPPY.7", "AC-HAPPY.8", "AC-HAPPY.9", "AC-HAPPY.15", "AC-HAPPY.20", "AC-EDGE.1", "AC-EDGE.2", "AC-EDGE.3", "AC-EDGE.4", "AC-EDGE.5", "AC-EDGE.7", "AC-EDGE.9", "AC-EDGE.10", "AC-ERR.1", "AC-ERR.2", "AC-ERR.3", "AC-ERR.5", "AC-ERR.6"]
+          validation: "go build ./internal/account_stream/..."
+        - id: task-2.2
+          name: "Unit-тесты AccountReducer"
+          description: "Покрыть обе формулы, знаковое неттирование и порядок записей, invalid price_step, unknown/duplicate symbol, lazy reload/negative set, нормализацию, MC/FORTS/unset, дедуп, hydration seed, stale/empty Set(0), ошибки persistence/preload и повторный Stop."
+          artifact: "internal/account_stream/reducer_test.go"
+          depends_on: ["task-2.1"]
+          skills_to_load: ["core/testing", "domain/order-management", "domain/robot-metrics", "domain/store"]
+          context_budget: high
+          ac_coverage: ["AC-HAPPY.1", "AC-HAPPY.2", "AC-HAPPY.3", "AC-HAPPY.4", "AC-HAPPY.5", "AC-HAPPY.6", "AC-HAPPY.7", "AC-HAPPY.8", "AC-HAPPY.9", "AC-HAPPY.15", "AC-HAPPY.20", "AC-EDGE.1", "AC-EDGE.2", "AC-EDGE.3", "AC-EDGE.4", "AC-EDGE.5", "AC-EDGE.7", "AC-EDGE.9", "AC-EDGE.10", "AC-ERR.1", "AC-ERR.2", "AC-ERR.3", "AC-ERR.5", "AC-ERR.6"]
+          validation: "go test -race ./internal/account_stream/..."
+      checkpoint:
+        description: "Редуктор корректно эмитит полный account-state и управляет жизненным циклом notional-серий."
+        criteria:
+          - "Gauge обновляются до дедупа и сидятся из snapshot"
+          - "Notional считается по знаковым вкладам и валидному instrument metadata"
+          - "Закрытие даёт Set(0), Stop выполняет позднюю cleanup"
+          - "go test -race ./internal/account_stream/... проходит"
+
+    - id: phase-3
+      name: "PositionBook position_size"
+      description: "Добавить robot-level held gauge с единственным автором на всех путях мутации книги."
+      tasks:
+        - id: task-3.1
+          name: "PositionMetrics helper и unit-тесты"
+          description: "Создать trading_position_size{account,robot,symbol}; account хранить в экземпляре, ClearRobot(robot) собирает полный label-set внутри. Проверить нормализацию, знаковые значения, Set(0) и cleanup."
+          artifact: "internal/monitoring/position_metrics.go; internal/monitoring/position_metrics_test.go"
+          depends_on: []
+          skills_to_load: ["core/code-style", "core/testing", "domain/robot-metrics", "domain/trading-position"]
+          context_budget: medium
+          ac_coverage: ["AC-HAPPY.8", "AC-HAPPY.10", "AC-HAPPY.11", "AC-HAPPY.12", "AC-EDGE.6", "AC-EDGE.13"]
+          validation: "go test ./internal/monitoring/... -run PositionMetrics"
+        - id: task-3.2
+          name: "PositionBook metric integration и тесты held-state"
+          description: "В book/facade/order/trade/recovery путях вызывать syncPositionSizeMetric только после успешной мутации held-state; pending не учитывать, rollback/reconcile синхронизировать, закрытие ставит 0. Тестами покрыть open/close/order-state/restore/reconcile/rollback и отсутствие записи при pending-only ApplyTrade."
+          artifact: "internal/trading_robot/position/book.go; internal/trading_robot/position/facade.go; internal/trading_robot/position/order_apply.go; internal/trading_robot/position/trade_apply.go; internal/trading_robot/position/trade_recovery.go; internal/trading_robot/position/book_recovery.go; internal/trading_robot/position/book_test.go; internal/trading_robot/position/order_apply_test.go; internal/trading_robot/position/book_recovery_confirm_test.go; internal/trading_robot/position/book_reconciled_test.go; internal/trading_robot/position/trade_recovery_test.go; internal/trading_robot/position/trade_apply_test.go"
+          depends_on: ["task-3.1"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/trading-position", "domain/robot-metrics"]
+          context_budget: high
+          ac_coverage: ["AC-HAPPY.8", "AC-HAPPY.10", "AC-HAPPY.11", "AC-EDGE.13"]
+          validation: "go test -race ./internal/trading_robot/position/..."
+      checkpoint:
+        description: "PositionBook отражает только подтверждённый held-state одним metric writer."
+        criteria:
+          - "BUY/SELL имеют правильный знак, полное закрытие ставит 0"
+          - "Restore/reconcile/rollback/order-state синхронизированы"
+          - "Pending-only ApplyTrade не пишет gauge"
+
+    - id: phase-4
+      name: "Account label во всех robot-scope метриках"
+      description: "Атомарно мигрировать существующие collectors, emitters и cleanup/reset пути на account первым лейблом."
+      tasks:
+        - id: task-4.1
+          name: "TradingRecorder и DB position gauges"
+          description: "Зашить account в TradingRecorder, обновить async cleanup; open/closed positions перевести на GaugeVec{account} с account процесса. Обновить точные label-set тесты."
+          artifact: "internal/monitoring/metrics.go; internal/monitoring/metrics_test.go"
+          depends_on: []
+          skills_to_load: ["core/code-style", "core/testing", "domain/robot-metrics", "domain/store"]
+          context_budget: high
+          ac_coverage: ["AC-HAPPY.12", "AC-HAPPY.13", "AC-HAPPY.21", "AC-EDGE.6"]
+          validation: "go test ./internal/monitoring/... -run 'TradingRecorder|Metrics'"
+        - id: task-4.2
+          name: "TradeLens account labels"
+          description: "Добавить account первым лейблом во все trade-lens series и их delete/reset пути; обновить точные label-set тесты."
+          artifact: "internal/monitoring/trade_lens_metrics.go; internal/monitoring/trade_lens_metrics_test.go"
+          depends_on: []
+          skills_to_load: ["core/code-style", "core/testing", "domain/robot-metrics"]
+          context_budget: medium
+          ac_coverage: ["AC-HAPPY.12", "AC-HAPPY.21", "AC-EDGE.6"]
+          validation: "go test ./internal/monitoring/... -run TradeLens"
+        - id: task-4.3
+          name: "PriceStream, Health и Panic account labels"
+          description: "Зашить account в экземпляры PriceStreamMetrics, HealthRegistry и robot PanicMetrics; shared panic оставить глобальной; обновить cleanup и тесты."
+          artifact: "internal/monitoring/price_stream_metrics.go; internal/monitoring/price_stream_metrics_test.go; internal/monitoring/health_registry.go; internal/monitoring/health_registry_test.go; internal/monitoring/panic_metrics.go; internal/monitoring/panic_metrics_test.go"
+          depends_on: []
+          skills_to_load: ["core/code-style", "core/testing", "domain/price-provider", "domain/robot-metrics"]
+          context_budget: high
+          ac_coverage: ["AC-HAPPY.12", "AC-HAPPY.21", "AC-EDGE.6"]
+          validation: "go test ./internal/monitoring/... -run 'PriceStream|Health|Panic'"
+        - id: task-4.4
+          name: "Supervisor и reconcile account labels"
+          description: "Добавить account первым лейблом в supervisor/reconcile series, включая errors_total; обновить Reset/ClearRobot и точные label-set тесты."
+          artifact: "internal/monitoring/supervisor_metrics.go; internal/monitoring/supervisor_metrics_test.go"
+          depends_on: []
+          skills_to_load: ["core/code-style", "core/testing", "domain/robot-supervisor", "domain/robot-metrics"]
+          context_budget: high
+          ac_coverage: ["AC-HAPPY.12", "AC-HAPPY.14", "AC-HAPPY.21", "AC-EDGE.6"]
+          validation: "go test ./internal/monitoring/... -run SupervisorMetrics"
+      checkpoint:
+        description: "Полная матрица robot-scope метрик переведена на account без изменения глобальных метрик."
+        criteria:
+          - "Каждая строка матрицы требования 16 проверена точным label-set"
+          - "Delete/reset пути используют полный новый label-set"
+          - "Глобальные метрики требования 20 не изменены"
+
+    - id: phase-5
+      name: "DI и корректный shutdown"
+      description: "Провязать account-scoped helpers и securities loader через процесс, сохранить публичные emitter API и гарантировать безопасный порядок остановки."
+      tasks:
+        - id: task-5.1
+          name: "Проводка accountID/helpers и тест DI"
+          description: "Создать helpers один раз на процесс, передать accountID в recorder/lens/price/health/panic/supervisor/PositionBook, подключить AccountStateMetrics/securities loader к reducer и проверить wiring тестом."
+          artifact: "internal/di/robot_process.go; internal/di/factory.go; internal/di/container.go; internal/di/robot_process_test.go"
+          depends_on: ["task-2.1", "task-3.2", "task-4.1", "task-4.2", "task-4.3", "task-4.4"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/order-management", "domain/trading-position", "domain/robot-supervisor", "domain/robot-metrics"]
+          context_budget: high
+          ac_coverage: ["AC-HAPPY.1", "AC-HAPPY.7", "AC-HAPPY.10", "AC-HAPPY.11", "AC-HAPPY.12", "AC-HAPPY.13", "AC-HAPPY.14", "AC-HAPPY.15"]
+          validation: "go build ./... && go test ./internal/di/..."
+        - id: task-5.2
+          name: "Shutdown provider → reducer"
+          description: "На shutdown сначала прекратить AccountStreamProvider, затем дренировать/остановить reducer и очистить notional; повторный Stop безопасен."
+          artifact: "cmd/trading_robot/main.go"
+          depends_on: ["task-2.1", "task-5.1"]
+          skills_to_load: ["core/code-style", "domain/order-management"]
+          context_budget: low
+          ac_coverage: ["AC-EDGE.9", "AC-ERR.6"]
+          validation: "go build ./cmd/trading_robot"
+      checkpoint:
+        description: "Все новые зависимости собраны на process scope, а shutdown не допускает send после Stop."
+        criteria:
+          - "go build ./... проходит"
+          - "Collectors регистрируются ровно один раз"
+          - "Provider останавливается до reducer"
+
+    - id: phase-6
+      name: "Grafana и retention"
+      description: "Атомарно обновить запросы существующих dashboard, добавить два account-aware dashboard и увеличить retention."
+      tasks:
+        - id: task-6.1
+          name: "Обновление существующих dashboard"
+          description: "Добавить $account и account matcher во все затронутые PromQL overview/robots dashboards и синхронно обновить обе копии T-34."
+          artifact: "deploy/observability/grafana/dashboards/overview.json; deploy/observability/grafana/dashboards/robots-overview.json; deploy/observability/grafana/dashboards/robots-health.json; deploy/observability/grafana/dashboards/t-34-trade-stream-metrics.json; deploy/grafana/dashboards/t-34-trade-stream-metrics.json"
+          depends_on: ["task-4.1", "task-4.2", "task-4.3", "task-4.4"]
+          skills_to_load: ["domain/observability", "domain/robot-metrics"]
+          context_budget: high
+          ac_coverage: ["AC-HAPPY.21", "AC-EDGE.6"]
+          validation: "python3 -m json.tool для каждого изменённого JSON; review всех PromQL на account matcher"
+        - id: task-6.2
+          name: "Dashboard Позиции и утилизация"
+          description: "Создать ступенчатый position_size по robot/symbol и раздельные utilization_go и utilization_pos для $account; защитить equity=0 и не предполагать равенство size/notional."
+          artifact: "deploy/observability/grafana/dashboards/positions-utilization.json"
+          depends_on: ["task-2.1", "task-3.2", "task-4.4"]
+          skills_to_load: ["domain/observability", "domain/robot-metrics"]
+          context_budget: medium
+          ac_coverage: ["AC-HAPPY.18", "AC-EDGE.8", "AC-ERR.4"]
+          validation: "python3 -m json.tool deploy/observability/grafana/dashboards/positions-utilization.json; PromQL review"
+        - id: task-6.3
+          name: "Dashboard Капитал"
+          description: "Создать equity/cash/unrealized/freshness и instant изменения за $capital_offset 1d/7d/30d (default 7d) через last_over_time[1h] offset; отсутствие истории показывать N/A."
+          artifact: "deploy/observability/grafana/dashboards/capital.json"
+          depends_on: ["task-2.1"]
+          skills_to_load: ["domain/observability", "domain/robot-metrics"]
+          context_budget: medium
+          ac_coverage: ["AC-HAPPY.15", "AC-HAPPY.16", "AC-HAPPY.19", "AC-EDGE.11"]
+          validation: "python3 -m json.tool deploy/observability/grafana/dashboards/capital.json; instant/offset/N/A PromQL review"
+        - id: task-6.4
+          name: "Prometheus retention 365d"
+          description: "Добавить --storage.tsdb.retention.time=365d и сохранить persistent prometheus_data volume."
+          artifact: "deploy/observability/docker-compose.yml"
+          depends_on: []
+          skills_to_load: ["domain/observability"]
+          context_budget: low
+          ac_coverage: ["AC-HAPPY.17", "AC-EDGE.11"]
+          validation: "docker compose -f deploy/observability/docker-compose.yml config"
+      checkpoint:
+        description: "Dashboard и retention согласованы с новым label-set и источниками account-state."
+        criteria:
+          - "Все JSON синтаксически валидны и используют $account"
+          - "Утилизации раздельны и защищены от equity=0"
+          - "Capital offset независим от Grafana time range и возвращает N/A без истории"
+          - "Prometheus retention=365d и volume persistent"
+
+    - id: phase-7
+      name: "Доработки финальной верификации"
+      description: "Устранить два MAJOR: восстановить явный динамический account label contract и исправить datasource account-переменной."
+      tasks:
+        - id: task-7.1
+          name: "Явный account label contract в metric helpers"
+          description: "Убрать ConstLabels и variadic account; передавать accountID в фабрики, хранить в helper, использовать первым Vec-label в emit/delete; reconcile errors перевести в CounterVec; обновить DI, все calls/tests и проверку descriptor labels."
+          artifact: "internal/monitoring/metrics.go; internal/monitoring/metrics_test.go; internal/monitoring/trade_lens_metrics.go; internal/monitoring/trade_lens_metrics_test.go; internal/monitoring/price_stream_metrics.go; internal/monitoring/price_stream_metrics_test.go; internal/monitoring/health_registry.go; internal/monitoring/health_registry_test.go; internal/monitoring/panic_metrics.go; internal/monitoring/panic_metrics_test.go; internal/monitoring/supervisor_metrics.go; internal/monitoring/supervisor_metrics_test.go; internal/di/robot_process.go; internal/di/robot_process_test.go; cmd/trading_robot/main_test.go; internal/trading_robot/supervisor/health_test.go; internal/monitoring/account_state_metrics_test.go; internal/monitoring/position_metrics_test.go; internal/monitoring/account_stream_metrics_test.go; internal/monitoring/order_stream_metrics_test.go; internal/monitoring/run_metrics_test.go"
+          depends_on: ["task-4.1", "task-4.2", "task-4.3", "task-4.4", "task-5.1"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/robot-metrics", "domain/robot-supervisor", "domain/price-provider"]
+          context_budget: high
+          ac_coverage: ["AC-HAPPY.12", "AC-HAPPY.14", "AC-HAPPY.21", "AC-EDGE.6"]
+          validation: "go test -race ./internal/monitoring/... ./internal/di/... ./cmd/trading_robot ./internal/trading_robot/supervisor/..."
+        - id: task-7.2
+          name: "Datasource account-переменной dashboard"
+          description: "Привязать $account в robots-overview/robots-health к реальному finam-prom либо объявленной datasource-переменной; проверить account matcher во всех затронутых PromQL."
+          artifact: "deploy/observability/grafana/dashboards/robots-overview.json; deploy/observability/grafana/dashboards/robots-health.json"
+          depends_on: ["task-6.1"]
+          skills_to_load: ["domain/observability", "domain/robot-metrics"]
+          context_budget: low
+          ac_coverage: ["AC-HAPPY.21"]
+          validation: "python3 -m json.tool для обоих JSON; jq review templating datasource и PromQL account matcher"
+      checkpoint:
+        description: "Все MAJOR финальной верификации закрыты."
+        criteria:
+          - "Robot-scope helpers используют account первым динамическим label без ConstLabels"
+          - "Emit/delete пути и descriptor tests проверяют полный account-first label-set"
+          - "Datasource $account в robots-overview/robots-health разрешается и account PromQL сохранён"
