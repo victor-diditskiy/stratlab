@@ -26,6 +26,7 @@ var profitBuckets = []float64{
 
 // TradeLensMetrics — метрики трейд-ленты (constraints §7).
 type TradeLensMetrics struct {
+	accountID string
 	// Качество исполнения (per закрытая позиция на пересчёте; треб. 21, {robot,symbol}).
 	slippageEntry *prometheus.HistogramVec // trading_slippage_entry
 	slippageExit  *prometheus.HistogramVec // trading_slippage_exit
@@ -41,11 +42,11 @@ type TradeLensMetrics struct {
 	replayed     prometheus.Counter     // trading_trades_replayed_total (дубль trade_id; без robot-лейбла, §7)
 
 	// Персист (AC-ERR.1) и сходимость/сверка (AC-ERR.6, треб. 19).
-	persistFail          *prometheus.CounterVec // trading_trade_persist_fail_total{robot}
-	volumeMismatch       *prometheus.CounterVec // trading_volume_mismatch_total{robot}
-	partialEntrySpeed    *prometheus.CounterVec // trading_partial_entry_total{robot} (скорость, WARN)
-	positionsPartialEntry *prometheus.GaugeVec  // trading_positions_partial_entry{robot} (состояние, §7)
-	unconverged          *prometheus.GaugeVec   // trading_positions_unconverged{robot} (не сходится после recovery)
+	persistFail           *prometheus.CounterVec // trading_trade_persist_fail_total{robot}
+	volumeMismatch        *prometheus.CounterVec // trading_volume_mismatch_total{robot}
+	partialEntrySpeed     *prometheus.CounterVec // trading_partial_entry_total{robot} (скорость, WARN)
+	positionsPartialEntry *prometheus.GaugeVec   // trading_positions_partial_entry{robot} (состояние, §7)
+	unconverged           *prometheus.GaugeVec   // trading_positions_unconverged{robot} (не сходится после recovery)
 
 	// Глубина FIFO-очереди позиции (AC-ERR.5, §7 {robot,symbol}).
 	queueDepth *prometheus.GaugeVec // trading_position_event_queue_depth
@@ -58,40 +59,41 @@ type TradeLensMetrics struct {
 }
 
 // NewTradeLensMetrics создаёт коллекторы трейд-ленты в общий реестр /metrics.
-func (m *Metrics) NewTradeLensMetrics() *TradeLensMetrics {
+func (m *Metrics) NewTradeLensMetrics(accountID string) *TradeLensMetrics {
 	t := &TradeLensMetrics{
+		accountID: accountID,
 		slippageEntry: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "trading_slippage_entry",
 			Help:    "Absolute entry slippage |entry_fill - signal_entry| per closed position",
 			Buckets: prometheus.DefBuckets,
-		}, []string{"robot", "symbol"}),
+		}, []string{"account", "robot", "symbol"}),
 		slippageExit: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "trading_slippage_exit",
 			Help:    "Absolute exit slippage |exit_fill - signal_exit| per closed position",
 			Buckets: prometheus.DefBuckets,
-		}, []string{"robot", "symbol"}),
+		}, []string{"account", "robot", "symbol"}),
 		profit: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "trading_profit",
 			Help:    "Position profit (without commissions) per closed position",
 			Buckets: profitBuckets, // знакопеременные/крупные значения (short) — см. profitBuckets (§9)
-		}, []string{"robot", "symbol"}),
+		}, []string{"account", "robot", "symbol"}),
 		tradeLag: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "trading_trade_lag_seconds",
 			Help:    "Seconds between broker transact_at and trade-lens processing (per robot; latency/backlog)",
 			Buckets: prometheus.DefBuckets,
-		}, []string{"robot"}),
+		}, []string{"account", "robot"}),
 		attributed: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "trading_trades_attributed_total",
 			Help: "Number of account trades attributed to a position by method (order_id|comment)",
-		}, []string{"robot", "method"}),
+		}, []string{"account", "robot", "method"}),
 		rejectedExt: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "trading_trades_rejected_external_total",
 			Help: "Number of account trades ignored as external/not attributable (robot unknown)",
-		}, []string{"robot"}),
+		}, []string{"account", "robot"}),
 		unclassified: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "trading_trades_unclassified",
 			Help: "Gauge: saved trades not yet classified as entry/exit by order_id (lazy classification; level)",
-		}, []string{"robot"}),
+		}, []string{"account", "robot"}),
 		replayed: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "trading_trades_replayed_total",
 			Help: "Number of duplicate trade events ignored by trade_id (replay/dedup)",
@@ -99,27 +101,27 @@ func (m *Metrics) NewTradeLensMetrics() *TradeLensMetrics {
 		persistFail: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "trading_trade_persist_fail_total",
 			Help: "Number of critical trade persistence failures (AC-ERR.1)",
-		}, []string{"robot"}),
+		}, []string{"account", "robot"}),
 		volumeMismatch: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "trading_volume_mismatch_total",
 			Help: "Number of entry/exit volume mismatches detected after convergence (AC-ERR.6)",
-		}, []string{"robot"}),
+		}, []string{"account", "robot"}),
 		partialEntrySpeed: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "trading_partial_entry_total",
 			Help: "Number of positions with partially-filled entry (WARN, not escalation; speed)",
-		}, []string{"robot"}),
+		}, []string{"account", "robot"}),
 		positionsPartialEntry: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "trading_positions_partial_entry",
 			Help: "Per-robot level of positions with partially-filled entry (state; WARN)",
-		}, []string{"robot"}),
+		}, []string{"account", "robot"}),
 		unconverged: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "trading_positions_unconverged",
 			Help: "Per-robot level of positions not converged afer recovery (readiness input)",
-		}, []string{"robot"}),
+		}, []string{"account", "robot"}),
 		queueDepth: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "trading_position_event_queue_depth",
 			Help: "Current depth of the per-position FIFO queue serializing the two lenses (AC-ERR.5)",
-		}, []string{"robot", "symbol"}),
+		}, []string{"account", "robot", "symbol"}),
 		partialPrev: make(map[string]bool),
 	}
 	m.reg.MustRegister(
@@ -133,18 +135,18 @@ func (m *Metrics) NewTradeLensMetrics() *TradeLensMetrics {
 
 // TradeAttributed — инкремент атрибуции трейда по методу (order_id|comment).
 func (t *TradeLensMetrics) TradeAttributed(robotID, method string) {
-	t.attributed.WithLabelValues(robotID, method).Inc()
+	t.attributed.WithLabelValues(t.accountID, robotID, method).Inc()
 }
 
 // TradeRejectedExternal — сторонний/нерезолвимый трейд счёта (игнорирован).
 func (t *TradeLensMetrics) TradeRejectedExternal(robotID string, n int64) {
-	t.rejectedExt.WithLabelValues(robotID).Add(float64(n))
+	t.rejectedExt.WithLabelValues(t.accountID, robotID).Add(float64(n))
 }
 
 // TradeUnclassified — текущее ЧИСЛО неклассифицированных сохранённых трейдов (t-34/8.4/§9): gauge Set на
 // пересчёте позиции (не монотонный Inc). Уровень отражает объём неатрибуцированной части, а не факт присутствия.
 func (t *TradeLensMetrics) TradeUnclassified(robotID string, count int) {
-	t.unclassified.WithLabelValues(robotID).Set(float64(count))
+	t.unclassified.WithLabelValues(t.accountID, robotID).Set(float64(count))
 }
 
 // TradeReplayed — дубль трейда по trade_id (реплей/дедуп AC-EDGE.10).
@@ -154,12 +156,12 @@ func (t *TradeLensMetrics) TradeReplayed() {
 
 // TradePersistFail — фатальный сбой персиста трейда (AC-ERR.1).
 func (t *TradeLensMetrics) TradePersistFail(robotID string) {
-	t.persistFail.WithLabelValues(robotID).Inc()
+	t.persistFail.WithLabelValues(t.accountID, robotID).Inc()
 }
 
 // TradeVolumeMismatch — рассинхрон объёмов после сходимости (AC-ERR.6, треб. 19).
 func (t *TradeLensMetrics) TradeVolumeMismatch(robotID string) {
-	t.volumeMismatch.WithLabelValues(robotID).Inc()
+	t.volumeMismatch.WithLabelValues(t.accountID, robotID).Inc()
 }
 
 // TradePartialEntrySet — Set-состояние частичного открытия (t-34/8.4): gauge 1/0 (level, §7).
@@ -169,24 +171,24 @@ func (t *TradeLensMetrics) TradePartialEntrySet(robotID string, partial bool) {
 	t.partialMu.Lock()
 	prev := t.partialPrev[robotID]
 	if partial && !prev {
-		t.partialEntrySpeed.WithLabelValues(robotID).Inc()
+		t.partialEntrySpeed.WithLabelValues(t.accountID, robotID).Inc()
 	}
 	t.partialPrev[robotID] = partial
 	t.partialMu.Unlock()
-	t.positionsPartialEntry.WithLabelValues(robotID).Set(boolFloat(partial))
+	t.positionsPartialEntry.WithLabelValues(t.accountID, robotID).Set(boolFloat(partial))
 }
 
 // TradeUnconvergedSet — Set-состояние «закрытая позиция не сведена и после recovery» (t-34/8.4):
 // gauge 1 на эскалацию рассинхрона, 0 при сходимости (readiness input).
 func (t *TradeLensMetrics) TradeUnconvergedSet(robotID string, unconverged bool) {
-	t.unconverged.WithLabelValues(robotID).Set(boolFloat(unconverged))
+	t.unconverged.WithLabelValues(t.accountID, robotID).Set(boolFloat(unconverged))
 }
 
 // TradeLagObserve — задержка «исполнение − сигнал» на применяющем пути (t-34/8.5, §7): histogram
 // распределения латентности/backlog в момент прихода трейда (перенос из TradeQualityObserve, 8.5).
 func (t *TradeLensMetrics) TradeLagObserve(robotID string, seconds float64) {
 	if seconds >= 0 {
-		t.tradeLag.WithLabelValues(robotID).Observe(seconds)
+		t.tradeLag.WithLabelValues(t.accountID, robotID).Observe(seconds)
 	}
 }
 
@@ -194,17 +196,17 @@ func (t *TradeLensMetrics) TradeLagObserve(robotID string, seconds float64) {
 // profit без комиссий. Задержка (trading_trade_lag_seconds) НЕ здесь — перенесена в TradeLagObserve (8.5).
 func (t *TradeLensMetrics) TradeQualityObserve(robotID, symbol string, slippageEntry, slippageExit, profit float64) {
 	if slippageEntry >= 0 {
-		t.slippageEntry.WithLabelValues(robotID, symbol).Observe(slippageEntry)
+		t.slippageEntry.WithLabelValues(t.accountID, robotID, symbol).Observe(slippageEntry)
 	}
 	if slippageExit >= 0 {
-		t.slippageExit.WithLabelValues(robotID, symbol).Observe(slippageExit)
+		t.slippageExit.WithLabelValues(t.accountID, robotID, symbol).Observe(slippageExit)
 	}
-	t.profit.WithLabelValues(robotID, symbol).Observe(profit)
+	t.profit.WithLabelValues(t.accountID, robotID, symbol).Observe(profit)
 }
 
 // TradeQueueDepth — текущая глубина FIFO-очереди позиции (AC-ERR.5, §7).
 func (t *TradeLensMetrics) TradeQueueDepth(robotID, symbol string, depth int) {
-	t.queueDepth.WithLabelValues(robotID, symbol).Set(float64(depth))
+	t.queueDepth.WithLabelValues(t.accountID, robotID, symbol).Set(float64(depth))
 }
 
 // setGauge выставляет gauge в 1 (истина) / 0 (ложь).
