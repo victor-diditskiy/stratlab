@@ -6,6 +6,9 @@
 
 ## Оглавление
 
+- [t-39 position-capital-dashboards](#t-39)
+  - [Фаза 1 — Account metrics и freshness persistence](#t-39-1)
+    - [task-1.1 · AccountStateMetrics и unit-тесты](#t-39-1-1)
 - [Методы исследования торговых неэффективностей](#research-inefficiencies)
 - [Исследование десяти конфигураций FuturesSimple](#research-ten-robots)
 - [Постановки будущих задач](#backlog-20261004)
@@ -560,6 +563,22 @@
 
 
 ---
+
+<a id="t-39"></a>
+## [t-39] position-capital-dashboards
+
+Метрики состояния счёта и позиций, account labels, Grafana и retention.
+Документы: `spec/archive/t-39. position-capital-dashboards/`.
+Серия выделена из общего рабочего дерева отдельно от незавершённой t-63.
+
+<a id="t-39-1"></a>
+### Фаза 1 — Account metrics и freshness persistence
+
+<a id="t-39-1-1"></a>
+#### task-1.1 · AccountStateMetrics и unit-тесты
+
+- AccountStateMetrics и unit-тесты.
+
 
 <a id="research-inefficiencies"></a>
 ## Методы исследования торговых неэффективностей
