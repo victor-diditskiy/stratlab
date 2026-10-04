@@ -38,6 +38,7 @@ func NewSupervisorWithProcessDeps(
 	schedule scheduleProvider, // t-26: торговое расписание (nil → no-sessions)
 ) *Supervisor {
 	return NewSupervisor(SupervisorDeps{
+		AccountID:      pd.AccountID,
 		Robots:         service,
 		Runs:           runs,
 		Bus:            bus,

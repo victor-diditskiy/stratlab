@@ -14,6 +14,8 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
+	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/finam-downloader/internal/types"
 )
 
 // fakeTradeSource — фейк tradesReader: возвращает заданный срез трейдов; failGet/failSeq эмулируют сбой
@@ -47,12 +49,12 @@ func (f *fakeTradeSource) GetTrades(_ context.Context, _ string) ([]*events.Trad
 
 // fakeTradeRecoveryRec — фейк tradeRecoveryMetrics со счётчиками (AC-HAPPY.10, §7 recovery-set).
 type fakeTradeRecoveryRec struct {
-	mu        sync.Mutex
-	finished  int
-	failed    int
-	replayed  int
-	retried   int
-	obs       float64
+	mu       sync.Mutex
+	finished int
+	failed   int
+	replayed int
+	retried  int
+	obs      float64
 }
 
 func (r *fakeTradeRecoveryRec) TradeRecoveryFinished() {
@@ -213,4 +215,49 @@ func TestRecovery_OncePerProcess(t *testing.T) {
 func TestRecovery_NoSource_Noop(t *testing.T) {
 	seg, _ := newTestBook()
 	require.NoError(t, seg.book.ReconcileFromTrades(context.Background(), "acc-1"), "без источника — no-op")
+}
+
+// Отказ одной позиции не прерывает независимый факт; replay/external не считаются applied.
+func TestRecovery_IdentityRefusalContinuesIndependentPosition(t *testing.T) {
+	src := newFakeTradeSource()
+	book, rec := recoveryBook(t, src)
+	positions := book.positions.(*fakePositions)
+	a := seedOpenPosition(t, positions, nil)
+	b := seedOpenPosition(t, positions, nil)
+	writer := &refusingRecoveryTrades{fakeTrades: newFakeTrades(), refusedPosition: a.ID}
+	book.trades = writer
+	book.SetTradeRecoveryBudget(3, 0, 0)
+	var critical, fatal bool
+	book.SetOnCriticalTrade(func(error) { critical = true })
+	book.SetOnFatalPersist(func(error) { fatal = true })
+	accepted := tradeEvent("independent", "order-b", "robot-1:"+b.ID+":BUY", 100, 1, v1.Side_SIDE_BUY)
+	src.trades = []*events.TradeEvent{
+		tradeEvent("refused", "order-a", "robot-1:"+a.ID+":BUY", 100, 1, v1.Side_SIDE_BUY),
+		accepted, accepted,
+		tradeEvent("external", "external-order", "", 100, 1, v1.Side_SIDE_BUY),
+	}
+	require.ErrorIs(t, book.ReconcileFromTrades(context.Background(), "account-1"), types.ErrLegacyIdentityUnresolved)
+	require.Equal(t, 1, writer.refusedCalls, "детерминированный refusal без retry")
+	require.Nil(t, writer.byID("refused"))
+	require.NotNil(t, writer.byID("independent"))
+	require.Nil(t, writer.byID("external"))
+	require.Equal(t, 1, rec.replayed, "только новое независимое исполнение")
+	require.Equal(t, 1, rec.failed)
+	require.Zero(t, rec.finished)
+	require.False(t, critical)
+	require.False(t, fatal)
+}
+
+type refusingRecoveryTrades struct {
+	*fakeTrades
+	refusedPosition string
+	refusedCalls    int
+}
+
+func (s *refusingRecoveryTrades) InsertOutcome(ctx context.Context, trade *store.FinamTrade) (store.TradeInsertOutcome, error) {
+	if trade.PositionID == s.refusedPosition {
+		s.refusedCalls++
+		return 0, &types.LegacyIdentityError{Reason: "неразрешённая история тестовой позиции"}
+	}
+	return s.fakeTrades.InsertOutcome(ctx, trade)
 }

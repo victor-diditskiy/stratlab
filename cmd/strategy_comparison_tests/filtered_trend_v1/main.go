@@ -18,6 +18,7 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/price/cache"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/gluer"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/order_management"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/futures/trends"
 	strategy "github.com/victor-diditskiy/finam-downloader/internal/trading_system/strategies/filtered_trend_v1"
@@ -46,6 +47,20 @@ func (p *candlesProvider) ForLastDays(_ context.Context, _ string, _ marketdata.
 	return p.glued, nil
 }
 
+func (p *candlesProvider) ForPreviousPeriod(_ context.Context, _ string, _ marketdata.TimeFrame, from, to time.Time) ([]*store.PriceCandle, error) {
+	out := make([]*store.PriceCandle, 0, p.warmup)
+	for _, candle := range p.glued {
+		if candle.Datetime.Before(from) || candle.Datetime.After(to) {
+			continue
+		}
+		out = append(out, candle)
+		if len(out) == p.warmup {
+			break
+		}
+	}
+	return out, nil
+}
+
 // ============= Рекордер-мок OrderPlacer =============
 
 type orderRecord struct {
@@ -59,10 +74,11 @@ type orderRecord struct {
 // recordingOrderPlacer не отправляет заявки брокеру, а записывает их в память.
 // Все заявки помечаются общим execID (идентификатор прогона).
 type recordingOrderPlacer struct {
-	mu      sync.Mutex
-	current time.Time
-	records []orderRecord
-	n       int
+	accountID string
+	mu        sync.Mutex
+	current   time.Time
+	records   []orderRecord
+	n         int
 }
 
 // setNow фиксирует datetime текущей обрабатываемой свечи — чтобы даты заявок
@@ -93,7 +109,10 @@ func (m *recordingOrderPlacer) PlaceOrder(_ context.Context, side v1.Side, symbo
 
 // PlaceOrderWithComment — та же запись, что PlaceOrder, но с явной меткой и десятичным размером
 // (t-34 §10: дробные лоты). Потребление filtered_trend_v1 не меняется.
-func (m *recordingOrderPlacer) PlaceOrderWithComment(_ context.Context, side v1.Side, symbol string, _ decimal.Decimal, comment string) (*orders.Order, *orders.OrderState, error) {
+func (m *recordingOrderPlacer) PlaceOrderWithComment(_ context.Context, accountID string, side v1.Side, symbol string, _ decimal.Decimal, comment string) (*orders.Order, *orders.OrderState, error) {
+	if err := m.ValidateAccount(accountID); err != nil {
+		return nil, nil, err
+	}
 	m.mu.Lock()
 	m.n++
 	rec := orderRecord{N: m.n, ExecID: execID, Side: side, Symbol: symbol, At: m.current}
@@ -329,4 +348,8 @@ func parseSide(s string) v1.Side {
 		return v1.Side_SIDE_BUY
 	}
 	return v1.Side_SIDE_SELL
+}
+
+func (p *recordingOrderPlacer) ValidateAccount(expectedAccount string) error {
+	return order_management.NewOrderPlacer(nil, p.accountID).ValidateAccount(expectedAccount)
 }

@@ -27,8 +27,10 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/executor"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/order_management"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/position"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/risk_management"
+	"github.com/victor-diditskiy/finam-downloader/internal/types"
 )
 
 // benchPositionStore — in-memory фейк positionStore (PM): держит созданные позиции в памяти, чтобы
@@ -71,7 +73,9 @@ func (benchPositionStore) SetCloseOrderID(ctx context.Context, id, closeOrderID 
 func (benchPositionStore) ClosePosition(ctx context.Context, id, closeOrderID string, closedAt time.Time) error {
 	return nil
 }
-func (benchPositionStore) SetSignalExitPrice(ctx context.Context, id string, price float64) error { return nil }
+func (benchPositionStore) SetSignalExitPrice(ctx context.Context, id string, price float64) error {
+	return nil
+}
 func (benchPositionStore) UpdatePositionMetrics(ctx context.Context, id string, m store.PositionMetrics) error {
 	return nil
 }
@@ -120,22 +124,32 @@ func (benchLocalOrders) GetOrderByID(ctx context.Context, orderID, execID string
 // benchOrderStore — in-memory фейк orderStore (Executor): CreateOrder без I/O.
 type benchOrderStore struct{}
 
-func (benchOrderStore) CreateOrder(ctx context.Context, o *store.FinamOrder) (bool, error) {
+func (benchOrderStore) ValidatePositionScope(context.Context, string, string, string) error {
+	return nil
+}
+func (benchOrderStore) CheckLegacyPosition(context.Context, string, string) error { return nil }
+func (benchOrderStore) CreateOrderRef(_ context.Context, account string, o *store.FinamOrder) (types.OrderRef, bool, error) {
+	return types.OrderRef{AccountID: account, IdentityID: uuid.New(), OrderID: o.OrderID, ExecID: o.ExecID}, true, nil
+}
+func (benchOrderStore) CreateOrder(ctx context.Context, accountID string, o *store.FinamOrder) (bool, error) {
 	// Возвращаем true — строка «создана» (идемпотентный персист).
 	return true, nil
 }
 
 // stubPlacer — фейк OrderPlacer (интерфейс Executor): немедленный возврат валидного состояния.
-type stubPlacer struct{}
+type stubPlacer struct{ accountID string }
 
-func (stubPlacer) PlaceOrderWithComment(_ context.Context, side v1.Side, symbol string, size decimal.Decimal, comment string) (*orders.Order, *orders.OrderState, error) {
+func (stubPlacer) PlaceOrderWithComment(_ context.Context, accountID string, side v1.Side, symbol string, size decimal.Decimal, comment string) (*orders.Order, *orders.OrderState, error) {
 	return &orders.Order{}, &orders.OrderState{OrderId: "bench-order", Status: orders.OrderStatus_ORDER_STATUS_FILLED}, nil
 }
 
 // sleepPlacer — фейк OrderPlacer с фиксированной «брокерской» задержкой (~5ms).
-type sleepPlacer struct{ d time.Duration }
+type sleepPlacer struct {
+	accountID string
+	d         time.Duration
+}
 
-func (p sleepPlacer) PlaceOrderWithComment(_ context.Context, side v1.Side, symbol string, size decimal.Decimal, comment string) (*orders.Order, *orders.OrderState, error) {
+func (p sleepPlacer) PlaceOrderWithComment(_ context.Context, accountID string, side v1.Side, symbol string, size decimal.Decimal, comment string) (*orders.Order, *orders.OrderState, error) {
 	time.Sleep(p.d)
 	return &orders.Order{}, &orders.OrderState{OrderId: "bench-order", Status: orders.OrderStatus_ORDER_STATUS_FILLED}, nil
 }
@@ -148,7 +162,7 @@ func harness(tb testing.TB, placer executorOrderPlacer) (*events.AsyncBus, *posi
 	tb.Helper()
 	asyncBus := events.NewAsyncBus(context.Background(), zap.NewNop())
 	tb.Cleanup(func() { _ = asyncBus.Close(context.Background(), 5*time.Second) })
-	book := position.NewPositionBook(newBenchPositionStore(), benchLocalOrders{}, benchOrdersReader{}, risk_management.NewFixedAllocationRisk(), nil, zap.NewNop())
+	book := position.NewPositionBook("account-1", newBenchPositionStore(), benchLocalOrders{}, benchOrdersReader{}, risk_management.NewFixedAllocationRisk(), nil, zap.NewNop())
 	ex, err := executor.NewExecutor(placer, benchOrderStore{}, zap.NewNop())
 	if err != nil {
 		tb.Fatalf("NewExecutor: %v", err)
@@ -165,7 +179,8 @@ func harness(tb testing.TB, placer executorOrderPlacer) (*events.AsyncBus, *posi
 // executorOrderPlacer — узкий интерфейс placer'а, совместимый с Executor'ом (12g). Размер —
 // десятичный (t-34 §10).
 type executorOrderPlacer interface {
-	PlaceOrderWithComment(ctx context.Context, side v1.Side, symbol string, size decimal.Decimal, comment string) (*orders.Order, *orders.OrderState, error)
+	ValidateAccount(string) error
+	PlaceOrderWithComment(ctx context.Context, accountID string, side v1.Side, symbol string, size decimal.Decimal, comment string) (*orders.Order, *orders.OrderState, error)
 }
 
 // p95 возвращает 95-й перцентиль отсортированных длительностей (ms).
@@ -208,7 +223,7 @@ func runOpenPath(b *testing.B, bus *events.AsyncBus) {
 // Publish роутит сигнал в очередь робота и не блокирует издателя; полную цепочку воркер исполняет
 // асинхронно (критерий 39: p95 < 1ms на накладные публикации).
 func BenchmarkFullTradingPath(b *testing.B) {
-	bus, _ := harness(b, stubPlacer{})
+	bus, _ := harness(b, stubPlacer{accountID: "account-1"})
 	runOpenPath(b, bus)
 }
 
@@ -216,6 +231,125 @@ func BenchmarkFullTradingPath(b *testing.B) {
 // латентность брокера ложится на воркер робота и перекрывается следующими сигналами (очередь);
 // замер публикации не искажается брокером.
 func BenchmarkTradingPathWithBroker(b *testing.B) {
-	bus, _ := harness(b, sleepPlacer{d: 5 * time.Millisecond})
+	bus, _ := harness(b, sleepPlacer{accountID: "account-1", d: 5 * time.Millisecond})
 	runOpenPath(b, bus)
+}
+
+func (s *benchPositionStore) MarkOpenRef(ctx context.Context, id string, ref types.OrderRef, at time.Time) error {
+
+	if err := ref.Validate(); err != nil {
+		return err
+	}
+	if err := s.MarkOpen(ctx, id, ref.OrderID, at); err != nil {
+		return err
+	}
+	return s.SetOpenOrderRef(ctx, id, ref)
+}
+
+func (s *benchPositionStore) MarkOpeningRef(ctx context.Context, id string, ref *types.OrderRef) error {
+	if ref == nil {
+		return s.MarkOpening(ctx, id, "")
+	}
+	if err := ref.Validate(); err != nil {
+		return err
+	}
+	if err := s.MarkOpening(ctx, id, ref.OrderID); err != nil {
+		return err
+	}
+	return s.SetOpenOrderRef(ctx, id, *ref)
+}
+
+func (s *benchPositionStore) MarkClosingRef(ctx context.Context, id string, ref types.OrderRef, at time.Time) error {
+
+	if err := ref.Validate(); err != nil {
+		return err
+	}
+	if err := s.MarkClosing(ctx, id, ref.OrderID, at); err != nil {
+		return err
+	}
+	return s.SetCloseOrderRef(ctx, id, ref)
+}
+
+func (s *benchPositionStore) ClosePositionRef(ctx context.Context, id string, ref types.OrderRef, at time.Time) error {
+
+	if err := ref.Validate(); err != nil {
+		return err
+	}
+	if err := s.ClosePosition(ctx, id, ref.OrderID, at); err != nil {
+		return err
+	}
+	return s.SetCloseOrderRef(ctx, id, ref)
+}
+
+func (s *benchPositionStore) SetCloseOrderIDRef(ctx context.Context, id string, ref types.OrderRef) error {
+
+	if err := ref.Validate(); err != nil {
+		return err
+	}
+	if err := s.SetCloseOrderID(ctx, id, ref.OrderID); err != nil {
+		return err
+	}
+	return s.SetCloseOrderRef(ctx, id, ref)
+}
+
+func (s *benchPositionStore) SetOpenOrderRef(ctx context.Context, id string, ref types.OrderRef) error {
+	if err := ref.Validate(); err != nil {
+		return err
+	}
+
+	p := s.pos[id]
+	if p == nil {
+		return store.ErrPositionNotFound
+	}
+	if p.AccountID != "" && p.AccountID != ref.AccountID {
+		return &types.OwnerMismatchError{Entity: "fake position"}
+	}
+	p.OpenOrderIdentityID = &ref.IdentityID
+	p.OpenOrderID = nil
+	if ref.OrderID != "" {
+		oid := ref.OrderID
+		p.OpenOrderID = &oid
+	}
+	return nil
+}
+
+func (s *benchPositionStore) SetCloseOrderRef(ctx context.Context, id string, ref types.OrderRef) error {
+	if err := ref.Validate(); err != nil {
+		return err
+	}
+
+	p := s.pos[id]
+	if p == nil {
+		return store.ErrPositionNotFound
+	}
+	if p.AccountID != "" && p.AccountID != ref.AccountID {
+		return &types.OwnerMismatchError{Entity: "fake position"}
+	}
+	p.CloseOrderIdentityID = &ref.IdentityID
+	p.CloseOrderID = nil
+	p.CloseOrderIdentityID = nil
+	if ref.OrderID != "" {
+		oid := ref.OrderID
+		p.CloseOrderID = &oid
+	}
+	return nil
+}
+
+func (benchLocalOrders) LookupKnownOrder(context.Context, string, string) (*store.KnownOrder, error) {
+	return nil, nil
+}
+func (benchLocalOrders) ListKnownOrders(context.Context, string) ([]store.KnownOrder, error) {
+	return nil, nil
+}
+func (benchLocalOrders) CheckLegacyPosition(context.Context, string) error { return nil }
+func (benchLocalOrders) RecordEvidence(_ context.Context, e store.OrderEvidence) (types.OrderRef, error) {
+	return types.OrderRef{AccountID: e.AccountID, IdentityID: uuid.New(), OrderID: e.OrderID, ExecID: e.ExecID}, nil
+}
+
+func (p stubPlacer) ValidateAccount(expectedAccount string) error {
+	return order_management.NewOrderPlacer(nil, p.accountID).ValidateAccount(expectedAccount)
+}
+
+func (p sleepPlacer) ValidateAccount(expectedAccount string) error {
+	return order_management.NewOrderPlacer(nil, p.accountID).ValidateAccount(expectedAccount)
 }

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/marketdata"
@@ -37,10 +38,13 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/position"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/risk_management"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/supervisor"
+	"github.com/victor-diditskiy/finam-downloader/internal/types"
 )
 
 // RobotProcessConfig — параметры процесса, собранные Bootstrap (пароли/глобы/бюджеты).
 type RobotProcessConfig struct {
+	// AccountID — явная непрозрачная область процесса; builder не читает account из env.
+	AccountID string
 	// LogDir — каталог журнала процесса (LOG_DIR). Default "logs".
 	LogDir string
 	// LogFile — базовое имя файла единого журнала (R6.29: НЕ из имени робота). Default "process.log".
@@ -59,6 +63,29 @@ type RobotProcessConfig struct {
 	Glob string
 	// Graceful — единый (процессный) бюджет graceful shutdown (default config.GracefulShutdownTimeout).
 	Graceful time.Duration
+}
+
+// RobotProcessDependencies — внешние зависимости общей сборки процесса. Core-компоненты
+// (book, executor, streams wiring, reducer, supervisor и callbacks) всегда собираются одним builder.
+type RobotProcessDependencies struct {
+	Container        *Container
+	Store            *store.Store
+	Positions        *store.PositionStore
+	Orders           *store.OrderStore
+	Trades           *store.TradeStore
+	Securities       *store.SecuritiesStore
+	AccountEvents    *store.AccountEventStore
+	AccountSnapshots *store.AccountSnapshotStore
+	OrderPlacer      order_management.OrderPlacer
+	TradesReader     interface {
+		GetTrades(context.Context, string) ([]*events.TradeEvent, error)
+	}
+	Asset                 finamclient.AssetService
+	Latest                finamclient.LatestCandlesProvider
+	PriceProvider         *provider.RealtimePriceCandleProvider
+	OrderStreamProvider   *order_stream.OrderStreamProvider
+	TradeStreamProvider   *order_stream.TradeStreamProvider
+	AccountStreamProvider *account_stream.AccountStreamProvider
 }
 
 // DefaultRobotProcessConfig возвращает конфиг процесса с дефолтами из окружения/констант.
@@ -219,6 +246,9 @@ type RobotProcess struct {
 	// сбое персиста трейда вызывает корневой cancel() процесса (main), Supervisor.Run возвращается и идёт
 	// graceful shutdown. Nil до регистрации из main. Ре-арм TradeStreamOK/TradeLensOK — через Health.
 	StopCancel context.CancelFunc
+	startMu    sync.Mutex
+	started    bool
+	closed     bool
 }
 
 // BuildRobotProcess собирает ОДИН общий слой процесса из контейнера (R1.1, AC-HAPPY.1). Учитывает,
@@ -228,25 +258,64 @@ func (c *Container) BuildRobotProcess(ctx context.Context, cfg *RobotProcessConf
 	if cfg == nil {
 		cfg = DefaultRobotProcessConfig()
 	}
+	deps, err := c.RobotProcessDependencies(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return BuildRobotProcessWithDependencies(ctx, cfg, deps)
+}
+
+func BuildRobotProcessWithDependencies(ctx context.Context, cfg *RobotProcessConfig, deps RobotProcessDependencies) (*RobotProcess, error) {
+	if cfg == nil {
+		return nil, errors.New("robot process config is nil")
+	}
+	if cfg.Recovery == nil || cfg.Supervisor == nil || cfg.Health == nil {
+		return nil, errors.New("robot process config is incomplete")
+	}
+	if err := types.ValidateAccountID(cfg.AccountID); err != nil {
+		return nil, errors.Wrap(err, "invalid process account")
+	}
+	if err := validateRobotProcessDependencies(deps); err != nil {
+		return nil, err
+	}
+	c := deps.Container
+	if c == nil {
+		c = New()
+		c.Register("store", deps.Store)
+		c.Register("positionStore", deps.Positions)
+		c.Register("orderStore", deps.Orders)
+		c.Register("tradeStore", deps.Trades)
+		c.Register("securitiesStore", deps.Securities)
+		c.Register("accountEventStore", deps.AccountEvents)
+		c.Register("accountSnapshotStore", deps.AccountSnapshots)
+	}
 
 	logger, err := NewProcessLogger(cfg)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to build process logger")
 	}
+	processBuilt := false
+	var asyncBus *events.AsyncBus
+	defer func() {
+		if processBuilt {
+			return
+		}
+		if asyncBus != nil {
+			asyncBus.Close(context.Background(), cfg.Graceful)
+		}
+		_ = logger.Sync()
+	}()
 
-	accountID := os.Getenv("FINAM_ACCOUNT_ID")
-	if accountID == "" {
-		return nil, errors.New("FINAM_ACCOUNT_ID is required")
-	}
-	// FINAM_API_KEY: контейнер не создаёт finam-клиента без ключа (fail-fast здесь, не в реконсиляции).
-	if !c.Has("finamClient") {
-		return nil, errors.New("FINAM_API_KEY is required to build the robot process layer")
-	}
+	accountID := cfg.AccountID
+	robotService := trading_robot.NewRobotService(accountID, deps.Store.Robots)
+	runManager := trading_robot.NewRunManager(accountID, deps.Store.Runs)
+	c.Register("robotService", robotService)
+	c.Register("runManager", runManager)
 
 	// Метрики торгового пути (R6.26, обратная совместимость): единый рекордер регистрируется в общий
 	// /metrics и провязывается в фасад (per-робот, через RunnerProcessDeps.Recorder), Executor и
 	// async-слой (AC-HAPPY.13). Новые коллекторы/хелсчеки не добавляются (t-26).
-	metricsM := monitoring.NewMetrics(c.Store(), c.Positions(), accountID)
+	metricsM := monitoring.NewMetrics(deps.Store, deps.Positions, accountID)
 	rec := metricsM.NewTradingRecorder(accountID)
 	positionMetrics, accountStateMetrics := newAccountScopedMetrics(metricsM, accountID)
 	supMetrics := metricsM.NewSupervisorMetrics(accountID)          // control-plane (t-26, AC-HAPPY.3)
@@ -256,7 +325,7 @@ func (c *Container) BuildRobotProcess(ctx context.Context, cfg *RobotProcessConf
 	tradeLensMetrics := metricsM.NewTradeLensMetrics(accountID)     // метрики трейд-ленты (t-34, task-6.4, треб. 21)
 	panicMetrics := metricsM.NewPanicMetrics(accountID)             // паник-счётчики (t-26, D.11/D.12)
 	runMetrics := metricsM.NewRunMetrics()                          // учёт запусков (t-26, J.29/AC-HAPPY.14)
-	c.RunManager().SetRunsMetrics(runMetrics)
+	runManager.SetRunsMetrics(runMetrics)
 	healthReg := metricsM.NewHealthRegistry(accountID) // общий реестр здоровья (t-26, E.14)
 	// t-26 (E.17): статические singleton-флаги процесса для /readyz. Динамические — у процесса:
 	// SupervisorAlive выставляет main вокруг supervisor.Run (liveness).
@@ -271,14 +340,12 @@ func (c *Container) BuildRobotProcess(ctx context.Context, cfg *RobotProcessConf
 	})
 
 	// Асинхронная in-memory шина торгового пути: общий воркер-слой; recorder/метрики (AC-HAPPY.13).
-	asyncBus := events.NewAsyncBus(ctx, logger)
+	asyncBus = events.NewAsyncBus(ctx, logger)
 	asyncBus.SetAsyncMetrics(rec)
 	asyncBus.SetPanicCounter(panicMetrics) // t-26 (D.11): паника chain — per-робот счётчик
 
-	orderPlacer := order_management.NewOrderPlacer(c.FinamClient(), accountID)
-
 	// Executor — единственный исполнитель заявок (общий на процесс, M4); вызывается воркером фасада inline.
-	ex, err := executor.NewExecutor(orderPlacer, c.Orders(), logger)
+	ex, err := executor.NewExecutor(deps.OrderPlacer, deps.Orders, logger)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to build executor")
 	}
@@ -290,18 +357,18 @@ func (c *Container) BuildRobotProcess(ctx context.Context, cfg *RobotProcessConf
 	// Позиционная книга + per-робот фасады (фасады создаёт Runner через BuildFacade). ОДНА книга на процесс.
 	// lastDayGate — предохранитель «не открывать в последний день обращения» (t-46): книга отклоняет
 	// IntentOpen в день LastDayOfAppeal независимо от стратегии (fail-open при сбое/отсутствии security).
-	book := position.NewPositionBook(c.Positions(), c.Orders(), brokerOrderReader{placer: orderPlacer}, risk_management.NewFixedAllocationRisk(), &lastDayNoOpenGate{securities: c.SecuritiesStore(), logger: logger}, logger)
+	book := position.NewPositionBook(accountID,
+		position.BindPositionStore(accountID, deps.Positions),
+		position.BindLocalOrders(accountID, deps.Orders),
+		brokerOrderReader{accountID: accountID, placer: deps.OrderPlacer}, risk_management.NewFixedAllocationRisk(),
+		&lastDayNoOpenGate{securities: deps.Securities, logger: logger}, logger)
+	book.SetPositionMetrics(positionMetrics)
 	// Трейд-лента (t-34, провязка → фаза 6): стор, источник восстановления исполнений, наблюдаемость.
 	// Единый автор агрегатов позиции — трейд-лента (треб. 8/20); без стора ApplyTrade фатальны.
-	book.SetPositionMetrics(positionMetrics)
-	book.SetTradeStore(c.Trades()) // finam_trades (task-4.1; AC-ERR.1: персист трейда обязателен)
+	book.SetTradeStore(position.BindTradesStore(accountID, deps.Trades)) // finam_trades (task-4.1; AC-ERR.1: персист трейда обязателен)
 	// Восстановление исполнений счёта (task-5.1, AC-HAPPY.9): адаптер AccountService.GetTrades →
 	// []*events.TradeEvent через ToTradeEvent; окно/лимит из конфига recovery (8.6, треб. 16, best-effort).
-	book.SetTradesReader(brokerTradesReader{
-		svc:    c.FinamClient().NewAccountServiceClient(),
-		window: tradesRecoveryWindow(cfg.Recovery.Window),
-		limit:  cfg.Recovery.Limit,
-	})
+	book.SetTradesReader(deps.TradesReader)
 	book.SetTradeRecoveryMetrics(rec)          // AC-HAPPY.10: retried_total / duration_seconds
 	book.SetTradeLensMetrics(tradeLensMetrics) // task-6.4, треб. 21
 	// Параметры bounded-окна восстановления исполнений из конфига recovery (t-34/8.6, Доработка 3).
@@ -333,7 +400,7 @@ func (c *Container) BuildRobotProcess(ctx context.Context, cfg *RobotProcessConf
 	})
 
 	// Ценовой провайдер — общий мультисимвольный слой (shared-stream per-symbol); переведён на zap (R6.29).
-	priceProvider := c.RealtimePriceCandleProvider()
+	priceProvider := deps.PriceProvider
 	priceProvider.SetLogger(logger)
 	priceProvider.SetPriceStreamMetrics(priceStreamMetrics) // t-26, AC-HAPPY.4
 
@@ -342,7 +409,7 @@ func (c *Container) BuildRobotProcess(ctx context.Context, cfg *RobotProcessConf
 	// здесь (установление стрима + подписка process-level хендлера), Stop — при остановке процесса (main).
 	// Обработчик (OrderStreamHandler) — account-wide (слушает заявки ВСЕХ роботов счёта и маршрутизирует
 	// по метке) и подписывается ОДИН раз на процесс (SetOrderHandler, НЕ из per-робот Runner).
-	orderStreamProvider := c.OrderStreamProvider()
+	orderStreamProvider := deps.OrderStreamProvider
 	orderStreamProvider.SetLogger(logger)
 	orderStreamProvider.SetOrderStreamMetrics(orderStreamMetrics) // t-32, AC-HAPPY-STREAM.9
 	orderStreamHandler := order_stream.NewOrderStreamHandler(book, logger)
@@ -351,23 +418,13 @@ func (c *Container) BuildRobotProcess(ctx context.Context, cfg *RobotProcessConf
 	// потери потока (AC-ERR-STREAM.1): ре-арм гейтов reconciled ВСЕХ роботов счёта + GetOrders-сверка
 	// счёта (GetOrders-fallback вернёт сведённость, AC-EDGE-RESTORE.1/3). Сверка фоновая, не фатальна.
 	// context.WithoutCancel — сверка доигрывает даже на отменённом при остановке ctx.
-	if err := orderStreamProvider.Start(accountID, func() {
-		book.ResetAllGates()
-		go func() {
-			if rerr := book.ReconcileFromOrders(context.WithoutCancel(ctx), accountID); rerr != nil {
-				logger.Warn("account order stream lost: post-loss reconcile failed", zap.Error(rerr))
-			}
-		}()
-	}); err != nil {
-		return nil, errors.Wrap(err, "failed to start account order stream")
-	}
 
 	// Поток сделок счёта (трейд-лента, t-34, фаза 6 / task-6.1): общий поток отправки на счёт + обработчик
 	// → книгу (ApplyTrade). Потребитель сделок — PositionBook (единый автор метрик позиции), поэтому жизнь
 	// стрима = жизнь ПРОЦЕССА: Start один раз здесь, Stop — при остановке процесса (main). onLost — потеря
 	// потока сделок: трактуется метриками (trade_stream exhausted) и, при исчерпании, НЕ фатальна (деградация
 	// через позиционную сверку T-38/T-39; live-обработка продолжается по другим путям).
-	tradeStreamProvider := c.TradeStreamProvider()
+	tradeStreamProvider := deps.TradeStreamProvider
 	tradeStreamProvider.SetLogger(logger)
 	tradeStreamProvider.SetTradeStreamMetrics(tradeStreamMetrics) // t-34, task-6.1, AC-HAPPY.9
 	tradeStreamHandler := order_stream.NewTradeStreamHandler(book, logger)
@@ -379,13 +436,6 @@ func (c *Container) BuildRobotProcess(ctx context.Context, cfg *RobotProcessConf
 	})
 	// onLost — колбэк потери потока сделок: исчерпание reconnect (trade_stream exhausted) → деградация
 	// РЕADINESS (TradeStreamOK=false, Доработка 4; liveness/healthz остаётся зелёным — робот жив, не крашится).
-	if err := tradeStreamProvider.Start(accountID, func() {
-		healthReg.SetTradeStreamOK(false)
-		logger.Warn("account trade stream lost: trade feed degraded until position convergence (T-38/T-39)",
-			zap.String("account", accountID))
-	}); err != nil {
-		return nil, errors.Wrap(err, "failed to start account trade stream")
-	}
 
 	// Поток счёта — размер счёта (t-35, require 6/16/17, AC-HAPPY.1/8/9): поток SubscribeAccount +
 	// редуктор (single-author состояния). Жизнь стрима = жизнь ПРОЦЕССА: Start один раз здесь (после
@@ -393,16 +443,15 @@ func (c *Container) BuildRobotProcess(ctx context.Context, cfg *RobotProcessConf
 	// рассылает через очередь), стартует с процессом. readyz: AccountStreamOK (per t-34 TradeStreamOK) —
 	// потеря потока счёта (источника истины риск-аллокации) деградирует /readyz, liveness зелёный.
 	accountStreamMetrics := metricsM.NewAccountStreamMetrics() // t-35, AC-HAPPY.8
-	accountStreamProvider := c.AccountStreamProvider()
+	accountStreamProvider := deps.AccountStreamProvider
 	accountStreamProvider.SetLogger(logger)
 	accountStreamProvider.SetAccountStreamMetrics(accountStreamMetrics)
-	reducer := account_stream.NewAccountReducer(accountID, c.AccountEvents(), c.AccountSnapshots(),
+	reducer := account_stream.NewAccountReducer(accountID, deps.AccountEvents, deps.AccountSnapshots,
 		account_stream.WithReducerLogger(logger),
 		account_stream.WithMetrics(accountStreamMetrics),
 		account_stream.WithAccountStateMetrics(accountStateMetrics),
-		account_stream.WithAccountSecurities(c.SecuritiesStore())) // пороги — дефолт (PriceTolerance 1e-6, PriceThreshold 0);
+		account_stream.WithAccountSecurities(deps.Securities)) // пороги — дефолт (PriceTolerance 1e-6, PriceThreshold 0);
 	// метрики saved/deduped событий по счёту (trading_account_events_*).
-	reducer.Start()
 	accountStreamProvider.SetConsumer(reducer)
 	// re-arm readiness на успешный reconnect (AC-HAPPY.9): иначе деградировавший /readyz остался бы KO.
 	accountStreamProvider.SetOnReconnected(func() {
@@ -410,30 +459,15 @@ func (c *Container) BuildRobotProcess(ctx context.Context, cfg *RobotProcessConf
 	})
 	// onLost — исчерпание reconnect потока счёта → деградация РЕADINESS (AccountStreamOK=false,
 	// AC-HAPPY.9/AC-ERR.1; liveness зелёный — робот жив, не крашится).
-	if err := accountStreamProvider.Start(accountID, reducer, func() {
-		healthReg.SetAccountStreamOK(false)
-		logger.Warn("account stream lost: account-size source (SubscribeAccount) degraded — readiness KO, liveness green",
-			zap.String("account", accountID))
-	}); err != nil {
-		return nil, errors.Wrap(err, "failed to start account stream")
-	}
-
-	// Восстановление исполнений счёта при старте процесса (task-5.1, AC-HAPPY.9): одноразовый
-	// GetTrades-pull (sync.Once) с bounded-ретраем brokerretry; нефатально (AC-ERR.2) — при сбое
-	// роботы продолжают live-обработку, агрегаты догоняются позиционной сверкой (T-38/T-39).
-	if rerr := book.ReconcileFromTrades(context.WithoutCancel(ctx), accountID); rerr != nil {
-		logger.Warn("startup trade recovery incomplete (non-fatal); live feed continues",
-			zap.String("account", accountID), zap.Error(rerr))
-	}
 
 	pd := supervisor.RunnerProcessDeps{
 		Book:       book,
 		Bus:        asyncBus,
 		Exec:       ex,
 		Provider:   priceProvider,
-		Securities: c.SecuritiesStore(),
-		Asset:      c.FinamClient().NewAssetServiceClient(),
-		Latest:     c.LatestCandlesProvider(),
+		Securities: deps.Securities,
+		Asset:      deps.Asset,
+		Latest:     deps.Latest,
 		AccountID:  accountID,
 		Timeframe:  cfg.Timeframe,
 		Logger:     logger,
@@ -445,8 +479,8 @@ func (c *Container) BuildRobotProcess(ctx context.Context, cfg *RobotProcessConf
 	}
 
 	sup := supervisor.NewSupervisorWithProcessDeps(
-		cfg.Supervisor, c.RobotService(), c.RunManager(), asyncBus, pd, cfg.Graceful, logger,
-		newInstanceID(), supMetrics, cfg.Health, healthReg, assetSchedule{asset: c.FinamClient().NewAssetServiceClient()})
+		cfg.Supervisor, robotService, runManager, asyncBus, pd, cfg.Graceful, logger,
+		newInstanceID(), supMetrics, cfg.Health, healthReg, assetSchedule{asset: deps.Asset})
 
 	proc = &RobotProcess{
 		Container:    c,
@@ -455,7 +489,7 @@ func (c *Container) BuildRobotProcess(ctx context.Context, cfg *RobotProcessConf
 		Executor:     ex,
 		Book:         book,
 		Provider:     priceProvider,
-		Securities:   c.SecuritiesStore(),
+		Securities:   deps.Securities,
 		Asset:        pd.Asset,
 		Latest:       pd.Latest,
 		AccountID:    accountID,
@@ -465,7 +499,7 @@ func (c *Container) BuildRobotProcess(ctx context.Context, cfg *RobotProcessConf
 		Panics:       panicMetrics,
 		Health:       healthReg,
 		Supervisor:   sup,
-		OrderPlacer:  orderPlacer,
+		OrderPlacer:  deps.OrderPlacer,
 		OrderStream:  orderStreamProvider,
 		OrderHandler: orderStreamHandler,
 		TradeStream:  tradeStreamProvider,
@@ -474,7 +508,152 @@ func (c *Container) BuildRobotProcess(ctx context.Context, cfg *RobotProcessConf
 		AccountStream:  accountStreamProvider,
 		AccountReducer: reducer,
 	}
+	processBuilt = true
 	return proc, nil
+}
+
+func validateRobotProcessDependencies(deps RobotProcessDependencies) error {
+	switch {
+	case deps.Store == nil:
+		return errors.New("robot process store is required")
+	case deps.Positions == nil:
+		return errors.New("robot process positions store is required")
+	case deps.Orders == nil:
+		return errors.New("robot process orders store is required")
+	case deps.Trades == nil:
+		return errors.New("robot process trades store is required")
+	case deps.Securities == nil:
+		return errors.New("robot process securities store is required")
+	case deps.AccountEvents == nil:
+		return errors.New("robot process account events store is required")
+	case deps.AccountSnapshots == nil:
+		return errors.New("robot process account snapshots store is required")
+	case deps.OrderPlacer == nil:
+		return errors.New("robot process order placer is required")
+	case deps.TradesReader == nil:
+		return errors.New("robot process trades reader is required")
+	case deps.Asset == nil:
+		return errors.New("robot process asset service is required")
+	case deps.Latest == nil:
+		return errors.New("robot process latest candles provider is required")
+	case deps.PriceProvider == nil:
+		return errors.New("robot process price provider is required")
+	case deps.OrderStreamProvider == nil:
+		return errors.New("robot process order stream is required")
+	case deps.TradeStreamProvider == nil:
+		return errors.New("robot process trade stream is required")
+	case deps.AccountStreamProvider == nil:
+		return errors.New("robot process account stream is required")
+	default:
+		return nil
+	}
+}
+
+// Start поднимает process-level producers только после успешного применения проверанного config snapshot.
+// StopCancel обязан быть провязан заранее: любой fatal producer callback должен уметь остановить процесс.
+func (p *RobotProcess) Start(ctx context.Context) error {
+	if p == nil {
+		return errors.New("robot process is nil")
+	}
+	p.startMu.Lock()
+	defer p.startMu.Unlock()
+	if p.closed {
+		return errors.New("robot process is closed")
+	}
+	if p.started {
+		return nil
+	}
+	if p.StopCancel == nil {
+		return errors.New("robot process StopCancel must be set before start")
+	}
+
+	p.AccountReducer.Start()
+	if err := p.OrderStream.Start(p.AccountID, func() {
+		p.Book.ResetAllGates()
+		go func() {
+			if rerr := p.Book.ReconcileFromOrders(context.WithoutCancel(ctx), p.AccountID); rerr != nil {
+				p.Logger.Warn("account order stream lost: post-loss reconcile failed", zap.Error(rerr))
+			}
+		}()
+	}); err != nil {
+		p.AccountReducer.Stop()
+		return errors.Wrap(err, "failed to start account order stream")
+	}
+	if err := p.TradeStream.Start(p.AccountID, func() {
+		p.Health.SetTradeStreamOK(false)
+		p.Logger.Warn("account trade stream lost: trade feed degraded until position convergence (T-38/T-39)",
+			zap.String("account", p.AccountID))
+	}); err != nil {
+		_ = p.OrderStream.Stop()
+		p.AccountReducer.Stop()
+		return errors.Wrap(err, "failed to start account trade stream")
+	}
+	if err := p.AccountStream.Start(p.AccountID, p.AccountReducer, func() {
+		p.Health.SetAccountStreamOK(false)
+		p.Logger.Warn("account stream lost: account-size source (SubscribeAccount) degraded — readiness KO, liveness green",
+			zap.String("account", p.AccountID))
+	}); err != nil {
+		_ = p.TradeStream.Stop()
+		_ = p.OrderStream.Stop()
+		p.AccountReducer.Stop()
+		return errors.Wrap(err, "failed to start account stream")
+	}
+
+	p.started = true
+	// Recovery начинается только после успешного validate/apply/start. Ошибка остаётся нефатальной:
+	// live feed и последующая позиционная сверка восстанавливают агрегаты.
+	if rerr := p.Book.ReconcileFromTrades(context.WithoutCancel(ctx), p.AccountID); rerr != nil {
+		p.Logger.Warn("startup trade recovery incomplete (non-fatal); live feed continues",
+			zap.String("account", p.AccountID), zap.Error(rerr))
+	}
+	return nil
+}
+
+// Close идемпотентно освобождает process-level producers и shared async resources.
+func (p *RobotProcess) Close(ctx context.Context, graceful time.Duration) {
+	if p == nil {
+		return
+	}
+	p.startMu.Lock()
+	if p.closed {
+		p.startMu.Unlock()
+		return
+	}
+	p.closed = true
+	p.startMu.Unlock()
+
+	if p.AccountStream != nil {
+		if err := p.AccountStream.Stop(); err != nil && p.Logger != nil {
+			p.Logger.Warn("account stream stop on process shutdown failed", zap.Error(err))
+		}
+	}
+	if p.AccountReducer != nil {
+		p.AccountReducer.Stop()
+	}
+	if p.TradeStream != nil {
+		if err := p.TradeStream.Stop(); err != nil && p.Logger != nil {
+			p.Logger.Warn("trade stream stop on process shutdown failed", zap.Error(err))
+		}
+	}
+	if p.OrderStream != nil {
+		if err := p.OrderStream.Stop(); err != nil && p.Logger != nil {
+			p.Logger.Warn("order stream stop on process shutdown failed", zap.Error(err))
+		}
+	}
+	if p.AsyncBus != nil {
+		if graceful <= 0 {
+			graceful = time.Second
+		}
+		if err := p.AsyncBus.Close(ctx, graceful); err != nil && p.Logger != nil {
+			p.Logger.Warn("async bus close on process shutdown failed", zap.Error(err))
+		}
+	}
+}
+
+// newAccountScopedMetrics создаёт ровно по одному helper каждого нового process-scope набора.
+// Отдельная функция удерживает DI-инвариант и позволяет проверить общую account-атрибуцию без Finam/БД.
+func newAccountScopedMetrics(metrics *monitoring.Metrics, accountID string) (*monitoring.PositionMetrics, *monitoring.AccountStateMetrics) {
+	return metrics.NewPositionMetrics(accountID), metrics.NewAccountStateMetrics(accountID)
 }
 
 // assetSchedule — адаптер finamclient.AssetService.GetSchedule → supervisor.Session (для staleness F.18).
@@ -534,51 +713,65 @@ func NewProcessLogger(cfg *RobotProcessConfig) (*zap.Logger, error) {
 	return helper.NewRobotLogger(lc)
 }
 
-// SeedRobots читает config/robot/*.yaml (glob, не hardcode; R4.18) и для каждого вызывает
+// SeedRobots применяет уже проверенный immutable snapshot и для каждого вызывает
 // RobotService.EnsureRunning (→ Status=running; AC-HAPPY.2, уважение ручного стопа AC-HAPPY.17).
 // Невалидный/нечитаемый YAML — пропускает с логом (AC-EDGE.2), процесс и остальные seed'ы живы.
 // Дубль символа между конфигами ДОПУСКАЕТСЯ (shared-stream, AC-EDGE.14) — блокировки тут нет.
-func (p *RobotProcess) SeedRobots(ctx context.Context, glob string) error {
-	if glob == "" {
-		glob = "config/robot/*.yaml"
+func (p *RobotProcess) SeedRobots(ctx context.Context, configs trading_robot.RobotConfigSet) error {
+	return applyRobotConfigs(ctx, p.Logger, p.AccountID, configs, p.Container.RobotService().EnsureRunning)
+}
+
+func applyRobotConfigs(
+	ctx context.Context,
+	logger *zap.Logger,
+	accountID string,
+	configs trading_robot.RobotConfigSet,
+	ensure func(context.Context, *trading_robot.RobotConfig) (*store.Robot, error),
+) error {
+	if logger == nil {
+		logger = zap.NewNop()
 	}
-	files, err := filepath.Glob(glob)
-	if err != nil {
-		return errors.Wrapf(err, "bad seed glob %q", glob)
+	for _, diagnostic := range configs.Diagnostics() {
+		fields := []zap.Field{
+			zap.String("reason", diagnostic.Reason),
+			zap.String("source", diagnostic.Source),
+		}
+		if diagnostic.AccountID != "" {
+			fields = append(fields, zap.String("account", diagnostic.AccountID))
+		}
+		if diagnostic.Name != "" {
+			fields = append(fields, zap.String("name", diagnostic.Name))
+		}
+		logger.Warn("seed: robot config outcome", fields...)
 	}
-	if len(files) == 0 {
-		p.Logger.Warn("seed: no robot configs matched", zap.String("glob", glob))
+	selected := configs.Configs()
+	if len(selected) == 0 {
 		return nil
 	}
 
-	service := p.Container.RobotService()
-	for _, f := range files {
-		rc, lerr := trading_robot.LoadRobotConfig(f)
-		if lerr != nil {
-			// AC-EDGE.2: невалидный/нечитаемый конфиг — пропуск с логом, остальные продолжают.
-			p.Logger.Warn("seed: пропускаю невалидный конфиг робота",
-				zap.String("file", f), zap.Error(lerr))
-			continue
+	for _, rc := range selected {
+		if rc == nil || rc.AccountID != accountID {
+			return errors.Errorf("seed config account does not match process account %q", accountID)
 		}
-		robot, serr := service.EnsureRunning(ctx, rc)
+		robot, serr := ensure(ctx, rc)
 		if serr != nil {
-			p.Logger.Error("seed: не удалось зарегистрировать робота",
-				zap.String("file", f), zap.String("name", rc.Name), zap.Error(serr))
-			continue
+			logger.Error("seed: не удалось зарегистрировать робота",
+				zap.String("account", rc.AccountID), zap.String("name", rc.Name), zap.Error(serr))
+			return errors.Wrapf(serr, "seed robot %q", rc.Name)
 		}
 		// Робот мог вернуться в стоп-статусе (stopped/error/pending_stop): EnsureRunning НЕ воскрешает
 		// ручной стоп (AC-HAPPY.17), поэтому при развёртывании этот робот НЕ запустится. Явный Warn —
 		// чтобы отсутствие запуска не читалось как сбой/зависание. (terminated восстанавливается в
 		// running внутри EnsureRunning, сюда попадания нет.)
 		if robot.Status != store.RobotStatusRunning {
-			p.Logger.Warn("seed: робот НЕ будет запущен — желаемый статус не running (ручной стоп/ошибка)",
-				zap.String("file", f), zap.String("robot_id", robot.ID), zap.String("robot_name", robot.Name),
+			logger.Warn("seed: робот НЕ будет запущен — желаемый статус не running (ручной стоп/ошибка)",
+				zap.String("account", rc.AccountID), zap.String("robot_id", robot.ID), zap.String("robot_name", robot.Name),
 				zap.String("symbol", robot.Symbol), zap.String("status", string(robot.Status)),
 				zap.Stringp("last_error", robot.LastError), // t-37 R10/AC-HAPPY.9: причина последнего краха
 				zap.String("hint", "stopped/error/pending_stop не воскрешаются seed'ом; для запуска переведите желаемое состояние в running через backoffice/БД"))
 			continue
 		}
-		p.Logger.Info("seed: робот желаемого состояния зарегистрирован",
+		logger.Info("seed: робот желаемого состояния зарегистрирован",
 			zap.String("robot_id", robot.ID), zap.String("robot_name", robot.Name),
 			zap.String("symbol", robot.Symbol), zap.String("status", string(robot.Status)))
 	}
@@ -589,11 +782,15 @@ func (p *RobotProcess) SeedRobots(ctx context.Context, glob string) error {
 // приводит grpc-ответ заявок к DTO-срезу position.BrokerOrder; живёт у композитного корня, чтобы
 // position-пакет не зависел от grpc-контейнера. (Перенесён из бывшего cmd/trading_robot/main.go.)
 type brokerOrderReader struct {
-	placer order_management.OrderPlacer
+	accountID string
+	placer    order_management.OrderPlacer
 }
 
 // GetOrders читает заявки счёта и приводит их к срезу, достаточному для классификации draft.
 func (b brokerOrderReader) GetOrders(ctx context.Context, accountID string) ([]position.BrokerOrder, error) {
+	if accountID == "" || accountID != b.accountID {
+		return nil, errors.Errorf("broker order request account %q does not match bound account %q", accountID, b.accountID)
+	}
 	resp, err := b.placer.GetOrders(ctx, accountID)
 	if err != nil {
 		return nil, err
@@ -603,6 +800,12 @@ func (b brokerOrderReader) GetOrders(ctx context.Context, accountID string) ([]p
 	}
 	out := make([]position.BrokerOrder, 0, len(resp.GetOrders()))
 	for _, st := range resp.GetOrders() {
+		if st == nil {
+			continue
+		}
+		if order := st.GetOrder(); order != nil && (order.GetAccountId() == "" || order.GetAccountId() != accountID) {
+			return nil, errors.Errorf("broker order payload account %q does not match request account %q", order.GetAccountId(), accountID)
+		}
 		bo := position.BrokerOrder{
 			ID:         st.OrderId,
 			ExecID:     st.ExecId, // связка OrderId/ExecId одной заявки (t-42, баг №2): атрибуция по любому ключу
@@ -638,13 +841,17 @@ func protoTsTime(ts *timestamppb.Timestamp) time.Time {
 // []*events.TradeEvent единой конвертацией ToTradeEvent. Живёт у композитного корня, чтобы пакет
 // position не зависел от grpc-контейнера (по образцу brokerOrderReader).
 type brokerTradesReader struct {
-	svc    finamclient.AccountService
-	window [2]time.Time // start/end окна восстановления (best-effort, треб. 16; из конфига recovery, 8.6)
-	limit  int32        // лимит строк GetTrades (конфиг recovery, 8.6; 0 — брокерский дефолт)
+	accountID string
+	svc       finamclient.AccountService
+	window    [2]time.Time // start/end окна восстановления (best-effort, треб. 16; из конфига recovery, 8.6)
+	limit     int32        // лимит строк GetTrades (конфиг recovery, 8.6; 0 — брокерский дефолт)
 }
 
 // GetTrades читает исполнения счёта за окно и приводит их к событиям трейд-ленты.
 func (b brokerTradesReader) GetTrades(ctx context.Context, accountID string) ([]*events.TradeEvent, error) {
+	if accountID == "" || accountID != b.accountID {
+		return nil, errors.Errorf("broker trade request account %q does not match bound account %q", accountID, b.accountID)
+	}
 	resp, err := b.svc.GetTrades(ctx, accountID, b.window[0], b.window[1], b.limit)
 	if err != nil {
 		return nil, err
@@ -655,7 +862,11 @@ func (b brokerTradesReader) GetTrades(ctx context.Context, accountID string) ([]
 	trades := resp.GetTrades()
 	out := make([]*events.TradeEvent, 0, len(trades))
 	for _, t := range trades {
-		if ev := order_stream.ToTradeEvent(accountID, t); ev != nil {
+		ev, verr := order_stream.ValidateTradeEvent(accountID, t)
+		if verr != nil {
+			return nil, verr
+		}
+		if ev != nil {
 			out = append(out, ev)
 		}
 	}
@@ -671,8 +882,4 @@ func tradesRecoveryWindow(window time.Duration) [2]time.Time {
 	}
 	now := time.Now().UTC()
 	return [2]time.Time{now.Add(-window), now}
-}
-
-func newAccountScopedMetrics(metrics *monitoring.Metrics, accountID string) (*monitoring.PositionMetrics, *monitoring.AccountStateMetrics) {
-	return metrics.NewPositionMetrics(accountID), metrics.NewAccountStateMetrics(accountID)
 }

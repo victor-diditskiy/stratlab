@@ -17,7 +17,6 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/price/gluer"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/provider"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/order_stream"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/future_rtc"
@@ -36,6 +35,12 @@ func BuildContainer() (*Container, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to DB: %w", err)
 	}
+	containerReady := false
+	defer func() {
+		if !containerReady {
+			_ = db.Close()
+		}
+	}()
 	c.Register("db", db)
 
 	// 2. Stores
@@ -75,11 +80,7 @@ func BuildContainer() (*Container, error) {
 
 	// 3. Store-корень и сервисы жизненного цикла робота (t-20, R1–R3)
 	rootStore := store.NewStore(db)
-	robotService := trading_robot.NewRobotService(rootStore.Robots)
-	runManager := trading_robot.NewRunManager(rootStore.Runs)
 	c.Register("store", rootStore)
-	c.Register("robotService", robotService)
-	c.Register("runManager", runManager)
 
 	reportGen := report.NewReportGenerator(reportStore)
 	c.Register("reportGenerator", reportGen)
@@ -275,6 +276,7 @@ func BuildContainer() (*Container, error) {
 		c.Register("accountStreamProvider", accountStreamProvider)
 	}
 
+	containerReady = true
 	return c, nil
 }
 
@@ -291,6 +293,7 @@ func initDB() (*sql.DB, error) {
 	}
 
 	if err := db.Ping(); err != nil {
+		_ = db.Close()
 		return nil, fmt.Errorf("failed to ping DB: %w", err)
 	}
 

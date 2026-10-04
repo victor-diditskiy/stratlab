@@ -39,22 +39,26 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/config"
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/finam-downloader/internal/types"
 )
 
 // orderPlacer — размещение ордеров у брокера (реализуется order_management.OrderPlacer).
 // Executor размещает заявку с меткой comment (треб. 12g, AC-HAPPY.17): единственный, кто знает
 // robotID/positionID/side (из ExecutionRequest) — он формирует comment и передаёт в placer.
 type orderPlacer interface {
+	ValidateAccount(expectedAccount string) error
 	// PlaceOrderWithComment размещает заявку с десятичным размером (t-34 §10): дробные лоты
 	// доходят до брокера без потери дроби (размер — decimal, направление — side).
-	PlaceOrderWithComment(ctx context.Context, side v1.Side, symbol string, size decimal.Decimal, comment string) (*orders.Order, *orders.OrderState, error)
+	PlaceOrderWithComment(ctx context.Context, expectedAccount string, side v1.Side, symbol string, size decimal.Decimal, comment string) (*orders.Order, *orders.OrderState, error)
 }
 
 // orderStore — узкая персистентность заявок в finam_orders (реализуется *store.OrderStore).
 // Персист ордера КРИТИЧЕН (AC-ERR.7): success-результат публикуется только после успешного
 // CreateOrder; при сбое сохранения размещённого ордера робот немедленно останавливается.
 type orderStore interface {
-	CreateOrder(ctx context.Context, o *store.FinamOrder) (bool, error)
+	ValidatePositionScope(ctx context.Context, accountID, positionID, robotID string) error
+	CheckLegacyPosition(ctx context.Context, accountID, positionID string) error
+	CreateOrderRef(ctx context.Context, accountID string, o *store.FinamOrder) (types.OrderRef, bool, error)
 }
 
 // metricsRecorder — счётчики исполнения (новая поверхность, треб. 30, phase-7). По умолчанию no-op
@@ -72,10 +76,10 @@ type metricsRecorder interface {
 // nopMetrics — пустая реализация metricsRecorder по умолчанию.
 type nopMetrics struct{}
 
-func (nopMetrics) ExecutionRequested(string, string)  {}
-func (nopMetrics) ExecutionSucceeded(string, string)  {}
-func (nopMetrics) ExecutionFailed(string, string)     {}
-func (nopMetrics) OrderPlaceObserve(string, float64)  {}
+func (nopMetrics) ExecutionRequested(string, string) {}
+func (nopMetrics) ExecutionSucceeded(string, string) {}
+func (nopMetrics) ExecutionFailed(string, string)    {}
+func (nopMetrics) OrderPlaceObserve(string, float64) {}
 
 // Executor — единственный исполнитель заявок (треб. 12). ОБЩИЙ на процесс (A2): метрики — процессные
 // (M4, треб. 35); per-роботная семантика общего Executor — будущий задел (T-24), поведение в T-23 не
@@ -130,6 +134,15 @@ func (e *Executor) SetMetricsRecorder(r metricsRecorder) {
 // Success:false, Critical:true → воркер/фасад эскалирует робота. Функция сама error не возвращает:
 // все исходы (в т.ч. отказ брокера) — детерминированные бизнес-исходы, а не ошибки цепочки.
 func (e *Executor) Place(ctx context.Context, req *events.ExecutionRequest) (*events.ExecutionResult, error) {
+	if err := e.placer.ValidateAccount(req.AccountID); err != nil {
+		return nil, errors.Wrap(err, "execution process account validation failed")
+	}
+	if err := e.orders.ValidatePositionScope(ctx, req.AccountID, req.PositionID, req.RobotID); err != nil {
+		return nil, errors.Wrap(err, "execution request scope validation failed")
+	}
+	if err := e.orders.CheckLegacyPosition(ctx, req.AccountID, req.PositionID); err != nil {
+		return nil, errors.Wrap(err, "execution request legacy identity guard failed")
+	}
 	// (1) Короткий Lock — дедуп по RequestID ДО сети (AC-RACE.1).
 	e.mu.Lock()
 	if _, dup := e.seen[req.RequestID]; dup {
@@ -151,6 +164,15 @@ func (e *Executor) Place(ctx context.Context, req *events.ExecutionRequest) (*ev
 // меняются (дедуп продолжает защищать at-least-once-доставку исходного логического запроса). В остальном
 // поведение идентично Place (размещение + персист + результат).
 func (e *Executor) PlaceRetry(ctx context.Context, req *events.ExecutionRequest) (*events.ExecutionResult, error) {
+	if err := e.placer.ValidateAccount(req.AccountID); err != nil {
+		return nil, errors.Wrap(err, "execution process account validation failed")
+	}
+	if err := e.orders.ValidatePositionScope(ctx, req.AccountID, req.PositionID, req.RobotID); err != nil {
+		return nil, errors.Wrap(err, "execution retry scope validation failed")
+	}
+	if err := e.orders.CheckLegacyPosition(ctx, req.AccountID, req.PositionID); err != nil {
+		return nil, errors.Wrap(err, "execution retry legacy identity guard failed")
+	}
 	e.mu.Lock()
 	metrics := e.metrics
 	e.mu.Unlock()
@@ -169,7 +191,7 @@ func (e *Executor) place(ctx context.Context, req *events.ExecutionRequest, metr
 	comment := fmt.Sprintf("%s:%s:%s", req.RobotID, req.PositionID, sideString(req.Side))
 	placeCtx, cancel := context.WithTimeout(ctx, config.OrderPlaceTimeout)
 	placeStart := time.Now()
-	order, state, err := e.placer.PlaceOrderWithComment(placeCtx, req.Side, req.Symbol, req.Size, comment)
+	order, state, err := e.placer.PlaceOrderWithComment(placeCtx, req.AccountID, req.Side, req.Symbol, req.Size, comment)
 	cancel()
 	metrics.OrderPlaceObserve(req.RobotID, time.Since(placeStart).Seconds())
 	if err != nil {
@@ -190,7 +212,8 @@ func (e *Executor) place(ctx context.Context, req *events.ExecutionRequest, metr
 	// Персист КРИТИЧЕН (AC-ERR.7): success возвращается только если строка заявки сохранена. Ордер
 	// уже размещён у брокера, но при сбое сохранения продолжение торговли с рассинхронизацией
 	// (ордер без записи в finam_orders) недопустимо — немедленный Critical-исход.
-	if err := e.persistOrder(ctx, req, order, state); err != nil {
+	ref, err := e.persistOrder(ctx, req, order, state)
+	if err != nil {
 		metrics.ExecutionFailed(req.RobotID, req.Symbol)
 		// K1/AC-ERR.6/7: ордер размещён у брокера, но заявка НЕ сохранена — КРИТИЧЕСКИЙ сбой
 		// (рассинхронизация: ордер без записи в finam_orders). Executor сам не останавливает робота —
@@ -211,12 +234,13 @@ func (e *Executor) place(ctx context.Context, req *events.ExecutionRequest, metr
 	e.logger.Info("order placed",
 		zap.String("robot_id", req.RobotID), zap.String("robot_name", req.RobotName), zap.String("run_id", req.RunID),
 		zap.String("request_id", req.RequestID.String()),
-		zap.String("order_id", orderIDOf(state)),
+		zap.String("order_id", ref.OrderID), zap.String("exec_id", ref.ExecID),
 		zap.String("symbol", req.Symbol), zap.String("side", sideString(req.Side)),
 		zap.String("size", req.Size.String()), zap.String("position_id", req.PositionID))
 	return &events.ExecutionResult{
 		RequestID:      req.RequestID,
-		OrderID:        orderIDOf(state),
+		OrderID:        ref.OrderID,
+		OrderRef:       ref,
 		Success:        true,
 		FilledQuantity: gdecToInt64(state.ExecutedQuantity),
 	}, nil
@@ -224,11 +248,15 @@ func (e *Executor) place(ctx context.Context, req *events.ExecutionRequest, metr
 
 // persistOrder сохраняет заявку в finam_orders по данным Order/OrderState и ExecutionRequest.
 // Возвращает ошибку при сбое CreateOrder (критично — см. Place/AC-ERR.7).
-func (e *Executor) persistOrder(ctx context.Context, req *events.ExecutionRequest, order *orders.Order, state *orders.OrderState) error {
+func (e *Executor) persistOrder(ctx context.Context, req *events.ExecutionRequest, order *orders.Order, state *orders.OrderState) (types.OrderRef, error) {
+	if order == nil || state == nil || (state.OrderId == "" && state.ExecId == "") {
+		return types.OrderRef{}, &types.IdentityError{Kind: types.ErrInvalidIdentity, Reason: "broker response has no OrderId or ExecId"}
+	}
 	status := ordersStatusString(state)
 	o := &store.FinamOrder{
-		OrderID:        orderIDOf(state), // непустой ключ: OrderId, иначе фолбэк ExecId (orderIDOf)
-		ExecID:         state.ExecId,     // связка OrderId/ExecId (t-42, баг №2): атрибуция по любому ключу
+		AccountID:      req.AccountID,
+		OrderID:        state.OrderId,
+		ExecID:         state.ExecId, // связка OrderId/ExecId (t-42, баг №2): атрибуция по любому ключу
 		RobotID:        strPtr(req.RobotID),
 		RunID:          strPtr(req.RunID),
 		PositionID:     req.PositionID,
@@ -239,24 +267,28 @@ func (e *Executor) persistOrder(ctx context.Context, req *events.ExecutionReques
 		FilledQuantity: gdecToDecimal(state.ExecutedQuantity),
 		TransactAt:     tsToTimePtr(state.TransactAt),
 	}
-	if _, err := e.orders.CreateOrder(ctx, o); err != nil {
-		return errors.Wrapf(err, "failed to persist order %s", o.OrderID)
+	ref, _, err := e.orders.CreateOrderRef(ctx, req.AccountID, o)
+	if err != nil {
+		return types.OrderRef{}, errors.Wrapf(err, "failed to persist order %s/%s", o.OrderID, o.ExecID)
 	}
-	return nil
+	if err := ref.Validate(); err != nil {
+		return types.OrderRef{}, err
+	}
+	if ref.AccountID != req.AccountID {
+		return types.OrderRef{}, &types.OwnerMismatchError{Entity: "persisted order"}
+	}
+	if (state.OrderId != "" && ref.OrderID != state.OrderId) || (state.ExecId != "" && ref.ExecID != state.ExecId) {
+		return types.OrderRef{}, &types.IdentityError{Kind: types.ErrIdentityConflict, Reason: "persisted broker aliases differ from response"}
+	}
+	return ref, nil
 }
 
-// orderIDOf возвращает биржевой id ордера из состояния (ключ идемпотентности finam_orders.order_id).
-// При отсутствии OrderId фолбэк на ExecId (идентификатор исполнения) — заявка/результат несут
-// единый id и после исполнения (AC-EDGE: прежний сойдёт, когда брокер отдаёт только ExecId).
+// orderIDOf возвращает только typed OrderId. ExecId никогда не подставляется в namespace O.
 func orderIDOf(state *orders.OrderState) string {
 	if state == nil {
 		return ""
 	}
-	if state.OrderId != "" {
-		return state.OrderId
-	}
-
-	return state.ExecId
+	return state.OrderId
 }
 
 // sideString приводит v1.Side к хранимой форме "BUY"/"SELL" (прочее — "UNSPECIFIED").

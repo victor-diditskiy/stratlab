@@ -8,6 +8,7 @@ import (
 	"github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/orders"
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
+	"github.com/victor-diditskiy/finam-downloader/internal/types"
 )
 
 // Топики in-memory шины (треб. 5).
@@ -88,6 +89,7 @@ func (s *StrategySignal) Topic() string { return TopicStrategySignal }
 // дроби; цены — отдельные float-поля. Направление — в Side.
 type ExecutionRequest struct {
 	EventBase
+	AccountID  string
 	RequestID  uuid.UUID
 	PositionID string
 	RobotID    string
@@ -114,6 +116,7 @@ type ExecutionResult struct {
 	EventBase
 	RequestID      uuid.UUID
 	OrderID        string
+	OrderRef       types.OrderRef
 	Success        bool
 	Critical       bool
 	FilledQuantity int64

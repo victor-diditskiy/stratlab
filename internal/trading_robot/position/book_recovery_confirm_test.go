@@ -57,7 +57,7 @@ func newKeptHeldSpied(t *testing.T) (*bookSegment, *fakePositions, *fakeLocalOrd
 	fo := newFakeOrders()
 	core := newCountingInfoCore()
 	logger := zap.New(core)
-	book := NewPositionBook(positions, lo, fo, testRisk(), nil, logger)
+	book := NewPositionBook("account-1", positions, lo, fo, testRisk(), nil, logger)
 	seg := book.Segment("robot-1")
 	seg.SetRunID("run-1")
 	return seg, positions, lo, core

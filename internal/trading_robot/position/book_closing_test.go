@@ -2,6 +2,7 @@ package position
 
 import (
 	"context"
+	"github.com/victor-diditskiy/finam-downloader/internal/types"
 	"testing"
 	"time"
 
@@ -40,7 +41,7 @@ func TestClose_OrderCreated_ThenClosing(t *testing.T) {
 
 	// AC-HAPPY.2: успешное размещение → open→closing с close_order_id=res.OrderID + снапшот closing.
 	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{
-		RequestID: reqClose, OrderID: "o-2", Success: true,
+		RequestID: reqClose, OrderID: "o-2", OrderRef: testOrderRef("o-2"), Success: true,
 	}))
 	stored2, _ := positions.GetPositionByID(ctx, open.ID)
 	require.NotNil(t, stored2)
@@ -110,7 +111,7 @@ func TestBook_ApplyClose_MarkClosingPersistErrorCritical(t *testing.T) {
 
 	positions.failMarkClose = errors.New("db down")
 	err = seg.HandleExecutionResult(ctx, &events.ExecutionResult{
-		RequestID: reqClose, OrderID: "o-2", Success: true,
+		RequestID: reqClose, OrderID: "o-2", OrderRef: testOrderRef("o-2"), Success: true,
 	})
 	require.Error(t, err, "сбой персиста MarkClosing должен эскалироваться")
 	require.True(t, seg.hasPending(reqClose), "pending не снимается до успешного персиста (AC-ERR.4)")
@@ -118,7 +119,7 @@ func TestBook_ApplyClose_MarkClosingPersistErrorCritical(t *testing.T) {
 
 	// После снятия сбоя повторное применение успеха доводит до closing.
 	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{
-		RequestID: reqClose, OrderID: "o-2", Success: true,
+		RequestID: reqClose, OrderID: "o-2", OrderRef: testOrderRef("o-2"), Success: true,
 	}))
 	stored, _ := positions.GetPositionByID(ctx, open.ID)
 	require.Equal(t, store.PositionStatusClosing, stored.Status, "после снятия сбоя персиста успех доводит до closing")
@@ -137,7 +138,7 @@ func TestBook_CloseHappyPathAcceptedStaysClosing(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{
-		RequestID: reqClose, OrderID: "o-2", Success: true,
+		RequestID: reqClose, OrderID: "o-2", OrderRef: testOrderRef("o-2"), Success: true,
 	}))
 
 	// Позиция остаётся closing (не closed): воркер не пишет финальный статус (AC-ERR-OPEN.2).
@@ -163,10 +164,10 @@ func TestClose_StreamClosedBeforeApply_MarkClosingSkipped(t *testing.T) {
 	require.NoError(t, err)
 
 	// Стрим исполнил близ до применения результата успеха (позиция → closed).
-	require.NoError(t, positions.ClosePosition(ctx, open.ID, "o-close", time.Now().UTC()))
+	require.NoError(t, positions.ClosePositionRef(ctx, open.ID, types.OrderRef{AccountID: "account-1", IdentityID: uuid.New(), OrderID: "o-close"}, time.Now().UTC()))
 
 	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{
-		RequestID: reqClose, OrderID: "o-close", Success: true,
+		RequestID: reqClose, OrderID: "o-close", OrderRef: testOrderRef("o-close"), Success: true,
 	}))
 	require.False(t, seg.hasPending(reqClose), "pending снят")
 	stored, _ := positions.GetPositionByID(ctx, open.ID)

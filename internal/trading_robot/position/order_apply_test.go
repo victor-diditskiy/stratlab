@@ -15,11 +15,12 @@ import (
 
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/finam-downloader/internal/types"
 )
 
 // orderEvent строит события заявки позиции robot-1 с меткой и фактическим статусом/объёмом.
 func orderEvent(positionID, side string, status orders.OrderStatus, filled int64) events.OrderStateEvent {
-	return events.OrderStateEvent{
+	return events.OrderStateEvent{AccountID: "account-1",
 		OrderID:        "o-x",
 		Comment:        "robot-1:" + positionID + ":" + side,
 		Status:         status,
@@ -193,7 +194,7 @@ func TestApplyIgnoreUnknownRobot(t *testing.T) {
 // TestApplyIgnoreUnparseableLabel — AC-EDGE-STREAM.1: непарсящаяся метка → ignore.
 func TestApplyIgnoreUnparseableLabel(t *testing.T) {
 	seg, _ := newTestBook()
-	ev := events.OrderStateEvent{OrderID: "o-1", Comment: "no-colon-here", Status: orders.OrderStatus_ORDER_STATUS_FILLED}
+	ev := events.OrderStateEvent{AccountID: "account-1", OrderID: "o-1", Comment: "no-colon-here", Status: orders.OrderStatus_ORDER_STATUS_FILLED}
 	require.NoError(t, seg.book.ApplyOrderState(context.Background(), ev))
 	require.Nil(t, seg.GetPosition(testSymbol))
 }
@@ -242,7 +243,7 @@ func TestReconcileFromOrdersFallback(t *testing.T) {
 	seedHeld(seg, fresh)
 	fo.orders = []BrokerOrder{brokerOrder("robot-1", fresh.ID, "o-1", orders.OrderStatus_ORDER_STATUS_FILLED)}
 
-	require.NoError(t, seg.book.ReconcileFromOrders(ctx, "acc-1"))
+	require.NoError(t, seg.book.ReconcileFromOrders(ctx, "account-1"))
 
 	stored, _ := positions.GetPositionByID(ctx, fresh.ID)
 	require.Equal(t, store.PositionStatusOpen, stored.Status, "fallback GetOrders подтверждает open")
@@ -270,7 +271,7 @@ func TestApplyOrderState_UnknownRobotCreatesSegmentForRealPosition(t *testing.T)
 	lo := newFakeLocalOrders()
 	fo := newFakeOrders()
 	// Сегмент НЕ создаём заранее (эмуляция prereplay-события до старта фасада).
-	book := NewPositionBook(positions, lo, fo, testRisk(), nil, zap.NewNop())
+	book := NewPositionBook("account-1", positions, lo, fo, testRisk(), nil, zap.NewNop())
 	ctx := context.Background()
 
 	p := &store.FinamPosition{
@@ -279,7 +280,7 @@ func TestApplyOrderState_UnknownRobotCreatesSegmentForRealPosition(t *testing.T)
 	}
 	require.NoError(t, positions.CreatePosition(ctx, p))
 
-	ev := events.OrderStateEvent{
+	ev := events.OrderStateEvent{AccountID: "account-1",
 		Comment:        "robot-1:" + p.ID + ":BUY",
 		OrderID:        "o-1",
 		Status:         orders.OrderStatus_ORDER_STATUS_FILLED,
@@ -297,10 +298,10 @@ func TestApplyOrderState_UnknownRobotIgnoredForMissingPosition(t *testing.T) {
 	positions := newFakePositions()
 	lo := newFakeLocalOrders()
 	fo := newFakeOrders()
-	book := NewPositionBook(positions, lo, fo, testRisk(), nil, zap.NewNop())
+	book := NewPositionBook("account-1", positions, lo, fo, testRisk(), nil, zap.NewNop())
 	ctx := context.Background()
 
-	ev := events.OrderStateEvent{
+	ev := events.OrderStateEvent{AccountID: "account-1",
 		Comment:        "robot-1:pos-missing:BUY",
 		OrderID:        "o-1",
 		Status:         orders.OrderStatus_ORDER_STATUS_FILLED,
@@ -318,7 +319,7 @@ func TestApplyOrderState_UnknownRobotIgnoredForForeignRobot(t *testing.T) {
 	positions := newFakePositions()
 	lo := newFakeLocalOrders()
 	fo := newFakeOrders()
-	book := NewPositionBook(positions, lo, fo, testRisk(), nil, zap.NewNop())
+	book := NewPositionBook("account-1", positions, lo, fo, testRisk(), nil, zap.NewNop())
 	ctx := context.Background()
 
 	p := &store.FinamPosition{
@@ -327,13 +328,13 @@ func TestApplyOrderState_UnknownRobotIgnoredForForeignRobot(t *testing.T) {
 	}
 	require.NoError(t, positions.CreatePosition(ctx, p))
 
-	ev := events.OrderStateEvent{
+	ev := events.OrderStateEvent{AccountID: "account-1",
 		Comment:        "robot-1:" + p.ID + ":BUY", // метка от другого робота
 		OrderID:        "o-1",
 		Status:         orders.OrderStatus_ORDER_STATUS_FILLED,
 		FilledQuantity: 2,
 	}
-	require.NoError(t, book.ApplyOrderState(ctx, ev))
+	require.ErrorIs(t, book.ApplyOrderState(ctx, ev), types.ErrIdentityConflict)
 
 	require.False(t, book.hasRobot("robot-1"), "чужому роботу сегмент не создаётся")
 	require.Equal(t, 0, positions.countMarkOpen)
@@ -345,7 +346,7 @@ func TestApplyOrderState_RaceSegmentPrecreatedByFacade(t *testing.T) {
 	positions := newFakePositions()
 	lo := newFakeLocalOrders()
 	fo := newFakeOrders()
-	book := NewPositionBook(positions, lo, fo, testRisk(), nil, zap.NewNop())
+	book := NewPositionBook("account-1", positions, lo, fo, testRisk(), nil, zap.NewNop())
 	ctx := context.Background()
 
 	// Фасад заранее создал сегмент робота (штатный старт).
@@ -358,7 +359,7 @@ func TestApplyOrderState_RaceSegmentPrecreatedByFacade(t *testing.T) {
 	}
 	require.NoError(t, positions.CreatePosition(ctx, p))
 
-	ev := events.OrderStateEvent{
+	ev := events.OrderStateEvent{AccountID: "account-1",
 		Comment:        "robot-1:" + p.ID + ":BUY",
 		OrderID:        "o-1",
 		Status:         orders.OrderStatus_ORDER_STATUS_FILLED,
@@ -379,10 +380,10 @@ func TestApplyOrderState_UnknownRobotGetByIDFailure(t *testing.T) {
 	positions := newFakePositions()
 	lo := newFakeLocalOrders()
 	fo := newFakeOrders()
-	book := NewPositionBook(positions, lo, fo, testRisk(), nil, zap.NewNop())
+	book := NewPositionBook("account-1", positions, lo, fo, testRisk(), nil, zap.NewNop())
 	ctx := context.Background()
 
 	positions.failGetByID = errors.New("boom")
-	ev := events.OrderStateEvent{Comment: "robot-1:pos-1:BUY", OrderID: "o-1", Status: orders.OrderStatus_ORDER_STATUS_FILLED}
+	ev := events.OrderStateEvent{AccountID: "account-1", Comment: "robot-1:pos-1:BUY", OrderID: "o-1", Status: orders.OrderStatus_ORDER_STATUS_FILLED}
 	require.Error(t, book.ApplyOrderState(ctx, ev), "сбой чтения позиции возвращается ошибкой (AC-ERR.1)")
 }

@@ -58,9 +58,13 @@ func robotRunScan(scanner interface{ Scan(...interface{}) error }) (*RobotRun, e
 //  2. INSERT нового run'а: lease = now() + make_interval(secs => TTL), либо (NULL, NULL) при
 //     leaseTTL <= 0 (режим lease-off, req 9);
 //  3. RETURNING id.
+//
 // При unique_violation (23505) два живых run'а одного робота невозможны — возвращается ErrLeaseHeld
 // (owner-guard на уровне индекса, req 1/8).
-func (s *RobotRunStore) AcquireRun(ctx context.Context, robotID, ownerInstance string, leaseTTL time.Duration, startedAt time.Time) (*RobotRun, error) {
+func (s *RobotRunStore) AcquireRun(ctx context.Context, accountID, robotID, ownerInstance string, leaseTTL time.Duration, startedAt time.Time) (*RobotRun, error) {
+	if err := validateAccountID(accountID); err != nil {
+		return nil, err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to begin run acquisition")
@@ -68,6 +72,9 @@ func (s *RobotRunStore) AcquireRun(ctx context.Context, robotID, ownerInstance s
 	defer func() { _ = tx.Rollback() }()
 
 	tctx := WithTx(ctx, tx)
+	if err := lockRobotScope(tctx, tx, accountID, robotID); err != nil {
+		return nil, err
+	}
 
 	// Шаг 1: зачистка живых run'ов с истёкшим/отсутствующим lease для этого робота.
 	if _, err := s.getDB(tctx).ExecContext(tctx, `
@@ -89,7 +96,7 @@ func (s *RobotRunStore) AcquireRun(ctx context.Context, robotID, ownerInstance s
 			VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5), $6)
 			RETURNING id`,
 			robotID, string(RobotRunStarted), startedAt, ownerInstance,
-			int64(leaseTTL/time.Second), jsonbParam(run.Metadata),
+			leaseTTL.Seconds(), jsonbParam(run.Metadata),
 		)
 		if err := row.Scan(&run.ID); err != nil {
 			return nil, leaseConflictOr(errors.Wrapf(err, "failed to acquire run for robot %s", robotID))
@@ -124,10 +131,16 @@ func leaseConflictOr(err error) error {
 }
 
 // GetRunByID возвращает запуск по id; nil если не найден.
-func (s *RobotRunStore) GetRunByID(ctx context.Context, id string) (*RobotRun, error) {
+func (s *RobotRunStore) GetRunByID(ctx context.Context, accountID, id string) (*RobotRun, error) {
+	if err := validateAccountID(accountID); err != nil {
+		return nil, err
+	}
 	db := s.getDB(ctx)
 
-	row := db.QueryRowContext(ctx, `SELECT `+robotRunColumns+` FROM robot_runs WHERE id = $1`, id)
+	row := db.QueryRowContext(ctx, `SELECT rr.id, rr.robot_id, rr.status, rr.started_at, rr.finished_at,
+		rr.exit_reason, rr.initial_balance, rr.final_balance, rr.pnl, rr.error_message, rr.metadata,
+		rr.owner_instance, rr.lease_until, rr.created_at
+		FROM robot_runs rr JOIN robots r ON r.id = rr.robot_id WHERE r.account_id = $1 AND rr.id = $2`, accountID, id)
 	run, err := robotRunScan(row)
 	if err != nil {
 		if err == sql.ErrNoRows {
@@ -142,7 +155,10 @@ func (s *RobotRunStore) GetRunByID(ctx context.Context, id string) (*RobotRun, e
 // имеющий валидный lease (t-30 req 3, AC-HAPPY.3 / AC-EDGE.2/3). Чистое чтение (EXISTS), без мутаций.
 // lease_until IS NULL валиден — режим lease-off для одноинстансных прогонов (AC-EDGE.10).
 // Сбой запроса → (false, wrapped err) — вызыватель трактует консервативно (AC-ERR.5).
-func (s *RobotRunStore) AmIOwner(ctx context.Context, id, ownerInstance string) (bool, error) {
+func (s *RobotRunStore) AmIOwner(ctx context.Context, accountID, id, ownerInstance string) (bool, error) {
+	if err := validateAccountID(accountID); err != nil {
+		return false, err
+	}
 	db := s.getDB(ctx)
 
 	var ok bool
@@ -152,8 +168,9 @@ func (s *RobotRunStore) AmIOwner(ctx context.Context, id, ownerInstance string) 
 			WHERE id = $1 AND owner_instance = $2
 			  AND status IN ($3, $4)
 			  AND (lease_until IS NULL OR lease_until > now())
+			  AND EXISTS (SELECT 1 FROM robots r WHERE r.id = robot_runs.robot_id AND r.account_id = $5)
 		)`,
-		id, ownerInstance, string(RobotRunStarted), string(RobotRunRunning),
+		id, ownerInstance, string(RobotRunStarted), string(RobotRunRunning), accountID,
 	).Scan(&ok)
 	if err != nil {
 		return false, errors.Wrapf(err, "failed to check ownership of robot run %s", id)
@@ -165,14 +182,18 @@ func (s *RobotRunStore) AmIOwner(ctx context.Context, id, ownerInstance string) 
 // принадлежит текущему владельцу lease (owner-guard, T-28 req 7, AC-HAPPY.4/AC-EDGE.7).
 // 0 обновлённых строк → (false, nil) — защита от «воскресения» run'а, зачищенного соседом или
 // перезахваченного другим владельцем; не ошибка.
-func (s *RobotRunStore) MarkRunRunningGuarded(ctx context.Context, id, ownerInstance string) (bool, error) {
+func (s *RobotRunStore) MarkRunRunningGuarded(ctx context.Context, accountID, id, ownerInstance string) (bool, error) {
+	if err := validateAccountID(accountID); err != nil {
+		return false, err
+	}
 	db := s.getDB(ctx)
 
 	res, err := db.ExecContext(ctx, `
 		UPDATE robot_runs
 		SET status = $1
-		WHERE id = $2 AND owner_instance = $3 AND status = $4`,
-		string(RobotRunRunning), id, ownerInstance, string(RobotRunStarted),
+		WHERE id = $2 AND owner_instance = $3 AND status = $4
+		  AND EXISTS (SELECT 1 FROM robots r WHERE r.id = robot_runs.robot_id AND r.account_id = $5)`,
+		string(RobotRunRunning), id, ownerInstance, string(RobotRunStarted), accountID,
 	)
 	if err != nil {
 		return false, errors.Wrapf(err, "failed to mark robot run %s running", id)
@@ -185,28 +206,33 @@ func (s *RobotRunStore) MarkRunRunningGuarded(ctx context.Context, id, ownerInst
 // Возвращает id продлённых run'ов (RETURNING id). Продлевается только живой и принадлежащий
 // текущему владельцу run — чужие/зачищенные строки не обновляются и в результат не попадают
 // (владелец по ним прекратит считаться owner'ом, AC-HAPPY.2/6).
-func (s *RobotRunStore) RenewLeases(ctx context.Context, ids []string, ownerInstance string, leaseTTL time.Duration) ([]string, error) {
+func (s *RobotRunStore) RenewLeases(ctx context.Context, accountID string, ids []string, ownerInstance string, leaseTTL time.Duration) ([]string, error) {
+	if err := validateAccountID(accountID); err != nil {
+		return nil, err
+	}
 	if len(ids) == 0 {
 		return nil, nil
 	}
 	db := s.getDB(ctx)
 
 	ph := make([]string, len(ids))
-	args := make([]interface{}, 0, len(ids)+2)
+	args := make([]interface{}, 0, len(ids)+3)
 	for i, id := range ids {
 		ph[i] = fmt.Sprintf("$%d", i+1)
 		args = append(args, id)
 	}
 	ownerPh := fmt.Sprintf("$%d", len(ids)+1)
 	ttlPh := fmt.Sprintf("$%d", len(ids)+2)
-	args = append(args, ownerInstance, int64(leaseTTL/time.Second))
+	accountPh := fmt.Sprintf("$%d", len(ids)+3)
+	args = append(args, ownerInstance, leaseTTL.Seconds(), accountID)
 
 	query := fmt.Sprintf(`
 		UPDATE robot_runs
 		SET lease_until = now() + make_interval(secs => %s)
 		WHERE id IN (%s) AND owner_instance = %s AND status IN ('started','running')
+		  AND EXISTS (SELECT 1 FROM robots r WHERE r.id = robot_runs.robot_id AND r.account_id = %s)
 		RETURNING id`,
-		ttlPh, strings.Join(ph, ","), ownerPh,
+		ttlPh, strings.Join(ph, ","), ownerPh, accountPh,
 	)
 
 	rows, err := db.QueryContext(ctx, query, args...)
@@ -238,15 +264,19 @@ func (s *RobotRunStore) RenewLeases(ctx context.Context, ids []string, ownerInst
 // heartbeat/sweep не исполняются. Зачистка таких run'ов продом убила бы живых lease-off соседей
 // на общей БД. Их восстановление — per-robot шагом 1 AcquireRun (lease_until IS NULL OR < now());
 // legacy NULL-lease зомби до миграции закрываются pre-clean'ом (pre_lease_cleanup).
-func (s *RobotRunStore) SweepExpiredLeases(ctx context.Context) (int64, error) {
+func (s *RobotRunStore) SweepExpiredLeases(ctx context.Context, accountID string) (int64, error) {
+	if err := validateAccountID(accountID); err != nil {
+		return 0, err
+	}
 	db := s.getDB(ctx)
 
 	res, err := db.ExecContext(ctx, `
 		UPDATE robot_runs
 		SET status = $1, exit_reason = $2, finished_at = now()
-		WHERE status IN ($3, $4) AND lease_until IS NOT NULL AND lease_until < now()`,
+		WHERE status IN ($3, $4) AND lease_until IS NOT NULL AND lease_until < now()
+		  AND EXISTS (SELECT 1 FROM robots r WHERE r.id = robot_runs.robot_id AND r.account_id = $5)`,
 		string(RobotRunCrashed), "lease_expired",
-		string(RobotRunStarted), string(RobotRunRunning),
+		string(RobotRunStarted), string(RobotRunRunning), accountID,
 	)
 	if err != nil {
 		return 0, errors.Wrap(err, "failed to sweep expired robot run leases")
@@ -258,14 +288,17 @@ func (s *RobotRunStore) SweepExpiredLeases(ctx context.Context) (int64, error) {
 // FinishRun завершает запуск: финальный статус, причину/ошибку, время завершения (R2.3, AC-HAPPY.5/6).
 // lease_until сбрасывается в NULL (владелец релизит lease), owner_instance СОХРАНЯЕТСЯ — видимость
 // «кто держал робота» в истории (T-28 req 4).
-func (s *RobotRunStore) FinishRun(ctx context.Context, id string, status RobotRunStatus, exitReason, errorMessage *string, finishedAt time.Time) error {
+func (s *RobotRunStore) FinishRun(ctx context.Context, accountID, id string, status RobotRunStatus, exitReason, errorMessage *string, finishedAt time.Time) error {
+	if err := validateAccountID(accountID); err != nil {
+		return err
+	}
 	db := s.getDB(ctx)
 
 	_, err := db.ExecContext(ctx, `
 		UPDATE robot_runs
 		SET status = $1, exit_reason = $2, error_message = $3, finished_at = $4, lease_until = NULL
-		WHERE id = $5`,
-		string(status), exitReason, errorMessage, finishedAt, id,
+		WHERE id = $5 AND EXISTS (SELECT 1 FROM robots r WHERE r.id = robot_runs.robot_id AND r.account_id = $6)`,
+		string(status), exitReason, errorMessage, finishedAt, id, accountID,
 	)
 	if err != nil {
 		return errors.Wrapf(err, "failed to finish robot run %s", id)
@@ -275,20 +308,23 @@ func (s *RobotRunStore) FinishRun(ctx context.Context, id string, status RobotRu
 
 // CountByStatus возвращает количество запусков с указанным статусом.
 // Если robotID не пуст — только для этого робота; иначе глобально.
-func (s *RobotRunStore) CountByStatus(ctx context.Context, robotID string, status RobotRunStatus) (int64, error) {
+func (s *RobotRunStore) CountByStatus(ctx context.Context, accountID, robotID string, status RobotRunStatus) (int64, error) {
+	if err := validateAccountID(accountID); err != nil {
+		return 0, err
+	}
 	db := s.getDB(ctx)
 
 	var n int64
 	var err error
 	if robotID != "" {
 		err = db.QueryRowContext(ctx,
-			`SELECT count(*) FROM robot_runs WHERE robot_id = $1 AND status = $2`,
-			robotID, string(status),
+			`SELECT count(*) FROM robot_runs rr JOIN robots r ON r.id = rr.robot_id WHERE r.account_id = $1 AND rr.robot_id = $2 AND rr.status = $3`,
+			accountID, robotID, string(status),
 		).Scan(&n)
 	} else {
 		err = db.QueryRowContext(ctx,
-			`SELECT count(*) FROM robot_runs WHERE status = $1`,
-			string(status),
+			`SELECT count(*) FROM robot_runs rr JOIN robots r ON r.id = rr.robot_id WHERE r.account_id = $1 AND rr.status = $2`,
+			accountID, string(status),
 		).Scan(&n)
 	}
 	if err != nil {
@@ -298,12 +334,16 @@ func (s *RobotRunStore) CountByStatus(ctx context.Context, robotID string, statu
 }
 
 // SetRunBalance записывает доступные значения баланса/PnL запуска (на реальном пути NULL).
-func (s *RobotRunStore) SetRunBalance(ctx context.Context, id string, initialBalance, finalBalance, pnl interface{}) error {
+func (s *RobotRunStore) SetRunBalance(ctx context.Context, accountID, id string, initialBalance, finalBalance, pnl interface{}) error {
+	if err := validateAccountID(accountID); err != nil {
+		return err
+	}
 	db := s.getDB(ctx)
 
 	_, err := db.ExecContext(ctx, `
-		UPDATE robot_runs SET initial_balance = $1, final_balance = $2, pnl = $3 WHERE id = $4`,
-		initialBalance, finalBalance, pnl, id,
+		UPDATE robot_runs SET initial_balance = $1, final_balance = $2, pnl = $3 WHERE id = $4
+		  AND EXISTS (SELECT 1 FROM robots r WHERE r.id = robot_runs.robot_id AND r.account_id = $5)`,
+		initialBalance, finalBalance, pnl, id, accountID,
 	)
 	if err != nil {
 		return errors.Wrapf(err, "failed to set balance for robot run %s", id)

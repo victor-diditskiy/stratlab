@@ -3,6 +3,7 @@ package store
 import (
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 )
 
@@ -14,17 +15,22 @@ import (
 // (order-first) на этапе создания открывающего ордера позиции ещё не имеет и передаёт "" —
 // связь он проставляет позже через SetPositionID (OnPositionOpened/OnPositionClosed).
 type FinamOrder struct {
-	ID             string  // uuid
-	OrderID        string  // биржевой id ордера; ключ идемпотентности (AC-EDGE.5)
-	ExecID         string  // альтернативный биржевой id (исполнение); связка OrderId/ExecId одной заявки (t-42, баг №2)
+	ID             string // uuid
+	AccountID      string // неизменный scope счёта
+	IdentityID     uuid.UUID
+	OrderID        string  // typed broker OrderId; пусто для E-only
+	ExecID         string  // typed broker ExecId
+	SourceOrderID  *string // исходное legacy-значение, не broker alias
+	SourceExecID   *string // исходное legacy-значение, не broker alias
+	LegacySource   bool
 	RobotID        *string // связь на робота
 	RunID          *string // связь на запуск
 	PositionID     string  // связь на позицию (обязательно; "" — legacy, до пост-хок связки)
 	Side           string  // из orders.Order.Side
 	Symbol         string
-	Status         *string          // из OrderState.Status на момент размещения (AC-EDGE.3)
-	Quantity       decimal.Decimal  // запрошенный объём (t-34 §10: дробные лоты, колонка NUMERIC)
-	FilledQuantity decimal.Decimal  // исполненный объём из OrderState.ExecutedQuantity на момент размещения
-	TransactAt     *time.Time       // из OrderState.TransactAt
+	Status         *string         // из OrderState.Status на момент размещения (AC-EDGE.3)
+	Quantity       decimal.Decimal // запрошенный объём (t-34 §10: дробные лоты, колонка NUMERIC)
+	FilledQuantity decimal.Decimal // исполненный объём из OrderState.ExecutedQuantity на момент размещения
+	TransactAt     *time.Time      // из OrderState.TransactAt
 	CreatedAt      time.Time
 }

@@ -81,9 +81,9 @@ func TestBook_Restore_FallbackDedupeAgainstBroker(t *testing.T) {
 	require.Equal(t, store.PositionStatusClosing, got.Status)
 }
 
-// TestBook_Restore_LocalFallbackReadFailIgnored — best-effort (AC-EDGE.15/П2): сбой чтения локальных
-// заявок не роняет восстановление и не эскалирует — брокерская сверка остаётся авторитетом.
-func TestBook_Restore_LocalFallbackReadFailIgnored(t *testing.T) {
+// TestBook_Restore_LocalIdentityLookupErrorNoTransition — identity read failure must not be
+// converted into an untyped broker-ID transition.
+func TestBook_Restore_LocalIdentityLookupErrorNoTransition(t *testing.T) {
 	positions := newPositionsWith("pos-c", store.PositionStatusClosing, "BUY")
 	fo := newFakeOrders()
 	fo.orders = []BrokerOrder{brokerOrderSide("robot-1", "pos-c", "close-1", orders.OrderStatus_ORDER_STATUS_NEW, "SELL", time.Now().UTC())}
@@ -91,10 +91,9 @@ func TestBook_Restore_LocalFallbackReadFailIgnored(t *testing.T) {
 	lo.fail = errors.New("db down")
 	seg := newTestBookFull(positions, lo, fo)
 
-	require.NoError(t, seg.RestorePositions(context.Background(), "run-1", "acc-1", testSymbol),
-		"сбой локального чтения — best-effort, без критической эскалации")
+	require.Error(t, seg.RestorePositions(context.Background(), "run-1", "acc-1", testSymbol),
+		"ошибка чтения canonical identity не должна приводить к raw-id transition")
 	stored, _ := positions.GetPositionByID(context.Background(), "pos-c")
 	require.Equal(t, store.PositionStatusClosing, stored.Status, "сверка прошла по брокерской заявке")
-	require.NotNil(t, stored.CloseOrderID)
-	require.Equal(t, "close-1", *stored.CloseOrderID)
+	require.Nil(t, stored.CloseOrderID, "ошибка canonical lookup не должна писать raw close order id")
 }

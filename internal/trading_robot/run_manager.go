@@ -2,6 +2,7 @@ package trading_robot
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/pkg/errors"
@@ -17,13 +18,16 @@ var ErrLeaseLost = errors.New("run lease lost")
 // RunManager — менеджер запусков робота (R2, AC-HAPPY.4/5/6, T-28 req 1/6/7/9).
 // Баланс/PnL на реальном пути остаются NULL (не заполняются).
 type RunManager struct {
-	runs    *store.RobotRunStore
-	metrics runsMetrics // t-26 (J.29): учёт активных/завершённых запусков; nil → no-op
+	accountID  string
+	runs       *store.RobotRunStore
+	metricsMu  sync.Mutex
+	metricRuns map[string]store.RobotRunStatus
+	metrics    runsMetrics // t-26 (J.29): учёт активных/завершённых запусков; nil → no-op
 }
 
 // NewRunManager создаёт RunManager (метрики no-op; прод-проводка через SetRunsMetrics).
-func NewRunManager(runs *store.RobotRunStore) *RunManager {
-	return &RunManager{runs: runs}
+func NewRunManager(accountID string, runs *store.RobotRunStore) *RunManager {
+	return &RunManager{accountID: accountID, runs: runs}
 }
 
 // runsMetrics — метрики запусков (t-26, J.29/AC-HAPPY.14); реализуется *monitoring.RunMetrics.
@@ -47,7 +51,7 @@ func (m *RunManager) SetRunsMetrics(rm runsMetrics) {
 // Если живой run'а уже принадлежит живому владельцу — возвращается store.ErrLeaseHeld
 // (БЕЗ оборачивания: errors.As должен доставать pq.Error 23505 через цепочку — AC-ERR.3).
 func (m *RunManager) StartRun(ctx context.Context, robotID, ownerInstance string, leaseTTL time.Duration, startedAt time.Time) (*store.RobotRun, error) {
-	run, err := m.runs.AcquireRun(ctx, robotID, ownerInstance, leaseTTL, startedAt)
+	run, err := m.runs.AcquireRun(ctx, m.accountID, robotID, ownerInstance, leaseTTL, startedAt)
 	if err != nil {
 		if errors.Is(err, store.ErrLeaseHeld) {
 			return nil, err // НЕ оборачиваем — sentinel (и pq.Error) должен доставаться errors.As (AC-ERR.3)
@@ -55,9 +59,7 @@ func (m *RunManager) StartRun(ctx context.Context, robotID, ownerInstance string
 		return nil, errors.Wrap(err, "failed to acquire run for robot")
 	}
 	// t-26 (J.29): новый активный запуск (статус созданного run, обычно started).
-	if m.metrics != nil {
-		m.metrics.RunActive(run.Status, 1)
-	}
+	m.recordRunStatus(run.ID, run.Status)
 	return run, nil
 }
 
@@ -65,7 +67,7 @@ func (m *RunManager) StartRun(ctx context.Context, robotID, ownerInstance string
 // текущему владельцу (owner-guard, T-28 req 7, AC-HAPPY.4 / AC-EDGE.7). Промах владения
 // (run зачищен соседом / перезахвачен) → sentinel ErrLeaseLost (не ошибка робота).
 func (m *RunManager) MarkRunning(ctx context.Context, runID, ownerInstance string) error {
-	ok, err := m.runs.MarkRunRunningGuarded(ctx, runID, ownerInstance)
+	ok, err := m.runs.MarkRunRunningGuarded(ctx, m.accountID, runID, ownerInstance)
 	if err != nil {
 		return errors.Wrapf(err, "failed to mark run %s running", runID)
 	}
@@ -74,10 +76,7 @@ func (m *RunManager) MarkRunning(ctx context.Context, runID, ownerInstance strin
 	}
 	// t-26 (J.29): сдвиг активного запуска started→running (гарантированный переход по контракту
 	// StartRun→MarkRunning; баланс gauge держит supervisor как единственный прод-вызыватель).
-	if m.metrics != nil {
-		m.metrics.RunActive(store.RobotRunStarted, -1)
-		m.metrics.RunActive(store.RobotRunRunning, 1)
-	}
+	m.recordRunStatus(runID, store.RobotRunRunning)
 	return nil
 }
 
@@ -90,7 +89,7 @@ func (m *RunManager) AmIOwner(ctx context.Context, runID, ownerInstance string) 
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	ok, err := m.runs.AmIOwner(ctx, runID, ownerInstance)
+	ok, err := m.runs.AmIOwner(ctx, m.accountID, runID, ownerInstance)
 	if err != nil {
 		return false, errors.Wrap(err, "failed to check run ownership")
 	}
@@ -104,7 +103,7 @@ func (m *RunManager) RenewLeases(ctx context.Context, runIDs []string, ownerInst
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	renewed, err := m.runs.RenewLeases(ctx, runIDs, ownerInstance, leaseTTL)
+	renewed, err := m.runs.RenewLeases(ctx, m.accountID, runIDs, ownerInstance, leaseTTL)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to renew robot run leases")
 	}
@@ -116,7 +115,7 @@ func (m *RunManager) SweepExpiredLeases(ctx context.Context) (int64, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	n, err := m.runs.SweepExpiredLeases(ctx)
+	n, err := m.runs.SweepExpiredLeases(ctx, m.accountID)
 	if err != nil {
 		return 0, errors.Wrap(err, "failed to sweep expired robot run leases")
 	}
@@ -125,7 +124,7 @@ func (m *RunManager) SweepExpiredLeases(ctx context.Context) (int64, error) {
 
 // Finish завершает запуск заданным статусом с причиной/ошибкой (AC-HAPPY.5/6, T-28 req 4).
 func (m *RunManager) Finish(ctx context.Context, runID string, status store.RobotRunStatus, exitReason, errorMessage *string, finishedAt time.Time) error {
-	if err := m.runs.FinishRun(ctx, runID, status, exitReason, errorMessage, finishedAt); err != nil {
+	if err := m.runs.FinishRun(ctx, m.accountID, runID, status, exitReason, errorMessage, finishedAt); err != nil {
 		return errors.Wrapf(err, "failed to finish run %s", runID)
 	}
 	// t-26 (J.29/AC-HAPPY.14): запуск завершён — gauge активных по статусу убывает, counter растёт
@@ -134,9 +133,38 @@ func (m *RunManager) Finish(ctx context.Context, runID string, status store.Robo
 	if exitReason != nil {
 		reason = *exitReason
 	}
-	if m.metrics != nil {
-		m.metrics.RunActive(status, -1)
+	m.metricsMu.Lock()
+	defer m.metricsMu.Unlock()
+	if previous, tracked := m.metricRuns[runID]; tracked && m.metrics != nil {
+		m.metrics.RunActive(previous, -1)
 		m.metrics.RunFinished(status, reason)
+		delete(m.metricRuns, runID)
 	}
 	return nil
+}
+
+// recordRunStatus ведёт событийный gauge только для запусков этого менеджера.
+// Finish снимает предыдущий active-статус, а повторные переходы не меняют баланс.
+func (m *RunManager) recordRunStatus(runID string, status store.RobotRunStatus) {
+	m.metricsMu.Lock()
+	defer m.metricsMu.Unlock()
+	if m.metrics == nil {
+		return
+	}
+	if m.metricRuns == nil {
+		m.metricRuns = make(map[string]store.RobotRunStatus)
+	}
+	previous, tracked := m.metricRuns[runID]
+	if tracked && previous == status {
+		return
+	}
+	// MarkRunning не создаёт gauge чужого/уже завершённого процессного запуска.
+	if !tracked && status == store.RobotRunRunning {
+		return
+	}
+	if tracked {
+		m.metrics.RunActive(previous, -1)
+	}
+	m.metrics.RunActive(status, 1)
+	m.metricRuns[runID] = status
 }

@@ -18,6 +18,7 @@ package position
 
 import (
 	"context"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -30,6 +31,7 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/risk_management"
+	"github.com/victor-diditskiy/finam-downloader/internal/types"
 )
 
 // SignalOutcome — итог обработки StrategySignal сегментом для ФАСАДА (activity): что ядро уже
@@ -66,8 +68,9 @@ func (nopPositionSizeMetrics) SetPositionSize(string, string, float64) {}
 func (nopPositionSizeMetrics) ClearRobot(string)                       {}
 
 type PositionBook struct {
-	mu       sync.Mutex // защищает segments (короткая секция)
-	segments map[string]*bookSegment
+	accountID string
+	mu        sync.Mutex // защищает segments (короткая секция)
+	segments  map[string]*bookSegment
 
 	positions   positionStore
 	localOrders localOrders
@@ -101,7 +104,9 @@ type PositionBook struct {
 	tradeRecoveryAttempts int
 	tradeRecoveryBase     time.Duration
 	tradeRecoveryCap      time.Duration
-	risk                  risk_management.RiskManager // риск-слой: размер открытия (Раздел 1)
+	// tradePersistWait подменяется только package tests до начала обработки.
+	tradePersistWait func(context.Context, time.Duration) error
+	risk             risk_management.RiskManager // риск-слой: размер открытия (Раздел 1)
 	// lastDay — предохранитель «не открывать в последний день обращения» (t-46); nil → отключён.
 	lastDay         lastDayGate
 	logger          *zap.Logger
@@ -114,8 +119,9 @@ type PositionBook struct {
 // lastDay — предохранитель last_day_no_open (nil → отключён, fail-open); logger необязателен.
 // Шины нет: ядро книги не публикует (T-22) — размещением и применением результата
 // занимается воркер робота (фасад).
-func NewPositionBook(positions positionStore, localOrders localOrders, orders ordersReader, risk risk_management.RiskManager, lastDay lastDayGate, logger *zap.Logger) *PositionBook {
+func NewPositionBook(accountID string, positions positionStore, localOrders localOrders, orders ordersReader, risk risk_management.RiskManager, lastDay lastDayGate, logger *zap.Logger) *PositionBook {
 	return &PositionBook{
+		accountID:       accountID,
 		positions:       positions,
 		localOrders:     localOrders,
 		orders:          orders,
@@ -342,6 +348,7 @@ type bookSegment struct {
 	// AC-EDGE-RESTORE.2); переживает рестарт робота в переживающем сегменте (гейт остаётся открытым,
 	// AC-EDGE-RESTORE.3). Собственный гейт у каждого робота: роботы по одному символу не «делят» его.
 	reconciled map[string]bool
+	gateTokens map[string]*gateCheckToken
 
 	// confirmLast per-positionID — последнее подтверждённое состояние held-позиции (status|filled),
 	// подавление повторного info-подтверждения фоновой сверки (t-42, баг №4, task-3.1): info-лог held
@@ -554,9 +561,10 @@ func (s *bookSegment) onOpenSignal(ctx context.Context, sig *events.StrategySign
 	// весь портфель (PositionBook), поэтому сайз вынесен сюда из стратегии. Считается ДО создания draft
 	// (t-34, task-3.2, треб. Q/A): size сохраняется при создании позиции (CreatePosition(+size)).
 	size, err := s.book.risk.ComputePositionSize(ctx, &risk_management.SizeRequest{
-		RobotID: s.robotID,
-		Symbol:  symbol,
-		Side:    sig.Side,
+		AccountID: s.book.accountID,
+		RobotID:   s.robotID,
+		Symbol:    symbol,
+		Side:      sig.Side,
 	})
 	// Размер — десятичный (t-34, §10): отказ при signed-знаке <=0 (в т.ч. -0.x — инвариант-ошибка).
 	if err != nil || size.Sign() <= 0 {
@@ -602,7 +610,7 @@ func (s *bookSegment) onOpenSignal(ctx context.Context, sig *events.StrategySign
 	// (2.5) MarkOpening: draft → opening ДО размещения (персистентный транзиент открытия, t-32,
 	// AC-HAPPY-OPEN.1). Вне лока. При сбое — откат по факту: БД осталась draft → MarkFailed из draft,
 	// pending снимается, заявку НЕ размещаем, ошибка КРИТИЧЕСКАЯ (слой данных отказал, AC-ERR-OPEN.1).
-	if err := s.book.positions.MarkOpening(ctx, draft.ID, ""); err != nil {
+	if err := s.book.positions.MarkOpeningRef(ctx, draft.ID, nil); err != nil {
 		rmErr := s.book.positions.MarkFailed(ctx, draft.ID, "mark_opening_failed")
 		s.segMu.Lock()
 		delete(s.pending, symbol)
@@ -627,6 +635,7 @@ func (s *bookSegment) onOpenSignal(ctx context.Context, sig *events.StrategySign
 	// связывает ордер с позицией при CreateOrder (12b). Размещение выполнит воркер через Executor.
 	// Size — риск-сайз, посчитанный на шаге (2) до draft (десятичный, t-34 §10 — дробь сохраняется).
 	req := &events.ExecutionRequest{
+		AccountID:  s.book.accountID,
 		RequestID:  sig.RequestID,
 		PositionID: draft.ID,
 		RobotID:    s.robotID,
@@ -719,6 +728,7 @@ func (s *bookSegment) onCloseSignal(ctx context.Context, sig *events.StrategySig
 	// размещении (applyCloseResult, book.go). Пока close-сигнал размещается, позиция остаётся open в БД и памяти;
 	// это не даёт окна «closing без ордера» для фоновой сверки (было корнем бага closing→failed, t-42/t-43).
 	req := &events.ExecutionRequest{
+		AccountID:  s.book.accountID,
 		RequestID:  sig.RequestID,
 		PositionID: openPos.ID,
 		RobotID:    s.robotID,
@@ -781,6 +791,12 @@ func (s *bookSegment) applyOpenResult(ctx context.Context, res *events.Execution
 			zap.String("position_id", pe.positionID), zap.String("symbol", symbol), zap.String("reason", res.Reason))
 		return nil
 	}
+	if res.OrderRef.IdentityID == uuid.Nil {
+		return &types.IdentityError{Kind: types.ErrInvalidIdentity, Reason: "accepted open order has no canonical identity"}
+	}
+	if err := s.book.positions.SetOpenOrderRef(ctx, pe.positionID, res.OrderRef); err != nil {
+		return errors.Wrap(err, "persist open order identity")
+	}
 
 	// Успех («принято»): воркер НЕ пишет open (single-author, AC-ERR-OPEN.2). Позиция уже opening в БД
 	// (MarkOpening в onOpenSignal) — читаем как источник истины и кладём в канон как held-opening.
@@ -823,7 +839,7 @@ func (s *bookSegment) applyOpenResult(ctx context.Context, res *events.Execution
 // fail-ветка (стар. RevertClosing) УДАЛЕНА: терминальный отказ размещения обрабатывает фасад (AC-ERR.1/7).
 func (s *bookSegment) applyCloseResult(ctx context.Context, res *events.ExecutionResult, symbol string, pe pendingEntry) error {
 	_ = res.Success // (t-43) вызывается только на success; fail обрабатывает фасад, см. AC-ERR.7
-	if res.OrderID == "" {
+	if res.OrderRef.IdentityID == uuid.Nil && res.OrderID == "" {
 		// AC-EDGE.5: успех без биржевого id — недостоверный, closing на пустом ордере не фиксируем.
 		s.segMu.Lock()
 		delete(s.pending, symbol)
@@ -849,9 +865,14 @@ func (s *bookSegment) applyCloseResult(ctx context.Context, res *events.Executio
 	}
 
 	// open → closing здесь, а не на сигнале (T-1): транзиент закрытия фиксируется при успешном размещении.
-	if err := s.book.positions.MarkClosing(ctx, pe.positionID, res.OrderID, time.Now().UTC()); err != nil {
+	var markErr error
+	if res.OrderRef.IdentityID == uuid.Nil {
+		return &types.IdentityError{Kind: types.ErrInvalidIdentity, Reason: "accepted close order has no canonical identity"}
+	}
+	markErr = s.book.positions.MarkClosingRef(ctx, pe.positionID, res.OrderRef, time.Now().UTC())
+	if markErr != nil {
 		// Слой данных отказал: pending НЕ снимаем до успешного персиста (AC-ERR.4) — возврат ошибки → эскалация.
-		return errors.Wrapf(err, "failed to mark position %s closing", pe.positionID)
+		return errors.Wrapf(markErr, "failed to mark position %s closing", pe.positionID)
 	}
 	s.segMu.Lock()
 	if in := s.byPos[pe.positionID]; in != nil {
@@ -910,37 +931,115 @@ func (s *bookSegment) reconciledGateLocked(symbol string) bool {
 	return false
 }
 
-// markReconciled подтверждает сведённость символа (первая сходимость: событие стрима по метке робота
-// ИЛИ успешная fallback GetOrders-сверка) — снимает гейт reconciled (AC-EDGE-RESTORE.1).
-func (s *bookSegment) markReconciled(symbol string) {
-	s.segMu.Lock()
-	s.reconciled[symbol] = true
-	s.segMu.Unlock()
+// gateCheckToken непустой: разные живые allocations обязаны иметь разную pointer identity.
+// Token защищает только completeness check, а не transport snapshot freshness.
+type gateCheckToken struct{ marker byte }
+
+type gateCheckSnapshot struct {
+	ids   []string
+	token *gateCheckToken
 }
 
-// markAllReconciled снимает гейт у ВСЕХ символов с активным инвентарём сегмента (fallback GetOrders по
-// счёту подтверждает сведённость всех роботов разом, AC-EDGE-RESTORE.1).
-func (s *bookSegment) markAllReconciled() {
+// activePositionsLocked возвращает полное множество IDs, включая восстановленные pending.
+// Вызывается только под segMu; сортировка делает сравнение независимым от порядка map.
+func (s *bookSegment) activePositionsLocked() map[string][]string {
+	sets := make(map[string]map[string]struct{})
+	add := func(symbol, id string) {
+		if sets[symbol] == nil {
+			sets[symbol] = make(map[string]struct{})
+		}
+		sets[symbol][id] = struct{}{}
+	}
+	for _, p := range s.byPos {
+		if p != nil && (p.Status == store.PositionStatusOpen || p.Status == store.PositionStatusClosing || p.Status == store.PositionStatusOpening) {
+			add(p.Symbol, p.ID)
+		}
+	}
+	for symbol, p := range s.pendingPos {
+		if p != nil {
+			add(symbol, p.ID)
+		}
+	}
+	positions := make(map[string][]string, len(sets))
+	for symbol, ids := range sets {
+		for id := range ids {
+			positions[symbol] = append(positions[symbol], id)
+		}
+		sort.Strings(positions[symbol])
+	}
+	return positions
+}
+
+func (s *bookSegment) gateTokenLocked(symbol string) *gateCheckToken {
+	if s.gateTokens == nil {
+		s.gateTokens = make(map[string]*gateCheckToken)
+	}
+	if s.gateTokens[symbol] == nil {
+		s.gateTokens[symbol] = &gateCheckToken{}
+	}
+	return s.gateTokens[symbol]
+}
+
+func (s *bookSegment) completenessSnapshot(symbol string) gateCheckSnapshot {
 	s.segMu.Lock()
 	defer s.segMu.Unlock()
-	for sym := range s.bySymbol {
-		s.reconciled[sym] = true
-	}
-	for sym := range s.pendingPos {
-		s.reconciled[sym] = true
-	}
+	return gateCheckSnapshot{ids: s.activePositionsLocked()[symbol], token: s.gateTokenLocked(symbol)}
 }
 
-// resetReconciled ре-армирует гейт для всех символов с активным инвентарём (AC-EDGE-RESTORE.3: потеря
-// стрима → гейт снова закрывается до повторной сходимости).
+func (s *bookSegment) completenessSnapshots() map[string]gateCheckSnapshot {
+	s.segMu.Lock()
+	defer s.segMu.Unlock()
+	result := make(map[string]gateCheckSnapshot)
+	for symbol, ids := range s.activePositionsLocked() {
+		result[symbol] = gateCheckSnapshot{ids: ids, token: s.gateTokenLocked(symbol)}
+	}
+	return result
+}
+
+// commitCompleteness — единственный production writer true. SQL всегда завершён до segMu.
+func (s *bookSegment) commitCompleteness(symbol string, snapshot gateCheckSnapshot) {
+	s.segMu.Lock()
+	defer s.segMu.Unlock()
+	ids := s.activePositionsLocked()[symbol]
+	if snapshot.token != s.gateTokenLocked(symbol) || len(ids) != len(snapshot.ids) {
+		return
+	}
+	for i, id := range ids {
+		if id != snapshot.ids[i] {
+			return
+		}
+	}
+	s.reconciled[symbol] = true
+}
+
+func (s *bookSegment) invalidateGateLocked(symbol string) {
+	s.gateTokenLocked(symbol)
+	s.gateTokens[symbol] = &gateCheckToken{}
+	s.reconciled[symbol] = false
+}
+
+func (s *bookSegment) invalidateGate(symbol string) {
+	s.segMu.Lock()
+	defer s.segMu.Unlock()
+	s.invalidateGateLocked(symbol)
+}
+
+// resetReconciled инвалидирует и уже закрытые gates, в том числе проверки опустевшего inventory.
 func (s *bookSegment) resetReconciled() {
 	s.segMu.Lock()
 	defer s.segMu.Unlock()
-	for sym := range s.bySymbol {
-		s.reconciled[sym] = false
+	symbols := make(map[string]struct{})
+	for symbol := range s.activePositionsLocked() {
+		symbols[symbol] = struct{}{}
 	}
-	for sym := range s.pendingPos {
-		s.reconciled[sym] = false
+	for symbol := range s.bySymbol {
+		symbols[symbol] = struct{}{}
+	}
+	for symbol := range s.gateTokens {
+		symbols[symbol] = struct{}{}
+	}
+	for symbol := range symbols {
+		s.invalidateGateLocked(symbol)
 	}
 }
 

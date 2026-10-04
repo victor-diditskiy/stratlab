@@ -26,12 +26,12 @@ func TestDB_Recovery_ReconcilesTradesPersist(t *testing.T) {
 	trades := store.NewTradeStore(db)
 	ctx := context.Background()
 
-	robot, err := st.Robots.CreateOrGetByName(ctx, &store.Robot{
+	robot, err := st.Robots.CreateOrGetByName(ctx, "account-1", &store.Robot{
 		Name: "db-recovery-" + uuid.NewString()[:8], StrategyType: "FuturesUniversalClassic",
 		Symbol: testSymbol, Status: store.RobotStatusRunning,
 	})
 	require.NoError(t, err)
-	run, err := st.Runs.AcquireRun(ctx, robot.ID, "", 0, nowUTC())
+	run, err := st.Runs.AcquireRun(ctx, "account-1", robot.ID, "", 0, nowUTC())
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		_, _ = db.Exec(`DELETE FROM finam_trades WHERE position_id IN (SELECT id FROM finam_positions WHERE robot_id=$1)`, robot.ID)
@@ -39,7 +39,7 @@ func TestDB_Recovery_ReconcilesTradesPersist(t *testing.T) {
 		_, _ = db.Exec(`DELETE FROM position_events WHERE position_id IN (SELECT id FROM finam_positions WHERE robot_id=$1)`, robot.ID)
 		_, _ = db.Exec(`DELETE FROM finam_positions WHERE robot_id=$1`, robot.ID)
 		_, _ = db.Exec(`DELETE FROM robot_runs WHERE id=$1`, run.ID)
-		_ = st.Robots.Delete(ctx, robot.ID)
+		_ = st.Robots.Delete(ctx, "account-1", robot.ID)
 	})
 
 	// Закрытая позиция с обеими заявками и сигнальными ценами (персист прямым созданием).
@@ -49,7 +49,7 @@ func TestDB_Recovery_ReconcilesTradesPersist(t *testing.T) {
 		Exchange: "finam", OpenOrderID: ptrStr("o-open-rec"), CloseOrderID: ptrStr("o-close-rec"),
 		SignalEntryPrice: &entry, SignalExitPrice: &exit,
 	}
-	require.NoError(t, positions.CreatePosition(ctx, p))
+	require.NoError(t, positions.CreatePosition(ctx, "account-1", p))
 	// CreatePosition персистит только open_order_id/signal_entry_price; закрытая позиция получает
 	// close_order_id/signal_exit_price в проде через MarkClosing/ClosePosition. Здесь симулируем переход
 	// в closed с проставлением этих полей (как сделал бы штатный путь до «рестарта»).
@@ -63,8 +63,10 @@ func TestDB_Recovery_ReconcilesTradesPersist(t *testing.T) {
 	lo.addOrderFilled(p.ID, "o-open-rec", "BUY", 5)
 	lo.addOrderFilled(p.ID, "o-close-rec", "SELL", 5)
 
-	book := NewPositionBook(positions, lo, dbOrdersReader{}, testRisk(), nil, zap.NewNop())
-	book.SetTradeStore(trades)
+	persistTradeFixtureIdentities(t, db, p, lo)
+
+	book := NewPositionBook("account-1", BindPositionStore("account-1", positions), lo, dbOrdersReader{}, testRisk(), nil, zap.NewNop())
+	book.SetTradeStore(BindTradesStore("account-1", trades))
 
 	// Источник трейдов счёта (адаптер GetTrades + конвертация AccountTrade→TradeEvent в DI фазы 6 сделал бы
 	// то же самое): сделки входа и выхода по метке.
@@ -76,15 +78,15 @@ func TestDB_Recovery_ReconcilesTradesPersist(t *testing.T) {
 	}
 	book.SetTradesReader(src)
 
-	require.NoError(t, book.ReconcileFromTrades(ctx, "acc-1"))
+	require.NoError(t, book.ReconcileFromTrades(ctx, "account-1"))
 
 	// Трейды персистнуты в finam_trades.
-	tr, err := trades.FindByPositionID(ctx, p.ID)
+	tr, err := trades.FindByPositionID(ctx, "account-1", p.ID)
 	require.NoError(t, err)
 	require.Len(t, tr, 3, "восстановленные сделки в трейд-ленте")
 
 	// Агрегаты пересчитаны в БД на догоне.
-	got, err := positions.GetPositionByID(ctx, p.ID)
+	got, err := positions.GetPositionByID(ctx, "account-1", p.ID)
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	require.NotNil(t, got.EntryFillPrice)
@@ -95,4 +97,42 @@ func TestDB_Recovery_ReconcilesTradesPersist(t *testing.T) {
 	require.NotNil(t, got.SlippageEntry)
 	require.InDelta(t, 0.6, *got.SlippageEntry, 1e-6, "|entry_fill − signal_entry|")
 	require.NotNil(t, got.SlippageExit)
+}
+
+// t63R12LegacyFixture создаёт настоящую pre-D1 history; миграции сами классифицируют unknown.
+func t63R12LegacyFixture(t *testing.T, raw string, refsOnly bool, options ...bool) (string, string, string, string, string) {
+	t.Helper()
+	db, dsn := t63R11PositionDB(t)
+	robot, a, b, c, unknown := uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString(), uuid.NewString()
+	_, err := db.Exec(`INSERT INTO robots(id,name,strategy_type,symbol,exchange,status) VALUES($1,'r12-legacy','test','X','test','stopped')`, robot)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO finam_positions(id,robot_id,symbol,side,status,exchange,profit,open_order_id) VALUES
+	($1,$5,'X','BUY','open','test',777,$6),($2,$5,'B','BUY','open','test',222,'B-O'),
+	($3,$5,'X','BUY','closed','test',333,'C-O'),($4,$5,'B','BUY','closed','test',444,'closed-unknown')`, a, b, c, unknown, robot, raw)
+	require.NoError(t, err)
+	sourcePosition := a
+	if refsOnly {
+		sourcePosition = unknown
+	}
+	_, err = db.Exec(`INSERT INTO finam_orders(order_id,exec_id,robot_id,position_id,side,symbol,quantity,filled_quantity) VALUES
+	($1,NULL,$2,$3,'BUY','X',2,1.25),('B-O','B-E',$2,$4,'BUY','B',2,1.5),
+	('C-O','C-E',$2,$5,'BUY','X',2,2),('closed-unknown',NULL,$2,$6,'BUY','B',2,1)`, raw, robot, sourcePosition, b, c, unknown)
+	require.NoError(t, err)
+	if len(options) > 0 && options[0] {
+		_, err = db.Exec(`UPDATE finam_orders SET exec_id='' WHERE order_id=$1`, raw)
+		require.NoError(t, err)
+	}
+	if len(options) > 1 && options[1] {
+		_, err = db.Exec(`INSERT INTO finam_orders(order_id,exec_id,robot_id,position_id,side,symbol,quantity,filled_quantity) VALUES('Y','known-E',$1,$2,'BUY','X',2,1)`, robot, a)
+		require.NoError(t, err)
+	}
+	t63R11PositionMigrate(t, dsn, "20261002000001")
+	if refsOnly {
+		_, err = db.Exec(`UPDATE finam_positions SET open_order_identity_id=(SELECT identity_id FROM finam_orders WHERE source_order_id=$1) WHERE id=$2`, raw, a)
+		require.NoError(t, err)
+		var count int
+		require.NoError(t, db.QueryRow(`SELECT count(*) FROM finam_orders WHERE position_id=$1 AND legacy_identity_unresolved`, a).Scan(&count))
+		require.Zero(t, count)
+	}
+	return dsn, robot, a, b, c
 }

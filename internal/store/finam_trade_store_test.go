@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -39,30 +38,40 @@ func setupTradeTestDB(t *testing.T) (*sql.DB, func()) {
 	return db, cleanup
 }
 
+func createTradeParents(t *testing.T, db *sql.DB, ctx context.Context, name string) (*Robot, *FinamPosition) {
+	t.Helper()
+	stores := NewStore(db)
+	robot := insertRobot(t, ctx, stores, name)
+	position := &FinamPosition{
+		RobotID: robot.ID, Symbol: "CRU6@RTSX", Side: "BUY", Status: PositionStatusOpen,
+		OpenedAt: time.Now().UTC(), Exchange: "finam",
+	}
+	require.NoError(t, NewPositionStore(db).CreatePosition(ctx, t63TestAccountID, position))
+	return robot, position
+}
+
 // TestTradeStore_Insert_And_FindByPositionID — вставка трейда и выборка по position_id (AC-HAPPY.3):
 // трейд пишется с положенными колонками; FindByPositionID отдаёт его упорядоченно.
 func TestTradeStore_Insert_And_FindByPositionID(t *testing.T) {
-	db, cleanup := setupTradeTestDB(t)
+	db, cleanup := setupRobotInfraTestDB(t)
 	defer cleanup()
 
 	stores := NewTradeStore(db)
 	ctx := context.Background()
-	robotID := uuid.NewString()
-	positionID := uuid.NewString()
-	runID := uuid.NewString()
+	robot, position := createTradeParents(t, db, ctx, "trade-insert")
 	at := time.Now().UTC().Truncate(time.Microsecond)
 
 	tk := &FinamTrade{
-		TradeID: "tr-1", OrderID: "o-1", PositionID: positionID,
-		Comment: "r:p:BUY", RobotID: &robotID, RunID: &runID,
+		TradeID: "tr-1", OrderID: "o-1", PositionID: position.ID,
+		Comment: "r:p:BUY", RobotID: &robot.ID,
 		Symbol: "CRU6@RTSX", Side: "BUY", Price: 123.45,
 		Size: decimal.NewFromFloat(2.5), TransactAt: at,
 	}
-	inserted, err := stores.Insert(ctx, tk)
+	inserted, err := stores.Insert(ctx, t63TestAccountID, tk)
 	require.NoError(t, err)
 	assert.True(t, inserted, "первая вставка трейда должна пройти")
 
-	got, err := stores.FindByPositionID(ctx, positionID)
+	got, err := stores.FindByPositionID(ctx, t63TestAccountID, position.ID)
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	assert.Equal(t, "tr-1", got[0].TradeID)
@@ -76,7 +85,7 @@ func TestTradeStore_Insert_And_FindByPositionID(t *testing.T) {
 // always NOT NULL и проиндексирован (пересчёт/восстановление выбирают по позиции; VWAP-выборка эффективна).
 // Проверяем по схеме (pg_attribute/pg_index) — тип «integration / сборка миграции».
 func TestTradeStore_TradesSchema_Invariants(t *testing.T) {
-	db, cleanup := setupTradeTestDB(t)
+	db, cleanup := setupRobotInfraTestDB(t)
 	defer cleanup()
 
 	// position_id NOT NULL (AC-EDGE.12 — строк без позиции нет).
@@ -111,24 +120,24 @@ func TestTradeStore_DuplicateTradeID_NoDuplicate(t *testing.T) {
 
 	stores := NewTradeStore(db)
 	ctx := context.Background()
-	robotID := uuid.NewString()
-	positionID := uuid.NewString()
+	robot, position := createTradeParents(t, db, ctx, "trade-duplicate")
+	transactAt := time.Now().UTC()
 
 	mk := func() *FinamTrade {
 		return &FinamTrade{
-			TradeID: "tr-dup", OrderID: "o-1", PositionID: positionID,
-			RobotID: &robotID, Symbol: "CRU6@RTSX", Side: "BUY",
-			Price: 100, Size: decimal.NewFromInt(1), TransactAt: time.Now().UTC(),
+			TradeID: "tr-dup", OrderID: "o-1", PositionID: position.ID,
+			RobotID: &robot.ID, Symbol: "CRU6@RTSX", Side: "BUY",
+			Price: 100, Size: decimal.NewFromInt(1), TransactAt: transactAt,
 		}
 	}
-	inserted, err := stores.Insert(ctx, mk())
+	inserted, err := stores.Insert(ctx, t63TestAccountID, mk())
 	require.NoError(t, err)
 	assert.True(t, inserted)
-	inserted, err = stores.Insert(ctx, mk())
+	inserted, err = stores.Insert(ctx, t63TestAccountID, mk())
 	require.NoError(t, err)
 	assert.False(t, inserted, "повторный trade_id не создаёт дубль (DO NOTHING)")
 
-	got, err := stores.FindByPositionID(ctx, positionID)
+	got, err := stores.FindByPositionID(ctx, t63TestAccountID, position.ID)
 	require.NoError(t, err)
 	assert.Len(t, got, 1, "в позиции одна строка, несмотря на две вставки")
 }

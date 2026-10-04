@@ -6,23 +6,25 @@ import (
 	"github.com/pkg/errors"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/finam-downloader/internal/types"
 )
 
 // RobotService — сервис жизненного цикла робота в реестре (R1, AC-HAPPY.1/2/3, AC-EDGE.8).
 type RobotService struct {
-	robots *store.RobotStore
+	accountID string
+	robots    *store.RobotStore
 }
 
 // NewRobotService создаёт RobotService.
-func NewRobotService(robots *store.RobotStore) *RobotService {
-	return &RobotService{robots: robots}
+func NewRobotService(accountID string, robots *store.RobotStore) *RobotService {
+	return &RobotService{accountID: accountID, robots: robots}
 }
 
 // ListRunning читает ЖЕЛАЕМОЕ состояние реестра целиком (как running, так и stopped/error/
 // pending_stop) — супервизор классифицирует по Status (AC-ERR.7, R3). Это мост к RobotStore.List;
 // транзиентный сбой чтения супервизор обрабатывает как warn + skip-тик.
 func (s *RobotService) ListRunning(ctx context.Context) ([]*store.Robot, error) {
-	robots, err := s.robots.List(ctx)
+	robots, err := s.robots.List(ctx, s.accountID)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to list robots (desired state)")
 	}
@@ -31,8 +33,8 @@ func (s *RobotService) ListRunning(ctx context.Context) ([]*store.Robot, error) 
 
 // EnsureRunning выполняет саморегистрацию робота (find-or-create по name) и переводит его
 // в статус running, синхронизируя стратегию/символ/биржу/конфиг. Повторный запуск того же
-// name не создаёт дубликат (AC-HAPPY.2). Конфиг применяется из уже валидированного RobotConfig —
-// невалидный конфиг не доходит сюда (AC-EDGE.8, AC-ERR.5).
+// name не создаёт дубликат (AC-HAPPY.2). Конфиг и принадлежность счёту проверяются
+// до чтения реестра и любых изменений (AC-EDGE.8, AC-ERR.5).
 //
 // Уважение ручного стопа (AC-HAPPY.2/17): НЕ перезаписывает статусом running существующего робота со
 // статусом stopped/error/pending_stop. Seed (Q1, фаза 5) не должен «воскрешать» робота, остановленного
@@ -46,6 +48,15 @@ func (s *RobotService) ListRunning(ctx context.Context) ([]*store.Robot, error) 
 // желаемое состояние снова running, супервизор поднимет робота. Состояние stopped/error/pending_stop
 // (ручной стоп/сбой) сохраняется и не воскрешается.
 func (s *RobotService) EnsureRunning(ctx context.Context, rc *RobotConfig) (*store.Robot, error) {
+	if err := types.ValidateAccountID(s.accountID); err != nil {
+		return nil, err
+	}
+	if err := rc.Validate(); err != nil {
+		return nil, errors.Wrap(err, "invalid robot config")
+	}
+	if rc.AccountID != s.accountID {
+		return nil, &types.OwnerMismatchError{Entity: "robot config account"}
+	}
 	configJSON, err := rc.ConfigJSON()
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to marshal robot strategy config")
@@ -53,7 +64,7 @@ func (s *RobotService) EnsureRunning(ctx context.Context, rc *RobotConfig) (*sto
 
 	// Робот со стоп-статусом не воскрешается: вернуть существующий как есть. terminated СЮДА НЕ входит —
 	// он восстанавливается перезапуском рантайма, см. комментарий на EnsureRunning.
-	existing, err := s.robots.GetByName(ctx, rc.Name)
+	existing, err := s.robots.GetByName(ctx, s.accountID, rc.Name)
 	if err != nil {
 		return nil, errors.Wrap(err, "robot lookup failed")
 	}
@@ -61,7 +72,8 @@ func (s *RobotService) EnsureRunning(ctx context.Context, rc *RobotConfig) (*sto
 		return existing, nil
 	}
 
-	robot, err := s.robots.CreateOrGetByName(ctx, &store.Robot{
+	robot, err := s.robots.CreateOrGetByName(ctx, s.accountID, &store.Robot{
+		AccountID:    s.accountID,
 		Name:         rc.Name,
 		StrategyType: rc.StrategyType,
 		Symbol:       rc.Symbol,
@@ -93,7 +105,7 @@ func isStopStatus(st store.RobotStatus) bool {
 // Используется супервизором на аварийном терме при остатке бюджета: робот продолжает ретраить с
 // желаемым running, а оператор видит причину краха в last_error. Отличается от MarkError (смена status).
 func (s *RobotService) UpdateLastError(ctx context.Context, robotID, message string) error {
-	if err := s.robots.UpdateLastError(ctx, robotID, message); err != nil {
+	if err := s.robots.UpdateLastError(ctx, s.accountID, robotID, message); err != nil {
 		return errors.Wrapf(err, "failed to update robot %s last_error", robotID)
 	}
 	return nil
@@ -101,7 +113,7 @@ func (s *RobotService) UpdateLastError(ctx context.Context, robotID, message str
 
 // MarkError переводит робота в статус error с текстом ошибки (R1.3, AC-ERR.1/4/5/...).
 func (s *RobotService) MarkError(ctx context.Context, robotID, message string) error {
-	if err := s.robots.UpdateStatus(ctx, robotID, store.RobotStatusError, &message); err != nil {
+	if err := s.robots.UpdateStatus(ctx, s.accountID, robotID, store.RobotStatusError, &message); err != nil {
 		return errors.Wrapf(err, "failed to mark robot %s error", robotID)
 	}
 	return nil
@@ -109,7 +121,7 @@ func (s *RobotService) MarkError(ctx context.Context, robotID, message string) e
 
 // MarkStopped переводит робота в статус stopped (штатный выход — ручной стоп/бизнес-стоп; не воскрешается).
 func (s *RobotService) MarkStopped(ctx context.Context, robotID string) error {
-	if err := s.robots.UpdateStatus(ctx, robotID, store.RobotStatusStopped, nil); err != nil {
+	if err := s.robots.UpdateStatus(ctx, s.accountID, robotID, store.RobotStatusStopped, nil); err != nil {
 		return errors.Wrapf(err, "failed to mark robot %s stopped", robotID)
 	}
 	return nil
@@ -120,7 +132,7 @@ func (s *RobotService) MarkStopped(ctx context.Context, robotID string) error {
 // рантайма (seed/EnsureRunning → CreateOrGetByName или супервизор при reconcile terminated). Оставляет
 // last_error пустым (стоп штатный).
 func (s *RobotService) MarkTerminated(ctx context.Context, robotID string) error {
-	if err := s.robots.UpdateStatus(ctx, robotID, store.RobotStatusTerminated, nil); err != nil {
+	if err := s.robots.UpdateStatus(ctx, s.accountID, robotID, store.RobotStatusTerminated, nil); err != nil {
 		return errors.Wrapf(err, "failed to mark robot %s terminated", robotID)
 	}
 	return nil
@@ -130,7 +142,7 @@ func (s *RobotService) MarkTerminated(ctx context.Context, robotID string) error
 // при reconcile). Используется только при подъёме робота, завершившегося в terminated: желаемое
 // состояние в БД приводится в соответствие с фактом запуска. Оставляет last_error пустым.
 func (s *RobotService) MarkRunning(ctx context.Context, robotID string) error {
-	if err := s.robots.UpdateStatus(ctx, robotID, store.RobotStatusRunning, nil); err != nil {
+	if err := s.robots.UpdateStatus(ctx, s.accountID, robotID, store.RobotStatusRunning, nil); err != nil {
 		return errors.Wrapf(err, "failed to mark robot %s running", robotID)
 	}
 	return nil

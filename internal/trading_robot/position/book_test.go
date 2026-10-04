@@ -16,13 +16,14 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/risk_management"
+	"github.com/victor-diditskiy/finam-downloader/internal/types"
 )
 
 // newTestBook собирает книгу с сегментом робота robot-1 и фейками store/localOrders/orders.
 // В T-22 книга не держит шину (T-22: сегмент отдаёт request воркеру, а не публикует).
 func newTestBook() (*bookSegment, *fakePositions) {
 	positions := newFakePositions()
-	book := NewPositionBook(positions, newFakeLocalOrders(), newFakeOrders(), testRisk(), nil, zap.NewNop())
+	book := NewPositionBook("account-1", positions, newFakeLocalOrders(), newFakeOrders(), testRisk(), nil, zap.NewNop())
 	book.SetTradeStore(newFakeTrades())
 	seg := book.Segment("robot-1")
 	seg.SetRunID("run-1")
@@ -31,7 +32,7 @@ func newTestBook() (*bookSegment, *fakePositions) {
 
 // newTestBookFull собирает книгу с конкретными фейками и трейд-лентой (для restore/apply-тестов).
 func newTestBookFull(positions *fakePositions, lo *fakeLocalOrders, fo *fakeOrders) *bookSegment {
-	book := NewPositionBook(positions, lo, fo, testRisk(), nil, zap.NewNop())
+	book := NewPositionBook("account-1", positions, lo, fo, testRisk(), nil, zap.NewNop())
 	book.SetTradeStore(newFakeTrades())
 	seg := book.Segment("robot-1")
 	seg.SetRunID("run-1")
@@ -103,7 +104,7 @@ func TestPositionSizeMetric_ApplyTradeWithoutHeldMutationDoesNotWrite(t *testing
 	metrics := &positionSizeMetricsSpy{}
 	seg.book.SetPositionMetrics(metrics)
 
-	require.NoError(t, seg.book.ApplyTrade(context.Background(), &events.TradeEvent{
+	require.NoError(t, seg.book.ApplyTrade(context.Background(), &events.TradeEvent{AccountID: "account-1",
 		TradeID: "external-trade", OrderID: "external-order", Comment: "manual",
 	}))
 	require.Empty(t, metrics.values, "ApplyTrade без мутации held-state не является вторым автором gauge")
@@ -144,7 +145,7 @@ func TestBook_OpenAcceptedLeavesOpening(t *testing.T) {
 
 	// Применить «принятый» результат: позиция остаётся opening в каноне сегмента (не open).
 	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{
-		RequestID: reqID, OrderID: "o-1", Success: true,
+		RequestID: reqID, OrderID: "o-1", OrderRef: testOrderRef("o-1"), Success: true,
 	}))
 	p := seg.GetPosition(testSymbol)
 	require.NotNil(t, p)
@@ -163,7 +164,7 @@ func TestBook_CloseByOpeningRejectedNoPosition(t *testing.T) {
 	_, _, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, reqOpen))
 	require.NoError(t, err)
 	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{
-		RequestID: reqOpen, OrderID: "o-1", Success: true,
+		RequestID: reqOpen, OrderID: "o-1", OrderRef: testOrderRef("o-1"), Success: true,
 	}))
 	opening := seg.GetPosition(testSymbol)
 	require.NotNil(t, opening)
@@ -200,7 +201,7 @@ func TestBook_IntraRobotOrder(t *testing.T) {
 // (AC-EDGE.1): межроботного конфликта нет.
 func TestBook_TwoRobotsSameSymbol(t *testing.T) {
 	positions := newFakePositions()
-	book := NewPositionBook(positions, newFakeLocalOrders(), newFakeOrders(), testRisk(), nil, zap.NewNop())
+	book := NewPositionBook("account-1", positions, newFakeLocalOrders(), newFakeOrders(), testRisk(), nil, zap.NewNop())
 	segA := book.Segment("robot-a")
 	segA.SetRunID("run-a")
 	segB := book.Segment("robot-b")
@@ -210,10 +211,10 @@ func TestBook_TwoRobotsSameSymbol(t *testing.T) {
 	ra, rb := uuid.New(), uuid.New()
 	_, _, err := segA.HandleStrategySignal(ctx, openSignal(testSymbol, ra))
 	require.NoError(t, err)
-	require.NoError(t, segA.HandleExecutionResult(ctx, &events.ExecutionResult{RequestID: ra, OrderID: "oa", Success: true}))
+	require.NoError(t, segA.HandleExecutionResult(ctx, &events.ExecutionResult{RequestID: ra, OrderID: "oa", OrderRef: testOrderRef("oa"), Success: true}))
 	_, _, err = segB.HandleStrategySignal(ctx, openSignal(testSymbol, rb))
 	require.NoError(t, err)
-	require.NoError(t, segB.HandleExecutionResult(ctx, &events.ExecutionResult{RequestID: rb, OrderID: "ob", Success: true}))
+	require.NoError(t, segB.HandleExecutionResult(ctx, &events.ExecutionResult{RequestID: rb, OrderID: "ob", OrderRef: testOrderRef("ob"), Success: true}))
 
 	pa, pb := segA.GetPosition(testSymbol), segB.GetPosition(testSymbol)
 	require.NotNil(t, pa)
@@ -229,7 +230,7 @@ func TestBook_RejectDuplicateOpen(t *testing.T) {
 	reqOpen := uuid.New()
 	_, _, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, reqOpen))
 	require.NoError(t, err)
-	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{RequestID: reqOpen, OrderID: "o-1", Success: true}))
+	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{RequestID: reqOpen, OrderID: "o-1", OrderRef: testOrderRef("o-1"), Success: true}))
 	// Stream-событие снимает гейт reconciled (AC-EDGE-RESTORE.1) — открытие блокируется частным гейтом held.
 	seg.markReconciled(testSymbol)
 
@@ -263,7 +264,7 @@ func TestBook_CloseRejectNoPositionAndMismatch(t *testing.T) {
 	reqOpen := uuid.New()
 	_, _, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, reqOpen))
 	require.NoError(t, err)
-	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{RequestID: reqOpen, OrderID: "o-1", Success: true}))
+	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{RequestID: reqOpen, OrderID: "o-1", OrderRef: testOrderRef("o-1"), Success: true}))
 	// Stream-событие снимает гейт reconciled (AC-EDGE-RESTORE.1) — закрытие проверяет частный гейт no_position.
 	seg.markReconciled(testSymbol)
 	open := seg.GetPosition(testSymbol)
@@ -483,7 +484,7 @@ func TestBook_ApplyOpenReadErrorCritical(t *testing.T) {
 	_, _, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, reqID))
 	require.NoError(t, err)
 	positions.failGetByID = errors.New("db down")
-	require.Error(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{RequestID: reqID, OrderID: "o", Success: true}))
+	require.Error(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{RequestID: reqID, OrderID: "o", OrderRef: testOrderRef("o"), Success: true}))
 }
 
 // TestBook_GetOrdersErrorReturnsError — сбой GetOrders при восстановлении (AC-ERR.2).
@@ -515,7 +516,7 @@ func TestBook_UnknownIntentRejected(t *testing.T) {
 // newTestBookRisk собирает книгу с произвольным риск-слоем сегмента робота robot-1.
 func newTestBookRisk(risk risk_management.RiskManager) (*bookSegment, *fakePositions) {
 	positions := newFakePositions()
-	book := NewPositionBook(positions, newFakeLocalOrders(), newFakeOrders(), risk, nil, zap.NewNop())
+	book := NewPositionBook("account-1", positions, newFakeLocalOrders(), newFakeOrders(), risk, nil, zap.NewNop())
 	book.SetTradeStore(newFakeTrades())
 	seg := book.Segment("robot-1")
 	seg.SetRunID("run-1")
@@ -649,7 +650,7 @@ func TestBook_OpeningHeldBlocksOpen(t *testing.T) {
 	reqOpen := uuid.New()
 	_, _, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, reqOpen))
 	require.NoError(t, err)
-	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{RequestID: reqOpen, OrderID: "o-1", Success: true}))
+	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{RequestID: reqOpen, OrderID: "o-1", OrderRef: testOrderRef("o-1"), Success: true}))
 	require.Equal(t, store.PositionStatusOpening, seg.GetPosition(testSymbol).Status)
 
 	// Stream-событие по метке робота снимает гейт reconciled (AC-EDGE-RESTORE.1) — далее открытие
@@ -672,7 +673,7 @@ func TestBook_SingleAuthorWorkerNoFill(t *testing.T) {
 	reqOpen := uuid.New()
 	_, _, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, reqOpen))
 	require.NoError(t, err)
-	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{RequestID: reqOpen, OrderID: "o-1", Success: true}))
+	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{RequestID: reqOpen, OrderID: "o-1", OrderRef: testOrderRef("o-1"), Success: true}))
 	require.Zero(t, positions.countMarkOpen, "воркер не пишет open (single-author, AC-ERR-OPEN.2)")
 
 	// Закрытие: success («принято») НЕ вызывает ClosePosition.
@@ -680,7 +681,7 @@ func TestBook_SingleAuthorWorkerNoFill(t *testing.T) {
 	reqClose := uuid.New()
 	_, _, err = seg.HandleStrategySignal(ctx, closeSig(reqClose, open.ID))
 	require.NoError(t, err)
-	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{RequestID: reqClose, OrderID: "o-2", Success: true}))
+	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{RequestID: reqClose, OrderID: "o-2", OrderRef: testOrderRef("o-2"), Success: true}))
 	require.Zero(t, positions.countClose, "воркер не пишет closed (single-author, AC-ERR-OPEN.2)")
 	require.Zero(t, positions.countMarkOpen)
 }
@@ -702,7 +703,7 @@ func (g *stubLastDayGate) IsLastDayOfAppeal(symbol string, _ time.Time) (bool, e
 func TestBook_OpenRejectedOnLastDay(t *testing.T) {
 	positions := newFakePositions()
 	gate := &stubLastDayGate{lastDay: true}
-	book := NewPositionBook(positions, newFakeLocalOrders(), newFakeOrders(), testRisk(), gate, zap.NewNop())
+	book := NewPositionBook("account-1", positions, newFakeLocalOrders(), newFakeOrders(), testRisk(), gate, zap.NewNop())
 	seg := book.Segment("robot-1")
 
 	req, oc, err := seg.HandleStrategySignal(context.Background(), openSignal(testSymbol, uuid.New()))
@@ -717,7 +718,7 @@ func TestBook_OpenRejectedOnLastDay(t *testing.T) {
 func TestBook_OpenAllowedNotLastDay(t *testing.T) {
 	positions := newFakePositions()
 	gate := &stubLastDayGate{lastDay: false}
-	book := NewPositionBook(positions, newFakeLocalOrders(), newFakeOrders(), testRisk(), gate, zap.NewNop())
+	book := NewPositionBook("account-1", positions, newFakeLocalOrders(), newFakeOrders(), testRisk(), gate, zap.NewNop())
 	seg := book.Segment("robot-1")
 
 	req, oc, err := seg.HandleStrategySignal(context.Background(), openSignal(testSymbol, uuid.New()))
@@ -729,7 +730,7 @@ func TestBook_OpenAllowedNotLastDay(t *testing.T) {
 func TestBook_OpenFailOpenWhenGateError(t *testing.T) {
 	positions := newFakePositions()
 	gate := &stubLastDayGate{err: errors.New("securities db down")}
-	book := NewPositionBook(positions, newFakeLocalOrders(), newFakeOrders(), testRisk(), gate, zap.NewNop())
+	book := NewPositionBook("account-1", positions, newFakeLocalOrders(), newFakeOrders(), testRisk(), gate, zap.NewNop())
 	seg := book.Segment("robot-1")
 
 	req, oc, err := seg.HandleStrategySignal(context.Background(), openSignal(testSymbol, uuid.New()))
@@ -739,11 +740,43 @@ func TestBook_OpenFailOpenWhenGateError(t *testing.T) {
 }
 
 func TestBook_LastDayGateNil(t *testing.T) {
-	seg, positions := newTestBook() // NewPositionBook(..., nil, ...) — предохранитель отключён
+	seg, positions := newTestBook() // NewPositionBook("account-1", ..., nil, ...) — предохранитель отключён
 
 	req, oc, err := seg.HandleStrategySignal(context.Background(), openSignal(testSymbol, uuid.New()))
 	require.NoError(t, err)
 	require.NotNil(t, req, "nil-гейт — предохранитель отключён, открытие проходит")
 	require.True(t, oc.Published)
 	require.NotEmpty(t, positions.pos, "draft создаётся (предохранитель не блокирует)")
+}
+
+func TestT63_AC_SEC_006_Component(t *testing.T) {
+	positions := newFakePositions()
+	book := NewPositionBook("account-a", positions, newFakeLocalOrders(), newFakeOrders(), testRisk(), nil, zap.NewNop())
+	book.Segment("robot-a")
+	before := len(book.segments)
+
+	err := book.ApplyOrderState(context.Background(), events.OrderStateEvent{
+		AccountID: "account-b", OrderID: "foreign-order", Comment: "robot-b:position-b:BUY",
+		Status: orders.OrderStatus_ORDER_STATUS_FILLED,
+	})
+	require.ErrorIs(t, err, types.ErrOwnerMismatch)
+	require.Len(t, book.segments, before)
+	require.Empty(t, positions.pos)
+}
+
+func TestT63_AC_NFR_002_Unit(t *testing.T) {
+	positions := newFakePositions()
+	book := NewPositionBook("account-a", positions, newFakeLocalOrders(), newFakeOrders(), testRisk(), nil, zap.NewNop())
+	book.Segment("robot-a")
+	before := len(book.segments)
+
+	for i := 0; i < 128; i++ {
+		err := book.ApplyOrderState(context.Background(), events.OrderStateEvent{
+			AccountID: "account-b", OrderID: uuid.NewString(), Comment: uuid.NewString() + ":position:BUY",
+			Status: orders.OrderStatus_ORDER_STATUS_FILLED,
+		})
+		require.ErrorIs(t, err, types.ErrOwnerMismatch)
+	}
+	require.Len(t, book.segments, before)
+	require.Empty(t, positions.pos)
 }

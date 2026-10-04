@@ -191,6 +191,12 @@ func NewRunner(deps RunnerDeps) *Runner {
 // пользуется. Любая ошибка шага — фатальный сбой старта: выполняется локальный rollback (cancel +
 // facade.Stop), движок/стрим не остаются висеть.
 func (r *Runner) Start(ctx context.Context, robot *store.Robot, runID string) (err error) {
+	if robot == nil {
+		return errors.New("runner: robot is nil")
+	}
+	if r.deps.AccountID == "" || robot.AccountID == "" || robot.AccountID != r.deps.AccountID {
+		return errors.Errorf("runner: robot account %q does not match process account %q", robot.AccountID, r.deps.AccountID)
+	}
 	r.robotID = robot.ID
 	r.symbol = robot.Symbol
 	r.runID = runID

@@ -28,6 +28,7 @@ import (
 
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/finam-downloader/internal/types"
 )
 
 // workerBus — очередь+воркер робота (реализуется *events.AsyncBus). Фасад владеет воркером/очередью
@@ -203,7 +204,9 @@ func (f *RobotPositionFacade) LoadHeld(ctx context.Context, symbol string) error
 		rec.PositionRestoreObserve(f.robotID, time.Since(start).Seconds())
 	}()
 	if err := f.seg.LoadHeld(ctx, symbol); err != nil {
-		f.escalate(true, err)
+		if !isIdentityRefusal(err) {
+			f.escalate(true, err)
+		}
 		return err
 	}
 	return nil
@@ -220,7 +223,9 @@ func (f *RobotPositionFacade) Restore(ctx context.Context, symbol string) error 
 		rec.PositionRestoreObserve(f.robotID, time.Since(start).Seconds())
 	}()
 	if err := f.seg.RestorePositions(ctx, f.runID, f.accountID, symbol); err != nil {
-		f.escalate(true, err)
+		if !isIdentityRefusal(err) {
+			f.escalate(true, err)
+		}
 		return err
 	}
 	return nil
@@ -235,7 +240,7 @@ func (f *RobotPositionFacade) Restore(ctx context.Context, symbol string) error 
 // критически per-робот (треб. 23) и прекращает обработку робота. Детерминированные бизнес-исходы
 // (in_flight/duplicate_open/no_position, отказ брокера AC-ERR.1) — НЕ ошибки: они применяются внутри
 // (draft→failed) и возвращаются как nil (робот жив).
-func (f *RobotPositionFacade) onStrategySignal(ctx context.Context, sig *events.StrategySignal) error {
+func (f *RobotPositionFacade) onStrategySignal(ctx context.Context, sig *events.StrategySignal) (err error) {
 	// Q5/K5: атрибуция по robotID. AsyncBus уже роутит по RobotID, но чужой/пустой фильтр остаётся
 	// (защита от бага N1/двойной регистрации): сигнал не своего робота никто не обрабатывает.
 	if sig.RobotID == "" || sig.RobotID != f.robotID {
@@ -244,6 +249,24 @@ func (f *RobotPositionFacade) onStrategySignal(ctx context.Context, sig *events.
 			zap.String("symbol", sig.Symbol), zap.Int("intent", int(sig.Intent)))
 		return nil
 	}
+	// Отказ до RPC завершает запрос без broker failure transition и fatal AsyncBus.
+	// Post-RPC Critical остаётся отдельным ExecutionResult и сюда не попадает.
+	defer func() {
+		if !isIdentityRefusal(err) {
+			return
+		}
+		f.clearPending(sig.Symbol)
+		reason := "identity_refused"
+		if errors.Is(err, types.ErrLegacyIdentityUnresolved) {
+			reason = "legacy_identity_unresolved"
+			f.seg.invalidateGate(sig.Symbol)
+		}
+		f.logger.Warn("signal identity refused", zap.String("account_id", f.accountID),
+			zap.String("robot_id", f.robotID), zap.String("position_id", sig.PositionID),
+			zap.String("reason", reason), zap.Error(err))
+		f.recordSignalRejected(sig.Symbol, reason)
+		err = nil
+	}()
 
 	// (1) Сегмент: гейты pending/duplicate_open/open_pending + валидация PositionID (N5), создание
 	// draft-позиции (треб. 10/12c), возврат готового ExecutionRequest. Критический сбой персиста
@@ -308,6 +331,9 @@ func (f *RobotPositionFacade) placeCloseWithRetry(ctx context.Context, sig *even
 			result, err = f.exec.PlaceRetry(ctx, request)
 		}
 		if err != nil { // инфра-сбой (retriable)
+			if isIdentityRefusal(err) {
+				return err
+			}
 			if attempt < closePlaceMaxAttempts-1 {
 				f.logCloseRetry(sig, request, attempt+1, err.Error())
 				if wErr := waitCloseBackoff(ctx, attempt); wErr != nil {
@@ -349,6 +375,18 @@ func (f *RobotPositionFacade) placeCloseWithRetry(ctx context.Context, sig *even
 		return f.seg.HandleExecutionResult(ctx, result)
 	}
 	return nil // недостижимо (цикл всегда возвращает внутри)
+}
+
+// isIdentityRefusal отделяет доказанный отказ операции от инфраструктурного сбоя.
+func isIdentityRefusal(err error) bool {
+	for _, kind := range []error{types.ErrInvalidScope, types.ErrOwnerMismatch,
+		types.ErrInvalidIdentity, types.ErrIdentityAmbiguous, types.ErrIdentityConflict,
+		types.ErrContentConflict, types.ErrLegacyIdentityUnresolved} {
+		if errors.Is(err, kind) {
+			return true
+		}
+	}
+	return false
 }
 
 // logCloseRetry пишет Warn о retriable-попытке близ-размещения (t-43, T-3.4/AC-EDGE.8) перед backoff,

@@ -5,6 +5,7 @@ package position
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"sync"
 	"testing"
@@ -12,17 +13,19 @@ import (
 
 	v1 "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1"
 	"github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/orders"
+	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/finam-downloader/internal/types"
 )
 
 // tradeEvent строит событие сделки (comms-метка robotID:positionID:side; orderID — биржевой id заявки).
 func tradeEvent(tradeID, orderID, comment string, price, size float64, side v1.Side) *events.TradeEvent {
-	return &events.TradeEvent{
+	return &events.TradeEvent{AccountID: "account-1",
 		TradeID: tradeID, OrderID: orderID, Comment: comment, Symbol: testSymbol, Side: side,
 		Price: price, Size: decimal.NewFromFloat(size), TransactAt: time.Now().UTC(),
 	}
@@ -60,8 +63,7 @@ func ptrFloat64(v float64) *float64 { return &v }
 
 // ——— Атрибуция (task-4.1) ———
 
-// TestApplyTrade_AttributeByOrderID — AC-HAPPY.3: приоритет order_id → localOrders; трейд сохранён с
-// position_id/robot_id/run_id из заявки. Метка отсутствует/игнорируется.
+// TestApplyTrade_AttributeByOrderID: конфликт comment/local отклоняется; без comment local attribution работает.
 func TestApplyTrade_AttributeByOrderID(t *testing.T) {
 	seg, positions := newTestBookRisk(nil)
 	lo := seg.book.localOrders.(*fakeLocalOrders)
@@ -71,7 +73,9 @@ func TestApplyTrade_AttributeByOrderID(t *testing.T) {
 	p := seedOpenPosition(t, positions, lo)
 	lo.addAttrOrder(p.ID, "o-open", "BUY", "robot-1", 5)
 
-	require.NoError(t, seg.book.ApplyTrade(ctx, tradeEvent("t-1", "o-open", "robot-1:chuzhoy:BUY", 100, 2, v1.Side_SIDE_BUY)))
+	require.ErrorIs(t, seg.book.ApplyTrade(ctx, tradeEvent("t-1", "o-open", "robot-1:chuzhoy:BUY", 100, 2, v1.Side_SIDE_BUY)), types.ErrIdentityConflict)
+	require.Nil(t, trades.byID("t-1"), "конфликт не создаёт financial fact")
+	require.NoError(t, seg.book.ApplyTrade(ctx, tradeEvent("t-1", "o-open", "", 100, 2, v1.Side_SIDE_BUY)))
 
 	stored := trades.byID("t-1")
 	require.NotNil(t, stored, "трейд сохранён")
@@ -100,8 +104,7 @@ func TestApplyTrade_AttributeByLabel(t *testing.T) {
 	require.Equal(t, "robot-1", *stored.RobotID)
 }
 
-// TestApplyTrade_AttributeLoopbackOnErr — AC-ERR.4: сбой чтения localOrders не эскалирует — фолбэк по
-// метке; трейд всё равно атрибуируется, критической ошибки нет.
+// TestApplyTrade_AttributeLoopbackOnErr: lookup outage возвращается без fallback и записи трейда.
 func TestApplyTrade_AttributeLoopbackOnErr(t *testing.T) {
 	seg, positions := newTestBook()
 	lo := seg.book.localOrders.(*fakeLocalOrders)
@@ -112,8 +115,8 @@ func TestApplyTrade_AttributeLoopbackOnErr(t *testing.T) {
 	lo.fail = assertErr{} // сбой GetOrderByID
 
 	err := seg.book.ApplyTrade(ctx, tradeEvent("t-3", "o-unknown", "robot-1:"+p.ID+":BUY", 100, 2, v1.Side_SIDE_BUY))
-	require.NoError(t, err, "AC-ERR.4: нет критической остановки при сбое чтения заявки")
-	require.NotNil(t, trades.byID("t-3"), "фолбэк по метке применил трейд")
+	require.ErrorIs(t, err, lo.fail)
+	require.Nil(t, trades.byID("t-3"), "lookup outage не разрешает fallback по метке")
 }
 
 // TestApplyTrade_ExternalIgnored — AC-EDGE.8: нерезолвимое ни по order_id, ни по метке → сторонний трейд
@@ -432,3 +435,215 @@ func TestApplyOrderAndTrade_Race(t *testing.T) {
 type assertErr struct{}
 
 func (assertErr) Error() string { return "boom" }
+
+// Счётчики покрывают derived/health side effects, не только итоговое значение metrics.
+type t63R12LensSpy struct {
+	nopTradeLens
+	calls int
+}
+
+func (s *t63R12LensSpy) TradeUnclassified(string, int)                                 { s.calls++ }
+func (s *t63R12LensSpy) TradeQualityObserve(string, string, float64, float64, float64) { s.calls++ }
+func (s *t63R12LensSpy) TradePartialEntrySet(string, bool)                             { s.calls++ }
+func (s *t63R12LensSpy) TradeUnconvergedSet(string, bool)                              { s.calls++ }
+func (s *t63R12LensSpy) TradeVolumeMismatch(string)                                    { s.calls++ }
+func (s *t63R12LensSpy) TradePersistFail(string)                                       { s.calls++ }
+
+type t63R12DerivedReads struct {
+	tradesStore
+	reads int
+}
+
+func (s *t63R12DerivedReads) FindByPositionID(ctx context.Context, id string) ([]*store.FinamTrade, error) {
+	s.reads++
+	return s.tradesStore.FindByPositionID(ctx, id)
+}
+
+type t63R12DerivedWrites struct {
+	positionStore
+	writes int
+}
+
+func (s *t63R12DerivedWrites) UpdatePositionMetrics(ctx context.Context, id string, m store.PositionMetrics) error {
+	s.writes++
+	return s.positionStore.UpdatePositionMetrics(ctx, id, m)
+}
+
+func t63R12UnknownEffects(t *testing.T) {
+	for _, emptyExec := range []bool{false, true} {
+		raw := "unknown-X"
+		for _, candidate := range []bool{false, true} {
+			name := fmt.Sprintf("empty_exec_%t_candidate_%t", emptyExec, candidate)
+			t.Run(name, func(t *testing.T) {
+				dsn, robot, a, b, _ := t63R12LegacyFixture(t, raw, false, emptyExec, candidate)
+				book, db := t63R11Book(t, dsn)
+				ctx := context.Background()
+				identity := store.NewOrderIdentityStore(db)
+				ordersStore := store.NewOrderStore(db)
+				_, err := db.Exec(`UPDATE finam_positions SET status='closed' WHERE id=$1`, a)
+				require.NoError(t, err)
+				before := t63R11PositionSource(t, db)
+				reads := &t63R12DerivedReads{tradesStore: book.trades}
+				writes := &t63R12DerivedWrites{positionStore: book.positions}
+				metrics := &t63R12LensSpy{}
+				book.trades = reads
+				book.positions = writes
+				book.SetTradeLensMetrics(metrics)
+				health, fatal := 0, 0
+				book.SetOnTradeLensHealthy(func() { health++ })
+				book.SetOnCriticalTrade(func(error) { fatal++ })
+				book.SetOnFatalPersist(func(error) { fatal++ })
+				pairs := [][2]string{{"Y", raw}, {raw, "Z"}}
+				for _, pair := range pairs {
+					// NULL/empty exec не разрешает угадать тип source raw даже при готовом typed candidate.
+					_, err = identity.LookupKnownOrder(ctx, "1993176", pair[0], pair[1])
+					require.ErrorIs(t, err, types.ErrLegacyIdentityUnresolved)
+					_, err = identity.RecordEvidence(ctx, store.OrderEvidence{AccountID: "1993176", OrderID: pair[0], ExecID: pair[1], RobotID: &robot, PositionID: a, Symbol: "X", Side: "BUY"})
+					require.ErrorIs(t, err, types.ErrLegacyIdentityUnresolved)
+					_, _, err = ordersStore.CreateOrderRef(ctx, "1993176", &store.FinamOrder{OrderID: pair[0], ExecID: pair[1], RobotID: &robot, PositionID: a, Symbol: "X", Side: "BUY", Quantity: decimal.NewFromInt(2)})
+					require.ErrorIs(t, err, types.ErrLegacyIdentityUnresolved)
+					for _, comment := range []string{"", robot + ":" + a + ":BUY"} {
+						err = book.ApplyOrderState(ctx, events.OrderStateEvent{AccountID: "1993176", OrderID: pair[0], ExecID: pair[1], Comment: comment, Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: 2})
+						require.ErrorIs(t, err, types.ErrLegacyIdentityUnresolved)
+					}
+					require.Equal(t, before, t63R11PositionSource(t, db))
+				}
+				for _, comment := range []string{"", robot + ":" + a + ":BUY"} {
+					ev := tradeEvent(uuid.NewString(), raw, comment, 100, 1, v1.Side_SIDE_BUY)
+					ev.AccountID = "1993176"
+					ev.Symbol = "X"
+					err = book.ApplyTrade(ctx, ev)
+					require.ErrorIs(t, err, types.ErrLegacyIdentityUnresolved)
+					require.Equal(t, before, t63R11PositionSource(t, db))
+				}
+				require.Empty(t, book.segments, "refusal не создаёт segment и gates")
+				_, err = book.Segment(robot).recalcPosition(ctx, a, true)
+				require.ErrorIs(t, err, types.ErrLegacyIdentityUnresolved)
+				require.Zero(t, reads.reads)
+				require.Zero(t, writes.writes)
+				require.Zero(t, metrics.calls)
+				require.Zero(t, health)
+				require.Zero(t, fatal)
+				require.Equal(t, before, t63R11PositionSource(t, db))
+				// Независимая closed позиция без unknown проходит тот же recalc, включая UPDATE/health.
+				_, err = db.Exec(`UPDATE finam_positions SET status='closed' WHERE id=$1`, b)
+				require.NoError(t, err)
+				_, err = book.Segment(robot).recalcPosition(ctx, b, false)
+				require.NoError(t, err)
+				require.Equal(t, 1, reads.reads)
+				require.Equal(t, 1, writes.writes)
+				require.Positive(t, metrics.calls)
+				require.Equal(t, 1, health)
+				require.Zero(t, fatal)
+			})
+		}
+	}
+}
+
+type t63R14RetryTrades struct {
+	tradesStore
+	attempts int
+	failures int
+}
+
+func (s *t63R14RetryTrades) InsertOutcome(ctx context.Context, trade *store.FinamTrade) (store.TradeInsertOutcome, error) {
+	s.attempts++
+	if s.attempts <= s.failures {
+		return 0, assertErr{}
+	}
+	return s.tradesStore.InsertOutcome(ctx, trade)
+}
+func TestT63R11RetryWait(t *testing.T) {
+	for _, ac := range []string{"AC_ERR_010", "AC_ERR_011", "AC_ERR_012"} {
+		t.Run(ac, func(t *testing.T) {
+			seg, positions := newTestBook()
+			book := seg.book
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			p := seedClosedPosition(t, positions, book.localOrders.(*fakeLocalOrders), 1, 0)
+			raw := book.trades.(*fakeTrades)
+			reads := &t63R12DerivedReads{tradesStore: raw}
+			scripted := &t63R14RetryTrades{tradesStore: reads, failures: 1}
+			if ac == "AC_ERR_011" {
+				scripted.failures = 3
+			}
+			book.SetTradeStore(scripted)
+			book.SetTradeRecoveryBudget(3, 10*time.Millisecond, 15*time.Millisecond)
+			critical, fatal := 0, 0
+			book.SetOnCriticalTrade(func(error) { critical++ })
+			book.SetOnFatalPersist(func(error) { fatal++; cancel() })
+			waits := make(chan time.Duration, 1)
+			release := make(chan struct{})
+			book.tradePersistWait = func(ctx context.Context, d time.Duration) error {
+				waits <- d
+				select {
+				case <-release:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			ev := tradeEvent("retry-trade", "o-open", "robot-1:"+p.ID+":BUY", 100, 1, v1.Side_SIDE_BUY)
+			done := make(chan error, 1)
+			go func() { done <- book.ApplyTrade(ctx, ev) }()
+			select {
+			case d := <-waits:
+				require.Equal(t, 10*time.Millisecond, d)
+			case <-time.After(time.Second):
+				t.Fatal("не достигнут retry wait")
+			}
+			require.Equal(t, 1, scripted.attempts)
+			if ac == "AC_ERR_012" {
+				cancel()
+			} else {
+				release <- struct{}{}
+				if ac == "AC_ERR_011" {
+					select {
+					case d := <-waits:
+						require.Equal(t, 15*time.Millisecond, d)
+					case <-time.After(time.Second):
+						t.Fatal("не достигнут второй retry")
+					}
+					require.Equal(t, 2, scripted.attempts)
+					release <- struct{}{}
+				}
+			}
+			var err error
+			select {
+			case err = <-done:
+			case <-time.After(time.Second):
+				t.Fatal("ApplyTrade не завершён")
+			}
+			switch ac {
+			case "AC_ERR_010":
+				require.NoError(t, err)
+				require.Equal(t, 2, scripted.attempts)
+				require.Len(t, raw.trades, 1)
+				require.Equal(t, 1, reads.reads)
+				before := t63R11Memory(t, book)
+				require.NoError(t, book.ApplyTrade(ctx, ev))
+				require.Equal(t, before, t63R11Memory(t, book))
+				require.Len(t, raw.trades, 1)
+				require.Equal(t, 1, reads.reads)
+				require.NoError(t, ctx.Err())
+				require.Zero(t, critical)
+				require.Zero(t, fatal)
+			case "AC_ERR_011":
+				require.Error(t, err)
+				require.Equal(t, 3, scripted.attempts)
+				require.Empty(t, raw.trades)
+				require.Zero(t, reads.reads)
+				require.Equal(t, 1, critical)
+				require.Equal(t, 1, fatal)
+				require.ErrorIs(t, ctx.Err(), context.Canceled)
+			case "AC_ERR_012":
+				require.ErrorIs(t, err, context.Canceled)
+				require.Equal(t, 1, scripted.attempts)
+				require.Empty(t, raw.trades)
+				require.Zero(t, reads.reads)
+				require.Zero(t, critical)
+				require.Zero(t, fatal)
+			}
+		})
+	}
+}

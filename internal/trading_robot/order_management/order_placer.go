@@ -11,18 +11,21 @@ import (
 
 	"github.com/victor-diditskiy/finam-downloader/internal/config"
 	finamclient "github.com/victor-diditskiy/finam-downloader/internal/finam/client"
+	"github.com/victor-diditskiy/finam-downloader/internal/types"
 )
 
 //go:generate mockgen -destination=mock/order_placer_mock.go -package=mock -source=$GOFILE
 
 type OrderPlacer interface {
+	// ValidateAccount проверяет account до любых эффектов, используя неизменный scope placer.
+	ValidateAccount(expectedAccount string) error
 	PlaceOrder(ctx context.Context, side v1.Side, symbol string, size int) (*orders.Order, *orders.OrderState, error)
 	// PlaceOrderWithComment размещает заявку с меткой (треб. 12g, AC-HAPPY.17): comment
 	// `robotID:positionID:side` использовавается при восстановлении позиции через поиск
 	// брокерской заявки (PМ, треб. 26a). Размер — десятичный (t-34 §10): дробные лоты доходят
 	// до брокера без потери дроби. Сигнатура PlaceOrder без comment сохраняется (целочисленная) —
 	// её используют независимые потребители (в т.ч. исследовательский filtered_trend_v1).
-	PlaceOrderWithComment(ctx context.Context, side v1.Side, symbol string, size decimal.Decimal, comment string) (*orders.Order, *orders.OrderState, error)
+	PlaceOrderWithComment(ctx context.Context, expectedAccount string, side v1.Side, symbol string, size decimal.Decimal, comment string) (*orders.Order, *orders.OrderState, error)
 	// GetOrders возвращает заявки счёта (для восстановления позиции, треб. 26a-i/AC-EDGE.15-19).
 	GetOrders(ctx context.Context, accountId string) (*orders.OrdersResponse, error)
 }
@@ -65,7 +68,10 @@ func (o *orderPlacer) PlaceOrder(ctx context.Context, side v1.Side, symbol strin
 // PlaceOrderWithComment размещает заявку с меткой comment = robotID:positionID:side (треб. 12g):
 // метка проставляется на orders.Order.Comment для восстановления позиции через поиск брокерской
 // заявки на старте (треб. 26a). Размер — десятичный (t-34 §10). Простановка не меняет семантику успеха (12d).
-func (o *orderPlacer) PlaceOrderWithComment(ctx context.Context, side v1.Side, symbol string, size decimal.Decimal, comment string) (*orders.Order, *orders.OrderState, error) {
+func (o *orderPlacer) PlaceOrderWithComment(ctx context.Context, expectedAccount string, side v1.Side, symbol string, size decimal.Decimal, comment string) (*orders.Order, *orders.OrderState, error) {
+	if err := o.ValidateAccount(expectedAccount); err != nil {
+		return nil, nil, err
+	}
 	order := o.buildOrder(side, symbol, size)
 	order.Comment = comment // связь заявка↔позиция (robotID:positionID:side)
 	return o.place(ctx, order)
@@ -104,4 +110,18 @@ func (o *orderPlacer) GetOrders(ctx context.Context, accountId string) (*orders.
 		return e
 	})
 	return resp, err
+}
+
+// ValidateAccount — чистая проверка; account задаётся один раз при создании placer.
+func (o *orderPlacer) ValidateAccount(expectedAccount string) error {
+	if err := types.ValidateAccountID(o.accountID); err != nil {
+		return err
+	}
+	if err := types.ValidateAccountID(expectedAccount); err != nil {
+		return err
+	}
+	if expectedAccount != o.accountID {
+		return &types.OwnerMismatchError{Entity: "order placer"}
+	}
+	return nil
 }

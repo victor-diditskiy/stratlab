@@ -181,6 +181,8 @@ func (nopScheduleProvider) Sessions(context.Context, string) ([]Session, error) 
 
 // SupervisorDeps — инъекция зависимостей супервизора (для unit-тестов на фейках и прод-проводки).
 type SupervisorDeps struct {
+	// AccountID — scope process registry. Production wiring always sets it; empty keeps legacy unit fixtures.
+	AccountID string
 	// Robots — желаемое состояние + статусы робота (прод: *RobotService).
 	Robots RobotState
 	// Runs — жизненный цикл run'ов (прод: *RunManager).
@@ -501,14 +503,16 @@ func (s *Supervisor) reconcile(ctx context.Context) {
 		delete(s.pending, id)
 	}
 
-	// Явный user-стоп робота с запланированным авто-рестартом (не активного): stopped/pending_stop —
-	// отменяем intent. Статус error не отменяет — его пишет сам супервизор (метка краша).
+	// Pending restart существует только пока актуальный scoped registry подтверждает UUID и разрешающий
+	// статус. Удаление UUID и любой запрещающий статус отменяют intent; cached robot не авторитетен.
 	for id := range s.pending {
 		r, ok := desired[id]
 		if !ok {
-			continue // робот удалён из реестра — оставляем intent (рестарт перечитает список)
+			delete(s.pending, id)
+			delete(s.errored, id)
+			continue
 		}
-		if r.Status == store.RobotStatusStopped || r.Status == store.RobotStatusPendingStop {
+		if r.Status != store.RobotStatusRunning && r.Status != store.RobotStatusTerminated {
 			delete(s.pending, id)
 			delete(s.errored, id)
 		}
@@ -526,7 +530,11 @@ func (s *Supervisor) reconcile(ctx context.Context) {
 		if s.errored[id] {
 			continue
 		}
-		s.startRobot(ctx, intent.robot, false)
+		current, ok := desired[id]
+		if !ok || (current.Status != store.RobotStatusRunning && current.Status != store.RobotStatusTerminated) {
+			continue
+		}
+		s.startRobot(ctx, current, false)
 	}
 
 	// СТАРТЫ (Часть A): желаемое running (свежий подъём/повторное включение) ИЛИ terminated (восстановление
@@ -591,6 +599,17 @@ func (s *Supervisor) reconcile(ctx context.Context) {
 // fresh=false (авто-рестарт по backoff): счётчик последовательных краш-рестартов НЕ сбрасывается;
 // fresh=true (свежий подъём из желаемого running / перезапуск процесса) — сбрасывается (AC-HAPPY.9/10).
 func (s *Supervisor) startRobot(ctx context.Context, robot *store.Robot, fresh bool) {
+	if robot == nil || (s.deps.AccountID != "" && robot.AccountID != s.deps.AccountID) {
+		robotID, robotName, actualAccount := "", "", ""
+		if robot != nil {
+			robotID, robotName, actualAccount = robot.ID, robot.Name, robot.AccountID
+		}
+		s.deps.Logger.Error("reconcile: robot account does not match process scope; start refused",
+			zap.String("reason", "owner_mismatch"), zap.String("robot_name", robotName),
+			zap.String("expected_account", s.deps.AccountID), zap.String("robot_id", robotID),
+			zap.String("actual_account", actualAccount))
+		return
+	}
 	s.metrics.StartAttempt() // B.7 (AC-HAPPY.3)
 	if !fresh {
 		s.metrics.Restart() // авто-рестарт по backoff (B.7)
@@ -734,16 +753,26 @@ func (s *Supervisor) onTerm(ctx context.Context, term RobotTermination) {
 	if !ok {
 		return // уже финализирован (graceful) — идемпотентно
 	}
-	delete(s.active, term.RobotID)
-	// J.30/AC-HAPPY.16: робот удалён из реестра — чистим его in-memory gauge'ы (up/ready/active/backoff).
-	s.metrics.ClearRobot(term.RobotID)
-	if s.deps.HealthRegistry != nil {
-		s.deps.HealthRegistry.ClearRobot(term.RobotID) // t-26 (J.30): up/ready/staleness-лейблы робота
+	// Если process отменён во время onTerm, handle нужен gracefulShutdown для
+	// финализации run/lease с живым контекстом. Доказанный чужой run не удерживаем.
+	confirmedNonOwner := false
+	defer func() {
+		if ctx.Err() != nil && !confirmedNonOwner {
+			return
+		}
+		delete(s.active, term.RobotID)
+		s.metrics.ClearRobot(term.RobotID)
+		if s.deps.HealthRegistry != nil {
+			s.deps.HealthRegistry.ClearRobot(term.RobotID)
+		}
+	}()
+	if ctx.Err() != nil {
+		return
 	}
 
 	// Owner-guard (t-30 req 4–6, AC-EDGE.5): финализирует ТОЛЬКО владелец живого run'а. Проверка ДО
 	// финализации — после FinishRun статус run не live и AmIOwner у настоящего владельца дал бы false
-	// (Q5/A5). Невладелец/сбой запроса → стейл-handle уже снят выше, финализацию run/статуса довершает
+	// (Q5/A5). Невладелец/сбой запроса → стейл-handle снимается при возврате, финализацию run/статуса довершает
 	// новый владелец (не Finish'ить чужой run и не трогать robots.status).
 	owner, oerr := s.deps.Runs.AmIOwner(ctx, h.runID, s.leaseOwnerInstance())
 	if oerr != nil {
@@ -752,6 +781,7 @@ func (s *Supervisor) onTerm(ctx context.Context, term RobotTermination) {
 		return
 	}
 	if !owner {
+		confirmedNonOwner = true
 		s.deps.Logger.Warn("onTerm: not the run owner, skip finalization (takeover)",
 			zap.String("robot_id", term.RobotID), zap.String("robot_name", h.robotName), zap.String("run_id", h.runID))
 		return
@@ -908,6 +938,10 @@ func (s *Supervisor) gracefulShutdown(ctx context.Context) error {
 drain:
 	for _, h := range handles {
 		delete(s.active, h.robotID)
+		s.metrics.ClearRobot(h.robotID)
+		if s.deps.HealthRegistry != nil {
+			s.deps.HealthRegistry.ClearRobot(h.robotID)
+		}
 		remaining := deadline.Sub(s.deps.Now())
 		if remaining <= 0 {
 			s.deps.Logger.Warn("graceful shutdown timeout exceeded, forcing exit",

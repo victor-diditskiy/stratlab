@@ -23,6 +23,7 @@ const (
 // Robot — робот в реестре (R1)
 type Robot struct {
 	ID           string          // uuid
+	AccountID    string          // непрозрачный id торгового счёта; часть identity
 	Name         string          // уникальное человеко-читаемое имя; ключ саморегистрации
 	StrategyType string          // тип стратегии
 	Symbol       string          // единый формат тикер@борд (например CRU6@RTSX)

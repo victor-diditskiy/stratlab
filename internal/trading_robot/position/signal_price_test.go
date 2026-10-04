@@ -30,7 +30,7 @@ func openSignalPrice(symbol string, requestID uuid.UUID, price float64) *events.
 // size+signal_entry_price, затем MarkOpening переводит в opening (t-32) — стоимость/цена не теряются.
 func TestBook_OpenPersistsSizeAndSignalEntryPrice(t *testing.T) {
 	positions := newFakePositions()
-	book := NewPositionBook(positions, newFakeLocalOrders(), newFakeOrders(), testRisk(), nil, zap.NewNop())
+	book := NewPositionBook("account-1", positions, newFakeLocalOrders(), newFakeOrders(), testRisk(), nil, zap.NewNop())
 	seg := book.Segment("robot-1")
 	seg.SetRunID("run-1")
 
@@ -55,7 +55,7 @@ func TestBook_OpenPersistsSizeAndSignalEntryPrice(t *testing.T) {
 // цена сигнала — из стратегии universal_classic; прочие пути/тесты могут слю nil), size сохраняется.
 func TestBook_OpenPriceNil_NoSignalEntry(t *testing.T) {
 	positions := newFakePositions()
-	book := NewPositionBook(positions, newFakeLocalOrders(), newFakeOrders(), testRisk(), nil, zap.NewNop())
+	book := NewPositionBook("account-1", positions, newFakeLocalOrders(), newFakeOrders(), testRisk(), nil, zap.NewNop())
 	seg := book.Segment("robot-1")
 	seg.SetRunID("run-1")
 

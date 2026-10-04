@@ -8,12 +8,13 @@ import (
 	trading "github.com/victor-diditskiy/finam-downloader/internal/trading_system/factory"
 
 	"github.com/pkg/errors"
-	finamclient "github.com/victor-diditskiy/finam-downloader/internal/finam/client"
 	"github.com/victor-diditskiy/finam-downloader/internal/account_stream"
+	finamclient "github.com/victor-diditskiy/finam-downloader/internal/finam/client"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/provider"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/order_stream"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/order_management"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/order_stream"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
 	tsreport "github.com/victor-diditskiy/finam-downloader/internal/trading_system/report"
 )
@@ -22,6 +23,28 @@ import (
 type Container struct {
 	services map[string]interface{}
 	mu       sync.RWMutex
+}
+
+// RobotProcessDependencies подготавливает production adapters для общего builder-а.
+// Offline tests передают этот же bundle непосредственно через fake источники.
+func (c *Container) RobotProcessDependencies(cfg *RobotProcessConfig) (RobotProcessDependencies, error) {
+	if c == nil || cfg == nil || cfg.Recovery == nil {
+		return RobotProcessDependencies{}, errors.New("robot process config/container is incomplete")
+	}
+	if !c.Has("finamClient") {
+		return RobotProcessDependencies{}, errors.New("FINAM_API_KEY is required to build production robot dependencies")
+	}
+	client := c.FinamClient()
+	return RobotProcessDependencies{
+		Container: c, Store: c.Store(), Positions: c.Positions(), Orders: c.Orders(), Trades: c.Trades(),
+		Securities: c.SecuritiesStore(), AccountEvents: c.AccountEvents(), AccountSnapshots: c.AccountSnapshots(),
+		OrderPlacer: order_management.NewOrderPlacer(client, cfg.AccountID),
+		TradesReader: brokerTradesReader{accountID: cfg.AccountID, svc: client.NewAccountServiceClient(),
+			window: tradesRecoveryWindow(cfg.Recovery.Window), limit: cfg.Recovery.Limit},
+		Asset: client.NewAssetServiceClient(), Latest: c.LatestCandlesProvider(),
+		PriceProvider: c.RealtimePriceCandleProvider(), OrderStreamProvider: c.OrderStreamProvider(),
+		TradeStreamProvider: c.TradeStreamProvider(), AccountStreamProvider: c.AccountStreamProvider(),
+	}, nil
 }
 
 // New создаёт новый контейнер

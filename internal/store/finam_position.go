@@ -3,6 +3,7 @@ package store
 import (
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 )
 
@@ -24,21 +25,24 @@ const (
 
 // FinamPosition — запись о позиции робота (R3); статус выражается полем Status.
 type FinamPosition struct {
-	ID           string           // uuid
-	RobotID      string           // связь на робота
-	RunID        *string          // связь на запуск
-	Symbol       string           // тикер@борд
-	Side         string           // сторона открытия позиции (BUY/SELL из proto)
-	Status       string           // единый enum: draft/opening/open/closed/failed/closing (треб. 25a, t-27, t-32)
-	OpenedAt     time.Time        // время открытия; на draft NULL, проставляется при open ([C])
-	ClosedAt     *time.Time       // время закрытия
-	OpenOrderID  *string          // биржевой id открывающего ордера
-	CloseOrderID *string          // биржевой id закрывающего ордера
-	OpenPrice    *decimal.Decimal // на реальном пути NULL
-	ClosePrice   *decimal.Decimal // на реальном пути NULL (НЕ пишется ClosePosition, t-34; совместимость читателей)
-	Commission   *decimal.Decimal // на реальном пути NULL (НЕ пишется ClosePosition, t-34)
-	Pnl          *decimal.Decimal // на реальном пути NULL (сохранён аддитивно, t-34)
-	Exchange     string           // исполнительная площадка, по умолчанию "finam"
+	ID                   string     // uuid
+	AccountID            string     // неизменный scope счёта
+	RobotID              string     // связь на робота
+	RunID                *string    // связь на запуск
+	Symbol               string     // тикер@борд
+	Side                 string     // сторона открытия позиции (BUY/SELL из proto)
+	Status               string     // единый enum: draft/opening/open/closed/failed/closing (треб. 25a, t-27, t-32)
+	OpenedAt             time.Time  // время открытия; на draft NULL, проставляется при open ([C])
+	ClosedAt             *time.Time // время закрытия
+	OpenOrderID          *string    // биржевой id открывающего ордера
+	CloseOrderID         *string    // биржевой id закрывающего ордера
+	OpenOrderIdentityID  *uuid.UUID
+	CloseOrderIdentityID *uuid.UUID
+	OpenPrice            *decimal.Decimal // на реальном пути NULL
+	ClosePrice           *decimal.Decimal // на реальном пути NULL (НЕ пишется ClosePosition, t-34; совместимость читателей)
+	Commission           *decimal.Decimal // на реальном пути NULL (НЕ пишется ClosePosition, t-34)
+	Pnl                  *decimal.Decimal // на реальном пути NULL (сохранён аддитивно, t-34)
+	Exchange             string           // исполнительная площадка, по умолчанию "finam"
 	// Поля модели исполнений (t-34, task-1.3/phase-3): размер и цены сигнала/исполнения + агрегаты.
 	Size             *decimal.Decimal // магнитуда открытия (decimal §10), определяется до draft (task-3.2)
 	SignalEntryPrice *float64         // close-цена свечи сигнала открытия
@@ -66,14 +70,16 @@ type PositionMetrics struct {
 // PositionEvent — запись неизменяемого (append-only) журнала переходов позиции
 // (треб. 26b–26f, таблица position_events). Не источник истины — только audit-trail.
 type PositionEvent struct {
-	ID         string
-	PositionID string
-	RobotID    string
-	RunID      *string
-	Symbol     string
-	FromStatus string // для начального события создания может быть пустой
-	ToStatus   string
-	EventTime  time.Time
-	RequestID  *string
-	OrderID    *string
+	ID              string
+	AccountID       string
+	PositionID      string
+	RobotID         string
+	RunID           *string
+	Symbol          string
+	FromStatus      string // для начального события создания может быть пустой
+	ToStatus        string
+	EventTime       time.Time
+	RequestID       *string
+	OrderID         *string
+	OrderIdentityID *uuid.UUID
 }

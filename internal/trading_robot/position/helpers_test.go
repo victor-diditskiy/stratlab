@@ -23,6 +23,7 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/risk_management"
+	"github.com/victor-diditskiy/finam-downloader/internal/types"
 )
 
 const testSymbol = "CRU6@RTSX"
@@ -53,10 +54,10 @@ type fakePositions struct {
 	pos map[string]*store.FinamPosition // id -> позиция
 	seq int
 
-	failCreate    error
-	failMarkOpen  error
-	failMarkFail  error
-	failMarkPend  error
+	failCreate      error
+	failMarkOpen    error
+	failMarkFail    error
+	failMarkPend    error
 	failMarkClose   error
 	failRevertClose error // сбой RevertClosing (AC-ERR.4, closing→open при отказе закрывающей заявки)
 	failClose       error
@@ -80,6 +81,9 @@ func (f *fakePositions) CreatePosition(_ context.Context, p *store.FinamPosition
 	}
 	f.seq++
 	p.ID = fmt.Sprintf("pos-%d", f.seq)
+	if p.AccountID == "" {
+		p.AccountID = "account-1"
+	}
 	c := *p
 	f.pos[p.ID] = &c
 	return nil
@@ -183,24 +187,29 @@ type fakeTrades struct {
 	mu     sync.Mutex
 	trades []*store.FinamTrade
 	fail   error // сбой Insert (AC-ERR.1: критическая эскалация персиста трейда)
+	calls  int
 }
 
 func newFakeTrades() *fakeTrades { return &fakeTrades{} }
 
-func (f *fakeTrades) Insert(_ context.Context, t *store.FinamTrade) (bool, error) {
+func (f *fakeTrades) InsertOutcome(_ context.Context, t *store.FinamTrade) (store.TradeInsertOutcome, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.calls++
 	if f.fail != nil {
-		return false, f.fail
+		return 0, f.fail
 	}
 	for _, e := range f.trades {
 		if e.TradeID == t.TradeID {
-			return false, nil // идемпотентность по trade_id (ON CONFLICT DO NOTHING)
+			if e.PositionID != t.PositionID || e.Symbol != t.Symbol || e.Side != t.Side || e.Price != t.Price || !e.Size.Equal(t.Size) {
+				return 0, &types.ContentConflictError{Entity: "trade"}
+			}
+			return store.TradeCompatibleReplay, nil
 		}
 	}
 	c := *t
 	f.trades = append(f.trades, &c)
-	return true, nil
+	return store.TradeInserted, nil
 }
 
 func (f *fakeTrades) FindByPositionID(_ context.Context, positionID string) ([]*store.FinamTrade, error) {
@@ -265,6 +274,7 @@ func (f *fakePositions) RevertClosing(_ context.Context, id string) error {
 	}
 	p.Status = store.PositionStatusOpen
 	p.CloseOrderID = nil
+	p.CloseOrderIdentityID = nil
 	return nil
 }
 
@@ -382,13 +392,15 @@ func newFakeOrders() *fakeOrders { return &fakeOrders{} }
 // fakeLocalOrders — фейк localOrders: возвращает локальные заявки позиции (finam_orders),
 // failGet эмулирует сбой запроса на старте (26a-viii).
 type fakeLocalOrders struct {
+	known  map[uuid.UUID]store.KnownOrder
+	legacy map[string]error
 	mu     sync.Mutex
 	orders map[string][]*store.FinamOrder // positionID -> заявки
 	fail   error
 }
 
 func newFakeLocalOrders() *fakeLocalOrders {
-	return &fakeLocalOrders{orders: map[string][]*store.FinamOrder{}}
+	return &fakeLocalOrders{orders: map[string][]*store.FinamOrder{}, known: map[uuid.UUID]store.KnownOrder{}, legacy: map[string]error{}}
 }
 
 func (f *fakeLocalOrders) GetOrdersByPositionID(_ context.Context, positionID string) ([]*store.FinamOrder, error) {
@@ -418,8 +430,8 @@ func (f *fakeLocalOrders) GetOrderByID(_ context.Context, orderID, execID string
 	}
 	for _, orders := range f.orders {
 		for _, o := range orders {
-			if (orderID != "" && (o.OrderID == orderID || o.ExecID == orderID)) ||
-				(execID != "" && (o.OrderID == execID || o.ExecID == execID)) {
+			if (orderID != "" && o.OrderID == orderID) ||
+				(execID != "" && o.ExecID == execID) {
 				c := *o
 				return &c, nil
 			}
@@ -436,8 +448,8 @@ func (f *fakeLocalOrders) UpdateOrderFilledQuantity(_ context.Context, orderID, 
 	defer f.mu.Unlock()
 	for _, orders := range f.orders {
 		for _, o := range orders {
-			if (orderID != "" && (o.OrderID == orderID || o.ExecID == orderID)) ||
-				(execID != "" && (o.OrderID == execID || o.ExecID == execID)) {
+			if (orderID != "" && o.OrderID == orderID) ||
+				(execID != "" && o.ExecID == execID) {
 				if filled.GreaterThan(o.FilledQuantity) {
 					o.FilledQuantity = filled
 				}
@@ -455,7 +467,7 @@ func (f *fakeLocalOrders) addOrder(positionID, orderID, side string) {
 	defer f.mu.Unlock()
 	oid := orderID
 	f.orders[positionID] = append(f.orders[positionID], &store.FinamOrder{
-		OrderID: orderID, PositionID: positionID, Side: side, Status: &oid,
+		ID: uuid.NewString(), AccountID: "account-1", IdentityID: uuid.New(), OrderID: orderID, PositionID: positionID, Side: side, Status: &oid,
 	})
 }
 
@@ -465,7 +477,7 @@ func (f *fakeLocalOrders) addOrderFilled(positionID, orderID, side string, fille
 	defer f.mu.Unlock()
 	oid := orderID
 	f.orders[positionID] = append(f.orders[positionID], &store.FinamOrder{
-		OrderID: orderID, PositionID: positionID, Side: side, Status: &oid, FilledQuantity: decimal.NewFromInt(filled),
+		ID: uuid.NewString(), AccountID: "account-1", IdentityID: uuid.New(), OrderID: orderID, PositionID: positionID, Side: side, Status: &oid, FilledQuantity: decimal.NewFromInt(filled),
 	})
 }
 
@@ -544,4 +556,323 @@ func createDraft(t *testing.T, positions *fakePositions, symbol string) string {
 	}
 	require.NoError(t, positions.CreatePosition(context.Background(), p))
 	return p.ID
+}
+
+func testOrderRef(orderID string) types.OrderRef {
+	return types.OrderRef{AccountID: "account-1", IdentityID: uuid.New(), OrderID: orderID}
+}
+
+func (s *fakePositions) MarkOpenRef(ctx context.Context, id string, ref types.OrderRef, at time.Time) error {
+
+	if err := ref.Validate(); err != nil {
+		return err
+	}
+	if err := s.MarkOpen(ctx, id, ref.OrderID, at); err != nil {
+		return err
+	}
+	return s.SetOpenOrderRef(ctx, id, ref)
+}
+
+func (s *fakePositions) MarkOpeningRef(ctx context.Context, id string, ref *types.OrderRef) error {
+	if ref == nil {
+		return s.MarkOpening(ctx, id, "")
+	}
+	if err := ref.Validate(); err != nil {
+		return err
+	}
+	if err := s.MarkOpening(ctx, id, ref.OrderID); err != nil {
+		return err
+	}
+	return s.SetOpenOrderRef(ctx, id, *ref)
+}
+
+func (s *fakePositions) MarkClosingRef(ctx context.Context, id string, ref types.OrderRef, at time.Time) error {
+
+	if err := ref.Validate(); err != nil {
+		return err
+	}
+	if err := s.MarkClosing(ctx, id, ref.OrderID, at); err != nil {
+		return err
+	}
+	return s.SetCloseOrderRef(ctx, id, ref)
+}
+
+func (s *fakePositions) ClosePositionRef(ctx context.Context, id string, ref types.OrderRef, at time.Time) error {
+
+	if err := ref.Validate(); err != nil {
+		return err
+	}
+	if err := s.ClosePosition(ctx, id, ref.OrderID, at); err != nil {
+		return err
+	}
+	return s.SetCloseOrderRef(ctx, id, ref)
+}
+
+func (s *fakePositions) SetCloseOrderIDRef(ctx context.Context, id string, ref types.OrderRef) error {
+
+	if err := ref.Validate(); err != nil {
+		return err
+	}
+	if err := s.SetCloseOrderID(ctx, id, ref.OrderID); err != nil {
+		return err
+	}
+	return s.SetCloseOrderRef(ctx, id, ref)
+}
+
+func (s *fakePositions) SetOpenOrderRef(ctx context.Context, id string, ref types.OrderRef) error {
+	if err := ref.Validate(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.pos[id]
+	if p == nil {
+		return store.ErrPositionNotFound
+	}
+	if p.AccountID != "" && p.AccountID != ref.AccountID {
+		return &types.OwnerMismatchError{Entity: "fake position"}
+	}
+	p.OpenOrderIdentityID = &ref.IdentityID
+	p.OpenOrderID = nil
+	if ref.OrderID != "" {
+		oid := ref.OrderID
+		p.OpenOrderID = &oid
+	}
+	return nil
+}
+
+func (s *fakePositions) SetCloseOrderRef(ctx context.Context, id string, ref types.OrderRef) error {
+	if err := ref.Validate(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.pos[id]
+	if p == nil {
+		return store.ErrPositionNotFound
+	}
+	if p.AccountID != "" && p.AccountID != ref.AccountID {
+		return &types.OwnerMismatchError{Entity: "fake position"}
+	}
+	p.CloseOrderIdentityID = &ref.IdentityID
+	p.CloseOrderID = nil
+	if ref.OrderID != "" {
+		oid := ref.OrderID
+		p.CloseOrderID = &oid
+	}
+	return nil
+}
+
+// knownLocked синхронизирует настоящие payload fixtures с отдельным identity read-model.
+func (f *fakeLocalOrders) knownLocked() {
+	if f.known == nil {
+		f.known = map[uuid.UUID]store.KnownOrder{}
+	}
+	for _, rows := range f.orders {
+		for _, o := range rows {
+			if o.IdentityID == uuid.Nil {
+				o.IdentityID = uuid.New()
+			}
+			account := o.AccountID
+			if account == "" {
+				account = "account-1"
+			}
+			k := f.known[o.IdentityID]
+			k.Ref = types.OrderRef{AccountID: account, IdentityID: o.IdentityID, OrderID: o.OrderID, ExecID: o.ExecID}
+			k.Payload = o
+			if o.PositionID != "" {
+				k.PositionID = ptrStr(o.PositionID)
+			}
+			if o.RobotID != nil {
+				k.RobotID = o.RobotID
+			}
+			if o.RunID != nil {
+				k.RunID = o.RunID
+			}
+			if o.Side != "" {
+				k.Side = ptrStr(o.Side)
+			}
+			if o.Symbol != "" {
+				k.Symbol = ptrStr(o.Symbol)
+			}
+			k.ObservedFilledQuantity = maxDec(k.ObservedFilledQuantity, o.FilledQuantity)
+			f.known[o.IdentityID] = k
+		}
+	}
+}
+
+func (f *fakeLocalOrders) lookupKnownLocked(oid, eid string) (*store.KnownOrder, error) {
+	if f.fail != nil {
+		return nil, f.fail
+	}
+	f.knownLocked()
+	var found *store.KnownOrder
+	for _, k := range f.known {
+		if (oid != "" && k.Ref.OrderID == oid) || (eid != "" && k.Ref.ExecID == eid) {
+			if found != nil && found.Ref.IdentityID != k.Ref.IdentityID {
+				return nil, types.ErrIdentityAmbiguous
+			}
+			if (oid != "" && k.Ref.OrderID != "" && k.Ref.OrderID != oid) || (eid != "" && k.Ref.ExecID != "" && k.Ref.ExecID != eid) {
+				return nil, types.ErrIdentityConflict
+			}
+			c := k
+			found = &c
+		}
+	}
+	return found, nil
+}
+
+func (f *fakeLocalOrders) LookupKnownOrder(_ context.Context, oid, eid string) (*store.KnownOrder, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.lookupKnownLocked(oid, eid)
+}
+func (f *fakeLocalOrders) CheckLegacyPosition(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail != nil {
+		return f.fail
+	}
+	return f.legacy[id]
+}
+func (f *fakeLocalOrders) ListKnownOrders(_ context.Context, id string) ([]store.KnownOrder, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail != nil {
+		return nil, f.fail
+	}
+	if err := f.legacy[id]; err != nil {
+		return nil, err
+	}
+	f.knownLocked()
+	var result []store.KnownOrder
+	for _, k := range f.known {
+		if k.PositionID != nil && *k.PositionID == id {
+			result = append(result, k)
+		}
+	}
+	return result, nil
+}
+func (f *fakeLocalOrders) RecordEvidence(_ context.Context, e store.OrderEvidence) (types.OrderRef, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.legacy[e.PositionID]; err != nil {
+		return types.OrderRef{}, err
+	}
+	k, err := f.lookupKnownLocked(e.OrderID, e.ExecID)
+	if err != nil {
+		return types.OrderRef{}, err
+	}
+	if k == nil {
+		if e.OrderID == "" && e.ExecID == "" {
+			return types.OrderRef{}, types.ErrInvalidIdentity
+		}
+		account := e.AccountID
+		if account == "" {
+			account = "account-1"
+		}
+		k = &store.KnownOrder{Ref: types.OrderRef{AccountID: account, IdentityID: uuid.New()}}
+	}
+	for _, pair := range [][2]*string{{k.RobotID, e.RobotID}, {k.RunID, e.RunID}, {k.PositionID, ptrStr(e.PositionID)}, {k.Symbol, ptrStr(e.Symbol)}, {k.Side, ptrStr(e.Side)}} {
+		if pair[0] != nil && pair[1] != nil && *pair[1] != "" && *pair[0] != *pair[1] {
+			return types.OrderRef{}, types.ErrIdentityConflict
+		}
+	}
+	if e.OrderID != "" {
+		k.Ref.OrderID = e.OrderID
+	}
+	if e.ExecID != "" {
+		k.Ref.ExecID = e.ExecID
+	}
+	if e.RobotID != nil {
+		k.RobotID = e.RobotID
+	}
+	if e.RunID != nil {
+		k.RunID = e.RunID
+	}
+	if e.PositionID != "" {
+		k.PositionID = ptrStr(e.PositionID)
+	}
+	if e.Symbol != "" {
+		k.Symbol = ptrStr(e.Symbol)
+	}
+	if e.Side != "" {
+		k.Side = ptrStr(e.Side)
+	}
+	if e.Filled != nil {
+		k.ObservedFilledQuantity = maxDec(k.ObservedFilledQuantity, *e.Filled)
+	}
+	f.known[k.Ref.IdentityID] = *k
+	return k.Ref, nil
+}
+
+// t63R12Check управляет только read-only completeness seam; состояние сценария защищает сам callback.
+type t63R12Check struct {
+	localOrders
+	check func(context.Context, string) error
+}
+
+func (s *t63R12Check) CheckLegacyPosition(ctx context.Context, id string) error {
+	return s.check(ctx, id)
+}
+
+// t63R12BeginCheck фиксирует check → действие → release без sleep и без утечки горутины при failure.
+func t63R12BeginCheck(t *testing.T, seg *bookSegment, symbol string) (context.Context, func()) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	t.Cleanup(cancel)
+	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	var once sync.Once
+	base := seg.book.localOrders
+	seg.book.localOrders = &t63R12Check{localOrders: base, check: func(ctx context.Context, id string) error {
+		if id != t63R12ActiveID(seg, symbol) {
+			return base.CheckLegacyPosition(ctx, id)
+		}
+		once.Do(func() { close(entered) })
+		select {
+		case <-release:
+			return base.CheckLegacyPosition(ctx, id)
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}}
+	go func() { done <- seg.book.markReconciledIfComplete(ctx, seg, symbol) }()
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal("completeness branch не достигнута")
+	}
+	return ctx, func() {
+		close(release)
+		select {
+		case err := <-done:
+			require.NoError(t, err)
+		case <-ctx.Done():
+			t.Fatal("completeness не завершилась")
+		}
+	}
+}
+
+func t63R12ActiveID(seg *bookSegment, symbol string) string {
+	seg.segMu.Lock()
+	defer seg.segMu.Unlock()
+	for _, p := range seg.byPos {
+		if p.Symbol == symbol {
+			return p.ID
+		}
+	}
+	return ""
+}
+
+func t63R12Gate(seg *bookSegment, symbol string) bool {
+	seg.segMu.Lock()
+	defer seg.segMu.Unlock()
+	return seg.reconciled[symbol]
+}
+
+// markReconciled — совместимый setup старых тестов через настоящий completeness path.
+func (s *bookSegment) markReconciled(symbol string) {
+	if err := s.book.markReconciledIfComplete(context.Background(), s, symbol); err != nil {
+		panic(err)
+	}
 }

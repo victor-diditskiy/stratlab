@@ -14,9 +14,10 @@ import (
 
 // SizeRequest — минимальный контекст для расчёта размера открываемой позиции.
 type SizeRequest struct {
-	RobotID string
-	Symbol  string
-	Side    v1.Side
+	AccountID string
+	RobotID   string
+	Symbol    string
+	Side      v1.Side
 
 	// Price и PriceStep — действующие цены инструмента; риск-менеджер сам решает, откуда их
 	// брать (свой клиент Finam либо hint из ядра), см. задел в SizeRequest.

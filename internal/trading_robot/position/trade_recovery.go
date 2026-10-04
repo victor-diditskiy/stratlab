@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/pkg/errors"
 	"go.uber.org/zap"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
@@ -91,19 +92,38 @@ func (b *PositionBook) reconcileFromTradesOnce(ctx context.Context, accountID st
 	// при recovery нет — результат сходится к live-эквиваленту. Каждый применённый трейд здесь — «догон
 	// после рестарта» (trading_trade_recovery_replayed_total, §7).
 	applied := 0
+	var refusal error
 	for _, ev := range trades {
 		if ev == nil {
 			continue
 		}
-		if aerr := b.ApplyTrade(ctx, ev); aerr != nil {
+		if ev.AccountID == "" || ev.AccountID != b.accountID {
+			rec.TradeRecoveryFailed()
+			return errors.Errorf("recovered trade account %q does not match book account %q", ev.AccountID, b.accountID)
+		}
+		inserted, aerr := b.applyTradeOutcome(ctx, ev)
+		if aerr != nil {
+			if isIdentityRefusal(aerr) {
+				if refusal == nil {
+					refusal = aerr
+				}
+				logger.Warn("trade recovery identity refused", zap.String("account_id", accountID), zap.Error(aerr))
+				continue
+			}
 			rec.TradeRecoveryFailed()
 			return aerr // критический персист трейда (AC-ERR.1) / рассинхрон после сходимости (AC-ERR.6)
 		}
-		applied++
-		rec.TradeRecoveryReplayed()
+		if inserted {
+			applied++
+			rec.TradeRecoveryReplayed()
+		}
 	}
 	logger.Info("trade recovery applied", zap.String("account_id", accountID),
 		zap.Int("fetched", len(trades)), zap.Int("applied", applied))
+	if refusal != nil {
+		rec.TradeRecoveryFailed()
+		return refusal
+	}
 	rec.TradeRecoveryFinished()
 	return nil
 }

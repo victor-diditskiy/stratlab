@@ -25,14 +25,14 @@ import (
 // юнит-тестами супервизора (supervisor_lease_test: dropRenew → onTerm lease_lost; путь старта EDGE.9).
 func TestRunManager_MultiInstance_OwnershipOnSharedDB(t *testing.T) {
 	st, _ := setupLifecycleTestDB(t)
-	svc := NewRobotService(st.Robots)
+	svc := NewRobotService("account-1", st.Robots)
 	ctx := context.Background()
 
 	r1 := ensureIntegrationRobot(t, svc, ctx, "mr-robot-1")
 	r2 := ensureIntegrationRobot(t, svc, ctx, "mr-robot-2")
 
-	instA := NewRunManager(st.Runs)
-	instB := NewRunManager(st.Runs)
+	instA := NewRunManager("account-1", st.Runs)
+	instB := NewRunManager("account-1", st.Runs)
 
 	now := time.Now().UTC()
 	ttl := 200 * time.Millisecond
@@ -78,11 +78,12 @@ func TestRunManager_MultiInstance_OwnershipOnSharedDB(t *testing.T) {
 func ensureIntegrationRobot(t *testing.T, svc *RobotService, ctx context.Context, name string) *store.Robot {
 	t.Helper()
 	rc := &RobotConfig{
+		AccountID:    "account-1",
 		Name:         name,
 		StrategyType: "FuturesUniversalClassic",
 		Symbol:       "CRU6@RTSX",
 		Exchange:     "finam",
-		Config:       &trading_system.FuturesSimpleConfig{Version: "1", LongThreshold: 0.5, ShortThreshold: -0.5},
+		Config:       &trading_system.FuturesSimpleConfig{Version: "1", InstrumentType: "CNY", StartCapital: 100, LongThreshold: 0.5, ShortThreshold: -0.5},
 	}
 	r, err := svc.EnsureRunning(ctx, rc)
 	require.NoError(t, err)

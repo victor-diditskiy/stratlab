@@ -34,11 +34,11 @@ func TestOrderStore_CreateOrder_StoresBothIDs(t *testing.T) {
 		Quantity:       decimal.NewFromInt(5),
 		FilledQuantity: decimal.Zero,
 	}
-	ok, err := orders.CreateOrder(ctx, o)
+	ok, err := orders.CreateOrder(ctx, t63TestAccountID, o)
 	require.NoError(t, err)
 	assert.True(t, ok)
 
-	got, err := orders.GetOrderByID(ctx, o.OrderID, "")
+	got, err := orders.GetOrderByID(ctx, t63TestAccountID, o.OrderID, "")
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.Equal(t, "dual-exec-1", got.ExecID, "exec_id сохранён в записи")
@@ -52,16 +52,12 @@ func TestOrderStore_CreateOrder_StoresBothIDs(t *testing.T) {
 		Symbol:  "CRU6@RTSX",
 		Side:    "BUY",
 	}
-	ok, err = orders.CreateOrder(ctx, dup)
+	ok, err = orders.CreateOrder(ctx, t63TestAccountID, dup)
 	require.NoError(t, err)
 	assert.False(t, ok, "повторный order_id не создаёт дубль")
 }
 
-// TestOrderStore_GetOrderByID_MatchesEitherID — т-42 баг №2, AC-HAPPY.1/3/4: заявка сохранена под
-// ExecId (persist-фолбэк на размещении, когда OrderId ещё пуст), а событие стрима несёт связку
-// OrderId+ExecId. Матч по ExecId события против order_id записи находит заявку (AC-HAPPY.1);
-// отсутствующий exec_id в записи дописывается (связка, AC-HAPPY.3); write-through fill по связке
-// нашёл и монотонно обновил запись (AC-HAPPY.4).
+// TestOrderStore_GetOrderByID_MatchesEitherID проверяет typed E-only → доказанная O/E пара.
 func TestOrderStore_GetOrderByID_MatchesEitherID(t *testing.T) {
 	db, cleanup := setupRobotInfraTestDB(t)
 	defer cleanup()
@@ -71,33 +67,35 @@ func TestOrderStore_GetOrderByID_MatchesEitherID(t *testing.T) {
 	ctx := context.Background()
 	robot := insertRobot(t, ctx, stores, "dual-match")
 
-	// Запись сохранена под ExecId (order_id = ExecId), exec_id пуст (историческая/фолбэк-запись).
+	// E-only materialization сохраняет отсутствие O, не подставляя E в namespace OrderId.
 	o := &FinamOrder{
-		OrderID:  "exec-fallback-1",
+		ExecID:   "exec-fallback-1",
 		RobotID:  &robot.ID,
 		Symbol:   "CRU6@RTSX",
 		Side:     "BUY",
 		Quantity: decimal.NewFromInt(5),
 	}
-	ok, err := orders.CreateOrder(ctx, o)
+	ok, err := orders.CreateOrder(ctx, t63TestAccountID, o)
 	require.NoError(t, err)
 	assert.True(t, ok)
 
-	// Событие несёт OrderId (настоящий) и ExecID — матч по ExecId события против order_id записи.
-	got, err := orders.GetOrderByID(ctx, "real-order-1", "exec-fallback-1")
+	// Поздняя доказанная пара находит ту же identity по E и один раз дополняет O.
+	got, err := orders.GetOrderByID(ctx, t63TestAccountID, "real-order-1", "exec-fallback-1")
 	require.NoError(t, err)
 	require.NotNil(t, got)
-	assert.Equal(t, "exec-fallback-1", got.OrderID, "заявка под ExecId найдена по ExecId события (AC-HAPPY.1)")
+	assert.Empty(t, got.OrderID)
+	assert.Equal(t, "exec-fallback-1", got.ExecID)
 
 	// Связка дописана (AC-HAPPY.3): exec_id в записи заполнен из события.
-	got, err = orders.GetOrderByID(ctx, "exec-fallback-1", "")
+	require.NoError(t, orders.UpdateOrderFilledQuantity(ctx, t63TestAccountID, "real-order-1", "exec-fallback-1", decimal.NewFromInt(3)))
+	got, err = orders.GetOrderByID(ctx, t63TestAccountID, "real-order-1", "")
 	require.NoError(t, err)
 	require.NotNil(t, got)
-	assert.Equal(t, "exec-fallback-1", got.ExecID, "exec_id дописан из события")
+	assert.Equal(t, "real-order-1", got.OrderID)
+	assert.Equal(t, "exec-fallback-1", got.ExecID)
 
 	// Write-through fill по связке обоих id события (AC-HAPPY.4) — запись найдена и монотонно обновлена.
-	require.NoError(t, orders.UpdateOrderFilledQuantity(ctx, "real-order-1", "exec-fallback-1", decimal.NewFromInt(3)))
-	got, err = orders.GetOrderByID(ctx, "exec-fallback-1", "")
+	got, err = orders.GetOrderByID(ctx, t63TestAccountID, "", "exec-fallback-1")
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.True(t, got.FilledQuantity.Equal(decimal.NewFromInt(3)), "write-through по обоим ключам обновил объём")
@@ -120,11 +118,11 @@ func TestOrderStore_CreateOrder_EmptyExecID(t *testing.T) {
 		Symbol:  "CRU6@RTSX",
 		Side:    "BUY",
 	}
-	ok, err := orders.CreateOrder(ctx, o)
+	ok, err := orders.CreateOrder(ctx, t63TestAccountID, o)
 	require.NoError(t, err)
 	assert.True(t, ok)
 
-	got, err := orders.GetOrderByID(ctx, o.OrderID, "")
+	got, err := orders.GetOrderByID(ctx, t63TestAccountID, o.OrderID, "")
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.Empty(t, got.ExecID, "без ExecId — exec_id пуст (NULL)")

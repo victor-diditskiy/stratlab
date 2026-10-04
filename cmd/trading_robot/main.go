@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/victor-diditskiy/finam-downloader/internal/di"
 	"github.com/victor-diditskiy/finam-downloader/internal/monitoring"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot"
 )
 
 // main — Bootstrap процесса (R4.17, фаза 5): собирает ОДИН общий слой из DI (AC-HAPPY.1), seed'ит
@@ -24,39 +26,74 @@ import (
 // и обрабатывает SIGINT/SIGTERM через graceful shutdown супервизора (AC-HAPPY.8). Сохраняет
 // существующий /metrics (R6.26). Health-эндпоинты/новые метрики/хелсчеки НЕ добавляются (t-26).
 func main() {
+	if err := run(); err != nil {
+		stdlog.Printf("Ошибка запуска trading_robot: %v", err)
+		os.Exit(1)
+	}
+}
+
+type processBootstrapDependencies struct {
+	newStartupLogger func(*di.RobotProcessConfig) (*zap.Logger, error)
+	loadConfigs      func(pattern, accountID string) (trading_robot.RobotConfigSet, error)
+	buildContainer   func() (*di.Container, error)
+	buildProcess     func(context.Context, *di.Container, *di.RobotProcessConfig) (*di.RobotProcess, error)
+	startMetrics     func(*zap.Logger, *monitoring.Metrics, *monitoring.HealthRegistry, string) (*http.ServeMux, error)
+}
+
+// run удерживает bootstrap и cleanup внутри возвращающей error функции, чтобы startup failure не обходил defer.
+func run() error {
+	return runWithBootstrap(processBootstrapDependencies{
+		newStartupLogger: di.NewProcessLogger,
+		loadConfigs: func(pattern, accountID string) (trading_robot.RobotConfigSet, error) {
+			return trading_robot.NewOSRobotConfigLoader().Load(pattern, accountID)
+		},
+		buildContainer: di.BuildContainer,
+		buildProcess: func(ctx context.Context, container *di.Container, cfg *di.RobotProcessConfig) (*di.RobotProcess, error) {
+			return container.BuildRobotProcess(ctx, cfg)
+		},
+		startMetrics: startMetricsServer,
+	})
+}
+
+func runWithBootstrap(bootstrap processBootstrapDependencies) error {
 	// Единый механизм остановки: первый сигнал → cancel() → Supervisor.Run делает graceful (drain всех
 	// роботов + asyncBus.Close); повторный сигнал → принудительный выход (если graceful завис).
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	validateEnv()
+	if err := validateEnv(); err != nil {
+		return err
+	}
 
 	metricPort := ":9090"
 	if os.Getenv("METRIC_PORT") != "" {
 		metricPort = ":" + os.Getenv("METRIC_PORT")
 	}
 
-	c, err := di.BuildContainer()
-	if err != nil {
-		stdlog.Fatalf("Ошибка построения контейнера: %v", err)
-	}
-
 	// Конфиг процесса: дефолты + опциональный YAML (блок `supervisor:`) + env (LOG_DIR и, через
 	// ApplyProcessConfig, supervisor-параметры). Отсутствие файла — не ошибка (только дефолты).
 	cfg := di.DefaultRobotProcessConfig()
+	accountID := os.Getenv("FINAM_ACCOUNT_ID")
+	cfg.AccountID = accountID
 	if p := os.Getenv("PROCESS_CONFIG"); p != "" {
 		if err := di.ApplyProcessConfig(cfg, p); err != nil {
-			stdlog.Fatalf("Ошибка конфига процесса: %v", err)
+			return fmt.Errorf("ошибка конфига процесса: %w", err)
 		}
 	}
-
-	// Один общий слой процесса (R1.1): PositionBook/AsyncBus/Executor/провайдер/логгер/рекордер + Supervisor.
-	proc, err := c.BuildRobotProcess(ctx, cfg)
+	container, proc, configs, err := prepareRobotProcess(ctx, cfg, bootstrap)
 	if err != nil {
-		stdlog.Fatalf("Ошибка сборки процесса: %v", err)
+		if bootstrap.newStartupLogger != nil {
+			if logger, logErr := bootstrap.newStartupLogger(cfg); logErr == nil {
+				logBootstrapFailure(logger, accountID, err)
+				_ = logger.Sync()
+			}
+		}
+		return err
 	}
 	logger := proc.Logger
+	defer closeProcessContainer(container)
 	defer logger.Sync()
+	defer proc.Close(context.Background(), cfg.Graceful)
 
 	// (t-34/8.1, AC-ERR.1): реальный стоп процесса при фатальном сбое персиста трейда = корневой cancel();
 	// Supervisor.Run(ctx) возвращается → graceful shutdown. Провязывается после сборки (cancel известен только main).
@@ -66,17 +103,19 @@ func main() {
 
 	// Seed желаемого состояния (R4.18): каждый валидный config/robot/*.yaml → EnsureRunning (running);
 	// невалидный конфиг не роняет процесс (AC-EDGE.2); дубль символа — shared-stream (AC-EDGE.14).
-	if err := proc.SeedRobots(ctx, cfg.Glob); err != nil {
-		logger.Warn("seed не завершился штатно (продолжаю реконсиляцию)", zap.Error(err))
+	if err := proc.SeedRobots(ctx, configs); err != nil {
+		return fmt.Errorf("ошибка применения конфигураций роботов: %w", err)
+	}
+	if err := proc.Start(ctx); err != nil {
+		return fmt.Errorf("ошибка запуска process producers: %w", err)
 	}
 
 	// /metrics + хелсчеки (R6.26/t-26 E.17) — тот же mux; HealthRegistry для /healthz/readyz/health/robots.
 	// t-30 (треб. 8, AC-ERR.3): порт занимается СИНХРОННО до старта супервизора; недоступен (занят дублем) →
 	// fail-fast (exit 1) вместо продолжения без метрик (защита от зависшего процесса-дубля).
-	if _, err := startMetricsServer(logger, proc.Metrics, proc.Health, metricPort); err != nil {
-		stdlog.Printf("fail-fast: метрический порт %s недоступен (возможно, жив дубль процесса): %v",
+	if _, err := bootstrap.startMetrics(logger, proc.Metrics, proc.Health, metricPort); err != nil {
+		return fmt.Errorf("fail-fast: метрический порт %s недоступен (возможно, жив дубль процесса): %w",
 			metricPort, err)
-		os.Exit(1)
 	}
 
 	// Первый сигнал → graceful; повторный → принудительный выход.
@@ -92,40 +131,62 @@ func main() {
 	}()
 
 	// t-26 (E.17): liveness супервизора для /healthz — флаг поднимаем перед стартом, снимаем после.
-	ph := proc.Health.ProcessSnapshot()
-	ph.SupervisorAlive = true
-	proc.Health.SetProcess(ph)
+	proc.Health.SetSupervisorAlive(true)
 
 	// Control-plane ЖЦ N роботов. Возврат после gracefulShutdown (по отмене ctx). Задача 5: внутри цикла —
 	// recover движка/воркера/наблюдателя (per-робот barrier); здесь last-resort main: если паника всё же
 	// выходит из цикла — «умри громко» (лог + os.Exit(1)), без continue/пересоздания супервизора.
 	runSupervisor(ctx, proc.Supervisor, logger, proc.Panics)
 
-	// Стрим заявок счёта живёт на уровне процесса (потребитель — PositionBook, см. BuildRobotProcess):
-	// гасим ПОСЛЕ завершения control-plane (position manager'а), а не по числу роботов.
-	if err := proc.OrderStream.Stop(); err != nil {
-		logger.Warn("order stream stop on process shutdown failed", zap.Error(err))
-	}
-	// t-34, task-6.1: поток сделок счёта — жизнь процесса; гасим вместе с потоком заявок.
-	if err := proc.TradeStream.Stop(); err != nil {
-		logger.Warn("trade stream stop on process shutdown failed", zap.Error(err))
-	}
-	// t-35, require 6/17/AC-HAPPY.1: поток счёта (размер счёта) — жизнь процесса; останавливаем редуктор
-	// (гидрация/состояние) + поток рядом с ордерным/трейд-стримом (после них).
-	if proc.AccountStream != nil {
-		if err := proc.AccountStream.Stop(); err != nil {
-			logger.Warn("account stream stop on process shutdown failed", zap.Error(err))
-		}
-	}
-
-	if proc.AccountReducer != nil {
-		proc.AccountReducer.Stop()
-	}
-
-	ph2 := proc.Health.ProcessSnapshot()
-	ph2.SupervisorAlive = false
-	proc.Health.SetProcess(ph2)
+	proc.Health.SetSupervisorAlive(false)
 	logger.Info("процесс завершён штатно")
+	return nil
+}
+
+func logBootstrapFailure(logger *zap.Logger, account string, err error) {
+	fields := []zap.Field{zap.String("account", account)}
+	var configErr *trading_robot.RobotConfigLoadError
+	if errors.As(err, &configErr) {
+		d := configErr.Diagnostic
+		fields = append(fields, zap.String("reason", d.Reason), zap.String("source", d.Source))
+		if d.Name != "" {
+			fields = append(fields, zap.String("name", d.Name))
+		}
+	} else {
+		fields = append(fields, zap.String("reason", "bootstrap_error"))
+	}
+	logger.Error("robot bootstrap refused", append(fields, zap.Error(err))...)
+}
+
+func prepareRobotProcess(ctx context.Context, cfg *di.RobotProcessConfig, bootstrap processBootstrapDependencies) (*di.Container, *di.RobotProcess, trading_robot.RobotConfigSet, error) {
+	if cfg == nil || bootstrap.loadConfigs == nil || bootstrap.buildContainer == nil || bootstrap.buildProcess == nil || bootstrap.startMetrics == nil {
+		return nil, nil, trading_robot.RobotConfigSet{}, fmt.Errorf("incomplete robot process bootstrap dependencies")
+	}
+	configs, err := bootstrap.loadConfigs(cfg.Glob, cfg.AccountID)
+	if err != nil {
+		return nil, nil, trading_robot.RobotConfigSet{}, fmt.Errorf("ошибка проверки конфигураций роботов: %w", err)
+	}
+	container, err := bootstrap.buildContainer()
+	if err != nil {
+		return nil, nil, trading_robot.RobotConfigSet{}, fmt.Errorf("ошибка построения контейнера: %w", err)
+	}
+	proc, err := bootstrap.buildProcess(ctx, container, cfg)
+	if err != nil {
+		closeProcessContainer(container)
+		return nil, nil, trading_robot.RobotConfigSet{}, fmt.Errorf("ошибка сборки процесса: %w", err)
+	}
+	if proc == nil {
+		closeProcessContainer(container)
+		return nil, nil, trading_robot.RobotConfigSet{}, fmt.Errorf("builder returned nil robot process")
+	}
+	return container, proc, configs, nil
+}
+
+func closeProcessContainer(container *di.Container) {
+	if container == nil || !container.Has("db") {
+		return
+	}
+	_ = container.DB().Close()
 }
 
 // runSupervisor запускает Supervisor.Run с last-resort защитой от паники (Задача 5, п.4). recover()
@@ -154,13 +215,14 @@ func runSupervisor(ctx context.Context, s interface{ Run(context.Context) error 
 }
 
 // validateEnv проверяет обязательные переменные окружения (R4.18): ключ и счёт.
-func validateEnv() {
+func validateEnv() error {
 	if os.Getenv("FINAM_API_KEY") == "" {
-		stdlog.Fatal("Не установлен env FINAM_API_KEY")
+		return fmt.Errorf("не установлен env FINAM_API_KEY")
 	}
 	if os.Getenv("FINAM_ACCOUNT_ID") == "" {
-		stdlog.Fatal("Не установлен env FINAM_ACCOUNT_ID")
+		return fmt.Errorf("не установлен env FINAM_ACCOUNT_ID")
 	}
+	return nil
 }
 
 // startMetricsServer экспонирует /metrics И хелсчеки (t-26, E.17) в ТОТ ЖЕ mux:

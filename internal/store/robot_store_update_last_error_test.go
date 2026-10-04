@@ -22,13 +22,13 @@ func TestRobotStore_UpdateLastError(t *testing.T) {
 	assert.Equal(t, RobotStatusRunning, robot.Status)
 
 	// До обновления last_error отсутствует.
-	byID, err := stores.Robots.GetByID(ctx, robot.ID)
+	byID, err := stores.Robots.GetByID(ctx, t63TestAccountID, robot.ID)
 	require.NoError(t, err)
 	assert.Nil(t, byID.LastError)
 
 	// UpdateLastError: пишет причину, НЕ меняет status.
-	require.NoError(t, stores.Robots.UpdateLastError(ctx, robot.ID, "price history fetch failed"))
-	byID, err = stores.Robots.GetByID(ctx, robot.ID)
+	require.NoError(t, stores.Robots.UpdateLastError(ctx, t63TestAccountID, robot.ID, "price history fetch failed"))
+	byID, err = stores.Robots.GetByID(ctx, t63TestAccountID, robot.ID)
 	require.NoError(t, err)
 	require.NotNil(t, byID)
 	assert.Equal(t, RobotStatusRunning, byID.Status, "UpdateLastError не должен менять status")
@@ -36,8 +36,8 @@ func TestRobotStore_UpdateLastError(t *testing.T) {
 	assert.Equal(t, "price history fetch failed", *byID.LastError)
 
 	// Повторный вызов перезаписывает последнюю причину (status неизменен).
-	require.NoError(t, stores.Robots.UpdateLastError(ctx, robot.ID, "newer cause"))
-	byID, err = stores.Robots.GetByID(ctx, robot.ID)
+	require.NoError(t, stores.Robots.UpdateLastError(ctx, t63TestAccountID, robot.ID, "newer cause"))
+	byID, err = stores.Robots.GetByID(ctx, t63TestAccountID, robot.ID)
 	require.NoError(t, err)
 	assert.Equal(t, RobotStatusRunning, byID.Status)
 	require.NotNil(t, byID.LastError)

@@ -4,6 +4,7 @@ package monitoring
 import (
 	"context"
 	"net/http"
+	"sync"
 
 	"github.com/pkg/errors"
 	"github.com/prometheus/client_golang/prometheus"
@@ -14,6 +15,8 @@ import (
 
 // Metrics собирает и экспонирует метрики роботов из БД (R6.3).
 type Metrics struct {
+	collectMu sync.Mutex
+
 	store     *store.Store
 	pos       *store.PositionStore // самостоятельный стор позиций (deprecated store.Store)
 	accountID string
@@ -93,6 +96,9 @@ func NewMetrics(st *store.Store, positions *store.PositionStore, accountID strin
 // t-26 (I.28/AC-HAPPY.15): успешность сбора отделена от наличия данных — при ошибке БД db_up=0 и
 // collect_errors++, при живой БД (даже с 0 роботов) db_up=1. «Пустой дашборд» ≠ «здоровый ноль».
 func (m *Metrics) Collect(ctx context.Context) (err error) {
+	m.collectMu.Lock()
+	defer m.collectMu.Unlock()
+
 	defer func() {
 		if err != nil {
 			m.dbUp.Set(0)
@@ -102,26 +108,20 @@ func (m *Metrics) Collect(ctx context.Context) (err error) {
 		}
 	}()
 
-	robots, err := m.store.Robots.List(ctx)
+	robots, err := m.store.Robots.List(ctx, m.accountID)
 	if err != nil {
 		return errors.Wrap(err, "failed to list robots for metrics")
 	}
 
-	// Сбрасываем гейджи статусов, чтобы не оставалось устаревших значений
-	m.robotsStatus.Reset()
 	byStatus := map[string]int{}
 	for _, r := range robots {
 		byStatus[string(r.Status)]++
 	}
-	for status, n := range byStatus {
-		m.robotsStatus.WithLabelValues(status).Set(float64(n))
-	}
-	m.robots.Set(float64(len(robots)))
 
 	// Запуски по статусам + ошибки (t-26: trading_robot_runs_status/_errors_total → trading_runs_*;
 	// plain-gauge trading_robot_runs_total снят — его место занял trading_runs_active{status} RunManager'а, M.34).
-	m.runsStatus.Reset()
 	errorsTotal := 0.0
+	runsByStatus := make(map[string]int64, 5)
 	for _, s := range []struct {
 		status store.RobotRunStatus
 		isErr  bool
@@ -132,29 +132,48 @@ func (m *Metrics) Collect(ctx context.Context) (err error) {
 		{store.RobotRunCompleted, false},
 		{store.RobotRunCrashed, true},
 	} {
-		n, err := m.store.Runs.CountByStatus(ctx, "", s.status)
+		n, err := m.store.Runs.CountByStatus(ctx, m.accountID, "", s.status)
 		if err != nil {
 			return errors.Wrapf(err, "failed to count runs by status %s", s.status)
 		}
-		m.runsStatus.WithLabelValues(string(s.status)).Set(float64(n))
+		runsByStatus[string(s.status)] = n
 		if s.isErr {
 			errorsTotal = float64(n)
 		}
 	}
-	m.runsErrored.Set(errorsTotal)
 
 	// Позиции (самостоятельный стор; при отсутствии — пропускаем блок, не роняя /metrics)
+	var openPositions, closedPositions int64
 	if m.pos != nil {
-		open, err := m.pos.CountByStatus(ctx, store.PositionStatusOpen)
+		open, err := m.pos.CountByStatus(ctx, m.accountID, store.PositionStatusOpen)
 		if err != nil {
 			return errors.Wrap(err, "failed to count open positions for metrics")
 		}
-		closed, err := m.pos.CountByStatus(ctx, store.PositionStatusClosed)
+		closed, err := m.pos.CountByStatus(ctx, m.accountID, store.PositionStatusClosed)
 		if err != nil {
 			return errors.Wrap(err, "failed to count closed positions for metrics")
 		}
-		m.openPositions.WithLabelValues(m.accountID).Set(float64(open))
-		m.closedPosit.WithLabelValues(m.accountID).Set(float64(closed))
+		openPositions = open
+		closedPositions = closed
+	}
+
+	// Публикуем только полностью собранный снимок. До этой точки любая ошибка сохраняет
+	// последний успешный набор gauge, меняя лишь db_up и collect_errors_total.
+	m.robotsStatus.Reset()
+	for status, n := range byStatus {
+		m.robotsStatus.WithLabelValues(status).Set(float64(n))
+	}
+	m.robots.Set(float64(len(robots)))
+
+	m.runsStatus.Reset()
+	for status, n := range runsByStatus {
+		m.runsStatus.WithLabelValues(status).Set(float64(n))
+	}
+	m.runsErrored.Set(errorsTotal)
+
+	if m.pos != nil {
+		m.openPositions.WithLabelValues(m.accountID).Set(float64(openPositions))
+		m.closedPosit.WithLabelValues(m.accountID).Set(float64(closedPositions))
 	}
 
 	return nil

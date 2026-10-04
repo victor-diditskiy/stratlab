@@ -18,6 +18,7 @@ import (
 
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/finam-downloader/internal/types"
 )
 
 // defaultFatalThreshold — число последовательных НЕКРИТИЧЕСКИХ ошибок персистентности
@@ -27,6 +28,15 @@ const defaultFatalThreshold = 3
 // positionStore — узкая персистентность позиций (слой store: PositionStore).
 // Выделена интерфейсом для юнит-тестирования без реальной БД.
 type positionStore interface {
+	// Typed API обязателен; raw методы ниже — только временный FIX-014 adapter.
+	MarkOpenRef(context.Context, string, types.OrderRef, time.Time) error
+	MarkOpeningRef(context.Context, string, *types.OrderRef) error
+	MarkClosingRef(context.Context, string, types.OrderRef, time.Time) error
+	ClosePositionRef(context.Context, string, types.OrderRef, time.Time) error
+	SetCloseOrderIDRef(context.Context, string, types.OrderRef) error
+	SetOpenOrderRef(context.Context, string, types.OrderRef) error
+	SetCloseOrderRef(context.Context, string, types.OrderRef) error
+
 	CreatePosition(ctx context.Context, p *store.FinamPosition) error // впишет size/signal_entry_price (t-34)
 	MarkOpen(ctx context.Context, id, openOrderID string, openedAt time.Time) error
 	MarkOpening(ctx context.Context, id, openOrderID string) error // draft→opening (t-32)
@@ -53,6 +63,10 @@ type positionStore interface {
 // WriteThroughFill — монотонный write-through исполненного объёма заявки со стрима/GetOrders
 // (t-32, треб. 15, AC-EDGE-STREAM.2): остаток позиции = filled(открывающей) − Σfilled(закрывающих).
 type localOrders interface {
+	LookupKnownOrder(context.Context, string, string) (*store.KnownOrder, error)
+	ListKnownOrders(context.Context, string) ([]store.KnownOrder, error)
+	CheckLegacyPosition(context.Context, string) error
+	RecordEvidence(context.Context, store.OrderEvidence) (types.OrderRef, error)
 	GetOrdersByPositionID(ctx context.Context, positionID string) ([]*store.FinamOrder, error)
 	// UpdateOrderFilledQuantity — монотонный write-through исполненного объёма заявки; filled —
 	// ДЕСЯТИЧНЫЙ (t-34 §10, дробные лоты).
@@ -67,8 +81,147 @@ type localOrders interface {
 // tradesStore — трейд-лента (finam_trades, t-34 task-4.1/4.2): идемпотентная вставка по trade_id
 // (ON CONFLICT DO NOTHING) и выборка трейдов позиции для пересчёта агрегатов. Реализуется *store.TradeStore.
 type tradesStore interface {
-	Insert(ctx context.Context, t *store.FinamTrade) (inserted bool, err error)
+	InsertOutcome(ctx context.Context, t *store.FinamTrade) (store.TradeInsertOutcome, error)
 	FindByPositionID(ctx context.Context, positionID string) ([]*store.FinamTrade, error)
+}
+
+type scopedPositionStore interface {
+	// Typed API обязателен; raw методы ниже — только временный FIX-014 adapter.
+	MarkOpenRef(context.Context, string, string, types.OrderRef, time.Time) error
+	MarkOpeningRef(context.Context, string, string, *types.OrderRef) error
+	ClosePositionRef(context.Context, string, string, types.OrderRef, time.Time) error
+	SetCloseOrderIDRef(context.Context, string, string, types.OrderRef) error
+
+	CreatePosition(context.Context, string, *store.FinamPosition) error
+	MarkOpen(context.Context, string, string, string, time.Time) error
+	MarkOpening(context.Context, string, string, string) error
+	MarkFailed(context.Context, string, string, string) error
+	ClosePosition(context.Context, string, string, string, time.Time) error
+	SetSignalExitPrice(context.Context, string, string, float64) error
+	UpdatePositionMetrics(context.Context, string, string, store.PositionMetrics) error
+	GetOpenPositionsByRobot(context.Context, string, string) ([]*store.FinamPosition, error)
+	GetDraftPositionsByRobot(context.Context, string, string) ([]*store.FinamPosition, error)
+	GetPositionByID(context.Context, string, string) (*store.FinamPosition, error)
+	MarkClosing(context.Context, string, string, string, time.Time) error
+	RevertClosing(context.Context, string, string) error
+	SetCloseOrderID(context.Context, string, string, string) error
+	GetHeldPositionsByRobot(context.Context, string, string) ([]*store.FinamPosition, error)
+	SetOpenOrderRef(context.Context, string, string, types.OrderRef) error
+	SetCloseOrderRef(context.Context, string, string, types.OrderRef) error
+	MarkClosingRef(context.Context, string, string, types.OrderRef, time.Time) error
+}
+
+type boundPositionStore struct {
+	accountID string
+	store     scopedPositionStore
+}
+
+func BindPositionStore(accountID string, s scopedPositionStore) positionStore {
+	return &boundPositionStore{accountID: accountID, store: s}
+}
+func (s *boundPositionStore) CreatePosition(ctx context.Context, p *store.FinamPosition) error {
+	p.AccountID = s.accountID
+	return s.store.CreatePosition(ctx, s.accountID, p)
+}
+func (s *boundPositionStore) MarkOpen(ctx context.Context, id, oid string, at time.Time) error {
+	return s.store.MarkOpen(ctx, s.accountID, id, oid, at)
+}
+func (s *boundPositionStore) MarkOpening(ctx context.Context, id, oid string) error {
+	return s.store.MarkOpening(ctx, s.accountID, id, oid)
+}
+func (s *boundPositionStore) MarkFailed(ctx context.Context, id, reason string) error {
+	return s.store.MarkFailed(ctx, s.accountID, id, reason)
+}
+func (s *boundPositionStore) ClosePosition(ctx context.Context, id, oid string, at time.Time) error {
+	return s.store.ClosePosition(ctx, s.accountID, id, oid, at)
+}
+func (s *boundPositionStore) SetSignalExitPrice(ctx context.Context, id string, price float64) error {
+	return s.store.SetSignalExitPrice(ctx, s.accountID, id, price)
+}
+func (s *boundPositionStore) UpdatePositionMetrics(ctx context.Context, id string, m store.PositionMetrics) error {
+	return s.store.UpdatePositionMetrics(ctx, s.accountID, id, m)
+}
+func (s *boundPositionStore) GetOpenPositionsByRobot(ctx context.Context, robotID string) ([]*store.FinamPosition, error) {
+	return s.store.GetOpenPositionsByRobot(ctx, s.accountID, robotID)
+}
+func (s *boundPositionStore) GetDraftPositionsByRobot(ctx context.Context, robotID string) ([]*store.FinamPosition, error) {
+	return s.store.GetDraftPositionsByRobot(ctx, s.accountID, robotID)
+}
+func (s *boundPositionStore) GetPositionByID(ctx context.Context, id string) (*store.FinamPosition, error) {
+	return s.store.GetPositionByID(ctx, s.accountID, id)
+}
+func (s *boundPositionStore) MarkClosing(ctx context.Context, id, oid string, at time.Time) error {
+	return s.store.MarkClosing(ctx, s.accountID, id, oid, at)
+}
+func (s *boundPositionStore) RevertClosing(ctx context.Context, id string) error {
+	return s.store.RevertClosing(ctx, s.accountID, id)
+}
+func (s *boundPositionStore) SetCloseOrderID(ctx context.Context, id, oid string) error {
+	return s.store.SetCloseOrderID(ctx, s.accountID, id, oid)
+}
+func (s *boundPositionStore) GetHeldPositionsByRobot(ctx context.Context, robotID string) ([]*store.FinamPosition, error) {
+	return s.store.GetHeldPositionsByRobot(ctx, s.accountID, robotID)
+}
+
+func (s *boundPositionStore) SetOpenOrderRef(ctx context.Context, id string, ref types.OrderRef) error {
+	return s.store.SetOpenOrderRef(ctx, s.accountID, id, ref)
+}
+func (s *boundPositionStore) SetCloseOrderRef(ctx context.Context, id string, ref types.OrderRef) error {
+	return s.store.SetCloseOrderRef(ctx, s.accountID, id, ref)
+}
+func (s *boundPositionStore) MarkClosingRef(ctx context.Context, id string, ref types.OrderRef, at time.Time) error {
+	return s.store.MarkClosingRef(ctx, s.accountID, id, ref, at)
+}
+
+type scopedLocalOrders interface {
+	LookupKnownOrder(context.Context, string, string, string) (*store.KnownOrder, error)
+	ListKnownOrders(context.Context, string, string) ([]store.KnownOrder, error)
+	CheckLegacyPosition(context.Context, string, string) error
+	GetOrdersByPositionID(context.Context, string, string) ([]*store.FinamOrder, error)
+	UpdateOrderFilledQuantity(context.Context, string, string, string, decimal.Decimal) error
+	GetOrderByID(context.Context, string, string, string) (*store.FinamOrder, error)
+	RecordEvidence(context.Context, store.OrderEvidence) (types.OrderRef, error)
+}
+type boundLocalOrders struct {
+	accountID string
+	store     scopedLocalOrders
+}
+
+func BindLocalOrders(accountID string, s scopedLocalOrders) localOrders {
+	return &boundLocalOrders{accountID: accountID, store: s}
+}
+func (s *boundLocalOrders) GetOrdersByPositionID(ctx context.Context, id string) ([]*store.FinamOrder, error) {
+	return s.store.GetOrdersByPositionID(ctx, s.accountID, id)
+}
+func (s *boundLocalOrders) UpdateOrderFilledQuantity(ctx context.Context, oid, eid string, filled decimal.Decimal) error {
+	return s.store.UpdateOrderFilledQuantity(ctx, s.accountID, oid, eid, filled)
+}
+func (s *boundLocalOrders) GetOrderByID(ctx context.Context, oid, eid string) (*store.FinamOrder, error) {
+	return s.store.GetOrderByID(ctx, s.accountID, oid, eid)
+}
+func (s *boundLocalOrders) RecordEvidence(ctx context.Context, e store.OrderEvidence) (types.OrderRef, error) {
+	e.AccountID = s.accountID
+	return s.store.RecordEvidence(ctx, e)
+}
+
+type scopedTradesStore interface {
+	InsertOutcome(context.Context, string, *store.FinamTrade) (store.TradeInsertOutcome, error)
+	FindByPositionID(context.Context, string, string) ([]*store.FinamTrade, error)
+}
+type boundTradesStore struct {
+	accountID string
+	store     scopedTradesStore
+}
+
+func BindTradesStore(accountID string, s scopedTradesStore) tradesStore {
+	return &boundTradesStore{accountID: accountID, store: s}
+}
+func (s *boundTradesStore) InsertOutcome(ctx context.Context, t *store.FinamTrade) (store.TradeInsertOutcome, error) {
+	t.AccountID = s.accountID
+	return s.store.InsertOutcome(ctx, s.accountID, t)
+}
+func (s *boundTradesStore) FindByPositionID(ctx context.Context, id string) ([]*store.FinamTrade, error) {
+	return s.store.FindByPositionID(ctx, s.accountID, id)
 }
 
 // tradesReader — восстановление исполнений счёта (t-34, task-5.1/AC-HAPPY.9): одноразовый pull
@@ -83,21 +236,21 @@ type tradesReader interface {
 // завершённые проходы/ошибки/догон, ретраируемые попытки GetTrades, длительность recovery. No-op по
 // умолчанию (провязка на TradingRecorder в DI - фаза 6/наблюдаемость). Recovery process-wide, robot-лейбла нет.
 type tradeRecoveryMetrics interface {
-	TradeRecoveryFinished()      // завершённый проход
-	TradeRecoveryFailed()        // проход с ошибкой/деградацией (AC-ERR.2)
-	TradeRecoveryReplayed()      // догнанный/дедуплицированный трейд после рестарта
-	TradeRecoveryRetried(n int)  // суммарное число ретраируемых попыток GetTrades
+	TradeRecoveryFinished()               // завершённый проход
+	TradeRecoveryFailed()                 // проход с ошибкой/деградацией (AC-ERR.2)
+	TradeRecoveryReplayed()               // догнанный/дедуплицированный трейд после рестарта
+	TradeRecoveryRetried(n int)           // суммарное число ретраируемых попыток GetTrades
 	TradeRecoveryObserve(seconds float64) // длительность прохода
 }
 
 // nopTradeRecovery — пустая реализация tradeRecoveryMetrics по умолчанию (метрики не собираются).
 type nopTradeRecovery struct{}
 
-func (nopTradeRecovery) TradeRecoveryFinished()                       {}
-func (nopTradeRecovery) TradeRecoveryFailed()                         {}
-func (nopTradeRecovery) TradeRecoveryReplayed()                       {}
-func (nopTradeRecovery) TradeRecoveryRetried(int)                     {}
-func (nopTradeRecovery) TradeRecoveryObserve(float64)                 {}
+func (nopTradeRecovery) TradeRecoveryFinished()       {}
+func (nopTradeRecovery) TradeRecoveryFailed()         {}
+func (nopTradeRecovery) TradeRecoveryReplayed()       {}
+func (nopTradeRecovery) TradeRecoveryRetried(int)     {}
+func (nopTradeRecovery) TradeRecoveryObserve(float64) {}
 
 // tradeLensMetrics — наблюдаемость трейд-ленты (t-34, task-6.4/треб. 21, AC-ERR.1/6): качество
 // исполнения, атрибуция/классификация, сходимость/сверка, персист. No-op по умолчанию (провязка на
@@ -105,35 +258,35 @@ func (nopTradeRecovery) TradeRecoveryObserve(float64)                 {}
 //
 // Подписи robot/symbol-aware по схеме constraints §7 (норматив): лейблы {robot}/{robot,symbol}.
 type tradeLensMetrics interface {
-	TradeAttributed(robotID, method string)   // атрибуция по методу (order_id|comment)
+	TradeAttributed(robotID, method string)        // атрибуция по методу (order_id|comment)
 	TradeRejectedExternal(robotID string, n int64) // сторонний/нерезолвимый трейд (robot неизвестен → "unknown")
 	// TradeUnclassified — текущее ЧИСЛО неклассифицированных трейдов позиции (8.4/§9, gauge, Set не Inc):
 	// выставляется на пересчёте. Счёт (не bool) — чтобы уровень отражал объём, а не только факт присутствия.
 	TradeUnclassified(robotID string, count int)
-	TradeReplayed()                           // дубль trade_id (реплей) — без robot-лейбла (приказ §7)
-	TradePersistFail(robotID string)          // фатальный сбой персиста (AC-ERR.1)
-	TradeVolumeMismatch(robotID string)       // рассинхрон сумм после сходимости (AC-ERR.6)
-	TradePartialEntrySet(robotID string, partial bool)  // Set-состояние частичного открытия (8.4, gauge)
-	TradeUnconvergedSet(robotID string, unconverged bool) // Set-состояние «не сведена и после recovery» (8.4, gauge)
-	TradeLagObserve(robotID string, seconds float64) // задержка исполнение−сигнал на применяющем пути (8.5)
+	TradeReplayed()                                                          // дубль trade_id (реплей) — без robot-лейбла (приказ §7)
+	TradePersistFail(robotID string)                                         // фатальный сбой персиста (AC-ERR.1)
+	TradeVolumeMismatch(robotID string)                                      // рассинхрон сумм после сходимости (AC-ERR.6)
+	TradePartialEntrySet(robotID string, partial bool)                       // Set-состояние частичного открытия (8.4, gauge)
+	TradeUnconvergedSet(robotID string, unconverged bool)                    // Set-состояние «не сведена и после recovery» (8.4, gauge)
+	TradeLagObserve(robotID string, seconds float64)                         // задержка исполнение−сигнал на применяющем пути (8.5)
 	TradeQualityObserve(robotID, symbol string, entry, exit, profit float64) // качество закрытой позиции (без lag)
-	TradeQueueDepth(robotID, symbol string, depth int) // глубина FIFO-очереди позиции (§7)
+	TradeQueueDepth(robotID, symbol string, depth int)                       // глубина FIFO-очереди позиции (§7)
 }
 
 // nopTradeLens — пустая реализация tradeLensMetrics по умолчанию.
 type nopTradeLens struct{}
 
-func (nopTradeLens) TradeAttributed(string, string)                  {}
-func (nopTradeLens) TradeRejectedExternal(string, int64)             {}
-func (nopTradeLens) TradeUnclassified(string, int)                   {}
-func (nopTradeLens) TradeReplayed()                                  {}
-func (nopTradeLens) TradePersistFail(string)                         {}
-func (nopTradeLens) TradeVolumeMismatch(string)                      {}
-func (nopTradeLens) TradePartialEntrySet(string, bool)               {}
-func (nopTradeLens) TradeUnconvergedSet(string, bool)                {}
-func (nopTradeLens) TradeLagObserve(string, float64)                 {}
+func (nopTradeLens) TradeAttributed(string, string)                                {}
+func (nopTradeLens) TradeRejectedExternal(string, int64)                           {}
+func (nopTradeLens) TradeUnclassified(string, int)                                 {}
+func (nopTradeLens) TradeReplayed()                                                {}
+func (nopTradeLens) TradePersistFail(string)                                       {}
+func (nopTradeLens) TradeVolumeMismatch(string)                                    {}
+func (nopTradeLens) TradePartialEntrySet(string, bool)                             {}
+func (nopTradeLens) TradeUnconvergedSet(string, bool)                              {}
+func (nopTradeLens) TradeLagObserve(string, float64)                               {}
 func (nopTradeLens) TradeQualityObserve(string, string, float64, float64, float64) {}
-func (nopTradeLens) TradeQueueDepth(string, string, int)             {}
+func (nopTradeLens) TradeQueueDepth(string, string, int)                           {}
 
 // ordersReader — чтение брокерских заявок счёта для восстановления draft (треб. 12g/26a-i).
 // Узкий срез order_management.OrderPlacer.GetOrders, приведённый к DTO-срезу в адаптере main.go
@@ -146,6 +299,7 @@ type ordersReader interface {
 // восстановлении (26a-iii..v): id, метка comment (12g), статус, временные метки и исполненный
 // объём заявки.
 type BrokerOrder struct {
+	IdentityID     uuid.UUID          // canonical local identity; set on local recovery projections
 	ID             string             // биржевой id ордера
 	ExecID         string             // альтернативный биржевой id (исполнение); связка OrderId/ExecId (t-42, баг №2)
 	Comment        string             // метка robotID:positionID:side (формуется Executor'ом, 12g)
@@ -153,6 +307,7 @@ type BrokerOrder struct {
 	TransactAt     time.Time          // метка времени заявки (26a-iii: opened_at при наличии)
 	AcceptAt       time.Time          // метка принятия заявки (fallback opened_at)
 	FilledQuantity int64              // исполненный объём заявки (t-32: авторитет для размера закрытия)
+	FilledDecimal  decimal.Decimal    // точный local KnownOrder fill; сохраняет дробный объём при recovery
 }
 
 // pendingEntry — запись in-flight гейта pending[symbol] (решение [D], треб. 10).
@@ -180,8 +335,8 @@ type metricsRecorder interface {
 // nopMetrics — пустая реализация metricsRecorder по умолчанию.
 type nopMetrics struct{}
 
-func (nopMetrics) SignalPublished(string, string)        {}
-func (nopMetrics) SignalRejected(string, string, string) {}
+func (nopMetrics) SignalPublished(string, string)         {}
+func (nopMetrics) SignalRejected(string, string, string)  {}
 func (nopMetrics) PositionRestoreObserve(string, float64) {}
 
 // brokerOutcome — исход классификации брокерской заявки при восстановлении (26a-iii..v).
@@ -237,4 +392,30 @@ func reasonOrDef(reason, def string) string {
 		return def
 	}
 	return reason
+}
+
+func (s *boundPositionStore) MarkOpenRef(ctx context.Context, id string, ref types.OrderRef, at time.Time) error {
+	return s.store.MarkOpenRef(ctx, s.accountID, id, ref, at)
+}
+
+func (s *boundPositionStore) MarkOpeningRef(ctx context.Context, id string, ref *types.OrderRef) error {
+	return s.store.MarkOpeningRef(ctx, s.accountID, id, ref)
+}
+
+func (s *boundPositionStore) ClosePositionRef(ctx context.Context, id string, ref types.OrderRef, at time.Time) error {
+	return s.store.ClosePositionRef(ctx, s.accountID, id, ref, at)
+}
+
+func (s *boundPositionStore) SetCloseOrderIDRef(ctx context.Context, id string, ref types.OrderRef) error {
+	return s.store.SetCloseOrderIDRef(ctx, s.accountID, id, ref)
+}
+
+func (s *boundLocalOrders) LookupKnownOrder(ctx context.Context, oid, eid string) (*store.KnownOrder, error) {
+	return s.store.LookupKnownOrder(ctx, s.accountID, oid, eid)
+}
+func (s *boundLocalOrders) ListKnownOrders(ctx context.Context, id string) ([]store.KnownOrder, error) {
+	return s.store.ListKnownOrders(ctx, s.accountID, id)
+}
+func (s *boundLocalOrders) CheckLegacyPosition(ctx context.Context, id string) error {
+	return s.store.CheckLegacyPosition(ctx, s.accountID, id)
 }
