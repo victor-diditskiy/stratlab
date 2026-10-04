@@ -24,6 +24,8 @@
   - [Фаза 5 — DI и корректный shutdown](#t-39-5)
     - [task-5.1 · Проводка accountID/helpers и тест DI](#t-39-5-1)
     - [task-5.2 · Shutdown provider → reducer](#t-39-5-2)
+  - [Фаза 6 — Grafana и retention](#t-39-6)
+    - [task-6.1 · Обновление существующих dashboard](#t-39-6-1)
 - [Методы исследования торговых неэффективностей](#research-inefficiencies)
 - [Исследование десяти конфигураций FuturesSimple](#research-ten-robots)
 - [Постановки будущих задач](#backlog-20261004)
@@ -660,6 +662,14 @@
 #### task-5.2 · Shutdown provider → reducer
 
 - Shutdown provider → reducer.
+
+<a id="t-39-6"></a>
+### Фаза 6 — Grafana и retention
+
+<a id="t-39-6-1"></a>
+#### task-6.1 · Обновление существующих dashboard
+
+- Обновление существующих dashboard.
 
 
 <a id="research-inefficiencies"></a>
