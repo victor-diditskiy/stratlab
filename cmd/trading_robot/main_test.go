@@ -19,8 +19,8 @@ import (
 // healthyProcess — реестр, где все критичные singleton'ы в норме + супервизор жив.
 func healthyProcess(t *testing.T) *monitoring.HealthRegistry {
 	t.Helper()
-	m := monitoring.NewMetrics(nil, nil)
-	reg := m.NewHealthRegistry()
+	m := monitoring.NewMetrics(nil, nil, "account-1")
+	reg := m.NewHealthRegistry("account-1")
 	reg.SetProcess(monitoring.ProcessHealth{
 		DBUp: true, BrokerOK: true, AsyncAlive: true, BookOK: true, ProviderOK: true, SupervisorAlive: true,
 		TradeStreamOK: true, TradeLensOK: true, // t-34, task-6.4: трейд-лента в норме
@@ -40,7 +40,7 @@ func doGET(t *testing.T, mux *http.ServeMux, path string) *httptest.ResponseReco
 // TestHealthz_OK — liveness процесса: супервизор жив → /healthz 200.
 func TestHealthz_OK(t *testing.T) {
 	reg := healthyProcess(t)
-	mux := buildMetricsMux(monitoring.NewMetrics(nil, nil), reg)
+	mux := buildMetricsMux(monitoring.NewMetrics(nil, nil, "account-1"), reg)
 
 	rec := doGET(t, mux, "/healthz")
 	assert.Equal(t, http.StatusOK, rec.Code)
@@ -51,7 +51,7 @@ func TestHealthz_OK(t *testing.T) {
 // async-bus пал) — 503, при этом /healthz продолжает 200 (живой liveness при не-ready; AC-HAPPY.6/AC-ERR.4).
 func TestReadyz_OK_Then503OnDegradation(t *testing.T) {
 	reg := healthyProcess(t)
-	mux := buildMetricsMux(monitoring.NewMetrics(nil, nil), reg)
+	mux := buildMetricsMux(monitoring.NewMetrics(nil, nil, "account-1"), reg)
 
 	require.Equal(t, http.StatusOK, doGET(t, mux, "/readyz").Code)
 
@@ -66,8 +66,8 @@ func TestReadyz_OK_Then503OnDegradation(t *testing.T) {
 
 // TestHealthz_503WhenLoopDown — супервизор-цикл не поднят → /healthz 503.
 func TestHealthz_503WhenLoopDown(t *testing.T) {
-	m := monitoring.NewMetrics(nil, nil)
-	reg := m.NewHealthRegistry()
+	m := monitoring.NewMetrics(nil, nil, "account-1")
+	reg := m.NewHealthRegistry("account-1")
 	reg.SetProcess(monitoring.ProcessHealth{DBUp: true, BrokerOK: true, AsyncAlive: true, BookOK: true, ProviderOK: true})
 	mux := buildMetricsMux(m, reg)
 
@@ -76,8 +76,8 @@ func TestHealthz_503WhenLoopDown(t *testing.T) {
 
 // TestHealthRobots_JSON — /health/robots возвращает JSON per-робот сводок из HealthRegistry.
 func TestHealthRobots_JSON(t *testing.T) {
-	m := monitoring.NewMetrics(nil, nil)
-	reg := m.NewHealthRegistry()
+	m := monitoring.NewMetrics(nil, nil, "account-1")
+	reg := m.NewHealthRegistry("account-1")
 	reg.UpdateRobot(monitoring.HealthRecord{RobotID: "r1", Symbol: "CRU6@RTSX", Phase: "running", Up: true, Ready: true, StalenessSeconds: 3.5})
 	mux := buildMetricsMux(m, reg)
 
@@ -101,7 +101,7 @@ func TestStartMetricsServer_OccupiedPort_FailsFast(t *testing.T) {
 	addr := ln.Addr().String()
 
 	reg := healthyProcess(t)
-	mux, err := startMetricsServer(zap.NewNop(), monitoring.NewMetrics(nil, nil), reg, addr)
+	mux, err := startMetricsServer(zap.NewNop(), monitoring.NewMetrics(nil, nil, "account-1"), reg, addr)
 	require.Error(t, err, "занятый порт должен вернуть ошибку (fail-fast)")
 	require.Nil(t, mux, "при ошибке bind mux не отдаётся")
 }
@@ -109,7 +109,7 @@ func TestStartMetricsServer_OccupiedPort_FailsFast(t *testing.T) {
 // TestStartMetricsServer_FreePort_Starts — t-30 AC-ERR.3: свободный порт → старт без ошибки, mux готов.
 func TestStartMetricsServer_FreePort_Starts(t *testing.T) {
 	reg := healthyProcess(t)
-	mux, err := startMetricsServer(zap.NewNop(), monitoring.NewMetrics(nil, nil), reg, "127.0.0.1:0")
+	mux, err := startMetricsServer(zap.NewNop(), monitoring.NewMetrics(nil, nil, "account-1"), reg, "127.0.0.1:0")
 	require.NoError(t, err)
 	require.NotNil(t, mux, "на свободном порту сервер метрик стартует")
 }

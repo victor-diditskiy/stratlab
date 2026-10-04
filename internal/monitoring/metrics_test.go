@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -58,9 +59,42 @@ func assertAbsentMetric(t *testing.T, body, name string) {
 
 // descriptorString возвращает descriptor коллектора до создания series. Это позволяет отличить
 // динамический variable label от ConstLabels: в обоих случаях text exposition выглядит одинаково.
+func descriptorString(t *testing.T, collector prometheus.Collector) string {
+	t.Helper()
+	descCh := make(chan *prometheus.Desc, 1)
+	collector.Describe(descCh)
+	return (<-descCh).String()
+}
 
 // TestRobotScopeMetrics_AccountIsFirstDynamicLabel фиксирует AC-HAPPY.12/21 и AC-EDGE.6:
 // account должен быть первым variable label каждого robot-scope helper, а не ConstLabels.
+func TestRobotScopeMetrics_AccountIsFirstDynamicLabel(t *testing.T) {
+	m := NewMetrics(nil, nil, "metrics-account")
+	recorder := m.NewTradingRecorder("helper-account")
+	tradeLens := m.NewTradeLensMetrics("helper-account")
+	priceStream := m.NewPriceStreamMetrics("helper-account")
+	health := m.NewHealthRegistry("helper-account")
+	panicMetrics := m.NewPanicMetrics("helper-account")
+	supervisor := m.NewSupervisorMetrics("helper-account")
+
+	for name, tc := range map[string]struct {
+		collector prometheus.Collector
+		labels    string
+	}{
+		"trading recorder": {recorder.signalsPublished, "{account,robot,symbol}"},
+		"trade lens":       {tradeLens.attributed, "{account,robot,method}"},
+		"price stream":     {priceStream.lost, "{account,robot,symbol}"},
+		"health":           {health.up, "{account,robot}"},
+		"panic":            {panicMetrics.robot, "{account,robot}"},
+		"supervisor":       {supervisor.reconcileErrors, "{account}"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			desc := descriptorString(t, tc.collector)
+			assert.Contains(t, desc, "variableLabels: "+tc.labels)
+			assert.Contains(t, desc, "constLabels: {}")
+		})
+	}
+}
 
 // TestMetricsHandler_ExposesRobotMetrics проверяет, что /metrics отдаёт метрики роботов (AC-HAPPY.13).
 func TestMetricsHandler_ExposesRobotMetrics(t *testing.T) {

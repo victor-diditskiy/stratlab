@@ -17,7 +17,7 @@ import (
 // TestRunMetrics_EmitsActiveAndFinished — после эмиссий RunManager'а /metrics содержит
 // trading_runs_active{status} и trading_runs_finished_total{status,exit_reason} (J.29).
 func TestRunMetrics_EmitsActiveAndFinished(t *testing.T) {
-	m := NewMetrics(nil, nil)
+	m := NewMetrics(nil, nil, "account-1")
 	rm := m.NewRunMetrics()
 
 	rm.RunActive(store.RobotRunStarted, 1)
@@ -33,7 +33,7 @@ func TestRunMetrics_EmitsActiveAndFinished(t *testing.T) {
 
 // TestRunMetrics_EmptyExitReasonNormalized — отсутствие причины нормализуется к "unknown" (кардинальность).
 func TestRunMetrics_EmptyExitReasonNormalized(t *testing.T) {
-	m := NewMetrics(nil, nil)
+	m := NewMetrics(nil, nil, "account-1")
 	rm := m.NewRunMetrics()
 	rm.RunFinished(store.RobotRunStopped, "")
 
@@ -49,7 +49,7 @@ func TestMetrics_Collect_DBError_DbUpZero(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, db.Close()) // закрываем — следующий запрос падает
 
-	m := NewMetrics(store.NewStore(db), nil)
+	m := NewMetrics(store.NewStore(db), nil, "account-1")
 	err = m.Collect(context.Background())
 	require.Error(t, err, "Collect на закрытой БД должен вернуть ошибку")
 
@@ -67,7 +67,7 @@ func TestMetrics_Collect_DBError_DbUpZero(t *testing.T) {
 // не читается как «здоровый ноль»). Интеграционный: требует TEST_DATABASE_URL.
 func TestMetrics_Collect_EmptyAlive_DbUpOne(t *testing.T) {
 	st := setupEmptyStore(t)
-	m := NewMetrics(st, nil)
+	m := NewMetrics(st, nil, "account-1")
 	require.NoError(t, m.Collect(context.Background()))
 
 	body := getBody(t, m.Handler())

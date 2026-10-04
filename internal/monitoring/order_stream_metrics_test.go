@@ -12,7 +12,7 @@ import (
 // для счёта соответствующие счётчики попадают в /metrics с атрибуцией {account} (AC-HAPPY-STREAM.9:
 // потребитель заявок — PositionBook, потеря потока account-wide, а не per-робот).
 func TestOrderStreamMetrics_EmitsLostReconnectedExhausted(t *testing.T) {
-	m := NewMetrics(nil, nil)
+	m := NewMetrics(nil, nil, "account-1")
 	os := m.NewOrderStreamMetrics()
 
 	os.StreamLost("acc-1")

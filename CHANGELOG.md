@@ -29,6 +29,8 @@
     - [task-6.2 · Dashboard Позиции и утилизация](#t-39-6-2)
     - [task-6.3 · Dashboard Капитал](#t-39-6-3)
     - [task-6.4 · Prometheus retention 365d](#t-39-6-4)
+  - [Фаза 7 — Доработки финальной верификации](#t-39-7)
+    - [task-7.1 · Явный account label contract в metric helpers](#t-39-7-1)
 - [Методы исследования торговых неэффективностей](#research-inefficiencies)
 - [Исследование десяти конфигураций FuturesSimple](#research-ten-robots)
 - [Постановки будущих задач](#backlog-20261004)
@@ -688,6 +690,14 @@
 #### task-6.4 · Prometheus retention 365d
 
 - Prometheus retention 365d.
+
+<a id="t-39-7"></a>
+### Фаза 7 — Доработки финальной верификации
+
+<a id="t-39-7-1"></a>
+#### task-7.1 · Явный account label contract в metric helpers
+
+- Явный account label contract в metric helpers.
 
 
 <a id="research-inefficiencies"></a>

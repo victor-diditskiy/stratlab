@@ -11,7 +11,7 @@ import (
 // TestAccountStreamMetrics_EmitsLostReconnectedExhausted — после эмиссии потери/реконнекта/исчерпания
 // для счёта счётчики попадают в /metrics с атрибуцией {account} (AC-HAPPY.8, конвенция trading_account_stream_*).
 func TestAccountStreamMetrics_EmitsLostReconnectedExhausted(t *testing.T) {
-	m := NewMetrics(nil, nil)
+	m := NewMetrics(nil, nil, "account-1")
 	as := m.NewAccountStreamMetrics()
 
 	as.StreamLost("acc-1")
