@@ -24,9 +24,9 @@ func addPriceToHistory(priceHistory *PriceHistory, price *store.PriceCandle) {
 	//log.Printf("[FilteredTrendV1] Обновлена история: %d", len(priceHistory.Slice))
 }
 
-// calculateMA — расчет скользящей средней
+// calculateMA — среднее period баров перед последним баром; неполное окно даёт 0.
 func calculateMA(history []*store.PriceCandle, period int) float64 {
-	if len(history) < period {
+	if period <= 0 || len(history) <= period {
 		return 0
 	}
 

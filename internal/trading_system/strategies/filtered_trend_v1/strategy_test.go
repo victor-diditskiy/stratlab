@@ -39,7 +39,7 @@ func newRunFilteredTrend(ctrl *gomock.Controller, shortMA, longMA int) (*Filtere
 }
 
 func candleAt(dt time.Time, close float64) *store.PriceCandle {
-	return &store.PriceCandle{Datetime: dt, Close: close}
+	return &store.PriceCandle{Datetime: dt, Date: dt.Format(time.DateOnly), Close: close}
 }
 
 // historyFromCloses строит историю свечей с последовательными датами (раз в минуту).
@@ -61,7 +61,7 @@ func TestFilteredTrendV1_ProcessBar_InsufficientHistory(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 	s, _ := newFilteredTrend(ctrl, 5, 10)
-	bar := candleAt(time.Now(), 3)
+	bar := candleAt(time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC), 3)
 
 	t.Run("обе MA равны нулю", func(t *testing.T) {
 		history := historyFromCloses(1, 2, 3) // len 3 < и shortMA и longMA
@@ -85,7 +85,7 @@ func TestFilteredTrendV1_ProcessBar_FirstBarSetsBaseline(t *testing.T) {
 
 	t.Run("бычья базовая линия", func(t *testing.T) {
 		s, _ := newFilteredTrend(ctrl, 2, 3)
-		bar := candleAt(time.Now(), 5)
+		bar := candleAt(time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC), 5)
 		hist := historyFromCloses(1, 2, 3, 4, 5) // shortMA=4.5 > longMA=4 → bullish
 		err := s.processBar(context.Background(), hist, bar)
 		require.NoError(t, err)
@@ -96,7 +96,7 @@ func TestFilteredTrendV1_ProcessBar_FirstBarSetsBaseline(t *testing.T) {
 
 	t.Run("медвежья базовая линия", func(t *testing.T) {
 		s, _ := newFilteredTrend(ctrl, 2, 3)
-		bar := candleAt(time.Now(), 1)
+		bar := candleAt(time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC), 1)
 		hist := historyFromCloses(5, 4, 3, 2, 1) // shortMA=1.5 < longMA=2 → bearish
 		err := s.processBar(context.Background(), hist, bar)
 		require.NoError(t, err)
@@ -114,7 +114,7 @@ func TestFilteredTrendV1_ProcessBar_SameTrendNoTrade(t *testing.T) {
 		s, _ := newFilteredTrend(ctrl, 2, 3)
 		s.prevBullish = boolPtr(true)
 		hist := historyFromCloses(1, 2, 3, 4, 5) // bullish
-		err := s.processBar(context.Background(), hist, candleAt(time.Now(), 5))
+		err := s.processBar(context.Background(), hist, candleAt(time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC), 5))
 		require.NoError(t, err)
 		require.True(t, *s.prevBullish, "направление тренда не меняется")
 		require.False(t, s.hasPosition)
@@ -124,7 +124,7 @@ func TestFilteredTrendV1_ProcessBar_SameTrendNoTrade(t *testing.T) {
 		s, _ := newFilteredTrend(ctrl, 2, 3)
 		s.prevBullish = boolPtr(false)
 		hist := historyFromCloses(5, 4, 3, 2, 1) // bearish
-		err := s.processBar(context.Background(), hist, candleAt(time.Now(), 1))
+		err := s.processBar(context.Background(), hist, candleAt(time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC), 1))
 		require.NoError(t, err)
 		require.False(t, *s.prevBullish)
 		require.False(t, s.hasPosition)
@@ -142,7 +142,7 @@ func TestFilteredTrendV1_ProcessBar_BullishCrossOpenLong(t *testing.T) {
 		Return(okOrderResult())
 
 	hist := historyFromCloses(1, 2, 3, 4, 5) // bullish перелом
-	err := s.processBar(context.Background(), hist, candleAt(time.Now(), 5))
+	err := s.processBar(context.Background(), hist, candleAt(time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC), 5))
 	require.NoError(t, err)
 	require.True(t, s.hasPosition, "после бычьего перелома открывается лонг")
 	require.True(t, *s.prevBullish, "после перелома фиксируется новое направление")
@@ -153,6 +153,7 @@ func TestFilteredTrendV1_ProcessBar_BearishCrossCloseLongThenOpenShort(t *testin
 	defer ctrl.Finish()
 	s, op := newFilteredTrend(ctrl, 2, 3)
 	s.prevBullish = boolPtr(true)
+	s.openPositionDate = "2026-01-01"
 	s.hasPosition = true // были в лонге
 
 	// Закрытие лонга (SELL) и открытие шорта (SELL) — строго по порядку
@@ -162,7 +163,7 @@ func TestFilteredTrendV1_ProcessBar_BearishCrossCloseLongThenOpenShort(t *testin
 	)
 
 	hist := historyFromCloses(5, 4, 3, 2, 1) // bearish перелом
-	err := s.processBar(context.Background(), hist, candleAt(time.Now(), 1))
+	err := s.processBar(context.Background(), hist, candleAt(time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC), 1))
 	require.NoError(t, err)
 	require.True(t, s.hasPosition, "закрыли лонг и открыли шорт — позиция снова есть")
 	require.False(t, *s.prevBullish)
@@ -178,7 +179,7 @@ func TestFilteredTrendV1_ProcessBar_BearishCrossNoPositionOpenShort(t *testing.T
 	op.EXPECT().PlaceOrder(gomock.Any(), v1.Side_SIDE_SELL, testSymbol, 1).Return(okOrderResult())
 
 	hist := historyFromCloses(5, 4, 3, 2, 1)
-	err := s.processBar(context.Background(), hist, candleAt(time.Now(), 1))
+	err := s.processBar(context.Background(), hist, candleAt(time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC), 1))
 	require.NoError(t, err)
 	require.True(t, s.hasPosition)
 	require.False(t, *s.prevBullish)
@@ -195,7 +196,7 @@ func TestFilteredTrendV1_ProcessBar_OpenOrderError(t *testing.T) {
 		Return(nil, nil, errors.New("order rejected"))
 
 	hist := historyFromCloses(1, 2, 3, 4, 5)
-	err := s.processBar(context.Background(), hist, candleAt(time.Now(), 5))
+	err := s.processBar(context.Background(), hist, candleAt(time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC), 5))
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "failed to open position")
 	require.False(t, s.hasPosition, "при ошибке открытия позиция не считается открытой")
@@ -208,6 +209,7 @@ func TestFilteredTrendV1_ProcessBar_CloseOrderError(t *testing.T) {
 	defer ctrl.Finish()
 	s, op := newFilteredTrend(ctrl, 2, 3)
 	s.prevBullish = boolPtr(true)
+	s.openPositionDate = "2026-01-01"
 	s.hasPosition = true
 
 	op.EXPECT().
@@ -215,7 +217,7 @@ func TestFilteredTrendV1_ProcessBar_CloseOrderError(t *testing.T) {
 		Return(nil, nil, errors.New("close failed"))
 
 	hist := historyFromCloses(5, 4, 3, 2, 1)
-	err := s.processBar(context.Background(), hist, candleAt(time.Now(), 1))
+	err := s.processBar(context.Background(), hist, candleAt(time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC), 1))
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "failed to close position")
 	require.True(t, s.hasPosition, "при ошибке закрытия позиция остаётся открытой")
@@ -338,7 +340,7 @@ func TestFilteredTrendV1_SendPrice_GetPriceChannel(t *testing.T) {
 	s, _ := newFilteredTrend(ctrl, 2, 3)
 	s.priceCh = make(chan *store.PriceCandle, 1)
 
-	price := candleAt(time.Now(), 5)
+	price := candleAt(time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC), 5)
 	s.SendPrice(context.Background(), price)
 
 	ch := s.GetPriceChannel()
@@ -418,6 +420,7 @@ func TestFilteredTrendV1_Run_ContextCancelled(t *testing.T) {
 		Return([]*store.PriceCandle{}, nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- s.Run(ctx) }()
 	cancel()
@@ -463,6 +466,7 @@ func TestFilteredTrendV1_Run_FullFlow_BullishCrossOpenLong(t *testing.T) {
 	s.priceMu.Unlock()
 
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- s.Run(ctx) }()
 
@@ -470,6 +474,8 @@ func TestFilteredTrendV1_Run_FullFlow_BullishCrossOpenLong(t *testing.T) {
 	ch <- candleAt(base.Add(6*time.Minute), 5)
 	// Свеча 2: бычий перелом → открытие лонга (BUY)
 	ch <- candleAt(base.Add(7*time.Minute), 20)
+	// Следующий бар включает предыдущий Close=20 в окно MA.
+	ch <- candleAt(base.Add(8*time.Minute), 20)
 
 	select {
 	case <-buySignal:
@@ -502,15 +508,16 @@ func TestHelper_CalculateMA(t *testing.T) {
 	})
 
 	t.Run("период равен длине истории", func(t *testing.T) {
-		require.Equal(t, 2.5, calculateMA(h, 4)) // (1+2+3+4)/4
+		require.Zero(t, calculateMA(h, 4)) // Для четырёх предыдущих баров нужны пять свечей.
 	})
 
 	t.Run("обычный расчёт последних N свечей", func(t *testing.T) {
-		require.Equal(t, 3.5, calculateMA(h, 2)) // (3+4)/2
+		require.Equal(t, 2.5, calculateMA(h, 2)) // (2+3)/2; последний бар исключён.
 	})
 
 	t.Run("single candle period 1", func(t *testing.T) {
-		require.Equal(t, 42.0, calculateMA(historyFromCloses(42), 1))
+		require.Zero(t, calculateMA(historyFromCloses(42), 1))
+		require.Equal(t, 42.0, calculateMA(historyFromCloses(42, 99), 1))
 	})
 }
 
@@ -542,4 +549,10 @@ func TestHelper_AddPriceToHistory(t *testing.T) {
 		require.Len(t, h.Slice, 2)
 		require.Len(t, h.Map, 2)
 	})
+}
+
+func TestHelper_CalculateMAInvalidPeriod(t *testing.T) {
+	for _, period := range []int{-1, 0, int(^uint(0) >> 1)} {
+		require.Zero(t, calculateMA(historyFromCloses(1, 2, 3, 4), period))
+	}
 }
