@@ -31,6 +31,7 @@
     - [task-6.4 · Prometheus retention 365d](#t-39-6-4)
   - [Фаза 7 — Доработки финальной верификации](#t-39-7)
     - [task-7.1 · Явный account label contract в metric helpers](#t-39-7-1)
+    - [task-7.2 · Datasource account-переменной dashboard](#t-39-7-2)
 - [Методы исследования торговых неэффективностей](#research-inefficiencies)
 - [Исследование десяти конфигураций FuturesSimple](#research-ten-robots)
 - [Постановки будущих задач](#backlog-20261004)
@@ -698,6 +699,11 @@
 #### task-7.1 · Явный account label contract в metric helpers
 
 - Явный account label contract в metric helpers.
+
+<a id="t-39-7-2"></a>
+#### task-7.2 · Datasource account-переменной dashboard
+
+- Datasource account-переменной dashboard.
 
 
 <a id="research-inefficiencies"></a>

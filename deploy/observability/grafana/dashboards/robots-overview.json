@@ -584,6 +584,10 @@
         "name": "account",
         "type": "query",
         "label": "Account",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "finam-prom"
+        },
         "query": "label_values(trading_account_equity, account)",
         "refresh": 1,
         "includeAll": false,
