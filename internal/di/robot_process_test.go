@@ -1,6 +1,9 @@
 package di
 
 import (
+	"github.com/victor-diditskiy/finam-downloader/internal/monitoring"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -183,4 +186,21 @@ func splitN(s, sep string, n int) []string {
 // TestNewInstanceID_Uniqueness — уникальность между двумя вызовами (uuid-часть).
 func TestNewInstanceID_Uniqueness(t *testing.T) {
 	require.NotEqual(t, newInstanceID(), newInstanceID())
+}
+
+func TestNewAccountScopedMetrics_Wiring(t *testing.T) {
+	m := monitoring.NewMetrics(nil, nil, "account-1")
+	positions, account := newAccountScopedMetrics(m, "account-1")
+
+	positions.SetPositionSize("robot-1", "SBER", 2)
+	account.SetEquity(1000)
+	account.SetPositionNotional("SBER", 250)
+
+	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	rec := httptest.NewRecorder()
+	m.Handler().ServeHTTP(rec, req)
+	body := rec.Body.String()
+	require.Contains(t, body, `trading_position_size{account="account-1",robot="robot-1",symbol="SBER"} 2`)
+	require.Contains(t, body, `trading_account_equity{account="account-1"} 1000`)
+	require.Contains(t, body, `trading_position_notional{account="account-1",symbol="SBER"} 250`)
 }

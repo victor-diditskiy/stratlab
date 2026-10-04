@@ -246,17 +246,18 @@ func (c *Container) BuildRobotProcess(ctx context.Context, cfg *RobotProcessConf
 	// Метрики торгового пути (R6.26, обратная совместимость): единый рекордер регистрируется в общий
 	// /metrics и провязывается в фасад (per-робот, через RunnerProcessDeps.Recorder), Executor и
 	// async-слой (AC-HAPPY.13). Новые коллекторы/хелсчеки не добавляются (t-26).
-	metricsM := monitoring.NewMetrics(c.Store(), c.Positions())
-	rec := metricsM.NewTradingRecorder()
-	supMetrics := metricsM.NewSupervisorMetrics()          // control-plane (t-26, AC-HAPPY.3)
-	priceStreamMetrics := metricsM.NewPriceStreamMetrics() // ценовые метрики (t-26, AC-HAPPY.4)
-	orderStreamMetrics := metricsM.NewOrderStreamMetrics() // метрики стрима заявок (t-32, AC-HAPPY-STREAM.9)
-	tradeStreamMetrics := metricsM.NewTradeStreamMetrics() // метрики потока сделок (t-34, task-6.1, AC-HAPPY.9)
-	tradeLensMetrics := metricsM.NewTradeLensMetrics()     // метрики трейд-ленты (t-34, task-6.4, треб. 21)
-	panicMetrics := metricsM.NewPanicMetrics()             // паник-счётчики (t-26, D.11/D.12)
-	runMetrics := metricsM.NewRunMetrics()                 // учёт запусков (t-26, J.29/AC-HAPPY.14)
+	metricsM := monitoring.NewMetrics(c.Store(), c.Positions(), accountID)
+	rec := metricsM.NewTradingRecorder(accountID)
+	positionMetrics, accountStateMetrics := newAccountScopedMetrics(metricsM, accountID)
+	supMetrics := metricsM.NewSupervisorMetrics(accountID)          // control-plane (t-26, AC-HAPPY.3)
+	priceStreamMetrics := metricsM.NewPriceStreamMetrics(accountID) // ценовые метрики (t-26, AC-HAPPY.4)
+	orderStreamMetrics := metricsM.NewOrderStreamMetrics()          // метрики стрима заявок (t-32, AC-HAPPY-STREAM.9)
+	tradeStreamMetrics := metricsM.NewTradeStreamMetrics()          // метрики потока сделок (t-34, task-6.1, AC-HAPPY.9)
+	tradeLensMetrics := metricsM.NewTradeLensMetrics(accountID)     // метрики трейд-ленты (t-34, task-6.4, треб. 21)
+	panicMetrics := metricsM.NewPanicMetrics(accountID)             // паник-счётчики (t-26, D.11/D.12)
+	runMetrics := metricsM.NewRunMetrics()                          // учёт запусков (t-26, J.29/AC-HAPPY.14)
 	c.RunManager().SetRunsMetrics(runMetrics)
-	healthReg := metricsM.NewHealthRegistry() // общий реестр здоровья (t-26, E.14)
+	healthReg := metricsM.NewHealthRegistry(accountID) // общий реестр здоровья (t-26, E.14)
 	// t-26 (E.17): статические singleton-флаги процесса для /readyz. Динамические — у процесса:
 	// SupervisorAlive выставляет main вокруг supervisor.Run (liveness).
 	healthReg.SetProcess(monitoring.ProcessHealth{
@@ -292,6 +293,7 @@ func (c *Container) BuildRobotProcess(ctx context.Context, cfg *RobotProcessConf
 	book := position.NewPositionBook(c.Positions(), c.Orders(), brokerOrderReader{placer: orderPlacer}, risk_management.NewFixedAllocationRisk(), &lastDayNoOpenGate{securities: c.SecuritiesStore(), logger: logger}, logger)
 	// Трейд-лента (t-34, провязка → фаза 6): стор, источник восстановления исполнений, наблюдаемость.
 	// Единый автор агрегатов позиции — трейд-лента (треб. 8/20); без стора ApplyTrade фатальны.
+	book.SetPositionMetrics(positionMetrics)
 	book.SetTradeStore(c.Trades()) // finam_trades (task-4.1; AC-ERR.1: персист трейда обязателен)
 	// Восстановление исполнений счёта (task-5.1, AC-HAPPY.9): адаптер AccountService.GetTrades →
 	// []*events.TradeEvent через ToTradeEvent; окно/лимит из конфига recovery (8.6, треб. 16, best-effort).
@@ -396,7 +398,9 @@ func (c *Container) BuildRobotProcess(ctx context.Context, cfg *RobotProcessConf
 	accountStreamProvider.SetAccountStreamMetrics(accountStreamMetrics)
 	reducer := account_stream.NewAccountReducer(accountID, c.AccountEvents(), c.AccountSnapshots(),
 		account_stream.WithReducerLogger(logger),
-		account_stream.WithMetrics(accountStreamMetrics)) // пороги — дефолт (PriceTolerance 1e-6, PriceThreshold 0);
+		account_stream.WithMetrics(accountStreamMetrics),
+		account_stream.WithAccountStateMetrics(accountStateMetrics),
+		account_stream.WithAccountSecurities(c.SecuritiesStore())) // пороги — дефолт (PriceTolerance 1e-6, PriceThreshold 0);
 	// метрики saved/deduped событий по счёту (trading_account_events_*).
 	reducer.Start()
 	accountStreamProvider.SetConsumer(reducer)
@@ -667,4 +671,8 @@ func tradesRecoveryWindow(window time.Duration) [2]time.Time {
 	}
 	now := time.Now().UTC()
 	return [2]time.Time{now.Add(-window), now}
+}
+
+func newAccountScopedMetrics(metrics *monitoring.Metrics, accountID string) (*monitoring.PositionMetrics, *monitoring.AccountStateMetrics) {
+	return metrics.NewPositionMetrics(accountID), metrics.NewAccountStateMetrics(accountID)
 }

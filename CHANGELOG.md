@@ -21,6 +21,8 @@
     - [task-4.2 · TradeLens account labels](#t-39-4-2)
     - [task-4.3 · PriceStream, Health и Panic account labels](#t-39-4-3)
     - [task-4.4 · Supervisor и reconcile account labels](#t-39-4-4)
+  - [Фаза 5 — DI и корректный shutdown](#t-39-5)
+    - [task-5.1 · Проводка accountID/helpers и тест DI](#t-39-5-1)
 - [Методы исследования торговых неэффективностей](#research-inefficiencies)
 - [Исследование десяти конфигураций FuturesSimple](#research-ten-robots)
 - [Постановки будущих задач](#backlog-20261004)
@@ -644,6 +646,14 @@
 #### task-4.4 · Supervisor и reconcile account labels
 
 - Supervisor и reconcile account labels.
+
+<a id="t-39-5"></a>
+### Фаза 5 — DI и корректный shutdown
+
+<a id="t-39-5-1"></a>
+#### task-5.1 · Проводка accountID/helpers и тест DI
+
+- Проводка accountID/helpers и тест DI.
 
 
 <a id="research-inefficiencies"></a>
