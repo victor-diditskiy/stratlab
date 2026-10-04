@@ -9,6 +9,7 @@
 - [t-39 position-capital-dashboards](#t-39)
   - [Фаза 1 — Account metrics и freshness persistence](#t-39-1)
     - [task-1.1 · AccountStateMetrics и unit-тесты](#t-39-1-1)
+    - [task-1.2 · Self-heal freshness и тест](#t-39-1-2)
 - [Методы исследования торговых неэффективностей](#research-inefficiencies)
 - [Исследование десяти конфигураций FuturesSimple](#research-ten-robots)
 - [Постановки будущих задач](#backlog-20261004)
@@ -578,6 +579,11 @@
 #### task-1.1 · AccountStateMetrics и unit-тесты
 
 - AccountStateMetrics и unit-тесты.
+
+<a id="t-39-1-2"></a>
+#### task-1.2 · Self-heal freshness и тест
+
+- Self-heal freshness и тест.
 
 
 <a id="research-inefficiencies"></a>

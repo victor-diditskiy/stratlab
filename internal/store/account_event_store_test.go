@@ -114,6 +114,8 @@ func TestAccountEventStore_GetLatestSnapshotRebuild(t *testing.T) {
 	require.NotNil(t, got)
 	assert.Equal(t, int64(3), got.Seq, "ребилд от последнего события (MAX(seq)=3)")
 	assertJSONEqual(t, []byte(`{"eq":"1000","up":"1"}`), got.Payload)
+	assert.WithinDuration(t, now.Add(3*time.Second), got.CalculatedAt, time.Microsecond,
+		"self-heal сохраняет OccurredAt исходного кадра, а не время восстановления")
 
 	// Повторный вызов — теперь снепшот персистирован (idempotentная вставка было уже). Убеждаемся, что
 	// снепшот на месте после ребилда.
@@ -123,6 +125,7 @@ func TestAccountEventStore_GetLatestSnapshotRebuild(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.Equal(t, int64(3), got.Seq)
+	assert.WithinDuration(t, now.Add(3*time.Second), got.CalculatedAt, time.Microsecond)
 }
 
 // TestAccountEventStore_GetLatestSnapshotEmptyJournal — пустой журнал → nil, nil (после гидрации

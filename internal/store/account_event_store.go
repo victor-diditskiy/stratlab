@@ -264,7 +264,7 @@ func (s *AccountSnapshotStore) rebuildFromMaxSeq(ctx context.Context, accountID 
 		Seq:          ev.Seq,
 		EventID:      ev.ID,
 		Payload:      ev.Payload,
-		CalculatedAt: time.Now().UTC(),
+		CalculatedAt: ev.OccurredAt,
 	}
 	if err := s.Upsert(ctx, snap); err != nil {
 		return nil, err
