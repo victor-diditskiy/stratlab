@@ -5,8 +5,14 @@
 ## 1. Метрики (Prometheus)
 
 - Экспонируются на `/metrics` по схеме `trading_*`.
-- Покрывают **торговый путь**: события шины, размещённые заявки, статусы позиций, `ExecutionRequest`/`ExecutionResult` по исходам (`Success`/`Failed`/`Unknown`).
+- Покрывают **торговый путь**: события шины, размещённые заявки, статусы позиций и фактические
+  `ExecutionRequest`/`ExecutionResult` outcomes. Placement-unknown resolver остаётся t-58.
 - `Metrics` / `TradingRecorder` / `RunMetrics` — счётчики и гистограммы пути.
+- Каждый `Metrics` читает только свой account. DB gauges публикуются одним успешным snapshot: ошибка
+  сохраняет последние значения, даёт `trading_db_up=0` и `collect_errors+1`; следующий успешный пустой
+  snapshot очищает stale series и возвращает `db_up=1`.
+- `account` — первый dynamic label у account/robot series. Broker order/trade/position/request IDs не
+  добавляются в labels.
 
 ## 2. Health и управление
 
@@ -18,6 +24,8 @@
 - `go.uber.org/zap` + `lumberjack.v2` (ротация файлов).
 - Порядок полей — `orderedCore` (логер-инфраструктура).
 - Уровни: `Warn` на нефатальные сбои (например, сбой `WarmUp` в [engine.md](engine.md#3-warmup-t-41)), `Error` на эскалации.
+- Известные account, локальное name и UUID пишутся отдельными structured fields. Credentials, auth
+  context, полный config/payload и секреты не включаются в errors или exposition.
 
 ## 4. Трейд-лента: метрики, readiness, дашборд (t-34)
 

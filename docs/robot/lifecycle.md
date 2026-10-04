@@ -4,6 +4,11 @@
 
 ## 1. Bootstrap и seed
 
+Bootstrap один раз загружает immutable snapshot для обязательного process account, валидирует весь
+набор, применяет его через scoped `(account_id,name)` API и только затем запускает account streams,
+recovery и supervisor. Первая ошибка source/validation/apply прекращает запуск и вызывает идемпотентный
+cleanup; повторного чтения YAML между validate и apply нет.
+
 Процесс стартует с `Bootstrap` (main.go): собирает общий слой один раз, задаёт желаемое состояние (`EnsureRunning`) и запускает управляющий цикл `Supervisor.Run(ctx)`:
 
 ```mermaid
@@ -99,6 +104,11 @@ stateDiagram-v2
 4. `Finish(stopped) + MarkTerminated` — БД фиксирует корректное завершение, чтобы при следующем старте не было «застрявших» run'ов.
 
 ## 5. Восстановление после рестарта
+
+Восстановление создаёт новые components без старых in-memory maps и читает scoped durable identity.
+Известная заявка представлена `KnownOrder`/`OrderRef`; source history сохраняет тип доказательства O/E.
+Unresolved legacy не материализуется догадкой и запрещает новый effect до внешнего repair. Missing-config
+terminal transition остаётся ответственностью t-61.
 
 Полный порядок восстановления состояния (**restore**) — применим идемпотентно:
 

@@ -4,6 +4,10 @@
 
 ## 1. Роль и модель
 
+Каждое торговое событие несёт явный `account_id`; worker и process subscribers проверяют scope до
+enqueue/apply. Шина не выводит владельца из robot ID, comment или display label и не создаёт общий
+account-wide trading lock.
+
 - `AsyncBus` — **общий** ресурс процесса (владеет `Bootstrap`), поверх него `InMemoryBus` — простая очередь/воркер.
 - На каждого робота регистрируется **свой воркер** (`RegisterRobot`), который доставляет события обработчику-фасаду.
 - Стратегия **публикует** `StrategySignal` — движок не блокируется ответом и не знает об исполнении.
@@ -47,9 +51,8 @@ classDiagram
 - `AccountTradeSubscriber` (`SendTrade` → `TradeEvent`) — поток **сделок** счёта (трейд-лента), реализация
   `TradeStreamHandler` ([order-management.md](order-management.md#6-трейд-лента-только-исполнения-t-34)).
 
-`TradeEvent` несёт факт исполнения от брокера (источник истины трейд-ленты): `trade_id` (глобально уникален —
-идемпотентность), `order_id` (атрибуция), `comment` (метка `robotID:positionID:side`), `price`/`size`
-(`decimal`, дробный `size`), `side` (только хранение), `transact_at`.
+`TradeEvent` несёт факт исполнения от брокера (источник истины трейд-ленты): `trade_id` (ключ идемпотентности — пара `(account_id, trade_id)`), `order_id` (атрибуция), `comment` (метка `robotID:positionID:side`), `price` (`float64`) и `size`
+(`decimal`, дробный размер), `side` (только хранение), `transact_at`.
 
 ```mermaid
 classDiagram
@@ -67,6 +70,9 @@ classDiagram
 
 Оба обработчика — единые на счёт (процесс-уровень): стримы заявок/сделок поднимаются один раз на жизнь процесса и
 гасятся при остановке (OrderStream, затем TradeStream — в `main.go`).
+
+Order/trade events передают canonical `OrderRef`; typed O/E provenance сохраняется через очередь.
+Отвергнутое foreign/unknown событие не создаёт segment, fact или новый worker.
 
 ## 4. Связанные
 

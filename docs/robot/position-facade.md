@@ -8,6 +8,8 @@ Per-роботная связка над [PositionBook](position-book.md): ро�
 - Регистрирует **свой воркер** в [AsyncBus](event-bus.md) (`RegisterRobot`).
 - Вызывает [Executor](executor.md) **inline** на обработку стратегического сигнала.
 - Поднимает/опускается движком или раннером: `Start` / `Stop` / `SetRunID`.
+- Передаёт один и тот же `account_id` в signal → request → result → book boundaries; несовпадение
+  владельца завершается отказом до RPC или изменения сегмента.
 
 ```mermaid
 classDiagram
@@ -31,6 +33,7 @@ classDiagram
 - Передаёт в ядро книги (`HandleStrategySignal`) → гейты + размер → `ExecutionRequest`.
 - Размещает заявку inline через `Executor.Place`.
 - Применяет результат (`HandleExecutionResult`) к сегменту.
+- Применяет canonical `OrderRef`; отсутствие O при доказанном E не заполняется fallback-строкой.
 - Эскалирует фатальные ошибки позиции через `SetFatalHandler` в `errCh` раннера.
 
 ## 3. Связанные

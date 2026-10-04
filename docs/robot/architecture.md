@@ -168,8 +168,21 @@ classDiagram
     AsyncBus ..> RobotPositionFacade : доставка → onStrategySignal
     Engine ..> Strategy : HandleCandle
     Engine ..> RobotPositionFacade : GetPosition + SetFatalHandler
-    Engine ..> RealtimePriceCandleProvider : подписка (SendPrice)
+Engine ..> RealtimePriceCandleProvider : подписка (SendPrice)
 ```
+
+### 3.4 Сборка production и offline процесса
+
+`cmd/trading_robot` сначала загружает и проверяет snapshot конфигураций, затем строит production `Container`
+и общий `RobotProcess`. Ошибка перечисления конфигов останавливает bootstrap до открытия контейнера; ошибки
+сборки процесса закрывают уже открытый DB handle. Перед запуском producers процесс применяет проверенный
+snapshot, назначает корневой `StopCancel` и только затем поднимает account-level streams и recovery.
+
+`Container.RobotProcessDependencies` собирает production adapters за проверкой `FINAM_API_KEY` и передаёт
+их в `BuildRobotProcessWithDependencies`. Тот же builder принимает явный `RobotProcessDependencies` от offline
+tests: stores остаются реальными, а feeds, broker placer, market data и asset services заменяются fake
+реализациями. `AccountID` приходит через `RobotProcessConfig`; сборка core-компонентов не читает account из
+окружения. Такой seam проверяет тот же wiring и callbacks, что и production, без сетевого Finam-клиента.
 
 ## 4. Модель исполнения: control-plane / data-plane
 
@@ -215,6 +228,14 @@ flowchart TB
 
 ## 5. Инварианты
 
+- Процесс имеет один обязательный непрозрачный `account_id`; все runtime boundaries передают его явно.
+- Identity робота — UUID и составной ключ `(account_id, name)`. Display label не является ключом.
+- Broker order identity — canonical UUID с раздельными typed aliases `OrderId` и `ExecId`; равные строки
+  разных типов не сливаются без evidence.
+- Bootstrap выполняет `validate → apply → start`: producers стартуют только после успешного полного apply.
+- Aggregates позиции (`fill price`, `size`, `profit`, `slippage`) имеет одного production owner — trade path.
+- Процесс не становится multi-account runtime: изоляция обеспечивается отдельными process assemblies.
+
 Основные инварианты процесса (подробнее — на страницах компонентов):
 
 1. **Единственный исполнитель** — все заявки размещает ровно один `Executor` (см. [executor.md](executor.md)).
@@ -232,6 +253,10 @@ flowchart TB
 Полный разбор ЖЦ робота и run'ов — в [lifecycle.md](lifecycle.md): bootstrap, статусы, lease-владение, авто-рестарт, graceful shutdown, восстановление.
 
 ## 7. Дальнейшие шаги
+
+Границы соседних задач сохранены: raw inbox/late attribution/commission/external trades — t-53;
+placement-unknown resolver — t-58; missing-config terminal state — t-61; arbitration гонок статуса
+позиции — t-65. Account scoping t-63 не объявляет эти механизмы реализованными.
 
 - Компоненты процессного слоя: [position-book](position-book.md), [event-bus](event-bus.md), [executor](executor.md), [order-management](order-management.md), [risk-management](risk-management.md), [price-provider](price-provider.md), [run-manager](run-manager.md), [robot-service](robot-service.md), [store](store.md).
 - Компоненты Runner-слоя: [runner](runner.md), [position-facade](position-facade.md), [engine](engine.md), [strategy](strategy.md).

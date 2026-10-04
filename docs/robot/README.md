@@ -28,6 +28,8 @@
 | [run-manager.md](run-manager.md) | `RunManager` + lease — жизненный цикл run'ов и владение между процессами |
 | [robot-service.md](robot-service.md) | `RobotService` — желаемое состояние роботов (`robot.status`) |
 | [store.md](store.md) | Store-слой: `robots`, `robot_runs`, `finam_orders`, `finam_positions`, `finam_trades`; сверка DB↔брокер |
+| [broker-id-contract.md](broker-id-contract.md) | Каноническая identity заявки: typed O/E aliases, `OrderRef`/`KnownOrder`, provenance и отказ для unresolved legacy |
+| [account-identity-rollout.md](account-identity-rollout.md) | Operator runbook D1/D4: maintenance window, backup/restore, migrations, проверки допуска и unknown legacy |
 
 ### Компоненты per-роботного слоя (`Runner`)
 | Страница | Компонент |
@@ -67,3 +69,8 @@
 | t-37 — order-interleaving | position-book, executor |
 | t-39 — lifecycle-position-recovery | position-book, lifecycle |
 | t-41 — strategy-warmup | engine, strategy |
+| t-63 — account identity и broker identity | architecture, lifecycle, store, broker-id-contract, observability |
+
+T-63 делает `account_id` обязательной непрозрачной строкой процесса. Локальное имя уникально только в
+паре `(account_id, name)`; отображаемую подпись нельзя разбирать как identity. Runtime одного процесса
+по-прежнему обслуживает один account.

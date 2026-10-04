@@ -1,8 +1,17 @@
 # PositionBook — книга позиций
 
-Робот-агностичный реестр **сегментов** книги позиций (один сегмент на робота, ключ `robotID`). Владеет `Bootstrap`; сегменты переживают рестарт процесса (restore идемпотентен). Перенесено из `architecture.md` + диаграммы `spec/t-32` (position-manager-refactoring).
+Робот-агностичный реестр **сегментов** книги позиций (один сегмент на робота, ключ `robotID`). Владеет `Bootstrap`; после рестарта сегменты создаются заново из персистентных данных. Перенесено из `architecture.md` + диаграммы `spec/t-32` (position-manager-refactoring).
+
+**Статус t-63:** [независимая проверка r4](<../../spec/t-63. account-identity-scoping/final-verification.md>) —
+«ТРЕБУЕТ ДОРАБОТКИ». Описанные ниже требования к identity/replay/completeness задают обязательный
+контракт; их полное выполнение текущей реализацией ещё не подтверждено. Ход исправлений и проверок
+отражён в [журнале corrections и текущем status](<../../spec/t-63. account-identity-scoping/fixes-and-updates.md>).
 
 ## 1. Роль
+
+Каждый segment привязан к явному `account_id` и robot UUID. Order/trade events проходят проверку
+account/robot/position до создания segment, изменения canonical state или persistence; display name
+не участвует в маршрутизации.
 
 - Единое место, где хранится **фактическое** состояние позиций/заявок всех роботов процесса.
 - Робот работает **через свой сегмент** ([RobotPositionFacade](position-facade.md)) — не владеет состоянием напрямую.
@@ -150,9 +159,10 @@ sequenceDiagram
 Рядом со статус-лентой заявок работает **вторая лента — исполнения счёта** (`TradeStreamProvider` →
 `ApplyTrade`, [order-management.md](order-management.md)):
 
-- **ApplyTrade** — применяет исполнение к позиции: атрибуция каскадом (приоритет `order_id` → локальная
-  `finam_orders`; фолбэк — метка `Comment`), персист в `finam_trades` (`position_id NOT NULL`), **ленивая
-  классификация** вход/выход по связи `order_id` ↔ `open_order_id`/`close_order_id`.
+- **ApplyTrade** — применяет исполнение к позиции через общий resolver: typed O/E lookup и
+  сохранённая attribution сопоставляются с меткой `Comment`, account и persisted owners. Противоречие
+  не разрешается молчаливым fallback на comment. Персист — в `finam_trades`; классификация вход/выход
+  использует canonical identity UUID и entry/exit refs, а не равенство raw O/E строк.
 - **Пересчёт агрегатов** (`entry_fill/exit_fill` VWAP по стороне, `profit`, `slippage_entry/exit = |fill − signal|`)
   — на двух точках: переход в `closed` и сохранение трейда при **уже закрытой** позиции (догон задним числом).
   Пока позиция открыта — агрегаты NULL (норма, AC-EDGE.3).
@@ -172,7 +182,7 @@ sequenceDiagram
 - **Восстановление исполнений** — `ReconcileFromTrades` (`trade_recovery.go`): одноразовый на процесс (`sync.Once`)
   pull трейдов счёта через `AccountService.GetTrades` + `ToTradeEvent`, обёрнут в общий `brokerretry.Retry`
   (bounded-окно ~4 попытки, `base 300ms →×2`, `cap 8s`). Применяется **тем же путём**, что live-стрим (`ApplyTrade`):
-  атрибуция отсеивает сторонние, дедуп по `trade_id`, агрегаты закрытых пересчитываются на догоне. Сбой — НЕ
+  атрибуция отсеивает сторонние, дедуп по `(account_id, trade_id)`, агрегаты закрытых пересчитываются на догоне. Сбой — НЕ
   фатален (AC-ERR.2), робот продолжает live-обработку. Провязка источника (адаптер над `AccountService.GetTrades`)
   — фаза 6 (DI, `SetTradesReader`); без неё метод — no-op.
 
@@ -191,7 +201,56 @@ sequenceDiagram
 - Согласуется с движком/стратегией ([engine.md](engine.md#2b-последний-день-обращения-t-46)): книга запрещает
   открытие, движок ждёт штатного закрытия, стратегия форс-закрывает на 15:00.
 
-## 6. Связанные
+## 6. Account и broker identity (t-63)
+
+Обязательный контракт t-63: заявки в книге хранят canonical `OrderRef`, поэтому E-only не превращается в O. Trade replay применяет
+агрегаты ровно один раз: совместимый replay не повторяет effect, content conflict не перезаписывает
+победивший факт. Raw inbox/late attribution/commission/external trades остаются t-53, а arbitration
+гонок terminal status — t-65.
+
+Recovery читает `ListKnownOrders` по canonical identity, включая nullable payload: observed fill остаётся
+десятичным и объединяется с payload fill максимумом. Position transitions требуют canonical ref; source
+lookup failure не разрешает raw-ID fallback. После account-wide `GetOrders` completeness проверяется
+для каждой held/pending позиции отдельно: unresolved позиция остаётся gated, другие позиции открываются.
+Для trade с исчезнувшим parent книга сначала передаёт сохранённое typed attribution в exact-replay
+арбитр; только совместимый replay завершается no-op, новая запись по отсутствующему parent не создаётся.
+
+Для canonical typed repeat после доказанного E/E→O/E исходная source history не переписывается;
+его нельзя смешивать с более узким exact orphan replay без родителей. В task-9.1 plan r11
+этот путь проверяется через реальную historical schema → D1/D3 → stream(O,E), отдельно с comment
+и без него → новую книгу → O-only trade без comment. Повторный trade не создаёт segment и не
+меняет сохранённые факты. Store возвращает прежний payload UUID при canonical repeat.
+Отдельные сценарии проверяют payloadless durable evidence до позднего E-only placement,
+позиционную ссылку E-only после Executor и мигрированный orphan replay без изменения чужих gates.
+`LookupKnownOrder` возвращает attribution; наличие payload проверяется через `GetOrderByID`
+и recovery-инвентарь `ListKnownOrders`. Это implementation evidence, а не закрытие FVER-005 в итоговом 06.
+Подтверждённый run закрывающей заявки/исполнения может отличаться от run позиции при общем robot/account.
+Resolver передаёт `KnownOrder.RunID` в evidence и trade persistence отдельно от полей позиции.
+`orderRefForPosition` использует сохранённую identity; при отсутствии known metadata новый fact
+получает неизвестный run (NULL), а не `position.RunID` или текущий `segment.runID`.
+Task-9.2 plan r11 проверяет два ненулевых R1/R2 одного robot, live order/trade и новую книгу при
+recovery: позиция сохраняет R1, известный закрывающий fact — R2. Чужой run по-прежнему отклоняет
+store parent guard. Это исправление FVER-015 не меняет run manager, lease policy и исторические строки;
+закрытие finding остаётся итоговому этапу 06 исполнителем.
+
+Completeness обязательна на всех путях false→true `reconciled` и до записи derived aggregates,
+quality/health effects. Поздний no-op закрытой позиции не открывает gate другой активной позиции
+того же symbol. В task-9.3 plan r12 все production writers true используют общий completeness path:
+под `segMu` снимаются полный отсортированный набор active IDs и token; `CheckLegacyPosition`
+выполняется по каждому ID вне `book.mu/segMu`, затем commit под `segMu` сверяет оба значения.
+`ResetGate`, `ResetAllGates` и legacy refusal facade атомарно меняют token и пишут false, даже если
+символ уже не сведён. Поздний результат прежней проверки не отменяет reset. Следующий reconcile
+после reset может открыть gate при полном inventory без unknown sources/refs.
+
+Token — непустой объект в памяти segment; это не transport generation и не новая стадия readiness.
+Смена inventory проверяется отдельно. Закрытая unrelated unknown history не блокирует чистую active
+позицию; source-only и refs-only unknown сохраняют запрет для связанной позиции после restart/snapshot.
+`recalcPosition` проверяет completeness до чтения trade aggregates, UPDATE metrics и quality/health
+callbacks; typed refusal не запускает infra retry/fatal. Прямой executor сохраняет отдельный guard
+перед open/close RPC. Runtime evidence находится в status task-9.3; FVER-006 закрывает только новый
+независимый этап 06, не эта документация.
+
+## 7. Связанные
 
 - [position-facade.md](position-facade.md) — как робот получает доступ к сегменту.
 - [order-management.md](order-management.md) — атрибуция событий стрима в сегмент.
