@@ -6,6 +6,7 @@
 
 ## Оглавление
 
+- [Синхронизация реестра backlog](#backlog-registry-20261004)
 - [t-39 position-capital-dashboards](#t-39)
   - [Фаза 1 — Account metrics и freshness persistence](#t-39-1)
     - [task-1.1 · AccountStateMetrics и unit-тесты](#t-39-1-1)
@@ -586,6 +587,12 @@
 
 
 ---
+
+<a id="backlog-registry-20261004"></a>
+## Синхронизация реестра backlog
+
+- Реестр согласован с переименованными proposals и архивами завершённых задач.
+- Отдельные решения и статус t-63, а также новая постановка t-65 остаются незакоммиченными.
 
 <a id="t-39"></a>
 ## [t-39] position-capital-dashboards
