@@ -6,6 +6,38 @@
 
 ## Оглавление
 
+- [t-63 account-identity-scoping](#t-63)
+  - [Фазы 1–2 — Account scope и bootstrap](#t-63-1)
+    - [task-1.1 · Account validators и OrderRef](#t-63-1-1)
+    - [task-1.2 · Проверенный snapshot robot YAML](#t-63-1-2)
+    - [task-2.1 · Сквозной account API](#t-63-2-1)
+    - [task-2.2 · Bootstrap и cleanup](#t-63-2-2)
+    - [task-2.3 · Registry перед restart](#t-63-2-3)
+    - [task-2.4 · Проверка live/recovery payload](#t-63-2-4)
+  - [Фазы 3–5 — Broker identity, metrics и rollout](#t-63-3)
+    - [task-3.1 · Durable identity и OrderRef](#t-63-3-1)
+    - [task-3.2 · Content-aware trade replay](#t-63-3-2)
+    - [task-3.3 · Offline assemblies двух accounts](#t-63-3-3)
+    - [task-4.1 · Scoped metrics](#t-63-4-1)
+    - [task-4.2 · Runtime и broker identity docs](#t-63-4-2)
+    - [task-5.1 · Runbook и offline restore](#t-63-5-1)
+  - [Фазы 6–8 — Identity и recovery corrections](#t-63-6)
+    - [task-6.1 · D1/D3 conservation](#t-63-6-1)
+    - [task-6.2 · Identity writers и replay](#t-63-6-2)
+    - [task-6.4 · Attribution и recovery guards](#t-63-6-4)
+    - [task-6.5 · Loader diagnostics](#t-63-6-5)
+    - [task-7.1 · Guarded OrderRef adapter](#t-63-7-1)
+    - [task-8.1 · D3 source guards](#t-63-8-1)
+  - [Фазы 9–11 — Runtime corrections и process guard](#t-63-9)
+    - [task-9.1 · Совместимый canonical replay](#t-63-9-1)
+    - [task-9.2 · Run provenance](#t-63-9-2)
+    - [task-9.3 · Completeness guards](#t-63-9-3)
+    - [task-9.4 · Attribution и scope matrix](#t-63-9-4)
+    - [task-9.5 · Persisted contracts и concurrency](#t-63-9-5)
+    - [task-9.6 · Bootstrap и lifecycle](#t-63-9-6)
+    - [task-9.7 · Retry, stop и restart](#t-63-9-7)
+    - [task-10.1 · Canonical trade replay](#t-63-10-1)
+    - [task-11.1 · Account guard до dedup](#t-63-11-1)
 - [Синхронизация реестра backlog](#backlog-registry-20261004)
 - [t-39 position-capital-dashboards](#t-39)
   - [Фаза 1 — Account metrics и freshness persistence](#t-39-1)
@@ -587,6 +619,150 @@
 
 
 ---
+
+<a id="t-63"></a>
+## [t-63] account-identity-scoping
+
+Изоляция торговых процессов и брокерских фактов по account: typed identity, атомарный bootstrap,
+scoped persistence, replay/recovery guards и account-labeled наблюдаемость. Спецификация:
+`spec/t-63. account-identity-scoping/`.
+
+<a id="t-63-1"></a>
+### Фаза 1 — Account validators и конфигурация
+
+<a id="t-63-1-1"></a>
+#### task-1.1 · Account validators и OrderRef
+- Добавлены account validators, typed errors и типизированная ссылка заявки `OrderRef`.
+
+<a id="t-63-1-2"></a>
+#### task-1.2 · Проверенный snapshot robot YAML
+- Введены проверка и immutable snapshot набора robot-конфигураций; обновлены поставляемые YAML и README.
+
+<a id="t-63-2"></a>
+### Фаза 2 — Сквозной account scope
+
+<a id="t-63-2-1"></a>
+#### task-2.1 · Сквозной account API
+- Account scope проведён через store, runtime, SQL и order placement; добавлена account migration.
+
+<a id="t-63-2-2"></a>
+#### task-2.2 · Bootstrap и cleanup
+- Bootstrap выполняет validate → apply → start и очищает частично созданные ресурсы при ошибке.
+
+<a id="t-63-2-3"></a>
+#### task-2.3 · Registry перед restart
+- Restart сверяет актуальный scoped registry и отказывает при отсутствующем или несовместимом owner.
+
+<a id="t-63-2-4"></a>
+#### task-2.4 · Проверка live/recovery payload
+- Live и recovery adapters проверяют account до преобразования и применения broker payload.
+
+<a id="t-63-3"></a>
+### Фаза 3 — Broker identity
+
+<a id="t-63-3"></a>
+### Фаза 3 — Broker identity
+<a id="t-63-3-1"></a>
+#### task-3.1 · Durable identity и OrderRef
+- Добавлены durable O/E identity, D3 migration, typed references и отказ при неизвестном legacy identity.
+
+<a id="t-63-3-2"></a>
+#### task-3.2 · Content-aware trade replay
+- Trade replay сравнивает содержимое факта и применяет fill однократно.
+
+<a id="t-63-3-3"></a>
+#### task-3.3 · Offline assemblies двух accounts
+- Проверена изоляция независимых account assemblies и эффекты отказов на offline feeds.
+
+<a id="t-63-4"></a>
+### Фаза 4 — Метрики и документация
+<a id="t-63-4-1"></a>
+#### task-4.1 · Scoped metrics
+- Scoped DB snapshot публикуется только после успешного сбора; диагностика сохраняет безопасный account scope.
+
+<a id="t-63-4-2"></a>
+#### task-4.2 · Runtime и broker identity docs
+- Согласованы runtime, persistence и broker identity контракты в документации робота.
+
+<a id="t-63-5"></a>
+### Фаза 5 — Rollout rehearsal
+<a id="t-63-5-1"></a>
+#### task-5.1 · Runbook и offline restore
+- Добавлены rollout runbook и offline backup/restore rehearsal с закрытым start gate при ошибках проверки.
+
+<a id="t-63-6"></a>
+### Фаза 6 — Identity и recovery corrections
+<a id="t-63-6-1"></a>
+#### task-6.1 · D1/D3 conservation
+- Migration guards сохраняют исходные identity facts и отказывают при противоречивых owners.
+
+<a id="t-63-6-2"></a>
+#### task-6.2 · Identity writers и replay
+- Writers сериализуют identity links; exact orphan replay остаётся идемпотентным.
+
+<a id="t-63-6-4"></a>
+#### task-6.4 · Attribution и recovery guards
+- Recovery использует typed refs и scoped completeness guards; task-6.3 отменена и заменена task-7.1.
+
+<a id="t-63-6-5"></a>
+#### task-6.5 · Loader diagnostics
+- Loader и bootstrap передают структурированную диагностику до решения о старте.
+
+<a id="t-63-7"></a>
+### Фаза 7 — Typed transitions
+<a id="t-63-7-1"></a>
+#### task-7.1 · Guarded OrderRef adapter
+- Завершён переход consumers на typed transitions с guarded compatibility adapter.
+
+<a id="t-63-8"></a>
+### Фаза 8 — Source marker
+<a id="t-63-8-1"></a>
+#### task-8.1 · D3 source guards
+- Добавлен per-source marker для неизвестной legacy identity и соответствующие read/write guards.
+
+<a id="t-63-9"></a>
+### Фаза 9 — Runtime corrections
+<a id="t-63-9-1"></a>
+#### task-9.1 · Совместимый canonical replay
+- Согласованы canonical replay и source-exact orphan replay без переписывания legacy facts.
+
+<a id="t-63-9-2"></a>
+#### task-9.2 · Run provenance
+- Run подтверждённого факта отделён от run открытия позиции.
+
+<a id="t-63-9-3"></a>
+#### task-9.3 · Completeness guards
+- Completeness проверяется до derived effects, readiness и повторного расчёта.
+
+<a id="t-63-9-4"></a>
+#### task-9.4 · Attribution и scope matrix
+- Расширены live/recovery attribution fixtures и account-scope матрица отказов.
+
+<a id="t-63-9-5"></a>
+#### task-9.5 · Persisted contracts и concurrency
+- Проверены persisted owner/content contracts, rollback и конкурентные interleavings.
+
+<a id="t-63-9-6"></a>
+#### task-9.6 · Bootstrap и lifecycle
+- Проверены bootstrap diagnostics, lifecycle cleanup и process-local run metrics.
+
+<a id="t-63-9-7"></a>
+#### task-9.7 · Retry, stop и restart
+- Проверены bounded retry, shutdown/restart, scoped metrics и offline restore flow.
+
+<a id="t-63-10"></a>
+### Фаза 10 — Canonical replay correction
+<a id="t-63-10-1"></a>
+#### task-10.1 · Canonical trade replay
+- Canonical повтор сделки сравнивает typed и persisted identity; unknown и изменённый content остаются отказом.
+
+<a id="t-63-11"></a>
+### Фаза 11 — Process account guard
+<a id="t-63-11-1"></a>
+#### task-11.1 · Account guard до dedup
+- Process account проверяется до parent/legacy guards и dedup; исправлена граница MA последнего бара.
+
+Примечание: по status tasks phase-9 завершены, но checkpoint phase-9 и независимая финальная верификация ещё не зафиксированы.
 
 <a id="backlog-registry-20261004"></a>
 ## Синхронизация реестра backlog
