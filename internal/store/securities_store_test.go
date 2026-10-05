@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"testing"
 
 	_ "github.com/lib/pq"
@@ -11,23 +12,28 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/testdb"
 )
 
-// Test fixtures for securities tests
-var (
-	testSecurities = []struct {
-		id                 int64
-		tradeCode          string
-		supertype          string
-		instrumentType     string
-		instrumentCategory string
-		fullName           string
-	}{
-		{id: 301, tradeCode: "AAPL", supertype: "stock", instrumentType: "share", instrumentCategory: "common", fullName: "Apple Inc."},
-		{id: 302, tradeCode: "MSFT", supertype: "stock", instrumentType: "share", instrumentCategory: "preferred", fullName: "Microsoft Corp."},
-		{id: 303, tradeCode: "GAZP", supertype: "stock", instrumentType: "share", instrumentCategory: "common", fullName: "Gazprom"},
-		{id: 304, tradeCode: "SBER", supertype: "stock", instrumentType: "share", instrumentCategory: "common", fullName: "Sberbank"},
-		{id: 305, tradeCode: "BRFUT", supertype: "futures", instrumentType: "futures", instrumentCategory: "index", fullName: "Brent Futures"},
+type securityTestFixture struct {
+	tradeCode          string
+	supertype          string
+	instrumentType     string
+	instrumentCategory string
+	fullName           string
+}
+
+func securityFixtures(t testing.TB) []securityTestFixture {
+	t.Helper()
+	fixtures := []securityTestFixture{
+		{supertype: "stock", instrumentType: "share", instrumentCategory: "common", fullName: "Fixture Apple"},
+		{supertype: "stock", instrumentType: "share", instrumentCategory: "preferred", fullName: "Fixture Microsoft"},
+		{supertype: "stock", instrumentType: "share", instrumentCategory: "common", fullName: "Fixture Gazprom"},
+		{supertype: "stock", instrumentType: "share", instrumentCategory: "common", fullName: "Fixture Sberbank"},
+		{supertype: "futures", instrumentType: "futures", instrumentCategory: "index", fullName: "Fixture Brent"},
 	}
-)
+	for i := range fixtures {
+		fixtures[i].tradeCode = testFixtureTicker(t, fmt.Sprintf("S%d", i))
+	}
+	return fixtures
+}
 
 func setupSecuritiesTestDB(t *testing.T) (*sql.DB, func()) {
 	// Skip integration tests in short mode
@@ -45,36 +51,46 @@ func setupSecuritiesTestDB(t *testing.T) (*sql.DB, func()) {
 	err = db.Ping()
 	require.NoError(t, err, "Failed to ping test database")
 
-	// Insert test securities
-	for _, sec := range testSecurities {
+	fixtures := securityFixtures(t)
+	for _, sec := range fixtures {
 		_, err := db.Exec(`
             INSERT INTO securities (id, trade_code, isin, emitent_full_name, list_section, npp, supertype, instrument_type, instrument_category, registry_number, nominal, currency, issue_amount)
-            VALUES ($1, $2, $3, $4, 'q', 1, $5, $6, $7, '1-00000000-A', 1, 'RUB', 1000000)
-            ON CONFLICT (trade_code) DO UPDATE SET
-                isin = EXCLUDED.isin,
-                emitent_full_name = EXCLUDED.emitent_full_name,
-                supertype = EXCLUDED.supertype,
-                instrument_type = EXCLUDED.instrument_type,
-                instrument_category = EXCLUDED.instrument_category
-        `, sec.id, sec.tradeCode, sec.tradeCode+"ISIN", sec.fullName, sec.supertype, sec.instrumentType, sec.instrumentCategory)
-		if err != nil {
-			t.Logf("Failed to insert test security %s: %v", sec.tradeCode, err)
-		}
+			VALUES (nextval('securities_id_seq'), $1, $2, $3, 'q', 1, $4, $5, $6, '1-00000000-A', 1, 'RUB', 1000000)
+		`, sec.tradeCode, sec.tradeCode+"ISIN", sec.fullName, sec.supertype, sec.instrumentType, sec.instrumentCategory)
+		require.NoError(t, err, "failed to insert owned test security %s", sec.tradeCode)
 	}
 
 	// Cleanup function
 	cleanup := func() {
-		_, _ = db.Exec("DELETE FROM public.securities WHERE id IN (301, 302, 303, 304, 305)")
-		db.Close()
+		for _, sec := range fixtures {
+			if _, err := db.Exec("DELETE FROM public.securities WHERE trade_code = $1", sec.tradeCode); err != nil {
+				t.Errorf("cleanup security %q: %v", sec.tradeCode, err)
+			}
+		}
+		if err := db.Close(); err != nil {
+			t.Errorf("close test database: %v", err)
+		}
 	}
 
 	return db, cleanup
+}
+
+func requireOwnSecurityFixtures(t *testing.T, got []*Security, fixtures []securityTestFixture, indices ...int) {
+	t.Helper()
+	found := make(map[string]bool, len(got))
+	for _, sec := range got {
+		found[sec.TradeCode] = true
+	}
+	for _, i := range indices {
+		require.True(t, found[fixtures[i].tradeCode], "missing test-owned security %s", fixtures[i].tradeCode)
+	}
 }
 
 // TestSecuritiesStore_FindBy_Supertype тестирует поиск по supertype
 func TestSecuritiesStore_FindBy_Supertype(t *testing.T) {
 	db, cleanup := setupSecuritiesTestDB(t)
 	defer cleanup()
+	fixtures := securityFixtures(t)
 
 	store := NewSecurities(db)
 	ctx := context.Background()
@@ -86,8 +102,7 @@ func TestSecuritiesStore_FindBy_Supertype(t *testing.T) {
 	securities, err := store.FindBy(ctx, filter)
 	require.NoError(t, err, "FindBy should not return error")
 
-	// Should find 4 stocks (AAPL, MSFT, GAZP, SBER)
-	assert.GreaterOrEqual(t, len(securities), 4, "Should find at least 4 stocks")
+	requireOwnSecurityFixtures(t, securities, fixtures, 0, 1, 2, 3)
 
 	// Verify all returned securities have supertype = "stock"
 	for _, sec := range securities {
@@ -99,20 +114,21 @@ func TestSecuritiesStore_FindBy_Supertype(t *testing.T) {
 func TestSecuritiesStore_FindBy_TradeCode(t *testing.T) {
 	db, cleanup := setupSecuritiesTestDB(t)
 	defer cleanup()
+	fixtures := securityFixtures(t)
 
 	store := NewSecurities(db)
 	ctx := context.Background()
 
 	// Search by trade code
 	filter := SecurityFilter{
-		TradeCode: "AAPL",
+		TradeCode: fixtures[0].tradeCode,
 	}
 	securities, err := store.FindBy(ctx, filter)
 	require.NoError(t, err, "FindBy should not return error")
 
 	// Should find exactly 1 security
 	require.Len(t, securities, 1, "Should find exactly 1 security")
-	assert.Equal(t, "AAPL", securities[0].TradeCode)
+	assert.Equal(t, fixtures[0].tradeCode, securities[0].TradeCode)
 	assert.Equal(t, "stock", securities[0].Supertype)
 }
 
@@ -120,6 +136,7 @@ func TestSecuritiesStore_FindBy_TradeCode(t *testing.T) {
 func TestSecuritiesStore_FindBy_InstrumentCategory(t *testing.T) {
 	db, cleanup := setupSecuritiesTestDB(t)
 	defer cleanup()
+	fixtures := securityFixtures(t)
 
 	store := NewSecurities(db)
 	ctx := context.Background()
@@ -132,7 +149,7 @@ func TestSecuritiesStore_FindBy_InstrumentCategory(t *testing.T) {
 	require.NoError(t, err, "FindBy should not return error")
 
 	// Should find securities with common category
-	assert.GreaterOrEqual(t, len(securities), 3, "Should find at least 3 securities with common category")
+	requireOwnSecurityFixtures(t, securities, fixtures, 0, 2, 3)
 
 	// Verify all returned securities have instrument_category = "common"
 	for _, sec := range securities {
@@ -144,6 +161,7 @@ func TestSecuritiesStore_FindBy_InstrumentCategory(t *testing.T) {
 func TestSecuritiesStore_FindBy_CombinedFilters(t *testing.T) {
 	db, cleanup := setupSecuritiesTestDB(t)
 	defer cleanup()
+	fixtures := securityFixtures(t)
 
 	store := NewSecurities(db)
 	ctx := context.Background()
@@ -157,7 +175,7 @@ func TestSecuritiesStore_FindBy_CombinedFilters(t *testing.T) {
 	require.NoError(t, err, "FindBy should not return error")
 
 	// Should find stocks with common category
-	assert.GreaterOrEqual(t, len(securities), 3, "Should find at least 3 stocks with common category")
+	requireOwnSecurityFixtures(t, securities, fixtures, 0, 2, 3)
 
 	// Verify all returned securities match both filters
 	for _, sec := range securities {
@@ -170,6 +188,7 @@ func TestSecuritiesStore_FindBy_CombinedFilters(t *testing.T) {
 func TestSecuritiesStore_FindBy_AllFilters(t *testing.T) {
 	db, cleanup := setupSecuritiesTestDB(t)
 	defer cleanup()
+	fixtures := securityFixtures(t)
 
 	store := NewSecurities(db)
 	ctx := context.Background()
@@ -177,14 +196,14 @@ func TestSecuritiesStore_FindBy_AllFilters(t *testing.T) {
 	// Search by all filters - should match exactly one
 	filter := SecurityFilter{
 		Supertype:          "stock",
-		TradeCode:          "MSFT",
+		TradeCode:          fixtures[1].tradeCode,
 		InstrumentCategory: "preferred",
 	}
 	securities, err := store.FindBy(ctx, filter)
 	require.NoError(t, err, "FindBy should not return error")
 
 	require.Len(t, securities, 1, "Should find exactly 1 security")
-	assert.Equal(t, "MSFT", securities[0].TradeCode)
+	assert.Equal(t, fixtures[1].tradeCode, securities[0].TradeCode)
 	assert.Equal(t, "stock", securities[0].Supertype)
 	assert.Equal(t, "share", securities[0].InstrumentType)
 }
@@ -199,7 +218,7 @@ func TestSecuritiesStore_FindBy_NoResults(t *testing.T) {
 
 	// Search for non-existent ticker
 	filter := SecurityFilter{
-		TradeCode: "NONEXISTENT",
+		TradeCode: testFixtureTicker(t, "N"),
 	}
 	securities, err := store.FindBy(ctx, filter)
 	require.NoError(t, err, "FindBy should not return error")
@@ -211,6 +230,7 @@ func TestSecuritiesStore_FindBy_NoResults(t *testing.T) {
 func TestSecuritiesStore_FindBy_EmptyFilter(t *testing.T) {
 	db, cleanup := setupSecuritiesTestDB(t)
 	defer cleanup()
+	fixtures := securityFixtures(t)
 
 	store := NewSecurities(db)
 	ctx := context.Background()
@@ -220,14 +240,14 @@ func TestSecuritiesStore_FindBy_EmptyFilter(t *testing.T) {
 	securities, err := store.FindBy(ctx, filter)
 	require.NoError(t, err, "FindBy should not return error")
 
-	// Should return at least our test securities
-	assert.GreaterOrEqual(t, len(securities), 5, "Should find at least 5 securities")
+	requireOwnSecurityFixtures(t, securities, fixtures, 0, 1, 2, 3, 4)
 }
 
 // TestSecuritiesStore_FindBy_Futures тестирует поиск фьючерсов
 func TestSecuritiesStore_FindBy_Futures(t *testing.T) {
 	db, cleanup := setupSecuritiesTestDB(t)
 	defer cleanup()
+	fixtures := securityFixtures(t)
 
 	store := NewSecurities(db)
 	ctx := context.Background()
@@ -239,13 +259,12 @@ func TestSecuritiesStore_FindBy_Futures(t *testing.T) {
 	securities, err := store.FindBy(ctx, filter)
 	require.NoError(t, err, "FindBy should not return error")
 
-	// Should find BRFUT
-	require.GreaterOrEqual(t, len(securities), 1, "Should find at least 1 futures")
+	requireOwnSecurityFixtures(t, securities, fixtures, 4)
 
 	// Find BRFUT specifically
 	var found bool
 	for _, sec := range securities {
-		if sec.TradeCode == "BRFUT" {
+		if sec.TradeCode == fixtures[4].tradeCode {
 			found = true
 			assert.Equal(t, "futures", sec.Supertype)
 			assert.Equal(t, "futures", sec.InstrumentType)

@@ -1,0 +1,85 @@
+plan:
+  name: "Изоляция store-интеграционных тестов на общей test DB"
+  task_id: "t-71"
+  status: "ГОТОВО К РЕАЛИЗАЦИИ"
+  revision: 2
+  based_on: "verification.md#SPEC-002"
+  update: "Закрытие T71-SPEC-004: синхронизировано покрытие контролируемого cleanup failure с уточнённым AC-ISO-003; нормативный вход остаётся SPEC-002."
+  validation:
+    VAL-GLOBAL-LOCAL:
+      level: task
+      check: "Форматирование и компиляция затронутых store tests; локальный статический просмотр показывает, что cleanup/assertions используют принадлежащие тесту keys, а setup не присваивает чужие строки через ON CONFLICT. PASS только при отсутствии ошибок компиляции и замечаний по изменённым fixtures."
+    VAL-ACCOUNT-LOCAL:
+      level: task
+      check: "Форматирование и компиляция затронутых account/robot/order/position tests; просмотр FK-порядка и передачи cleanup/Close ошибок в test failure. PASS только при отсутствии ошибок компиляции и скрытых cleanup ошибок в изменённой области."
+    VAL-UNIT-SEAMS:
+      level: task
+      ac_coverage: ["AC-ISO-003", "AC-ISO-005", "AC-ISO-006"]
+      check: "Запустить unit empty-state и контролируемый cleanup-failure seam без подключения к БД; искусственная ошибка cleanup должна стать наблюдаемым test failure, не скрываться успешным основным assertion и не менять БД. Статически сверить core/testing.md с REQ-007 и запретами production DB/migrations. PASS при корректном empty result, видимом cleanup failure и точных инструкциях."
+    VAL-SURFACE-STATIC:
+      level: phase
+      requires: ["task-global-fixtures", "task-account-fixtures"]
+      ac_coverage: ["AC-ISO-003"]
+      check: "Просмотреть весь обычный runtime integration surface internal/store, включая SQL setup/cleanup, конфликт ключей и глобальные assertions; migration/schema lifecycle tests явно классифицировать отдельно. PASS при отсутствии TRUNCATE, неограниченных DELETE и глобальных отвязывающих UPDATE в runtime fixtures, адресном ownership каждого mutation и проверке ошибок cleanup/close."
+    VAL-SHARED-DB-SENTINEL:
+      level: phase
+      requires: ["task-global-fixtures", "task-account-fixtures", "task-isolation-oracles"]
+      ac_coverage: ["AC-ISO-001", "AC-ISO-004"]
+      check: "На заранее подготовленной *_test DB независимый reader фиксирует test-owned sentinel rows и их связи; выполняются targeted runtime tests с успешным и принудительно ошибочным основным сценарием; независимый reader повторно сверяет значения и связи. PASS если sentinel неизменны, удалены только собственные fixtures, а результат scoped API не зависит от чужих строк."
+    VAL-SHARED-DB-REPEAT-CONCURRENT:
+      level: phase
+      requires: ["task-global-fixtures", "task-account-fixtures", "task-isolation-oracles"]
+      ac_coverage: ["AC-ISO-002"]
+      check: "Два независимых процесса на одной *_test DB параллельно выполняют representative account-scoped и global/natural-key runtime cases, удерживая fixtures на общем barrier; независимый reader проверяет оба scope и sentinel до cleanup. Затем те же cases выполняются последовательно повторно. PASS если процессы используют разные реальные уникальные keys, оба проходят, не удаляют fixtures соседа и повтор дают тот же scoped oracle."
+    VAL-FINAL:
+      level: final
+      requires: ["VAL-SURFACE-STATIC", "VAL-SHARED-DB-SENTINEL", "VAL-SHARED-DB-REPEAT-CONCURRENT", "VAL-UNIT-SEAMS"]
+      check: "Этап 06: сверить фактическую дельту, связи fixtures/setup/cleanup, все AC и ограничения. PASS только при актуальном PASS всех обязательных validations; SKIP/NOT_RUN не считать PASS."
+  phases:
+    - id: phase-runtime-isolation
+      name: "Fixtures и assertions общей runtime suite"
+      tasks:
+        - id: task-global-fixtures
+          name: "Изолировать fixtures глобальных store таблиц и локальные assertions"
+          artifact:
+            - "internal/store/execution_label_store_test.go"
+            - "internal/store/report_test.go"
+            - "internal/store/execution_test.go"
+            - "internal/store/deal_test.go"
+            - "internal/store/securities_store_test.go"
+            - "internal/store/price_candle_store_test.go"
+            - "internal/store/sma_store_test.go"
+            - "internal/store/momentum_store_test.go"
+            - "internal/store/dividend_store_test.go"
+            - "internal/store/trading_date_store_test.go"
+            - "прочие runtime store tests, выявленные полной SQL/assertion инвентаризацией"
+          depends_on: []
+          skills_to_load: ["core/testing", "domain/store"]
+          validation: ["VAL-GLOBAL-LOCAL"]
+        - id: task-account-fixtures
+          name: "Завершить ownership и cleanup account-scoped fixtures"
+          artifact:
+            - "internal/store/robot_infra_store_test.go"
+            - "internal/store/account_event_store_test.go"
+            - "internal/store/account_identity_integration_test.go"
+            - "internal/store/finam_trade_store_test.go"
+            - "internal/store/order_store_*_test.go"
+            - "internal/store/position_store_*_test.go"
+            - "internal/store/robot_run_store_test.go"
+            - "internal/store/trading_robot_stores_integration_test.go"
+          depends_on: []
+          skills_to_load: ["core/testing", "domain/store"]
+          validation: ["VAL-ACCOUNT-LOCAL"]
+        - id: task-isolation-oracles
+          name: "Закрепить unit seams, cleanup failure и shared DB validation harness"
+          artifact:
+            - "internal/store/trading_date_store.go"
+            - "internal/store/trading_date_store_test.go"
+            - "internal/store/*_test.go: локальный контролируемый cleanup failure seam и representative process/barrier oracle"
+            - ".claude/skills/core/testing.md"
+          depends_on: []
+          skills_to_load: ["core/testing", "domain/store"]
+          ac_coverage: ["AC-ISO-003", "AC-ISO-005", "AC-ISO-006"]
+          validation: ["VAL-UNIT-SEAMS"]
+      validation: ["VAL-SURFACE-STATIC", "VAL-SHARED-DB-SENTINEL", "VAL-SHARED-DB-REPEAT-CONCURRENT"]
+  final_validation: ["VAL-FINAL"]

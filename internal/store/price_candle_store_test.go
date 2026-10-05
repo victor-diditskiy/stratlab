@@ -12,26 +12,25 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/testdb"
 )
 
-// Test fixtures
-var (
-	testTime = time.Date(2024, 1, 15, 10, 30, 0, 0, time.UTC)
+var testTime = time.Date(2024, 1, 15, 10, 30, 0, 0, time.UTC)
 
-	// Insert test securities with all required fields
-	securities = []struct {
-		id        int64
-		tradeCode string
-		isin      string
-		fullName  string
-	}{
-		{id: 1, tradeCode: "AAPL", isin: "US0378331005", fullName: "Apple Inc."},
-		{id: 2, tradeCode: "GOOGL", isin: "US02079K3059", fullName: "Alphabet Inc."},
-		{id: 3, tradeCode: "MSFT", isin: "US5949181045", fullName: "Microsoft Corporation"},
-	}
+func priceTestTicker(t testing.TB, prefix string) string {
+	t.Helper()
+	return testFixtureTicker(t, prefix)
+}
 
-	testCandles = []PriceCandle{
+func priceTestTimeframe(t testing.TB) Timeframe {
+	t.Helper()
+	return Timeframe("t71_" + testFixturePrefix(t))
+}
+
+func priceCandleFixtures(t testing.TB) []PriceCandle {
+	t.Helper()
+	tickerA, tickerG := priceTestTicker(t, "A"), priceTestTicker(t, "G")
+	return []PriceCandle{
 		{
 			Timeframe: Timeframe1h,
-			Ticker:    "AAPL",
+			Ticker:    tickerA,
 			Datetime:  testTime,
 			Date:      testTime.Format("2006-01-02"),
 			Open:      150.0,
@@ -43,7 +42,7 @@ var (
 		},
 		{
 			Timeframe: Timeframe1h,
-			Ticker:    "AAPL",
+			Ticker:    tickerA,
 			Datetime:  testTime.Add(1 * time.Hour),
 			Date:      testTime.Add(1 * time.Hour).Format("2006-01-02"),
 			Open:      151.5,
@@ -55,7 +54,7 @@ var (
 		},
 		{
 			Timeframe: Timeframe1h,
-			Ticker:    "AAPL",
+			Ticker:    tickerA,
 			Datetime:  testTime.Add(2 * time.Hour),
 			Date:      testTime.Add(2 * time.Hour).Format("2006-01-02"),
 			Open:      152.8,
@@ -67,7 +66,7 @@ var (
 		},
 		{
 			Timeframe: Timeframe1d,
-			Ticker:    "AAPL",
+			Ticker:    tickerA,
 			Datetime:  testTime.Add(3 * time.Hour),
 			Date:      testTime.Format("2006-01-02"),
 			Open:      149.0,
@@ -79,7 +78,7 @@ var (
 		},
 		{
 			Timeframe: Timeframe1h,
-			Ticker:    "GOOGL",
+			Ticker:    tickerG,
 			Datetime:  testTime,
 			Date:      testTime.Format("2006-01-02"),
 			Open:      140.0,
@@ -90,7 +89,7 @@ var (
 			Liquidity: 113200000,
 		},
 	}
-)
+}
 
 // setupTestDB creates a test database connection and prepares test data
 func setupTestDB(t *testing.T) (*sql.DB, func()) {
@@ -109,33 +108,42 @@ func setupTestDB(t *testing.T) (*sql.DB, func()) {
 	err = db.Ping()
 	require.NoError(t, err, "Failed to ping test database")
 
-	for _, sec := range securities {
+	tickers := []string{priceTestTicker(t, "A"), priceTestTicker(t, "G"), priceTestTicker(t, "M"), priceTestTicker(t, "I")}
+	for _, ticker := range tickers {
 		_, err := db.Exec(`
             INSERT INTO securities (id, trade_code, isin, emitent_full_name, list_section, npp, supertype, instrument_type, instrument_category, registry_number, nominal, currency, issue_amount)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-            ON CONFLICT (trade_code) DO NOTHING
-        `, sec.id, sec.tradeCode, sec.isin, sec.fullName,
-			"MAIN", 1, "common", "stock", "equity", "REG123", "1000", "USD", 1000000)
+            VALUES (nextval('securities_id_seq'), $1, $1, 'Store test fixture', 'MAIN', 1, 'common', 'stock', 'equity', 'TEST', 1, 'USD', 1000000)
+        `, ticker)
 		require.NoError(t, err, "Failed to insert test security")
 	}
 
 	// Cleanup function
 	cleanup := func() {
-		// Delete in correct order to respect foreign key constraints
-		_, err := db.Exec("DELETE FROM price_candles")
-		if err != nil {
-			t.Logf("Warning: Failed to delete price_candles: %v", err)
+		for _, ticker := range tickers {
+			if _, err := db.Exec("DELETE FROM price_candles WHERE ticker = $1", ticker); err != nil {
+				t.Errorf("cleanup test candles for %q: %v", ticker, err)
+			}
 		}
-
-		_, err = db.Exec("DELETE FROM securities")
-		if err != nil {
-			t.Logf("Warning: Failed to delete securities: %v", err)
+		for i := len(tickers) - 1; i >= 0; i-- {
+			if _, err := db.Exec("DELETE FROM securities WHERE trade_code = $1", tickers[i]); err != nil {
+				t.Errorf("cleanup test security %q: %v", tickers[i], err)
+			}
 		}
-
-		db.Close()
+		if err := db.Close(); err != nil {
+			t.Errorf("close test database: %v", err)
+		}
 	}
 
 	return db, cleanup
+}
+
+func countPriceTestRows(t *testing.T, db *sql.DB) int64 {
+	t.Helper()
+	var count int64
+	err := db.QueryRow(`SELECT count(*) FROM price_candles WHERE ticker IN ($1, $2, $3, $4)`,
+		priceTestTicker(t, "A"), priceTestTicker(t, "G"), priceTestTicker(t, "M"), priceTestTicker(t, "I")).Scan(&count)
+	require.NoError(t, err)
+	return count
 }
 
 // TestAddOne tests adding a single price candle
@@ -148,7 +156,7 @@ func TestAddOne(t *testing.T) {
 
 	testCandle := PriceCandle{
 		Timeframe: Timeframe1h,
-		Ticker:    "MSFT",
+		Ticker:    priceTestTicker(t, "M"),
 		Datetime:  testTime,
 		Date:      testTime.Format("2006-01-02"),
 		Open:      100.0,
@@ -183,7 +191,7 @@ func TestAddOneWithNonExistentTicker(t *testing.T) {
 
 	testCandle := PriceCandle{
 		Timeframe: Timeframe1h,
-		Ticker:    "NONEXISTENT",
+		Ticker:    priceTestTicker(t, "N"),
 		Datetime:  testTime,
 		Date:      testTime.Format("2006-01-02"),
 		Open:      100.0,
@@ -209,16 +217,15 @@ func TestAddBatch(t *testing.T) {
 	ctx := context.Background()
 
 	// Test adding batch
-	err := store.AddBatch(ctx, testCandles)
+	err := store.AddBatch(ctx, priceCandleFixtures(t))
 	assert.NoError(t, err)
 
 	// Verify all candles were inserted
-	count, err := store.CountBy(ctx, PriceCandleFilter{})
-	assert.NoError(t, err)
-	assert.Equal(t, int64(len(testCandles)), count)
+	count := countPriceTestRows(t, db)
+	assert.Equal(t, int64(len(priceCandleFixtures(t))), count)
 
 	// Verify each candle
-	for _, expected := range testCandles {
+	for _, expected := range priceCandleFixtures(t) {
 		filter := PriceCandleFilter{
 			Ticker:    &expected.Ticker,
 			Timeframe: &expected.Timeframe,
@@ -256,7 +263,7 @@ func TestAddBatchWithInvalidTicker(t *testing.T) {
 	invalidCandles := []PriceCandle{
 		{
 			Timeframe: Timeframe1h,
-			Ticker:    "INVALID",
+			Ticker:    priceTestTicker(t, "X"),
 			Datetime:  testTime,
 			Date:      testTime.Format("2006-01-02"),
 			Open:      100.0,
@@ -285,7 +292,8 @@ func TestAddBatchEmpty(t *testing.T) {
 	err := store.AddBatch(ctx, []PriceCandle{})
 	assert.NoError(t, err)
 
-	count, err := store.CountBy(ctx, PriceCandleFilter{})
+	ticker := priceTestTicker(t, "A")
+	count, err := store.CountBy(ctx, PriceCandleFilter{Ticker: &ticker})
 	assert.NoError(t, err)
 	assert.Equal(t, int64(0), count)
 }
@@ -299,7 +307,7 @@ func TestFindBy(t *testing.T) {
 	ctx := context.Background()
 
 	// Insert test data
-	err := store.AddBatch(ctx, testCandles)
+	err := store.AddBatch(ctx, priceCandleFixtures(t))
 	require.NoError(t, err)
 
 	tests := []struct {
@@ -311,21 +319,22 @@ func TestFindBy(t *testing.T) {
 		{
 			name: "Find by ticker",
 			filter: PriceCandleFilter{
-				Ticker: stringPtr("AAPL"),
+				Ticker: stringPtr(priceTestTicker(t, "A")),
 			},
 			expected: 4, // 3 from 1h + 1 from 1d
 			validate: func(t *testing.T, candles []PriceCandle) {
 				for _, c := range candles {
-					assert.Equal(t, "AAPL", c.Ticker)
+					assert.Equal(t, priceTestTicker(t, "A"), c.Ticker)
 				}
 			},
 		},
 		{
-			name: "Find by timeframe",
+			name: "Find by timeframe within owned ticker",
 			filter: PriceCandleFilter{
+				Ticker:    stringPtr(priceTestTicker(t, "A")),
 				Timeframe: timeframePtr(Timeframe1h),
 			},
-			expected: 4, // 3 AAPL + 1 GOOGL
+			expected: 3,
 			validate: func(t *testing.T, candles []PriceCandle) {
 				for _, c := range candles {
 					assert.Equal(t, Timeframe1h, c.Timeframe)
@@ -335,24 +344,25 @@ func TestFindBy(t *testing.T) {
 		{
 			name: "Find by ticker and timeframe",
 			filter: PriceCandleFilter{
-				Ticker:    stringPtr("AAPL"),
+				Ticker:    stringPtr(priceTestTicker(t, "A")),
 				Timeframe: timeframePtr(Timeframe1h),
 			},
 			expected: 3,
 			validate: func(t *testing.T, candles []PriceCandle) {
 				for _, c := range candles {
-					assert.Equal(t, "AAPL", c.Ticker)
+					assert.Equal(t, priceTestTicker(t, "A"), c.Ticker)
 					assert.Equal(t, Timeframe1h, c.Timeframe)
 				}
 			},
 		},
 		{
-			name: "Find by date range",
+			name: "Find by date range within owned ticker",
 			filter: PriceCandleFilter{
+				Ticker:   stringPtr(priceTestTicker(t, "A")),
 				FromDate: &testTime,
 				ToDate:   timePtr(testTime.Add(2 * time.Hour)),
 			},
-			expected: 5, // All candles on same day
+			expected: 4,
 			validate: func(t *testing.T, candles []PriceCandle) {
 				for _, c := range candles {
 					assert.Equal(t, testTime.Format("2006-01-02"), c.Date)
@@ -360,12 +370,13 @@ func TestFindBy(t *testing.T) {
 			},
 		},
 		{
-			name: "Find by datetime range",
+			name: "Find by datetime range within owned ticker",
 			filter: PriceCandleFilter{
+				Ticker:       stringPtr(priceTestTicker(t, "A")),
 				FromDatetime: &testTime,
 				ToDatetime:   timePtr(testTime.Add(1 * time.Hour)),
 			},
-			expected: 3, // AAPL 1h and GOOGL 1h at 10:30 AAPL 1h at 11:30
+			expected: 2,
 			validate: func(t *testing.T, candles []PriceCandle) {
 				for _, c := range candles {
 					assert.True(t, c.Datetime.After(testTime.Add(-1*time.Second)))
@@ -376,7 +387,7 @@ func TestFindBy(t *testing.T) {
 		{
 			name: "Find with limit",
 			filter: PriceCandleFilter{
-				Ticker: stringPtr("AAPL"),
+				Ticker: stringPtr(priceTestTicker(t, "A")),
 				Limit:  2,
 			},
 			expected: 2,
@@ -384,7 +395,7 @@ func TestFindBy(t *testing.T) {
 		{
 			name: "Find with offset",
 			filter: PriceCandleFilter{
-				Ticker: stringPtr("AAPL"),
+				Ticker: stringPtr(priceTestTicker(t, "A")),
 				Offset: 2,
 				Limit:  10,
 			},
@@ -393,7 +404,7 @@ func TestFindBy(t *testing.T) {
 		{
 			name: "Find with order by",
 			filter: PriceCandleFilter{
-				Ticker:  stringPtr("AAPL"),
+				Ticker:  stringPtr(priceTestTicker(t, "A")),
 				OrderBy: "datetime ASC",
 			},
 			expected: 4,
@@ -407,7 +418,7 @@ func TestFindBy(t *testing.T) {
 		{
 			name: "Find with no results",
 			filter: PriceCandleFilter{
-				Ticker: stringPtr("NONEXISTENT"),
+				Ticker: stringPtr(priceTestTicker(t, "N")),
 			},
 			expected: 0,
 		},
@@ -435,7 +446,7 @@ func TestCountBy(t *testing.T) {
 	ctx := context.Background()
 
 	// Insert test data
-	err := store.AddBatch(ctx, testCandles)
+	err := store.AddBatch(ctx, priceCandleFixtures(t))
 	require.NoError(t, err)
 
 	tests := []struct {
@@ -444,44 +455,46 @@ func TestCountBy(t *testing.T) {
 		expected int64
 	}{
 		{
-			name:     "Count all",
+			name:     "Count all includes owned candles",
 			filter:   PriceCandleFilter{},
 			expected: 5,
 		},
 		{
 			name: "Count by ticker",
 			filter: PriceCandleFilter{
-				Ticker: stringPtr("AAPL"),
+				Ticker: stringPtr(priceTestTicker(t, "A")),
 			},
 			expected: 4,
 		},
 		{
-			name: "Count by timeframe",
+			name: "Count by timeframe within owned ticker",
 			filter: PriceCandleFilter{
-				Timeframe: timeframePtr(Timeframe1h),
-			},
-			expected: 4,
-		},
-		{
-			name: "Count by ticker and timeframe",
-			filter: PriceCandleFilter{
-				Ticker:    stringPtr("AAPL"),
+				Ticker:    stringPtr(priceTestTicker(t, "A")),
 				Timeframe: timeframePtr(Timeframe1h),
 			},
 			expected: 3,
 		},
 		{
-			name: "Count by date range",
+			name: "Count by ticker and timeframe",
 			filter: PriceCandleFilter{
+				Ticker:    stringPtr(priceTestTicker(t, "A")),
+				Timeframe: timeframePtr(Timeframe1h),
+			},
+			expected: 3,
+		},
+		{
+			name: "Count by date range within owned ticker",
+			filter: PriceCandleFilter{
+				Ticker:   stringPtr(priceTestTicker(t, "A")),
 				FromDate: &testTime,
 				ToDate:   timePtr(testTime.Add(2 * time.Hour)),
 			},
-			expected: 5,
+			expected: 4,
 		},
 		{
 			name: "Count with no results",
 			filter: PriceCandleFilter{
-				Ticker: stringPtr("NONEXISTENT"),
+				Ticker: stringPtr(priceTestTicker(t, "N")),
 			},
 			expected: 0,
 		},
@@ -491,7 +504,11 @@ func TestCountBy(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			count, err := store.CountBy(ctx, tt.filter)
 			assert.NoError(t, err)
-			assert.Equal(t, tt.expected, count)
+			if tt.filter.Ticker == nil && tt.filter.Timeframe == nil && tt.filter.FromDate == nil && tt.filter.ToDate == nil {
+				assert.GreaterOrEqual(t, count, tt.expected, "global count includes all test-owned rows")
+			} else {
+				assert.Equal(t, tt.expected, count)
+			}
 		})
 	}
 }
@@ -505,7 +522,7 @@ func TestGetByID(t *testing.T) {
 	ctx := context.Background()
 
 	// Insert test data
-	testCandle := testCandles[0]
+	testCandle := priceCandleFixtures(t)[0]
 	err := store.AddOne(ctx, &testCandle)
 	require.NoError(t, err)
 	require.NotZero(t, testCandle.ID)
@@ -540,12 +557,11 @@ func TestDeleteByFilter(t *testing.T) {
 	ctx := context.Background()
 
 	// Insert test data
-	err := store.AddBatch(ctx, testCandles)
+	err := store.AddBatch(ctx, priceCandleFixtures(t))
 	require.NoError(t, err)
 
 	// Verify initial count
-	initialCount, err := store.CountBy(ctx, PriceCandleFilter{})
-	require.NoError(t, err)
+	initialCount := countPriceTestRows(t, db)
 	require.Equal(t, int64(5), initialCount)
 
 	tests := []struct {
@@ -557,7 +573,7 @@ func TestDeleteByFilter(t *testing.T) {
 		{
 			name: "Delete by ticker",
 			filter: PriceCandleFilter{
-				Ticker: stringPtr("AAPL"),
+				Ticker: stringPtr(priceTestTicker(t, "A")),
 			},
 			expectedDel: 4,
 			expectedRem: 1,
@@ -571,18 +587,19 @@ func TestDeleteByFilter(t *testing.T) {
 			expectedRem: 1,
 		},
 		{
-			name: "Delete by date range",
+			name: "Delete by date range within one owned ticker",
 			filter: PriceCandleFilter{
+				Ticker:   stringPtr(priceTestTicker(t, "A")),
 				FromDate: &testTime,
 				ToDate:   timePtr(testTime),
 			},
-			expectedDel: 5,
-			expectedRem: 0,
+			expectedDel: 4,
+			expectedRem: 1,
 		},
 		{
 			name: "Delete with no matches",
 			filter: PriceCandleFilter{
-				Ticker: stringPtr("NONEXISTENT"),
+				Ticker: stringPtr(priceTestTicker(t, "N")),
 			},
 			expectedDel: 0,
 			expectedRem: 5,
@@ -592,10 +609,11 @@ func TestDeleteByFilter(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// Reset data for each test
-			_, err := db.Exec("DELETE FROM price_candles")
+			_, err := db.Exec("DELETE FROM price_candles WHERE ticker IN ($1, $2, $3, $4)",
+				priceTestTicker(t, "A"), priceTestTicker(t, "G"), priceTestTicker(t, "M"), priceTestTicker(t, "I"))
 			require.NoError(t, err)
 
-			err = store.AddBatch(ctx, testCandles)
+			err = store.AddBatch(ctx, priceCandleFixtures(t))
 			require.NoError(t, err)
 
 			// Perform deletion
@@ -604,8 +622,7 @@ func TestDeleteByFilter(t *testing.T) {
 			assert.Equal(t, tt.expectedDel, deleted)
 
 			// Verify remaining count
-			remaining, err := store.CountBy(ctx, PriceCandleFilter{})
-			assert.NoError(t, err)
+			remaining := countPriceTestRows(t, db)
 			assert.Equal(t, tt.expectedRem, remaining)
 		})
 	}
@@ -636,7 +653,7 @@ func TestConcurrentOperations(t *testing.T) {
 
 				candles[j] = PriceCandle{
 					Timeframe: Timeframe1m,
-					Ticker:    "MSFT", // Use existing ticker
+					Ticker:    priceTestTicker(t, "M"), // Use existing ticker
 					Datetime:  uniqueDatetime,
 					Date:      uniqueDatetime.Format("2006-01-02"),
 					Open:      float64(j),
@@ -658,8 +675,7 @@ func TestConcurrentOperations(t *testing.T) {
 	}
 
 	// Verify total count
-	total, err := store.CountBy(ctx, PriceCandleFilter{})
-	assert.NoError(t, err)
+	total := countPriceTestRows(t, db)
 	expectedTotal := int64(numGoroutines * candlesPerGoroutine)
 	assert.Equal(t, expectedTotal, total, "Expected %d candles, got %d", expectedTotal, total)
 }
@@ -686,10 +702,11 @@ func TestGetUniqueDatesFromPriceCandles_HappyPath(t *testing.T) {
 	ctx := context.Background()
 
 	// Insert test candles with different dates
+	testTimeframe := priceTestTimeframe(t)
 	candles := []PriceCandle{
 		{
-			Timeframe: Timeframe1m,
-			Ticker:    "AAPL",
+			Timeframe: testTimeframe,
+			Ticker:    priceTestTicker(t, "A"),
 			Datetime:  time.Date(2024, 1, 15, 10, 0, 0, 0, time.UTC),
 			Date:      "2024-01-15",
 			Open:      150.0,
@@ -700,8 +717,8 @@ func TestGetUniqueDatesFromPriceCandles_HappyPath(t *testing.T) {
 			Liquidity: 151500000,
 		},
 		{
-			Timeframe: Timeframe1m,
-			Ticker:    "AAPL",
+			Timeframe: testTimeframe,
+			Ticker:    priceTestTicker(t, "A"),
 			Datetime:  time.Date(2024, 1, 15, 11, 0, 0, 0, time.UTC),
 			Date:      "2024-01-15",
 			Open:      151.5,
@@ -712,8 +729,8 @@ func TestGetUniqueDatesFromPriceCandles_HappyPath(t *testing.T) {
 			Liquidity: 167750000,
 		},
 		{
-			Timeframe: Timeframe1m,
-			Ticker:    "AAPL",
+			Timeframe: testTimeframe,
+			Ticker:    priceTestTicker(t, "A"),
 			Datetime:  time.Date(2024, 1, 16, 10, 0, 0, 0, time.UTC),
 			Date:      "2024-01-16",
 			Open:      152.5,
@@ -725,7 +742,7 @@ func TestGetUniqueDatesFromPriceCandles_HappyPath(t *testing.T) {
 		},
 		{
 			Timeframe: Timeframe1h, // Different timeframe
-			Ticker:    "AAPL",
+			Ticker:    priceTestTicker(t, "A"),
 			Datetime:  time.Date(2024, 1, 17, 10, 0, 0, 0, time.UTC),
 			Date:      "2024-01-17",
 			Open:      153.5,
@@ -741,7 +758,7 @@ func TestGetUniqueDatesFromPriceCandles_HappyPath(t *testing.T) {
 	require.NoError(t, err)
 
 	// Get unique dates for 1m timeframe
-	dates, err := store.GetUniqueDatesFromPriceCandles(ctx, Timeframe1m)
+	dates, err := store.GetUniqueDatesFromPriceCandles(ctx, testTimeframe)
 	assert.NoError(t, err)
 	assert.Len(t, dates, 2)
 
@@ -751,15 +768,15 @@ func TestGetUniqueDatesFromPriceCandles_HappyPath(t *testing.T) {
 	}
 }
 
-// TestGetUniqueDatesFromPriceCandles_EmptyTable tests when price_candles is empty
-func TestGetUniqueDatesFromPriceCandles_EmptyTable(t *testing.T) {
+// TestGetUniqueDatesFromPriceCandles_NoRowsForOwnedTimeframe scopes the global query to a unique timeframe.
+func TestGetUniqueDatesFromPriceCandles_NoRowsForOwnedTimeframe(t *testing.T) {
 	db, cleanup := setupTestDB(t)
 	defer cleanup()
 
 	store := NewPriceCandleStore(db)
 	ctx := context.Background()
 
-	dates, err := store.GetUniqueDatesFromPriceCandles(ctx, Timeframe1m)
+	dates, err := store.GetUniqueDatesFromPriceCandles(ctx, priceTestTimeframe(t))
 	assert.NoError(t, err)
 	assert.Empty(t, dates)
 }
@@ -776,7 +793,7 @@ func TestGetUniqueDatesFromPriceCandles_NoMatchingTimeframe(t *testing.T) {
 	candles := []PriceCandle{
 		{
 			Timeframe: Timeframe1h,
-			Ticker:    "AAPL",
+			Ticker:    priceTestTicker(t, "A"),
 			Datetime:  time.Date(2024, 1, 15, 10, 0, 0, 0, time.UTC),
 			Date:      "2024-01-15",
 			Open:      150.0,
@@ -792,7 +809,7 @@ func TestGetUniqueDatesFromPriceCandles_NoMatchingTimeframe(t *testing.T) {
 	require.NoError(t, err)
 
 	// Try to get dates for different timeframe
-	dates, err := store.GetUniqueDatesFromPriceCandles(ctx, Timeframe1m)
+	dates, err := store.GetUniqueDatesFromPriceCandles(ctx, priceTestTimeframe(t))
 	assert.NoError(t, err)
 	assert.Empty(t, dates)
 }
@@ -805,11 +822,13 @@ func TestGetUniqueDatesFromPriceCandles_SingleDate(t *testing.T) {
 	store := NewPriceCandleStore(db)
 	ctx := context.Background()
 
+	// Use a test-owned timeframe so the global query is isolated to this fixture.
+	testTimeframe := priceTestTimeframe(t)
 	// Insert multiple candles on the same date
 	candles := []PriceCandle{
 		{
-			Timeframe: Timeframe1m,
-			Ticker:    "AAPL",
+			Timeframe: testTimeframe,
+			Ticker:    priceTestTicker(t, "A"),
 			Datetime:  time.Date(2024, 1, 15, 9, 0, 0, 0, time.UTC),
 			Date:      "2024-01-15",
 			Open:      150.0,
@@ -820,8 +839,8 @@ func TestGetUniqueDatesFromPriceCandles_SingleDate(t *testing.T) {
 			Liquidity: 151500000,
 		},
 		{
-			Timeframe: Timeframe1m,
-			Ticker:    "AAPL",
+			Timeframe: testTimeframe,
+			Ticker:    priceTestTicker(t, "A"),
 			Datetime:  time.Date(2024, 1, 15, 10, 0, 0, 0, time.UTC),
 			Date:      "2024-01-15",
 			Open:      151.5,
@@ -832,8 +851,8 @@ func TestGetUniqueDatesFromPriceCandles_SingleDate(t *testing.T) {
 			Liquidity: 167750000,
 		},
 		{
-			Timeframe: Timeframe1m,
-			Ticker:    "GOOGL",
+			Timeframe: testTimeframe,
+			Ticker:    priceTestTicker(t, "G"),
 			Datetime:  time.Date(2024, 1, 15, 11, 0, 0, 0, time.UTC),
 			Date:      "2024-01-15",
 			Open:      140.0,
@@ -849,7 +868,7 @@ func TestGetUniqueDatesFromPriceCandles_SingleDate(t *testing.T) {
 	require.NoError(t, err)
 
 	// Get unique dates - should be only one
-	dates, err := store.GetUniqueDatesFromPriceCandles(ctx, Timeframe1m)
+	dates, err := store.GetUniqueDatesFromPriceCandles(ctx, testTimeframe)
 	assert.NoError(t, err)
 	assert.Len(t, dates, 1)
 }
@@ -866,7 +885,7 @@ func TestGetUniqueDatesFromPriceCandlesByTicker_HappyPath(t *testing.T) {
 	candles := []PriceCandle{
 		{
 			Timeframe: Timeframe1m,
-			Ticker:    "AAPL",
+			Ticker:    priceTestTicker(t, "A"),
 			Datetime:  time.Date(2024, 1, 15, 10, 0, 0, 0, time.UTC),
 			Date:      "2024-01-15",
 			Open:      150.0,
@@ -878,7 +897,7 @@ func TestGetUniqueDatesFromPriceCandlesByTicker_HappyPath(t *testing.T) {
 		},
 		{
 			Timeframe: Timeframe1m,
-			Ticker:    "AAPL",
+			Ticker:    priceTestTicker(t, "A"),
 			Datetime:  time.Date(2024, 1, 16, 10, 0, 0, 0, time.UTC),
 			Date:      "2024-01-16",
 			Open:      151.5,
@@ -890,7 +909,7 @@ func TestGetUniqueDatesFromPriceCandlesByTicker_HappyPath(t *testing.T) {
 		},
 		{
 			Timeframe: Timeframe1m,
-			Ticker:    "GOOGL",
+			Ticker:    priceTestTicker(t, "G"),
 			Datetime:  time.Date(2024, 1, 15, 10, 0, 0, 0, time.UTC),
 			Date:      "2024-01-15",
 			Open:      140.0,
@@ -906,12 +925,12 @@ func TestGetUniqueDatesFromPriceCandlesByTicker_HappyPath(t *testing.T) {
 	require.NoError(t, err)
 
 	// Get unique dates for AAPL - should return 2 dates
-	datesAAPL, err := store.GetUniqueDatesFromPriceCandlesByTicker(ctx, "AAPL", Timeframe1m)
+	datesAAPL, err := store.GetUniqueDatesFromPriceCandlesByTicker(ctx, priceTestTicker(t, "A"), Timeframe1m)
 	assert.NoError(t, err)
 	assert.Len(t, datesAAPL, 2)
 
 	// Get unique dates for GOOGL - should return 1 date
-	datesGOOGL, err := store.GetUniqueDatesFromPriceCandlesByTicker(ctx, "GOOGL", Timeframe1m)
+	datesGOOGL, err := store.GetUniqueDatesFromPriceCandlesByTicker(ctx, priceTestTicker(t, "G"), Timeframe1m)
 	assert.NoError(t, err)
 	assert.Len(t, datesGOOGL, 1)
 
@@ -930,7 +949,7 @@ func TestGetUniqueDatesFromPriceCandlesByTicker_EmptyTable(t *testing.T) {
 	ctx := context.Background()
 
 	// Get unique dates for non-existent ticker - should return empty slice
-	dates, err := store.GetUniqueDatesFromPriceCandlesByTicker(ctx, "AAPL", Timeframe1m)
+	dates, err := store.GetUniqueDatesFromPriceCandlesByTicker(ctx, priceTestTicker(t, "A"), Timeframe1m)
 	assert.NoError(t, err)
 	assert.Len(t, dates, 0)
 }
@@ -947,7 +966,7 @@ func TestGetUniqueDatesFromPriceCandlesByTicker_NoMatchingTicker(t *testing.T) {
 	candles := []PriceCandle{
 		{
 			Timeframe: Timeframe1m,
-			Ticker:    "AAPL",
+			Ticker:    priceTestTicker(t, "A"),
 			Datetime:  time.Date(2024, 1, 15, 10, 0, 0, 0, time.UTC),
 			Date:      "2024-01-15",
 			Open:      150.0,
@@ -963,7 +982,7 @@ func TestGetUniqueDatesFromPriceCandlesByTicker_NoMatchingTicker(t *testing.T) {
 	require.NoError(t, err)
 
 	// Get unique dates for non-existent ticker - should return empty slice
-	dates, err := store.GetUniqueDatesFromPriceCandlesByTicker(ctx, "TSLA", Timeframe1m)
+	dates, err := store.GetUniqueDatesFromPriceCandlesByTicker(ctx, priceTestTicker(t, "T"), Timeframe1m)
 	assert.NoError(t, err)
 	assert.Len(t, dates, 0)
 }
@@ -980,7 +999,7 @@ func TestGetUniqueDatesFromPriceCandlesByTicker_DifferentTimeframe(t *testing.T)
 	candles := []PriceCandle{
 		{
 			Timeframe: Timeframe1m,
-			Ticker:    "AAPL",
+			Ticker:    priceTestTicker(t, "A"),
 			Datetime:  time.Date(2024, 1, 15, 10, 0, 0, 0, time.UTC),
 			Date:      "2024-01-15",
 			Open:      150.0,
@@ -992,7 +1011,7 @@ func TestGetUniqueDatesFromPriceCandlesByTicker_DifferentTimeframe(t *testing.T)
 		},
 		{
 			Timeframe: Timeframe1h,
-			Ticker:    "AAPL",
+			Ticker:    priceTestTicker(t, "A"),
 			Datetime:  time.Date(2024, 1, 15, 10, 0, 0, 0, time.UTC),
 			Date:      "2024-01-15",
 			Open:      150.0,
@@ -1004,7 +1023,7 @@ func TestGetUniqueDatesFromPriceCandlesByTicker_DifferentTimeframe(t *testing.T)
 		},
 		{
 			Timeframe: Timeframe1m,
-			Ticker:    "AAPL",
+			Ticker:    priceTestTicker(t, "A"),
 			Datetime:  time.Date(2024, 1, 16, 10, 0, 0, 0, time.UTC),
 			Date:      "2024-01-16",
 			Open:      151.5,
@@ -1020,12 +1039,12 @@ func TestGetUniqueDatesFromPriceCandlesByTicker_DifferentTimeframe(t *testing.T)
 	require.NoError(t, err)
 
 	// Get unique dates for 1m timeframe - should return 2 dates
-	dates1m, err := store.GetUniqueDatesFromPriceCandlesByTicker(ctx, "AAPL", Timeframe1m)
+	dates1m, err := store.GetUniqueDatesFromPriceCandlesByTicker(ctx, priceTestTicker(t, "A"), Timeframe1m)
 	assert.NoError(t, err)
 	assert.Len(t, dates1m, 2)
 
 	// Get unique dates for 1h timeframe - should return 1 date
-	dates1h, err := store.GetUniqueDatesFromPriceCandlesByTicker(ctx, "AAPL", Timeframe1h)
+	dates1h, err := store.GetUniqueDatesFromPriceCandlesByTicker(ctx, priceTestTicker(t, "A"), Timeframe1h)
 	assert.NoError(t, err)
 	assert.Len(t, dates1h, 1)
 }

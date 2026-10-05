@@ -26,36 +26,25 @@ func setupReportTestDB(t *testing.T) (*sql.DB, func()) {
 
 	err = db.Ping()
 	require.NoError(t, err, "Failed to ping test database")
+	prefix := testFixturePrefix(t)
 
 	cleanup := func() {
-		_, err = db.Exec("DELETE FROM execution_label_bindings")
-		if err != nil {
-			t.Logf("Warning: Failed to delete execution_label_bindings: %v", err)
+		for _, statement := range []struct {
+			query string
+			args  []any
+		}{
+			{"DELETE FROM deals WHERE execution_id IN (SELECT id FROM trading_system_executions WHERE idempotency_key LIKE $1)", []any{prefix + "%"}},
+			{"DELETE FROM reports WHERE execution_id IN (SELECT id FROM trading_system_executions WHERE idempotency_key LIKE $1)", []any{prefix + "%"}},
+			{"DELETE FROM reports_general WHERE execution_id IN (SELECT id FROM trading_system_executions WHERE idempotency_key LIKE $1)", []any{prefix + "%"}},
+			{"DELETE FROM trading_system_executions WHERE idempotency_key LIKE $1", []any{prefix + "%"}},
+		} {
+			if _, err := db.Exec(statement.query, statement.args...); err != nil {
+				t.Errorf("cleanup report fixtures: %v", err)
+			}
 		}
-		_, err = db.Exec("DELETE FROM execution_label_values")
-		if err != nil {
-			t.Logf("Warning: Failed to delete execution_label_values: %v", err)
+		if err := db.Close(); err != nil {
+			t.Errorf("close test database: %v", err)
 		}
-		_, err = db.Exec("DELETE FROM execution_labels")
-		if err != nil {
-			t.Logf("Warning: Failed to delete execution_labels: %v", err)
-		}
-		_, err = db.Exec("DELETE FROM reports")
-		if err != nil {
-			t.Logf("Warning: Failed to delete reports: %v", err)
-		}
-		_, err = db.Exec("DELETE FROM reports_general")
-		if err != nil {
-			t.Logf("Warning: Failed to delete reports_general: %v", err)
-		}
-		if err != nil {
-			t.Logf("Warning: Failed to delete reports: %v", err)
-		}
-		_, err = db.Exec("DELETE FROM trading_system_executions")
-		if err != nil {
-			t.Logf("Warning: Failed to delete executions: %v", err)
-		}
-		db.Close()
 	}
 
 	return db, cleanup
@@ -72,7 +61,7 @@ func TestStore_SaveGeneralReport(t *testing.T) {
 	// Create execution first
 	exec := &TradingSystemExecution{
 		TSName:         "Momentum",
-		IdempotencyKey: "test_report_key_001",
+		IdempotencyKey: testFixturePrefix(t) + "_test_report_key_001",
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 	}
@@ -144,7 +133,7 @@ func TestStore_SaveCapitalReport(t *testing.T) {
 	// Create execution first
 	exec := &TradingSystemExecution{
 		TSName:         "Momentum",
-		IdempotencyKey: "test_report_key_002",
+		IdempotencyKey: testFixturePrefix(t) + "_test_report_key_002",
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 	}
@@ -204,7 +193,7 @@ func TestStore_SaveDealListReport(t *testing.T) {
 	// Create execution first
 	exec := &TradingSystemExecution{
 		TSName:         "Momentum",
-		IdempotencyKey: "test_report_key_003",
+		IdempotencyKey: testFixturePrefix(t) + "_test_report_key_003",
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 	}
@@ -294,7 +283,7 @@ func TestStore_SaveDivDispersionReport(t *testing.T) {
 	// Create execution first
 	exec := &TradingSystemExecution{
 		TSName:         "DivFarming",
-		IdempotencyKey: "test_report_key_004",
+		IdempotencyKey: testFixturePrefix(t) + "_test_report_key_004",
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 	}
@@ -354,7 +343,7 @@ func TestStore_GetReportsByExecutionID(t *testing.T) {
 	// Create execution first
 	exec := &TradingSystemExecution{
 		TSName:         "Momentum",
-		IdempotencyKey: "test_report_key_005",
+		IdempotencyKey: testFixturePrefix(t) + "_test_report_key_005",
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 	}
@@ -397,7 +386,7 @@ func TestStore_GetReportNotFound(t *testing.T) {
 	// Create execution first
 	exec := &TradingSystemExecution{
 		TSName:         "Momentum",
-		IdempotencyKey: "test_report_key_006",
+		IdempotencyKey: testFixturePrefix(t) + "_test_report_key_006",
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 	}
@@ -427,7 +416,7 @@ func TestStore_ReportFindBy(t *testing.T) {
 	// Create execution with labels
 	exec := &TradingSystemExecution{
 		TSName:         "Momentum",
-		IdempotencyKey: "test_report_find_by_001",
+		IdempotencyKey: testFixturePrefix(t) + "_test_report_find_by_001",
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 	}
@@ -466,13 +455,15 @@ func TestStore_ReportFindBy(t *testing.T) {
 
 	// Test 2: Find by label name
 	reports, err = store.Reports.FindBy(ctx, ReportFilters{
-		LabelNames: []string{"strategy"},
+		ExecutionID: createdExec.ID,
+		LabelNames:  []string{"strategy"},
 	})
 	require.NoError(t, err)
 	assert.Len(t, reports, 1)
 
 	// Test 3: Find by label value
 	reports, err = store.Reports.FindBy(ctx, ReportFilters{
+		ExecutionID: createdExec.ID,
 		LabelValues: []string{"strategy:momentum"},
 	})
 	require.NoError(t, err)
@@ -480,6 +471,7 @@ func TestStore_ReportFindBy(t *testing.T) {
 
 	// Test 4: Find by multiple label values
 	reports, err = store.Reports.FindBy(ctx, ReportFilters{
+		ExecutionID: createdExec.ID,
 		LabelValues: []string{"strategy:momentum", "ticker:SBER"},
 	})
 	require.NoError(t, err)
@@ -494,7 +486,8 @@ func TestStore_ReportFindBy(t *testing.T) {
 
 	// Test 6: Limit works
 	reports, err = store.Reports.FindBy(ctx, ReportFilters{
-		Limit: 1,
+		ExecutionID: createdExec.ID,
+		Limit:       1,
 	})
 	require.NoError(t, err)
 	assert.Len(t, reports, 1)
@@ -510,7 +503,7 @@ func TestStore_FindGeneralByKeyset(t *testing.T) {
 
 	// Use unique TS name to avoid conflicts with existing data
 	uniqueSuffix := time.Now().UnixNano()
-	tsName := fmt.Sprintf("FuturesSimple_%d", uniqueSuffix)
+	tsName := "FuturesSimple_" + testFixturePrefix(t)
 
 	// Create multiple executions with reports for pagination testing
 	const numExecutions = 5
@@ -518,7 +511,7 @@ func TestStore_FindGeneralByKeyset(t *testing.T) {
 	for i := 0; i < numExecutions; i++ {
 		exec := &TradingSystemExecution{
 			TSName:         tsName,
-			IdempotencyKey: fmt.Sprintf("test_keyset_%d_%03d", uniqueSuffix, i),
+			IdempotencyKey: fmt.Sprintf("%s_test_keyset_%d_%03d", testFixturePrefix(t), uniqueSuffix, i),
 			FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 			ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 		}
@@ -569,7 +562,7 @@ func TestStore_FindGeneralByKeyset(t *testing.T) {
 
 	// Test 3: Filter by non-existent TSName returns empty
 	filters = GeneralReportFiltersV2{
-		TSName:    "NonExistentTS",
+		TSName:    testFixturePrefix(t) + "_Missing",
 		BatchSize: 10,
 		Cursor:    "",
 	}
@@ -616,7 +609,7 @@ func TestStore_FindGeneralByCursor(t *testing.T) {
 
 	// Use unique TS name to avoid conflicts with existing data
 	uniqueSuffix := time.Now().UnixNano()
-	tsName := fmt.Sprintf("CursorTest_%d", uniqueSuffix)
+	tsName := "Cursor_" + testFixturePrefix(t)
 
 	// Create 5 executions with reports
 	const numExecutions = 5
@@ -624,7 +617,7 @@ func TestStore_FindGeneralByCursor(t *testing.T) {
 	for i := 0; i < numExecutions; i++ {
 		exec := &TradingSystemExecution{
 			TSName:         tsName,
-			IdempotencyKey: fmt.Sprintf("cursor_test_%d_%03d", uniqueSuffix, i),
+			IdempotencyKey: fmt.Sprintf("%s_cursor_test_%d_%03d", testFixturePrefix(t), uniqueSuffix, i),
 			FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 			ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 		}
@@ -669,7 +662,7 @@ func TestStore_FindGeneralByCursor(t *testing.T) {
 
 	// Test 3: Filter by non-existent TSName returns empty
 	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
-		TSName: "NonExistentTS",
+		TSName: testFixturePrefix(t) + "_Missing",
 		Cursor: "",
 	})
 	require.NoError(t, err)
@@ -694,7 +687,7 @@ func TestStore_FindGeneralByV2(t *testing.T) {
 
 	// Используем уникальный TS name
 	uniqueSuffix := time.Now().UnixNano()
-	tsName := fmt.Sprintf("FindGeneralByV2_%d", uniqueSuffix)
+	tsName := "General_" + testFixturePrefix(t)
 
 	// Создаём 3 execution с разными parameters
 	execParams := []map[string]interface{}{
@@ -707,7 +700,7 @@ func TestStore_FindGeneralByV2(t *testing.T) {
 	for i, params := range execParams {
 		exec := &TradingSystemExecution{
 			TSName:         tsName,
-			IdempotencyKey: fmt.Sprintf("test_v2_%d_%d", uniqueSuffix, i),
+			IdempotencyKey: fmt.Sprintf("%s_test_v2_%d_%d", testFixturePrefix(t), uniqueSuffix, i),
 			FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 			ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 			Parameters:     params,
@@ -796,7 +789,7 @@ func TestStore_FindGeneralByMetrics_V2(t *testing.T) {
 	ctx := context.Background()
 
 	uniqueSuffix := time.Now().UnixNano()
-	tsName := fmt.Sprintf("MetricsFilter_%d", uniqueSuffix)
+	tsName := "Metrics_" + testFixturePrefix(t)
 
 	// Создаём 5 отчётов с разными метриками
 	testReports := []struct {
@@ -826,7 +819,7 @@ func TestStore_FindGeneralByMetrics_V2(t *testing.T) {
 	for i, tr := range testReports {
 		exec := &TradingSystemExecution{
 			TSName:         tsName,
-			IdempotencyKey: fmt.Sprintf("test_metrics_%d_%d", uniqueSuffix, i),
+			IdempotencyKey: fmt.Sprintf("%s_test_metrics_%d_%d", testFixturePrefix(t), uniqueSuffix, i),
 			FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 			ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 		}

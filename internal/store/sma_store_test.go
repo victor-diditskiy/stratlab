@@ -12,19 +12,6 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/testdb"
 )
 
-// Test fixtures
-var (
-	testSMASecurities = []struct {
-		id        int64
-		tradeCode string
-		isin      string
-		fullName  string
-	}{
-		{id: 101, tradeCode: "SBER", isin: "RU0009029540", fullName: "Сбербанк"},
-		{id: 102, tradeCode: "GAZP", isin: "RU0007661625", fullName: "Газпром"},
-	}
-)
-
 func setupSMATestDB(t *testing.T) (*sql.DB, func()) {
 	// Skip integration tests in short mode
 	if testing.Short() {
@@ -41,36 +28,34 @@ func setupSMATestDB(t *testing.T) (*sql.DB, func()) {
 	err = db.Ping()
 	require.NoError(t, err, "Failed to ping test database")
 
-	// Insert test securities
-	for _, sec := range testSMASecurities {
+	tickers := []string{
+		testFixtureTicker(t, "S"), testFixtureTicker(t, "Z"), testFixtureTicker(t, "A"),
+		testFixtureTicker(t, "M"), testFixtureTicker(t, "T"), testFixtureTicker(t, "G"),
+	}
+	for _, ticker := range tickers {
 		_, err := db.Exec(`
             INSERT INTO securities (id, trade_code, isin, emitent_full_name, list_section, npp, supertype, instrument_type, instrument_category, registry_number, nominal, currency, issue_amount)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-            ON CONFLICT (trade_code) DO NOTHING
-        `, sec.id, sec.tradeCode, sec.isin, sec.fullName,
-			"MAIN", 1, "common", "stock", "equity", "REG123", "1000", "RUB", 1000000)
+            VALUES (nextval('securities_id_seq'), $1, $2, 'Store test fixture', 'MAIN', 1, 'common', 'stock', 'equity', 'TEST', 1000, 'RUB', 1000000)
+        `, ticker, ticker+"ISIN")
 		require.NoError(t, err, "Failed to insert test security")
 	}
 
 	// Cleanup function
 	cleanup := func() {
-		// Delete in correct order to respect foreign key constraints
-		_, err := db.Exec("DELETE FROM sma")
-		if err != nil {
-			t.Logf("Warning: Failed to delete sma: %v", err)
+		for _, ticker := range tickers {
+			for _, table := range []string{"sma", "price_candles", "securities"} {
+				column := "ticker"
+				if table == "securities" {
+					column = "trade_code"
+				}
+				if _, err := db.Exec("DELETE FROM "+table+" WHERE "+column+"=$1", ticker); err != nil {
+					t.Errorf("cleanup %s fixture %q: %v", table, ticker, err)
+				}
+			}
 		}
-
-		_, err = db.Exec("DELETE FROM price_candles WHERE ticker IN ('SBER', 'GAZP')")
-		if err != nil {
-			t.Logf("Warning: Failed to delete price_candles: %v", err)
+		if err := db.Close(); err != nil {
+			t.Errorf("close test database: %v", err)
 		}
-
-		_, err = db.Exec("DELETE FROM securities WHERE trade_code IN ('SBER', 'GAZP')")
-		if err != nil {
-			t.Logf("Warning: Failed to delete securities: %v", err)
-		}
-
-		db.Close()
 	}
 
 	return db, cleanup
@@ -87,7 +72,7 @@ func TestSMAStore_SaveBatch(t *testing.T) {
 	// Prepare test SMA data
 	smas := []Sma{
 		{
-			TickerID:  "SBER",
+			TickerID:  testFixtureTicker(t, "S"),
 			Timeframe: Timeframe1d,
 			Period:    Period(5),
 			Value:     150.25,
@@ -95,7 +80,7 @@ func TestSMAStore_SaveBatch(t *testing.T) {
 			CreatedAt: time.Now(),
 		},
 		{
-			TickerID:  "SBER",
+			TickerID:  testFixtureTicker(t, "S"),
 			Timeframe: Timeframe1d,
 			Period:    Period(10),
 			Value:     149.80,
@@ -103,7 +88,7 @@ func TestSMAStore_SaveBatch(t *testing.T) {
 			CreatedAt: time.Now(),
 		},
 		{
-			TickerID:  "GAZP",
+			TickerID:  testFixtureTicker(t, "Z"),
 			Timeframe: Timeframe1d,
 			Period:    Period(5),
 			Value:     155.50,
@@ -130,7 +115,7 @@ func TestSMAStore_SaveBatch_LargeBatch(t *testing.T) {
 	now := time.Now()
 	for i := range smas {
 		smas[i] = Sma{
-			TickerID:  "SBER",
+			TickerID:  testFixtureTicker(t, "S"),
 			Timeframe: Timeframe1d,
 			Period:    Period(5),
 			Value:     100.0 + float64(i),
@@ -152,25 +137,26 @@ func TestSMAStore_GetPricesByTicker(t *testing.T) {
 	store := NewSMAStore(db)
 	ctx := context.Background()
 
-	// First insert price candles for SBER
+	// Insert price candles for the ticker owned by this test.
+	ticker := testFixtureTicker(t, "S")
 	testTime := time.Date(2024, 1, 15, 10, 30, 0, 0, time.UTC)
 	_, err := db.Exec(`
 		INSERT INTO price_candles (timeframe, ticker, datetime, date, open, high, low, close, vol, liquidity)
 		VALUES
-			('1d', 'SBER', $1, $2, 150.0, 152.0, 149.0, 151.5, 1000000, 151500000),
-			('1d', 'SBER', $3, $4, 151.5, 153.0, 151.0, 152.8, 1200000, 183360000),
-			('1d', 'SBER', $5, $6, 152.8, 154.0, 152.5, 153.5, 1100000, 168850000)
+			('1d', $1, $2, $3, 150.0, 152.0, 149.0, 151.5, 1000000, 151500000),
+			('1d', $1, $4, $5, 151.5, 153.0, 151.0, 152.8, 1200000, 183360000),
+			('1d', $1, $6, $7, 152.8, 154.0, 152.5, 153.5, 1100000, 168850000)
 		ON CONFLICT (ticker, timeframe, datetime) DO NOTHING
-	`, testTime, testTime.Format("2006-01-02"),
+	`, ticker, testTime, testTime.Format("2006-01-02"),
 		testTime.Add(24*time.Hour), testTime.Add(24*time.Hour).Format("2006-01-02"),
 		testTime.Add(48*time.Hour), testTime.Add(48*time.Hour).Format("2006-01-02"))
 	require.NoError(t, err, "Failed to insert price candles")
 
 	// Get prices using filter
-	prices, err := store.GetPricesByFilter(ctx, NewPriceFilter().WithTicker("SBER"))
+	prices, err := store.GetPricesByFilter(ctx, NewPriceFilter().WithTicker(ticker))
 	require.NoError(t, err)
 	assert.Len(t, prices, 3)
-	assert.Equal(t, "SBER", prices[0].Ticker)
+	assert.Equal(t, ticker, prices[0].Ticker)
 	assert.Equal(t, Timeframe1d, prices[0].Timeframe)
 }
 
@@ -183,7 +169,7 @@ func TestSMAStore_GetPricesByTicker_Empty(t *testing.T) {
 	ctx := context.Background()
 
 	// Get prices for non-existent ticker
-	prices, err := store.GetPricesByFilter(ctx, NewPriceFilter().WithTicker("NONEXISTENT"))
+	prices, err := store.GetPricesByFilter(ctx, NewPriceFilter().WithTicker(testFixtureTicker(t, "N")))
 	require.NoError(t, err)
 	assert.Len(t, prices, 0)
 }
@@ -203,11 +189,11 @@ func TestSMAStore_GetAllTickers(t *testing.T) {
 	// Check our test securities are present
 	foundSBER := false
 	foundGAZP := false
-	for _, t := range tickers {
-		if t == "SBER" {
+	for _, ticker := range tickers {
+		if ticker == testFixtureTicker(t, "S") {
 			foundSBER = true
 		}
-		if t == "GAZP" {
+		if ticker == testFixtureTicker(t, "Z") {
 			foundGAZP = true
 		}
 	}
@@ -225,29 +211,29 @@ func TestSMAStore_GetTickersWithSMA(t *testing.T) {
 
 	smaData := []Sma{
 		{
-			TickerID: "AAPL", Timeframe: "1d", Period: 5, Value: 150.0, Date: "2024-01-15",
+			TickerID: testFixtureTicker(t, "A"), Timeframe: "1d", Period: 5, Value: 150.0, Date: "2024-01-15",
 		},
 		{
-			TickerID: "AAPL", Timeframe: "1d", Period: 10, Value: 152.0, Date: "2024-01-15",
+			TickerID: testFixtureTicker(t, "A"), Timeframe: "1d", Period: 10, Value: 152.0, Date: "2024-01-15",
 		},
 		{
-			TickerID: "AAPL", Timeframe: "1d", Period: 50, Value: 155.0, Date: "2024-01-15",
+			TickerID: testFixtureTicker(t, "A"), Timeframe: "1d", Period: 50, Value: 155.0, Date: "2024-01-15",
 		},
 		{
-			TickerID: "AAPL", Timeframe: "1d", Period: 100, Value: 158.0, Date: "2024-01-15",
+			TickerID: testFixtureTicker(t, "A"), Timeframe: "1d", Period: 100, Value: 158.0, Date: "2024-01-15",
 		},
 		{
-			TickerID: "AAPL", Timeframe: "1d", Period: 20, Value: 151.0, Date: "2024-01-15",
+			TickerID: testFixtureTicker(t, "A"), Timeframe: "1d", Period: 20, Value: 151.0, Date: "2024-01-15",
 		},
 		{
-			TickerID: "AAPL", Timeframe: "1d", Period: 200, Value: 160.0, Date: "2024-01-15",
+			TickerID: testFixtureTicker(t, "A"), Timeframe: "1d", Period: 200, Value: 160.0, Date: "2024-01-15",
 		},
 		// MSFT - только часть периодов
 		{
-			TickerID: "MSFT", Timeframe: "1d", Period: 5, Value: 300.0, Date: "2024-01-15",
+			TickerID: testFixtureTicker(t, "M"), Timeframe: "1d", Period: 5, Value: 300.0, Date: "2024-01-15",
 		},
 		{
-			TickerID: "MSFT", Timeframe: "1d", Period: 10, Value: 302.0, Date: "2024-01-15",
+			TickerID: testFixtureTicker(t, "M"), Timeframe: "1d", Period: 10, Value: 302.0, Date: "2024-01-15",
 		},
 	}
 
@@ -278,9 +264,9 @@ func TestSMAStore_GetTickersWithSMA(t *testing.T) {
 	}
 
 	// AAPL должен быть в списке (есть все 6 периодов)
-	assert.Contains(t, validTickers, "AAPL")
+	assert.Contains(t, validTickers, testFixtureTicker(t, "A"))
 	// MSFT не должен быть (нет периодов 20, 50, 100, 200)
-	assert.NotContains(t, validTickers, "MSFT")
+	assert.NotContains(t, validTickers, testFixtureTicker(t, "M"))
 }
 
 // TestSMAStore_GetSMAByFilter тестирует получение SMA по фильтру
@@ -294,20 +280,20 @@ func TestSMAStore_GetSMAByFilter(t *testing.T) {
 	// Сохраняем тестовые SMA данные
 	smaData := []Sma{
 		{
-			TickerID: "TSLA", Timeframe: "1d", Period: 5, Value: 200.0, Date: "2024-01-10",
+			TickerID: testFixtureTicker(t, "T"), Timeframe: "1d", Period: 5, Value: 200.0, Date: "2024-01-10",
 		},
 		{
-			TickerID: "TSLA", Timeframe: "1d", Period: 5, Value: 205.0, Date: "2024-01-15",
+			TickerID: testFixtureTicker(t, "T"), Timeframe: "1d", Period: 5, Value: 205.0, Date: "2024-01-15",
 		},
 		{
-			TickerID: "TSLA", Timeframe: "1d", Period: 50, Value: 210.0, Date: "2024-01-10",
+			TickerID: testFixtureTicker(t, "T"), Timeframe: "1d", Period: 50, Value: 210.0, Date: "2024-01-10",
 		},
 		{
-			TickerID: "TSLA", Timeframe: "1d", Period: 50, Value: 215.0, Date: "2024-01-15",
+			TickerID: testFixtureTicker(t, "T"), Timeframe: "1d", Period: 50, Value: 215.0, Date: "2024-01-15",
 		},
 		// Данные для другого периода - не должны попасть в результат
 		{
-			TickerID: "TSLA", Timeframe: "1d", Period: 10, Value: 207.0, Date: "2024-01-15",
+			TickerID: testFixtureTicker(t, "T"), Timeframe: "1d", Period: 10, Value: 207.0, Date: "2024-01-15",
 		},
 	}
 
@@ -315,7 +301,7 @@ func TestSMAStore_GetSMAByFilter(t *testing.T) {
 	require.NoError(t, err)
 
 	// Получаем SMA только для периодов 5 и 50 через фильтр
-	filter := NewGetSMAFilter("TSLA", []Period{5, 50})
+	filter := NewGetSMAFilter(testFixtureTicker(t, "T"), []Period{5, 50})
 	smas, err := smaStore.GetSMAByFilter(ctx, filter)
 	require.NoError(t, err)
 
@@ -343,10 +329,10 @@ func TestSMAStore_GetSMAByFilter_EmptyPeriods(t *testing.T) {
 	// Сохраняем тестовые SMA данные
 	smaData := []Sma{
 		{
-			TickerID: "GOOGL", Timeframe: "1d", Period: 5, Value: 100.0, Date: "2024-01-15",
+			TickerID: testFixtureTicker(t, "G"), Timeframe: "1d", Period: 5, Value: 100.0, Date: "2024-01-15",
 		},
 		{
-			TickerID: "GOOGL", Timeframe: "1d", Period: 10, Value: 102.0, Date: "2024-01-15",
+			TickerID: testFixtureTicker(t, "G"), Timeframe: "1d", Period: 10, Value: 102.0, Date: "2024-01-15",
 		},
 	}
 
@@ -354,7 +340,7 @@ func TestSMAStore_GetSMAByFilter_EmptyPeriods(t *testing.T) {
 	require.NoError(t, err)
 
 	// Получаем SMA с пустым списком периодов - должны получить все
-	filter := NewGetSMAFilter("GOOGL", []Period{})
+	filter := NewGetSMAFilter(testFixtureTicker(t, "G"), []Period{})
 	smas, err := smaStore.GetSMAByFilter(ctx, filter)
 	require.NoError(t, err)
 

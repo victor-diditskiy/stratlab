@@ -22,11 +22,13 @@ type identityFixture struct {
 	position *FinamPosition
 }
 
-func newIdentityFixture(t *testing.T) identityFixture {
+func newIdentityFixture(t *testing.T, skipAccountCleanup ...bool) identityFixture {
 	t.Helper()
 	db := t63OpenDB(t)
 	account := t63Account(t, "identity")
-	t63CleanupAccount(t, db, account)
+	if len(skipAccountCleanup) == 0 || !skipAccountCleanup[0] {
+		t63CleanupAccount(t, db, account)
+	}
 	r := t63CreateRobot(t, db, account, "identity-"+uuid.NewString())
 	p := &FinamPosition{RobotID: r.ID, Symbol: "T63@TEST", Side: "BUY", Status: PositionStatusOpening, Exchange: "test", Size: decimalPtr(decimal.NewFromInt(2))}
 	require.NoError(t, NewPositionStore(db).CreatePosition(context.Background(), account, p))
@@ -549,7 +551,9 @@ func TestT63SourceMarkerRefusal(t *testing.T) {
 	t.Setenv("TEST_DATABASE_URL", dsn)
 	for _, candidate := range []bool{false, true} {
 		t.Run(fmt.Sprintf("typed_candidate=%v", candidate), func(t *testing.T) {
-			f := newIdentityFixture(t)
+			// Сценарий использует временную БД из t63MigrationFixtureDB.
+			// Защитный trigger запрещает удаление source history; очисткой владеет DROP временной БД.
+			f := newIdentityFixture(t, true)
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			ids := NewOrderIdentityStore(f.db)

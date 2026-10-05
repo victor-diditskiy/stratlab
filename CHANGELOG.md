@@ -6,6 +6,7 @@
 
 ## Оглавление
 
+- [t-71 store-integration-test-isolation](#t-71)
 - [t-63 account-identity-scoping](#t-63)
   - [Фазы 1–2 — Account scope и bootstrap](#t-63-1)
     - [task-1.1 · Account validators и OrderRef](#t-63-1-1)
@@ -619,6 +620,14 @@
 
 
 ---
+
+<a id="t-71"></a>
+## [t-71] store-integration-test-isolation
+
+Изолированы runtime integration tests `internal/store` для повторного и конкурентного запуска на общей
+подготовленной `*_test` БД. Уникализированы fixture keys и адресный cleanup, добавлены empty-state seam,
+cleanup-failure oracle и opt-in двухпроцессный harness с независимой проверкой sentinel. Подробности и
+границы проверок: `spec/t-71. store-integration-test-isolation/`.
 
 <a id="t-63"></a>
 ## [t-63] account-identity-scoping
