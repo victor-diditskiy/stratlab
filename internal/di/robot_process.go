@@ -31,6 +31,7 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/price/provider"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/account_reconciler"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/executor"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/helper"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/order_management"
@@ -240,15 +241,20 @@ type RobotProcess struct {
 	TradeHandler *order_stream.TradeStreamHandler
 	// t-35: поток счёта → журнал/снепшот размера счёта (жизнь = процесс). AccountReducer — single-author
 	// состояния; стартует в DIY-слоении, Stop из main (require 6/17).
-	AccountStream  *account_stream.AccountStreamProvider
-	AccountReducer *account_stream.AccountReducer
+	AccountStream     *account_stream.AccountStreamProvider
+	AccountReducer    *account_stream.AccountReducer
+	AccountReconciler *account_reconciler.Coordinator
 	// StopCancel — единственный механизм «реального стопа» процесса (t-34/8.1, AC-ERR.1): при фатальном
 	// сбое персиста трейда вызывает корневой cancel() процесса (main), Supervisor.Run возвращается и идёт
 	// graceful shutdown. Nil до регистрации из main. Ре-арм TradeStreamOK/TradeLensOK — через Health.
-	StopCancel context.CancelFunc
-	startMu    sync.Mutex
-	started    bool
-	closed     bool
+	StopCancel      context.CancelFunc
+	identityMu      sync.RWMutex
+	accountIdentity account_stream.GenerationIdentity
+	catchUpMu       sync.RWMutex
+	lastCatchUp      account_reconciler.Result
+	startMu         sync.Mutex
+	started         bool
+	closed          bool
 }
 
 // BuildRobotProcess собирает ОДИН общий слой процесса из контейнера (R1.1, AC-HAPPY.1). Учитывает,
@@ -508,6 +514,23 @@ func BuildRobotProcessWithDependencies(ctx context.Context, cfg *RobotProcessCon
 		AccountStream:  accountStreamProvider,
 		AccountReducer: reducer,
 	}
+	proc.AccountReconciler = account_reconciler.New(account_reconciler.Config{Timeout: 15 * time.Second, Attempts: 3, RetryDelay: 200 * time.Millisecond},
+		func(string) account_reconciler.GenerationIdentity {
+			return toReconcileIdentity(proc.currentAccountIdentity())
+		},
+		func(ctx context.Context, accountID string) account_reconciler.SourceOutcome {
+			return reconcileSourceOutcome(proc.Book.ReconcileFromOrdersForCatchUp(ctx, accountID))
+		},
+		func(ctx context.Context, accountID string) account_reconciler.SourceOutcome {
+			err := proc.Book.ReconcileFromTradesForCatchUp(ctx, accountID)
+			if err != nil {
+				return reconcileSourceOutcome(err)
+			}
+			// Ограниченный GetTrades reader не доказывает coverage от устойчивой watermark.
+			return account_reconciler.SourceOutcome{Status: account_reconciler.SourceIncomplete, Applied: true}
+		},
+	)
+	accountStreamProvider.SetGenerationProvider(func(string) account_stream.GenerationIdentity { return proc.currentAccountIdentity() })
 	processBuilt = true
 	return proc, nil
 }
@@ -571,9 +594,7 @@ func (p *RobotProcess) Start(ctx context.Context) error {
 	if err := p.OrderStream.Start(p.AccountID, func() {
 		p.Book.ResetAllGates()
 		go func() {
-			if rerr := p.Book.ReconcileFromOrders(context.WithoutCancel(ctx), p.AccountID); rerr != nil {
-				p.Logger.Warn("account order stream lost: post-loss reconcile failed", zap.Error(rerr))
-			}
+			p.runAccountCatchUp(ctx, "order stream loss")
 		}()
 	}); err != nil {
 		p.AccountReducer.Stop()
@@ -583,6 +604,7 @@ func (p *RobotProcess) Start(ctx context.Context) error {
 		p.Health.SetTradeStreamOK(false)
 		p.Logger.Warn("account trade stream lost: trade feed degraded until position convergence (T-38/T-39)",
 			zap.String("account", p.AccountID))
+		go p.runAccountCatchUp(ctx, "trade stream loss")
 	}); err != nil {
 		_ = p.OrderStream.Stop()
 		p.AccountReducer.Stop()
@@ -600,13 +622,72 @@ func (p *RobotProcess) Start(ctx context.Context) error {
 	}
 
 	p.started = true
-	// Recovery начинается только после успешного validate/apply/start. Ошибка остаётся нефатальной:
-	// live feed и последующая позиционная сверка восстанавливают агрегаты.
-	if rerr := p.Book.ReconcileFromTrades(context.WithoutCancel(ctx), p.AccountID); rerr != nil {
-		p.Logger.Warn("startup trade recovery incomplete (non-fatal); live feed continues",
-			zap.String("account", p.AccountID), zap.Error(rerr))
-	}
+	// Startup и stream-loss используют общий process coordinator. Неполный coverage не объявляется success.
+	p.runAccountCatchUp(ctx, "startup")
 	return nil
+}
+
+// SetAccountGenerationIdentity передаёт t-41 полный snapshot поколений обеим границам fencing.
+func (p *RobotProcess) SetAccountGenerationIdentity(identity account_stream.GenerationIdentity) {
+	p.identityMu.Lock()
+	p.accountIdentity = identity
+	p.identityMu.Unlock()
+	if p.AccountReducer != nil {
+		p.AccountReducer.SetGenerationIdentity(identity)
+	}
+}
+
+func (p *RobotProcess) currentAccountIdentity() account_stream.GenerationIdentity {
+	p.identityMu.RLock()
+	defer p.identityMu.RUnlock()
+	return p.accountIdentity
+}
+
+// CatchUpAccount запускает единый process-level догон и возвращает раздельные исходы Order/Trade.
+func (p *RobotProcess) CatchUpAccount(ctx context.Context) account_reconciler.Result {
+	if p.AccountReconciler == nil {
+		return account_reconciler.Result{Err: errors.New("account reconciler is not configured")}
+	}
+	result := p.AccountReconciler.CatchUp(ctx, account_reconciler.Key{AccountID: p.AccountID, Identity: toReconcileIdentity(p.currentAccountIdentity())})
+	p.catchUpMu.Lock()
+	p.lastCatchUp = result
+	p.catchUpMu.Unlock()
+	return result
+}
+
+// AccountRecoveryReady требует полного catch-up и live apply ack для одной актуальной identity.
+func (p *RobotProcess) AccountRecoveryReady() bool {
+	identity := p.currentAccountIdentity()
+	p.catchUpMu.RLock()
+	result := p.lastCatchUp
+	p.catchUpMu.RUnlock()
+	if result.Key.AccountID != p.AccountID || result.Key.Identity != toReconcileIdentity(identity) || !result.Successful() || p.AccountReducer == nil {
+		return false
+	}
+	read := p.AccountReducer.ReadAccountState()
+	return read.Fresh && read.Identity == identity && read.CurrentIdentity == identity
+}
+
+func toReconcileIdentity(identity account_stream.GenerationIdentity) account_reconciler.GenerationIdentity {
+	return account_reconciler.GenerationIdentity{Auth: identity.AuthGeneration, Transport: identity.TransportGeneration, Subscription: identity.SubscriptionGeneration}
+}
+
+func reconcileSourceOutcome(err error) account_reconciler.SourceOutcome {
+	if err == nil {
+		return account_reconciler.SourceOutcome{Status: account_reconciler.SourceApplied, Applied: true}
+	}
+	var sourceErr *position.ReconciliationError
+	if errors.As(err, &sourceErr) && sourceErr.Stage == position.ReconciliationRead {
+		return account_reconciler.SourceOutcome{Status: account_reconciler.SourceReadFailed, Err: err}
+	}
+	return account_reconciler.SourceOutcome{Status: account_reconciler.SourceApplyFailed, Err: err}
+}
+
+func (p *RobotProcess) runAccountCatchUp(ctx context.Context, cause string) {
+	result := p.CatchUpAccount(ctx)
+	if !result.Successful() {
+		p.Logger.Warn("account catch-up did not prove complete source coverage", zap.String("cause", cause), zap.Any("result", result))
+	}
 }
 
 // Close идемпотентно освобождает process-level producers и shared async resources.

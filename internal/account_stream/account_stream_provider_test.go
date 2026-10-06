@@ -33,14 +33,14 @@ func (h fakeAccountHandle) Close() {
 // fakeAccountStreaming — тестовый транспорт AccountStreaming: создаёт канал кадров на каждый поток.
 type fakeAccountStreaming struct {
 	mu      sync.Mutex
-	chans   []chan *AccountState
+	chans   []chan *AccountFrame
 	created int
 }
 
 func newFakeAccountStreaming() *fakeAccountStreaming { return &fakeAccountStreaming{} }
 
-func (f *fakeAccountStreaming) NewAccountStream(_ context.Context, _ string) (AccountStreamHandle, <-chan *AccountState) {
-	ch := make(chan *AccountState, 10)
+func (f *fakeAccountStreaming) NewAccountStream(_ context.Context, _ string) (AccountStreamHandle, <-chan *AccountFrame) {
+	ch := make(chan *AccountFrame, 10)
 	f.mu.Lock()
 	f.chans = append(f.chans, ch)
 	f.created = len(f.chans)
@@ -48,7 +48,7 @@ func (f *fakeAccountStreaming) NewAccountStream(_ context.Context, _ string) (Ac
 	return fakeAccountHandle{}, ch
 }
 
-func (f *fakeAccountStreaming) chanAt(i int) chan *AccountState {
+func (f *fakeAccountStreaming) chanAt(i int) chan *AccountFrame {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.chans[i]
@@ -132,7 +132,7 @@ func TestAccountProvider_StartIdempotentDelivers(t *testing.T) {
 	require.True(t, p.IsRunning("acc-1"))
 	require.Equal(t, 1, tr.numCreated(), "повторный Start не создаёт второй стрим")
 
-	tr.chanAt(0) <- frame("1000")
+	tr.chanAt(0) <- newAccountFrame(frame("1000"))
 	require.Eventually(t, func() bool { return cons.count() == 1 }, time.Second, 5*time.Millisecond)
 	assert.Zero(t, lost)
 }
@@ -151,13 +151,13 @@ func TestAccountProvider_ReconnectRestoresOnFrame(t *testing.T) {
 	p.SetOnReconnected(func() { rearm++ }) // t-35, AC-HAPPY.9: re-arm readiness на успешный reconnect
 
 	require.NoError(t, p.Start("acc-1", cons, nil))
-	tr.chanAt(0) <- frame("1000")
+	tr.chanAt(0) <- newAccountFrame(frame("1000"))
 	require.Eventually(t, func() bool { return cons.count() == 1 }, time.Second, 5*time.Millisecond)
 
 	close(tr.chanAt(0)) // терминальный выход → reconnect
 	require.Eventually(t, func() bool { return tr.numCreated() >= 2 }, time.Second, 5*time.Millisecond)
 
-	tr.chanAt(1) <- frame("1001")
+	tr.chanAt(1) <- newAccountFrame(frame("1001"))
 	require.Eventually(t, func() bool { return cons.count() >= 2 }, time.Second, 5*time.Millisecond)
 	_, rec, _ := ms.counts()
 	assert.GreaterOrEqual(t, rec, 1, "успешный reconnect эмитит StreamReconnected")
@@ -200,6 +200,6 @@ func TestAccountProvider_NoDataOnStartNoCrash(t *testing.T) {
 	require.NoError(t, p.Start("acc-1", cons, nil))
 	require.True(t, p.IsRunning("acc-1"))
 
-	tr.chanAt(0) <- frame("10")
+	tr.chanAt(0) <- newAccountFrame(frame("10"))
 	require.Eventually(t, func() bool { return cons.count() == 1 }, time.Second, 5*time.Millisecond)
 }

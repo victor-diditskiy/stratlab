@@ -36,11 +36,11 @@ func (m *MockAccountStreaming) EXPECT() *MockAccountStreamingMockRecorder {
 }
 
 // NewAccountStream mocks base method.
-func (m *MockAccountStreaming) NewAccountStream(ctx context.Context, accountID string) (account_stream.AccountStreamHandle, <-chan *account_stream.AccountState) {
+func (m *MockAccountStreaming) NewAccountStream(ctx context.Context, accountID string) (account_stream.AccountStreamHandle, <-chan *account_stream.AccountFrame) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "NewAccountStream", ctx, accountID)
 	ret0, _ := ret[0].(account_stream.AccountStreamHandle)
-	ret1, _ := ret[1].(<-chan *account_stream.AccountState)
+	ret1, _ := ret[1].(<-chan *account_stream.AccountFrame)
 	return ret0, ret1
 }
 

@@ -25,6 +25,10 @@ type AccountConsumer interface {
 	SendAccountState(ctx context.Context, st *AccountState)
 }
 
+type accountFrameConsumer interface {
+	ApplyAccountFrame(ctx context.Context, frame *AccountFrame) (ApplyOutcome, error)
+}
+
 // AccountStreamMetrics — метрики потока счёта (t-35, AC-HAPPY.8): атрибуция accountID.
 // StreamLost/Reconnected/Exhausted — живучесть стрима (провайдер); EventSaved/EventDeduped — эффективность
 // дедупликации редуктора (сколько кадров записано в журнал / отброшено как идентичные).
@@ -89,10 +93,10 @@ type accountStream struct {
 	cancel context.CancelFunc
 
 	stream AccountStreamHandle
-	evChan <-chan *AccountState
+	evChan <-chan *AccountFrame
 
-	consumer AccountConsumer   // единый приёмник кадров (редуктор)
-	queue    chan *AccountState // очередь/воркер до редуктора
+	consumer AccountConsumer    // единый приёмник кадров (редуктор)
+	queue    chan *AccountFrame // очередь/воркер до редуктора
 	queueWG  sync.WaitGroup
 	onLost   func()
 	mu       sync.Mutex // лок стрима (consumer/reconnect-поля)
@@ -104,7 +108,7 @@ type accountStream struct {
 	streamClosed      bool
 	stopped           bool
 	after             func(time.Duration) <-chan time.Time
-	hook             func() // process-wide колбэк успешного reconnect (re-arm readiness, AC-HAPPY.9)
+	hook              func() // process-wide колбэк успешного reconnect (re-arm readiness, AC-HAPPY.9)
 
 	wg sync.WaitGroup // горутина runReader этого стрима
 }
@@ -193,6 +197,18 @@ func (p *AccountStreamProvider) SetConsumer(c AccountConsumer) {
 	p.mu.Unlock()
 }
 
+// SetGenerationProvider подключает владельца generation identity до получения live frames.
+func (p *AccountStreamProvider) SetGenerationProvider(provider func(string) GenerationIdentity) {
+	if provider == nil {
+		return
+	}
+	if aware, ok := p.client.(interface {
+		SetGenerationProvider(func(string) GenerationIdentity)
+	}); ok {
+		aware.SetGenerationProvider(provider)
+	}
+}
+
 // SetLogger задаёт процессный логгер поздней проводки. Идемпотентно; nil → no-op.
 func (p *AccountStreamProvider) SetLogger(l *zap.Logger) {
 	if l == nil {
@@ -233,7 +249,7 @@ func (p *AccountStreamProvider) Start(accountID string, consumer AccountConsumer
 		after:     p.after,
 		onLost:    onLost,
 		consumer:  consumer,
-		queue:     make(chan *AccountState, 100),
+		queue:     make(chan *AccountFrame, 100),
 	}
 
 	stream, evChan := p.client.NewAccountStream(sctx, accountID)
@@ -279,7 +295,13 @@ func (s *accountStream) dispatchWorker() {
 			consumer := s.consumer
 			s.mu.Unlock()
 			if consumer != nil {
-				consumer.SendAccountState(s.ctx, st)
+				if fc, ok := consumer.(accountFrameConsumer); ok {
+					if _, err := fc.ApplyAccountFrame(s.ctx, st); err != nil && s.ctx.Err() == nil {
+						s.provider.logger.Warn("не удалось подтвердить применение account frame", zap.String("account", s.accountID), zap.Error(err))
+					}
+				} else {
+					consumer.SendAccountState(s.ctx, st.State)
+				}
 			}
 		}
 	}
@@ -379,7 +401,7 @@ func (s *accountStream) runReader() {
 }
 
 // dispatch — ставит кадр в очередь до редуктора (не блокирует runReader при медленном редукторе).
-func (s *accountStream) dispatch(st *AccountState) {
+func (s *accountStream) dispatch(st *AccountFrame) {
 	select {
 	case s.queue <- st:
 	case <-s.ctx.Done():

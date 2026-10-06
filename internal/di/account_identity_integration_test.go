@@ -202,13 +202,13 @@ func (task65AccountStream) Start()   {}
 func (s task65AccountStream) Close() { s.closed.Add(1) }
 
 type task65AccountFeed struct {
-	events chan *account_stream.AccountState
+	events chan *account_stream.AccountFrame
 	once   sync.Once
 	opens  atomic.Int32
 	closes atomic.Int32
 }
 
-func (f *task65AccountFeed) NewAccountStream(context.Context, string) (account_stream.AccountStreamHandle, <-chan *account_stream.AccountState) {
+func (f *task65AccountFeed) NewAccountStream(context.Context, string) (account_stream.AccountStreamHandle, <-chan *account_stream.AccountFrame) {
 	f.opens.Add(1)
 	return task65AccountStream{closed: &f.closes}, f.events
 }
@@ -255,7 +255,7 @@ func newTask65Feeds(account string) *task65Feeds {
 	return &task65Feeds{
 		orders:  &task65OrderFeed{events: make(chan *events.OrderStateEvent)},
 		trades:  &task65TradeFeed{events: make(chan *events.TradeEvent)},
-		account: &task65AccountFeed{events: make(chan *account_stream.AccountState)},
+		account: &task65AccountFeed{events: make(chan *account_stream.AccountFrame)},
 		placer:  &task65OrderPlacer{accountID: account},
 	}
 }

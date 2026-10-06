@@ -10,7 +10,9 @@ package account_stream
 
 import (
 	"context"
+	"time"
 
+	accounts_service "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/accounts"
 	finam "github.com/Ruvad39/go-finam-grpc"
 	"go.uber.org/zap"
 )
@@ -20,7 +22,7 @@ import (
 // нормализованных AccountState. Канал закрывается на терминальном выходе стрима или ctx.Done —
 // провайдер по закрытию канала переподключается (reconnect ≤ MaxAttempts).
 type AccountStreaming interface {
-	NewAccountStream(ctx context.Context, accountID string) (AccountStreamHandle, <-chan *AccountState)
+	NewAccountStream(ctx context.Context, accountID string) (AccountStreamHandle, <-chan *AccountFrame)
 }
 
 // AccountStreamHandle — управление одним открытым потоком счёта.
@@ -38,8 +40,10 @@ func (h accountStreamHandleCloser) Close() { h.s.Close() }
 
 // RealAccountStreaming — транспорт AccountStreaming поверх finam.Client (прод-проводка).
 type RealAccountStreaming struct {
-	client *finam.Client
-	logger *zap.Logger
+	client        *finam.Client
+	logger        *zap.Logger
+	generation    func(string) GenerationIdentity
+	streamFactory func(context.Context, string) (AccountStreamHandle, <-chan *accounts_service.GetAccountResponse)
 }
 
 // NewRealAccountStreaming создаёт адаптер потока счёта для реального finam.Client.
@@ -47,7 +51,19 @@ func NewRealAccountStreaming(client *finam.Client, logger *zap.Logger) *RealAcco
 	if logger == nil {
 		logger = zap.NewNop()
 	}
-	return &RealAccountStreaming{client: client, logger: logger}
+	return &RealAccountStreaming{
+		client: client, logger: logger,
+		streamFactory: func(ctx context.Context, accountID string) (AccountStreamHandle, <-chan *accounts_service.GetAccountResponse) {
+			rawStream, rawCh := client.NewAccountStreamStreamWithChannel(ctx, accountID)
+			return accountStreamHandleCloser{s: rawStream}, rawCh
+		},
+	}
+}
+
+// SetGenerationProvider подключает владельца t-41. Identity считывается один раз при открытии
+// конкретного stream handle и остаётся неизменной для всех кадров этого handle, включая late frames.
+func (a *RealAccountStreaming) SetGenerationProvider(provider func(string) GenerationIdentity) {
+	a.generation = provider
 }
 
 // NewAccountStream открывает поток счёта accountID и возвращает handle + канал AccountState.
@@ -55,11 +71,21 @@ func NewRealAccountStreaming(client *finam.Client, logger *zap.Logger) *RealAcco
 // GetAccountResponse → доменный AccountState (FromProtoResponse, require 15). Канал НЕ закрывается
 // вендором на транзиентных разрывах (вендор сам переподключается внутри); закрытие исходящего канала —
 // по ctx.Done/Close, граница reconnect остаётся у провайдера (AC-HAPPY.1/AC-ERR.1).
-func (a *RealAccountStreaming) NewAccountStream(ctx context.Context, accountID string) (AccountStreamHandle, <-chan *AccountState) {
-	rawStream, rawCh := a.client.NewAccountStreamStreamWithChannel(ctx, accountID)
-	h := accountStreamHandleCloser{s: rawStream}
+func (a *RealAccountStreaming) NewAccountStream(ctx context.Context, accountID string) (AccountStreamHandle, <-chan *AccountFrame) {
+	var h AccountStreamHandle
+	var rawCh <-chan *accounts_service.GetAccountResponse
+	if a.streamFactory != nil {
+		h, rawCh = a.streamFactory(ctx, accountID)
+	} else {
+		rawStream, responseCh := a.client.NewAccountStreamStreamWithChannel(ctx, accountID)
+		h, rawCh = accountStreamHandleCloser{s: rawStream}, responseCh
+	}
+	identity := GenerationIdentity{}
+	if a.generation != nil {
+		identity = a.generation(accountID)
+	}
 
-	stateCh := make(chan *AccountState, 100)
+	stateCh := make(chan *AccountFrame, 100)
 	go func() {
 		defer close(stateCh)
 		for {
@@ -70,12 +96,14 @@ func (a *RealAccountStreaming) NewAccountStream(ctx context.Context, accountID s
 				if !ok {
 					return
 				}
+				receivedAt := time.Now().UTC()
 				st := FromProtoResponse(resp)
 				if st == nil { // не шлём nil-срез
 					continue
 				}
+				frame := &AccountFrame{State: st, Identity: identity, ReceivedAt: receivedAt}
 				select {
-				case stateCh <- st:
+				case stateCh <- frame:
 				case <-ctx.Done():
 					return
 				}

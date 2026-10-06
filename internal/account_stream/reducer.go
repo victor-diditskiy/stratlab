@@ -10,6 +10,7 @@ package account_stream
 
 import (
 	"context"
+	"errors"
 	"math"
 	"strings"
 	"sync"
@@ -132,12 +133,19 @@ type AccountReducer struct {
 
 	ctx    context.Context
 	cancel context.CancelFunc
-	queue  chan *AccountState
+	queue  chan *AccountFrame
 	wg     sync.WaitGroup
 
-	mu        sync.Mutex
-	lastState *AccountState // последнее сохранённое состояние (для дедупа)
-	lastSeq   int64         // последний сохранённый seq (генерация seq в редукторе, SQL не используется)
+	generationMu    sync.RWMutex
+	mu              sync.Mutex
+	lastState       *AccountState // последнее сохранённое состояние (для дедупа)
+	lastSeq         int64         // последний сохранённый seq (генерация seq в редукторе, SQL не используется)
+	version         uint64
+	identity        GenerationIdentity
+	currentIdentity GenerationIdentity
+	receivedAt      time.Time
+	applyAt         time.Time
+	fresh           bool
 }
 
 // NewAccountReducer создаёт редуктор счёта. accountID — FINAM_ACCOUNT_ID (атрибуция журнала).
@@ -157,7 +165,7 @@ func NewAccountReducer(accountID string, events AccountEventsWriter, snapshots A
 		liveNotional:    make(map[string]struct{}),
 		ctx:             ctx,
 		cancel:          cancel,
-		queue:           make(chan *AccountState, 100),
+		queue:           make(chan *AccountFrame, 100),
 	}
 	for _, opt := range opts {
 		opt(r)
@@ -168,10 +176,73 @@ func NewAccountReducer(accountID string, events AccountEventsWriter, snapshots A
 // SendAccountState — приём кадра от провайдера (AccountConsumer): ставит в очередь воркера.
 // Не блокирует провайдера при медленном персисте (буфер 100); при остановке — кадр отбрасывается.
 func (r *AccountReducer) SendAccountState(_ context.Context, st *AccountState) {
+	r.SendAccountFrame(context.Background(), newAccountFrame(st))
+}
+
+// SendAccountFrame принимает неизменяемый envelope и ждёт место в очереди или отмену.
+func (r *AccountReducer) SendAccountFrame(ctx context.Context, frame *AccountFrame) {
+	if frame == nil {
+		return
+	}
 	select {
-	case r.queue <- st:
+	case r.queue <- frame:
+	case <-ctx.Done():
 	case <-r.ctx.Done():
 	}
+}
+
+// ApplyAccountFrame ждёт завершения reducer apply, в том числе dedup; отмена до ack не даёт freshness.
+func (r *AccountReducer) ApplyAccountFrame(ctx context.Context, frame *AccountFrame) (ApplyOutcome, error) {
+	if frame == nil {
+		return ApplyRejected, errors.New("nil account frame")
+	}
+	frame.ctx = ctx
+	frame.ack = make(chan ApplyOutcome, 1)
+	select {
+	case r.queue <- frame:
+	case <-ctx.Done():
+		return ApplyRejected, ctx.Err()
+	case <-r.ctx.Done():
+		return ApplyRejected, context.Canceled
+	}
+	select {
+	case outcome := <-frame.ack:
+		if outcome == ApplyRejected {
+			return outcome, errors.New("account frame was not applied")
+		}
+		return outcome, nil
+	case <-ctx.Done():
+		return ApplyRejected, ctx.Err()
+	case <-r.ctx.Done():
+		return ApplyRejected, context.Canceled
+	}
+}
+
+// AccountRead — coherent immutable view канонического состояния и его freshness evidence.
+type AccountRead struct {
+	AccountID             string
+	State                 *AccountState
+	Identity              GenerationIdentity
+	CurrentIdentity       GenerationIdentity
+	Version               uint64
+	ReceivedAt, AppliedAt time.Time
+	Fresh                 bool
+}
+
+func (r *AccountReducer) ReadAccountState() AccountRead {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return AccountRead{AccountID: r.accountID, State: cloneAccountState(r.lastState), Identity: r.identity, CurrentIdentity: r.currentIdentity, Version: r.version, ReceivedAt: r.receivedAt, AppliedAt: r.applyAt, Fresh: r.fresh}
+}
+
+// SetGenerationIdentity обновляет активную identity от владельца t-41.
+func (r *AccountReducer) SetGenerationIdentity(identity GenerationIdentity) {
+	r.generationMu.Lock()
+	defer r.generationMu.Unlock()
+	r.mu.Lock()
+	r.currentIdentity = identity
+	r.fresh = false
+	r.mu.Unlock()
 }
 
 // Start запускает единственную горутину обработки (после гидрации состояния из БД).
@@ -198,17 +269,27 @@ func (r *AccountReducer) run() {
 	for {
 		select {
 		case <-r.ctx.Done():
-			// Provider должен быть остановлен первым. Уже принятые кадры дренируем до cleanup.
+			// Provider должен быть остановлен первым. Незавершённые кадры при отмене не подтверждаем.
 			for {
 				select {
-				case st := <-r.queue:
-					r.process(context.Background(), st)
+				case frame := <-r.queue:
+					if frame != nil {
+						if frame.ack != nil {
+							frame.ack <- ApplyRejected
+						} else {
+							r.processFrame(context.Background(), frame)
+						}
+					}
 				default:
 					return
 				}
 			}
-		case st := <-r.queue:
-			r.process(r.ctx, st)
+		case frame := <-r.queue:
+			if r.ctx.Err() != nil && frame != nil && frame.ack == nil {
+				r.processFrame(context.Background(), frame)
+			} else {
+				r.processFrame(r.ctx, frame)
+			}
 		}
 	}
 }
@@ -241,15 +322,47 @@ func (r *AccountReducer) hydrate(ctx context.Context) {
 	}
 	r.mu.Lock()
 	r.lastSeq = seq
+	r.version = uint64(seq)
 	r.mu.Unlock()
 	r.logger.Info("редуктор счёта гидрирован", zap.String("account", r.accountID), zap.Int64("last_seq", seq))
 }
 
 // process — обработка одного кадра: дедуп, при изменении — сохранение event+snapshot одной транзакцией.
 func (r *AccountReducer) process(ctx context.Context, st *AccountState) {
-	receivedAt := time.Now().UTC()
+	r.processFrame(ctx, newAccountFrame(st))
+}
+
+func (r *AccountReducer) processFrame(ctx context.Context, frame *AccountFrame) {
+	if frame == nil {
+		return
+	}
+	if frame.ctx != nil {
+		ctx = frame.ctx
+	}
+	if err := ctx.Err(); err != nil {
+		if frame.ack != nil {
+			frame.ack <- ApplyRejected
+		}
+		return
+	}
+	r.generationMu.RLock()
+	defer r.generationMu.RUnlock()
+	st := frame.State
+	receivedAt := frame.ReceivedAt
+	if receivedAt.IsZero() {
+		receivedAt = time.Now().UTC()
+	}
 	if st == nil {
 		st = &AccountState{}
+	}
+	r.mu.Lock()
+	currentIdentity := r.currentIdentity
+	r.mu.Unlock()
+	if frame.Identity != currentIdentity {
+		if frame.ack != nil {
+			frame.ack <- ApplyRejected
+		}
+		return
 	}
 	// Account gauges отражают каждый доставленный кадр, включая дедуплицированный.
 	r.emitStateMetrics(ctx, st, receivedAt)
@@ -262,6 +375,15 @@ func (r *AccountReducer) process(ctx context.Context, st *AccountState) {
 	// Дедуп: идентичный кадр не персистим (AC-HAPPY.3/AC-EDGE.6). Никаких гонок — один воркер.
 	if lastState != nil && !lastState.Changed(st, r.tol) {
 		r.metrics.EventDeduped(r.accountID)
+		r.mu.Lock()
+		r.identity = frame.Identity
+		r.receivedAt = receivedAt
+		r.applyAt = time.Now().UTC()
+		r.fresh = true
+		r.mu.Unlock()
+		if frame.ack != nil {
+			frame.ack <- ApplyDeduplicated
+		}
 		return
 	}
 
@@ -269,6 +391,9 @@ func (r *AccountReducer) process(ctx context.Context, st *AccountState) {
 	payload, err := st.Serialize()
 	if err != nil {
 		r.logger.Error("не удалось сериализовать срез счёта; кадр пропущен", zv(err), zap.String("account", r.accountID))
+		if frame.ack != nil {
+			frame.ack <- ApplyRejected
+		}
 		return
 	}
 
@@ -290,14 +415,25 @@ func (r *AccountReducer) process(ctx context.Context, st *AccountState) {
 		// повторит тот же seq — без разрыва монотонности).
 		r.logger.Error("не удалось сохранить событие счёта; состояние не продвинуто",
 			zv(err), zap.String("account", r.accountID), zap.Int64("seq", seq))
+		if frame.ack != nil {
+			frame.ack <- ApplyRejected
+		}
 		return
 	}
 
+	r.metrics.EventSaved(r.accountID)
 	r.mu.Lock()
 	r.lastSeq = seq
-	r.lastState = st
+	r.lastState = cloneAccountState(st)
+	r.version = uint64(seq)
+	r.identity = frame.Identity
+	r.receivedAt = receivedAt
+	r.applyAt = time.Now().UTC()
+	r.fresh = true
 	r.mu.Unlock()
-	r.metrics.EventSaved(r.accountID)
+	if frame.ack != nil {
+		frame.ack <- ApplyPersisted
+	}
 }
 
 func (r *AccountReducer) emitStateMetrics(ctx context.Context, st *AccountState, stateTime time.Time) {
