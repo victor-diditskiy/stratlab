@@ -6,6 +6,7 @@
 
 ## Оглавление
 
+- [t-58 decimal-filled-quantities](#t-58)
 - [t-71 store-integration-test-isolation](#t-71)
 - [t-63 account-identity-scoping](#t-63)
   - [Фазы 1–2 — Account scope и bootstrap](#t-63-1)
@@ -620,6 +621,12 @@
 
 
 ---
+
+<a id="t-58"></a>
+## [t-58] decimal-filled-quantities
+
+Подготовлена отдельная спецификация точного cumulative filled quantity заявки для Place, live stream,
+GetOrders, persistence и recovery. Этапы 00–02 завершены; независимая проверка спецификации ожидает reviewer context.
 
 <a id="t-71"></a>
 ## [t-71] store-integration-test-isolation
