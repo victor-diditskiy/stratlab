@@ -6,6 +6,7 @@
 
 ## Оглавление
 
+- [Сборка: восстановить отсутствующие source packages](#build-source-packages-20261007)
 - [t-69 durable-placement-attempts — требования](#t-69)
 - [t-41 price-stream-staleness-closing — runtime contract](#t-41-runtime-contract)
 - [t-50 net-position-reconciliation](#t-50)
@@ -627,6 +628,11 @@
 
 
 ---
+
+<a id="build-source-packages-20261007"></a>
+## Сборка: восстановить отсутствующие source packages
+
+- Восстановить компиляцию пакетов ежедневных цен и Matador, исправить вызов сохранения feature importance после изменения API; добавить точечные `.gitignore` исключения для source directories.
 
 <a id="t-69"></a>
 ## [t-69] durable-placement-attempts

@@ -34,3 +34,9 @@ matador
 /trend-check.md
 /multi_robot*
 /logs*
+
+# Source packages that share names with local generated output directories.
+!internal/console/matador/
+!internal/console/matador/**
+!internal/finam/exporter/daily_prices/
+!internal/finam/exporter/daily_prices/**

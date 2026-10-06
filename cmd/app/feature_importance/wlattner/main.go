@@ -161,7 +161,15 @@ func main() {
 		}
 
 		// Сохраняем сразу после расчёта
-		err = featureImportanceStore.SaveFeatureImportance(ctx, fiFilters, metricName, features, executionCount)
+		err = featureImportanceStore.SaveFeatureImportance(ctx, &store.FeatureImportance{
+			TSName:         fiFilters.TSName,
+			Type:           fiFilters.Type,
+			MetricName:     metricName,
+			Parameters:     fiFilters.Parameters,
+			Distribution:   fiFilters.Distribution,
+			Data:           features,
+			ExecutionCount: executionCount,
+		})
 		if err != nil {
 			log.Fatalf("failed to save feature importance: %v", err)
 		}
