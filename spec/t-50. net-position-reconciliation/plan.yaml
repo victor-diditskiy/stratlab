@@ -1,0 +1,103 @@
+plan:
+  name: "Единый account catch-up и typed read API"
+  task_id: "t-50"
+  status: "ОДОБРЕН К РЕАЛИЗАЦИИ"
+  revision: 3
+  correction_cycle: "COR-001"
+  based_on: "verification.md#SPEC-005"
+
+  integration_contracts:
+    - id: "T41-GENERATION-LIFECYCLE"
+      owner: "t-41"
+      contract: "Полная identity неизменна в пределах stream handle; t-50 принимает identity от владельца, fencing-ит старые результаты и требует catch-up плюс Account apply ack для текущей identity."
+      runtime_acceptance: "Отдельная интеграционная обязанность t-41; не gate завершения контракта t-50."
+    - id: "T69-TARGETED-RESOLUTION"
+      owner: "t-69"
+      contract: "Targeted attempt outcome/evidence принадлежит запросу t-69 и не может быть выведен из bulk account catch-up t-50."
+      runtime_acceptance: "Отдельная интеграционная обязанность t-69; не gate завершения контракта t-50."
+
+  decisions:
+    - "Account freshness evidence принадлежит process-level reducer/read API; при рестарте гидратированный snapshot остаётся stale до live apply ack текущей полной identity."
+    - "Используются существующие account_events/account_snapshots и транзакция SaveEventAndSnapshot; миграция схемы не планируется."
+    - "Auth, transport и subscription generations передаются как immutable identity от границы t-41; их создание и lifecycle остаются у t-41."
+    - "Catch-up маршрутизирует факты через существующие PositionBook application paths; новая параллельная запись позиций/PnL не вводится."
+    - "GetAccount не становится catch-up источником; targeted query сохраняет отдельные критерии свежести/покрытия."
+
+  validation:
+    VAL-ACCOUNT-READ:
+      level: task
+      ac_coverage: ["AC-HAPPY-003", "AC-HAPPY-004", "AC-EDGE-005", "AC-EDGE-006", "AC-ERR-002"]
+      check: "Целевые account_stream unit tests подтверждают metadata envelope через обе очереди, coherent typed read/version, ack после успешного persist или завершённого dedup, stale-generation no-op и отсутствие ack при drop/cancel/persist failure. DB-backed reducer tests запускаются отдельно только на подготовленной *_test БД через internal/testdb.URL(t)."
+
+    VAL-COORDINATOR:
+      level: task
+      ac_coverage: ["AC-HAPPY-001", "AC-ERR-003"]
+      check: "Unit tests coordinator с контролируемыми источниками подтверждают singleflight по account+полной generation identity, изоляцию ключей, общий retry/deadline budget, cancellation и fencing позднего результата."
+
+    VAL-SOURCE-ADAPTERS:
+      level: task
+      ac_coverage: ["AC-EDGE-001", "AC-EDGE-002"]
+      check: "Целевые tests source/application adapters подтверждают incomplete при недоказуемой границе GetTrades и отказ/неполный исход для чужого либо неатрибутируемого факта; повторы проходят существующую идемпотентную обработку."
+
+    VAL-CATCHUP-JOINT:
+      level: phase
+      requires: ["task-2.1"]
+      ac_coverage: ["AC-HAPPY-002", "AC-EDGE-003", "AC-ERR-001", "AC-EDGE-004"]
+      check: "Проверка контракта t-50 на fake broker и изолированной *_test БД: конкурентные process consumers дают одно чтение каждого источника; Order/Trade проходят существующие application boundaries с сохранённой attribution, replay не удваивает эффект; fake generation owner подаёт полную identity и переключает subscription generation — старый результат и Account frame не подтверждают readiness; отказ чтения/применения каждого источника и отсутствие Account apply ack закрывают readiness; contract fake targeted attempt query, работающий параллельно с bulk catch-up, сохраняет собственную account/attempt identity и outcome и не принимает bulk result. Эта проверка принимает только границы t-50; фактические runtime owner t-41 и resolver t-69 принимаются в своих задачах."
+
+    VAL-FINAL:
+      level: final
+      requires: ["VAL-ACCOUNT-READ", "VAL-COORDINATOR", "VAL-SOURCE-ADAPTERS", "VAL-CATCHUP-JOINT"]
+      check: "go build ./...; итоговая сверка всех REQ/AC/CON, caller→DI→application paths, error/partial outcomes, persistence boundary и evidence актуальности по task_flow §6."
+
+  phases:
+    - id: phase-1
+      name: "Канонический AccountState и coordinator"
+      tasks:
+        - id: task-1.1
+          name: "Metadata кадра, reducer apply ack и typed AccountState read"
+          artifact:
+            - "internal/account_stream/account_streaming.go"
+            - "internal/account_stream/account_stream_provider.go"
+            - "internal/account_stream/reducer.go"
+            - "internal/account_stream/state.go"
+            - "internal/account_stream/*_test.go"
+            - "internal/di/robot_process.go"
+          depends_on: []
+          skills_to_load: ["core/code-style", "core/testing", "domain/finam-grpc-client"]
+          ac_coverage: ["AC-HAPPY-003", "AC-HAPPY-004", "AC-EDGE-005", "AC-EDGE-006", "AC-ERR-002"]
+          validation: ["VAL-ACCOUNT-READ"]
+
+        - id: task-1.2
+          name: "Process-level catch-up coordinator и typed source outcomes"
+          artifact:
+            - "internal/trading_robot/account_reconciler/ (новый package)"
+            - "internal/trading_robot/account_reconciler/*_test.go"
+          depends_on: []
+          skills_to_load: ["core/code-style", "core/testing", "domain/trading-position", "domain/order-management"]
+          ac_coverage: ["AC-HAPPY-001", "AC-ERR-003"]
+          validation: ["VAL-COORDINATOR"]
+
+    - id: phase-2
+      name: "Source/application wiring и восстановление процесса"
+      tasks:
+        - id: task-2.1
+          name: "Адаптеры источников, существующие apply paths и DI/callers"
+          artifact:
+            - "internal/trading_robot/position/order_apply.go"
+            - "internal/trading_robot/position/book.go"
+            - "internal/trading_robot/position/trade_recovery.go"
+            - "internal/trading_robot/position/trade_apply.go"
+            - "internal/trading_robot/position/shared.go"
+            - "internal/trading_robot/position/book_recovery.go"
+            - "internal/trading_robot/supervisor/runner_wiring.go"
+            - "internal/di/robot_process.go"
+            - "internal/di/container.go"
+            - "internal/di/*_test.go"
+          depends_on: ["task-1.1", "task-1.2"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/trading-position", "domain/order-management", "domain/finam-grpc-client"]
+          ac_coverage: ["AC-HAPPY-002", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-ERR-001", "AC-EDGE-004"]
+          validation: ["VAL-SOURCE-ADAPTERS"]
+      validation: ["VAL-CATCHUP-JOINT"]
+
+  final_validation: ["VAL-FINAL"]

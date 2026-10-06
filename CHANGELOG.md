@@ -6,6 +6,12 @@
 
 ## Оглавление
 
+- [t-50 net-position-reconciliation](#t-50)
+  - [Фаза 1 — AccountState и coordinator](#t-50-1)
+    - [task-1.1 · Account apply ack и typed read](#t-50-1-1)
+    - [task-1.2 · Catch-up coordinator](#t-50-1-2)
+  - [Фаза 2 — Source/application wiring](#t-50-2)
+    - [task-2.1 · Интеграция catch-up](#t-50-2-1)
 - [t-63 account-identity-scoping](#t-63)
   - [Фазы 1–2 — Account scope и bootstrap](#t-63-1)
     - [task-1.1 · Account validators и OrderRef](#t-63-1-1)
@@ -619,6 +625,29 @@
 
 
 ---
+
+<a id="t-50"></a>
+## [t-50] net-position-reconciliation
+
+Добавить process-level AccountState read и единый account catch-up для Order/Trade через существующие application paths. Спецификация и evidence находятся в `spec/t-50. net-position-reconciliation/`; production lifecycle identity остаётся у t-41, targeted attempt resolution — у t-69.
+
+<a id="t-50-1"></a>
+### Фаза 1 — AccountState и coordinator
+
+<a id="t-50-1-1"></a>
+#### task-1.1 · Account apply ack и typed read
+- Добавить metadata envelope для Account frames, reducer apply acknowledgement и typed state read.
+
+<a id="t-50-1-2"></a>
+#### task-1.2 · Catch-up coordinator
+- Добавить process-level coordinator с singleflight, generation fencing, cancellation и bounded retry.
+
+<a id="t-50-2"></a>
+### Фаза 2 — Source/application wiring
+
+<a id="t-50-2-1"></a>
+#### task-2.1 · Интеграция catch-up
+- Направлять recovered Order/Trade facts через существующие application paths; описать интеграционные границы для t-41 и t-69 в их spec artifacts.
 
 <a id="t-63"></a>
 ## [t-63] account-identity-scoping
