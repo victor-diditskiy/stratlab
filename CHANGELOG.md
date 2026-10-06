@@ -6,6 +6,7 @@
 
 ## Оглавление
 
+- [t-69 durable-placement-attempts — требования](#t-69)
 - [t-41 price-stream-staleness-closing — runtime contract](#t-41-runtime-contract)
 - [t-50 net-position-reconciliation](#t-50)
   - [Фаза 1 — AccountState и coordinator](#t-50-1)
@@ -626,6 +627,11 @@
 
 
 ---
+
+<a id="t-69"></a>
+## [t-69] durable-placement-attempts
+
+- Уточнить acceptance, constraints, verification и интеграционный контракт targeted placement resolution с t-50; durable attempt evidence сохраняет отдельную identity и не выводится из bulk catch-up. Артефакты находятся в `spec/backlog/t-69. durable-placement-attempts/`.
 
 <a id="t-41-runtime-contract"></a>
 ## [t-41] price-stream-staleness-closing — runtime contract
