@@ -244,6 +244,7 @@ func TestReconcileFromOrdersFallback(t *testing.T) {
 	fo.orders = []BrokerOrder{brokerOrder("robot-1", fresh.ID, "o-1", orders.OrderStatus_ORDER_STATUS_FILLED)}
 
 	require.NoError(t, seg.book.ReconcileFromOrders(ctx, "account-1"))
+	require.NoError(t, seg.book.ReconcileFromOrdersForCatchUp(ctx, "account-1"), "coordinator применяет факт через общий идемпотентный путь со строгой атрибуцией")
 
 	stored, _ := positions.GetPositionByID(ctx, fresh.ID)
 	require.Equal(t, store.PositionStatusOpen, stored.Status, "fallback GetOrders подтверждает open")
@@ -287,6 +288,9 @@ func TestApplyOrderState_UnknownRobotCreatesSegmentForRealPosition(t *testing.T)
 		FilledQuantity: 2,
 	}
 	require.NoError(t, book.ApplyOrderState(ctx, ev))
+	applied, err := book.ApplyOrderStateForCatchUp(ctx, ev)
+	require.NoError(t, err)
+	require.True(t, applied, "атрибутируемый факт принят catch-up")
 
 	require.True(t, book.hasRobot("robot-1"), "сегмент создан по подтверждённой позиции (баг №3)")
 	require.Equal(t, 1, positions.countMarkOpen, "событие применено монотонно (opening → open), не потеряно")
@@ -308,6 +312,9 @@ func TestApplyOrderState_UnknownRobotIgnoredForMissingPosition(t *testing.T) {
 		FilledQuantity: 2,
 	}
 	require.NoError(t, book.ApplyOrderState(ctx, ev))
+	applied, err := book.ApplyOrderStateForCatchUp(ctx, ev)
+	require.NoError(t, err)
+	require.False(t, applied, "неатрибутируемый факт должен сделать catch-up неполным")
 
 	require.False(t, book.hasRobot("robot-1"), "сегмент не создан для отсутствующей позиции")
 	require.Equal(t, 0, positions.countMarkOpen)

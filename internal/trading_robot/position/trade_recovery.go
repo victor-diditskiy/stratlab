@@ -54,8 +54,22 @@ func (b *PositionBook) ReconcileFromTrades(ctx context.Context, accountID string
 	return err
 }
 
+// ReconcileFromTradesForCatchUp выполняет один read/apply проход без legacy sync.Once.
+// Координатор счёта владеет дедупликацией и общим generation key.
+func (b *PositionBook) ReconcileFromTradesForCatchUp(ctx context.Context, accountID string) error {
+	reader, rec := b.tradesBrokerOrNil()
+	if reader == nil {
+		return &ReconciliationError{Stage: ReconciliationRead, Err: errors.New("trade recovery source is not configured")}
+	}
+	return b.reconcileFromTrades(ctx, accountID, reader, rec, false)
+}
+
 // reconcileFromTradesOnce — реализация одноразового восстановления (см. ReconcileFromTrades).
 func (b *PositionBook) reconcileFromTradesOnce(ctx context.Context, accountID string, reader tradesReader, rec tradeRecoveryMetrics) error {
+	return b.reconcileFromTrades(ctx, accountID, reader, rec, true)
+}
+
+func (b *PositionBook) reconcileFromTrades(ctx context.Context, accountID string, reader tradesReader, rec tradeRecoveryMetrics, retry bool) error {
 	logger := b.logger
 	if logger == nil {
 		logger = zap.NewNop()
@@ -67,11 +81,18 @@ func (b *PositionBook) reconcileFromTradesOnce(ctx context.Context, accountID st
 	attempts, base, cap := b.tradeRecoveryBudgetOrDef()
 	start := time.Now()
 	var calls int32
-	trades, err := brokerretry.Retry(ctx, logger, nil, "reconcile trades", attempts, base, cap,
-		func(c context.Context) ([]*events.TradeEvent, error) {
-			atomic.AddInt32(&calls, 1)
-			return reader.GetTrades(c, accountID)
-		})
+	var trades []*events.TradeEvent
+	var err error
+	if retry {
+		trades, err = brokerretry.Retry(ctx, logger, nil, "reconcile trades", attempts, base, cap,
+			func(c context.Context) ([]*events.TradeEvent, error) {
+				atomic.AddInt32(&calls, 1)
+				return reader.GetTrades(c, accountID)
+			})
+	} else {
+		atomic.AddInt32(&calls, 1)
+		trades, err = reader.GetTrades(ctx, accountID)
+	}
 	rec.TradeRecoveryObserve(time.Since(start).Seconds())
 	if retried := int(atomic.LoadInt32(&calls)) - 1; retried > 0 {
 		rec.TradeRecoveryRetried(retried)
@@ -83,7 +104,7 @@ func (b *PositionBook) reconcileFromTradesOnce(ctx context.Context, accountID st
 		rec.TradeRecoveryFailed()
 		logger.Error("trade recovery failed after retry budget; degraded until position convergence (T-38/T-39)",
 			zap.String("account_id", accountID), zap.Error(err))
-		return err
+		return &ReconciliationError{Stage: ReconciliationRead, Err: err}
 	}
 
 	// Применение тем же путём, что live-стрим сделок (AC-HAPPY.9): атрибуция отсеивает трейды не наших
@@ -99,7 +120,7 @@ func (b *PositionBook) reconcileFromTradesOnce(ctx context.Context, accountID st
 		}
 		if ev.AccountID == "" || ev.AccountID != b.accountID {
 			rec.TradeRecoveryFailed()
-			return errors.Errorf("recovered trade account %q does not match book account %q", ev.AccountID, b.accountID)
+			return &ReconciliationError{Stage: ReconciliationApply, Err: errors.Errorf("recovered trade account %q does not match book account %q", ev.AccountID, b.accountID)}
 		}
 		inserted, aerr := b.applyTradeOutcome(ctx, ev)
 		if aerr != nil {
@@ -111,7 +132,7 @@ func (b *PositionBook) reconcileFromTradesOnce(ctx context.Context, accountID st
 				continue
 			}
 			rec.TradeRecoveryFailed()
-			return aerr // критический персист трейда (AC-ERR.1) / рассинхрон после сходимости (AC-ERR.6)
+			return &ReconciliationError{Stage: ReconciliationApply, Err: aerr} // критический персист трейда (AC-ERR.1) / рассинхрон после сходимости (AC-ERR.6)
 		}
 		if inserted {
 			applied++
@@ -122,7 +143,7 @@ func (b *PositionBook) reconcileFromTradesOnce(ctx context.Context, accountID st
 		zap.Int("fetched", len(trades)), zap.Int("applied", applied))
 	if refusal != nil {
 		rec.TradeRecoveryFailed()
-		return refusal
+		return &ReconciliationError{Stage: ReconciliationApply, Err: refusal}
 	}
 	rec.TradeRecoveryFinished()
 	return nil

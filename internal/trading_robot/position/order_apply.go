@@ -38,23 +38,51 @@ func (b *PositionBook) ReconcileFromOrders(ctx context.Context, accountID string
 			break
 		}
 		if attempt >= restoreOrdersMaxAttempts-1 || !brokerretry.IsTransient(ctx, err) {
-			return errors.Wrapf(err, "CRITICAL failed to read broker orders for stream reconcile (after %d attempt(s))", attempt+1)
+			return &ReconciliationError{Stage: ReconciliationRead, Err: errors.Wrapf(err, "CRITICAL failed to read broker orders for stream reconcile (after %d attempt(s))", attempt+1)}
 		}
 		select {
 		case <-ctx.Done():
-			return errors.Wrap(ctx.Err(), "CRITICAL failed to read broker orders for stream reconcile (context canceled)")
+			return &ReconciliationError{Stage: ReconciliationRead, Err: errors.Wrap(ctx.Err(), "CRITICAL failed to read broker orders for stream reconcile (context canceled)")}
 		case <-time.After(restoreOrdersBackoff(attempt)):
 		}
 	}
+	return b.applyBrokerOrders(ctx, accountID, resp)
+}
+
+// ReconcileFromOrdersForCatchUp выполняет одно чтение; повторами владеет process coordinator.
+func (b *PositionBook) ReconcileFromOrdersForCatchUp(ctx context.Context, accountID string) error {
+	resp, err := b.orders.GetOrders(ctx, accountID)
+	if err != nil {
+		return &ReconciliationError{Stage: ReconciliationRead, Err: err}
+	}
+	for _, brokerOrder := range resp {
+		applied, applyErr := b.ApplyOrderStateForCatchUp(ctx, brokerOrderToEvent(accountID, brokerOrder))
+		if applyErr != nil {
+			return &ReconciliationError{Stage: ReconciliationApply, Err: applyErr}
+		}
+		if !applied {
+			return &ReconciliationError{Stage: ReconciliationApply, Err: ErrUnattributedFact}
+		}
+	}
+	if err := b.markAllReconciled(ctx); err != nil {
+		return &ReconciliationError{Stage: ReconciliationApply, Err: err}
+	}
+	return nil
+}
+
+func (b *PositionBook) applyBrokerOrders(ctx context.Context, accountID string, resp []BrokerOrder) error {
 	for _, bo := range resp {
 		if err := b.ApplyOrderState(ctx, brokerOrderToEvent(accountID, bo)); err != nil {
-			return err
+			return &ReconciliationError{Stage: ReconciliationApply, Err: err}
 		}
 	}
 	// t-32, Раздел 3 (AC-EDGE-RESTORE.1): только полностью применённая GetOrders-сверка снимает гейт
 	// reconciled у всех роботов счёта. Ошибка применения хотя бы одного факта не должна открывать торговлю
 	// по одному лишь успешному чтению snapshot.
-	return b.markAllReconciled(ctx)
+	if err := b.markAllReconciled(ctx); err != nil {
+		return &ReconciliationError{Stage: ReconciliationApply, Err: err}
+	}
+	return nil
 }
 
 // ReconcileSymbol — фоновая сверка ОДНОГО символа робота (t-32, task-5.4): тяжёлое GetOrders-восстановление
@@ -195,28 +223,38 @@ func (s *bookSegment) upsertHeld(p *store.FinamPosition) {
 // Сегмент создаётся только после принятого evidence. Lookup error и конфликт источников
 // возвращаются без fallback, fill apply или status transition.
 func (b *PositionBook) ApplyOrderState(ctx context.Context, ev events.OrderStateEvent) error {
+	_, err := b.applyOrderState(ctx, ev)
+	return err
+}
+
+// ApplyOrderStateForCatchUp сообщает, разрешён ли факт в позицию; отсутствие attribution не считается успехом.
+func (b *PositionBook) ApplyOrderStateForCatchUp(ctx context.Context, ev events.OrderStateEvent) (bool, error) {
+	return b.applyOrderState(ctx, ev)
+}
+
+func (b *PositionBook) applyOrderState(ctx context.Context, ev events.OrderStateEvent) (bool, error) {
 	if err := types.ValidateAccountID(ev.AccountID); err != nil {
-		return err
+		return false, err
 	}
 	if ev.AccountID != b.accountID {
-		return &types.OwnerMismatchError{Entity: "order event"}
+		return false, &types.OwnerMismatchError{Entity: "order event"}
 	}
 	att, p, err := b.resolveAttribution(ctx, ev.OrderID, ev.ExecID, ev.Comment, "", "")
 	if err != nil {
-		return err
+		return false, err
 	}
 	if p == nil {
-		return nil
+		return false, nil
 	}
 	if err := b.localOrders.CheckLegacyPosition(ctx, p.ID); err != nil {
-		return err
+		return false, err
 	}
 	filled := decimal.NewFromInt(ev.FilledQuantity)
 	ref, err := b.localOrders.RecordEvidence(ctx, store.OrderEvidence{AccountID: b.accountID,
 		OrderID: ev.OrderID, ExecID: ev.ExecID, RobotID: &att.robotID, PositionID: p.ID,
 		RunID: att.runID, Symbol: p.Symbol, Side: att.side, Filled: &filled})
 	if err != nil {
-		return errors.Wrap(err, "record order event identity")
+		return false, errors.Wrap(err, "record order event identity")
 	}
 	if att.side == p.Side {
 		err = b.positions.SetOpenOrderRef(ctx, p.ID, ref)
@@ -224,9 +262,12 @@ func (b *PositionBook) ApplyOrderState(ctx context.Context, ev events.OrderState
 		err = b.positions.SetCloseOrderRef(ctx, p.ID, ref)
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
-	return b.Segment(att.robotID).applyOrderState(ctx, ev, p.ID, att.side, ref)
+	if err := b.Segment(att.robotID).applyOrderState(ctx, ev, p.ID, att.side, ref); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // resolveAttribution согласует независимые источники до evidence и создания сегмента.
