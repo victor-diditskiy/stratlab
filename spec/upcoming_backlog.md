@@ -1,6 +1,6 @@
 # Upcoming backlog — приоритетный реестр задач
 
-Актуализировано: 2026-10-01 по текущим постановкам, архивным результатам и
+Актуализировано: 2026-10-06 по текущим постановкам, архивным результатам и
 [архитектурному ревью](../ARCHTECTURE_REVIEW.md).
 
 Задачи расположены в едином порядке **P0 → P1 → P2 → P3**, независимо от размещения в `spec/`
@@ -143,6 +143,7 @@ flowchart TD
     T52["T-52 · P2<br/>Account position lifecycle"]
     T55["T-55 · P2<br/>Robot control API"]
     T56["T-56 · P2<br/>Account config packages"]
+    T71["T-71 · DONE<br/>Изоляция store integration tests"]
 
     T41T --> T41R
     T50C --> T41R
@@ -193,10 +194,11 @@ flowchart TD
     T58P -.-|"attempt evidence для late attribution"| T53A
     T61 -.-|"полнота config set и terminal block"| T56
     T57 -.-|"plan/apply и desired state"| T56
+    T71 -.-|"shared-DB validation для store integration tests"| T65
 
-    %% Индексы 0–31 — последовательность, 32–40 — контрактные зависимости.
+    %% Индексы 0–31 — последовательность, 32–41 — контрактные зависимости.
     linkStyle default stroke:#64748b,stroke-width:1.5px
-    linkStyle 32,33,34,35,36,37,38,39,40 stroke:#e6ecfa,stroke-width:2px,stroke-dasharray:6 4,color:#e6ecfa
+    linkStyle 32,33,34,35,36,37,38,39,40,41 stroke:#e6ecfa,stroke-width:2px,stroke-dasharray:6 4,color:#e6ecfa
 
     classDef p0 fill:#fee2e2,stroke:#b91c1c,color:#111827
     classDef p1 fill:#fef3c7,stroke:#b45309,color:#111827
@@ -204,6 +206,8 @@ flowchart TD
     class T65,T63,T41T,T41R,T58D,T58P,T62U,T62E,T59S,T59A,T36,T48,CLOSE p0
     class T50C,T50N,T51,T53A,T53B,T61,T57,T54 p1
     class T52,T55,T56 p2
+    classDef done fill:#dcfce7,stroke:#15803d,color:#14532d,stroke-width:3px
+    class T71 done
 ```
 
 Пояснения к последовательности:
@@ -246,6 +250,7 @@ t-63 → t-61 → t-57 → t-55
 t-63 + t-61 → новая account identity и остановка исчезнувшей старой (ручной stop/check/start по D4)
 t-63 → t-56
 t-53 + t-50 → t-52 lifecycle
+t-71 ⇢ t-65 (безопасная shared-DB верификация store integration tests)
 ```
 
 Стрелки описывают необходимые результаты, а не запрещают раннюю разработку независимых этапов.
@@ -286,3 +291,4 @@ T-51 пока сохраняется самостоятельной задаче
 | [t-39 — position/capital dashboards](archive/t-39.%20position-capital-dashboards/status.md) | DONE | Account-first metrics, position/capital dashboards, freshness и Prometheus persistence. | Test race и future multi-account/board вопросы зарегистрированы выше. |
 | [t-42 — stream/closing/reconcile fixes](archive/t-42.%20bugfix-stream-closing-reconcile/final-verification.md) | DONE | Dual broker IDs, восстановление сегмента по валидной метке, снижение reconcile spam. | Не заменяет account-level t-50 и placement outcome t-58. |
 | [t-43 — closing fixes](archive/t-43.%20bugfix-fix-closing/final-verification.md) | DONE | Исправлены переходы close/recovery и восстановление по локальным order facts. | Реализованный retry после ошибки placement небезопасен при потерянном ответе; системное исправление — P0 t-58. |
+| [t-71 — изоляция store-интеграционных тестов](archive/t-71.%20store-integration-test-isolation/task.md) | DONE | Адресные fixtures и cleanup для shared `*_test` БД, устойчивые assertions, unit seams и opt-in process/barrier/sentinel harness; short-task-flow завершён. | Полный runtime suite имеет известные FAIL по execution-label contract, immutable identity refusal и position-transition expectations; они зафиксированы в task.md и не заявляются как PASS. |
