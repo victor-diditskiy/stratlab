@@ -6,6 +6,7 @@
 
 ## Оглавление
 
+- [t-41 price-stream-staleness-closing — runtime contract](#t-41-runtime-contract)
 - [t-50 net-position-reconciliation](#t-50)
   - [Фаза 1 — AccountState и coordinator](#t-50-1)
     - [task-1.1 · Account apply ack и typed read](#t-50-1-1)
@@ -625,6 +626,11 @@
 
 
 ---
+
+<a id="t-41-runtime-contract"></a>
+## [t-41] price-stream-staleness-closing — runtime contract
+
+- Уточнить AC-REC-011 для production generation publisher, handle-bound identity, catch-up triggers и fail-closed readiness. Требования и интеграционные артефакты добавлены в `spec/t-41. price-stream-staleness-closing/`; runtime реализация остаётся отдельной работой t-41.
 
 <a id="t-50"></a>
 ## [t-50] net-position-reconciliation

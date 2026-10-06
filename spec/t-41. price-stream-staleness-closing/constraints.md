@@ -1,10 +1,10 @@
 # Архитектурные ограничения: Восстановление потоков и транспорта Finam (T-41)
 
-Статус: ГОТОВО К ВЕРИФИКАЦИИ
-Ревизия: 2
-Основано на requirements revision: 2
-Основано на acceptance criteria revision: 2
-Изменения ревизии: принят вариант ранней schema/store/query зависимости T-63; BLOCKER-001 закрыт, добавлены ADR-009 и CON-COMP-005, уточнена change surface
+Статус: DELTA ДОБАВЛЕНА; ТРЕБУЕТ НЕЗАВИСИМОГО SPEC-03
+Ревизия: 4
+Основано на requirements revision: 4
+Основано на acceptance criteria revision: 4
+Изменения ревизии: CON-OWN-006 закрепляет generation publisher, handle binding и порядок вызова T-50; предыдущие ограничения сохранены.
 
 ## 1. Базис и применимые skills
 
@@ -139,6 +139,7 @@ gate/readiness/alert/close-authorization effects. Остальной transport/f
 | CON-OWN-003 | T-50 — единственный catch-up owner | REQ-REC-004—005 | AC-REC-004, AC-REC-009—010 | ADR-004 |
 | CON-OWN-004 | TradingGate/health причины обновляются владельцами полей | REQ-FUNC-013—016 | AC-HAPPY-006—007, AC-CONC-007—010 | ADR-005 |
 | CON-OWN-005 | RobotProcess — startup/shutdown owner | REQ-FUNC-020 | AC-HAPPY-009—010 | ADR-008 |
+| CON-OWN-006 | Generation publisher подаёт identity до stream admission и catch-up trigger | REQ-REC-010, REQ-INV-002 | AC-REC-011 | T-50 integration contract |
 | CON-DATA-001 | Immutable generation identity | REQ-DATA-001 | AC-DATA-001 | Fencing |
 | CON-DATA-002 | Price merge/dedupe/quarantine | REQ-DATA-002 | AC-DATA-002 | Gap-fill |
 | CON-DATA-003 | Source-specific account apply result | REQ-DATA-003—005 | AC-DATA-003—006 | T-50 boundary |
@@ -160,7 +161,7 @@ gate/readiness/alert/close-authorization effects. Остальной transport/f
 | CON-ERR-006 | Close timeout возвращает aggregate terminal outcome | REQ-ERR-010 | AC-ERR-012 | ADR-008 |
 | CON-CONF-001 | Typed раздельные recovery policies | REQ-CONF-001—004 | AC-CONF-001—003 | Config boundary |
 | CON-CONF-002 | Bounded queue/staleness config | REQ-CONF-006—007 | AC-CONF-005—006 | ADR-007 |
-| CON-CONF-003 | Full reconnect production default false | REQ-CONF-005, REQ-REC-007 | AC-CONF-004, AC-REC-005 | D2/T-58 |
+| CON-CONF-003 | Full reconnect production default false | REQ-CONF-005, REQ-REC-007 | AC-CONF-004, AC-REC-005 | D2/T-69 |
 | CON-TIME-001 | Injected clock и `[start,end)` intervals | REQ-TIME-001—004 | AC-TIME-001—004 | ADR-006 |
 | CON-TIME-002 | Bounded gap-fill/horizon/quarantine | REQ-TIME-005 | AC-TIME-005 | Price recovery |
 | CON-OBS-001 | Incident transition logging/redaction | REQ-OBS-001—002 | AC-OBS-001—002, AC-OBS-009 | Observability skill |
@@ -171,7 +172,7 @@ gate/readiness/alert/close-authorization effects. Остальной transport/f
 | CON-COMP-001 | Selective surface и module identity | REQ-COMP-001—003 | AC-COMP-001—003 | ADR-001 |
 | CON-COMP-002 | Provenance, autonomy, independent build | REQ-COMP-004—006 | AC-COMP-004—006 | ADR-001 |
 | CON-COMP-003 | Все live consumers проходят manager | REQ-COMP-007 | AC-COMP-007 | ADR-003 |
-| CON-COMP-004 | T-48/T-50/T-58 ownership сохранён | REQ-COMP-008 | AC-COMP-008 | Scope |
+| CON-COMP-004 | T-48/T-50/T-69 ownership сохранён | REQ-COMP-008 | AC-COMP-008 | Scope |
 | CON-COMP-005 | Inventory effects имеют predecessor T-63 без competing store scope | REQ-COMP-010 | AC-HAPPY-008, AC-COMP-010 | ADR-009 |
 | CON-SEC-001 | Credentials и payload validation остаются внутри boundary | REQ-SEC-001, REQ-SEC-003—004 | AC-SEC-001, AC-SEC-003—004 | Trust boundary |
 | CON-SEC-002 | Account capability fail-closed | REQ-SEC-002, REQ-INV-006, REQ-COMP-010 | AC-HAPPY-008, AC-SEC-002, AC-SEC-004 | ADR-009 |
@@ -184,7 +185,7 @@ gate/readiness/alert/close-authorization effects. Остальной transport/f
 | CON-DOC-002 | Fork maintenance/provenance docs | REQ-DOC-002 | AC-DOC-002 | ADR-001 |
 | CON-DOC-003 | Skill-builder update — completion gate | REQ-DOC-003—004 | AC-DOC-003—004 | AGENTS/task-flow |
 | CON-SCOPE-001 | Не переносить неиспользуемые streams | REQ-COMP-002 | AC-COMP-002 | User decision |
-| CON-SCOPE-002 | Не реализовывать T-48/T-50/T-58 business scope | REQ-COMP-008 | AC-COMP-008 | Neighbor ownership |
+| CON-SCOPE-002 | Не реализовывать T-48/T-50/T-69 business scope | REQ-COMP-008 | AC-COMP-008 | Neighbor ownership |
 | CON-SCOPE-003 | Не публиковать fork и не удалять local replace | REQ-COMP-001, REQ-COMP-005 | AC-COMP-001, AC-COMP-005 | Отдельный будущий шаг |
 
 ## 5. Components, ownership и dependencies
@@ -234,8 +235,9 @@ correlation window и circuit state process-wide.
 
 ОБЯЗАН: T-41 передавать account generation/loss/overflow evidence единственному T-50 coordinator и ждать
 его typed apply result для re-arm.
-НЕ ДОЛЖЕН: T-41 реализовывать второй Orders/Trades/Account catch-up loop или объявлять unary probe business
-freshness.
+НЕ ДОЛЖЕН: T-41 реализовывать второй Order/Trade catch-up loop, вызывать unary `AccountService.GetAccount`
+как catch-up source или объявлять unary probe business freshness. Account freshness подтверждается только
+live frame и apply ack canonical reducer.
 Причина: сохранение T-50 ownership.
 Связи: `REQ-REC-004`—`REQ-REC-006`, `REQ-COMP-008`, `ADR-004`.
 
@@ -253,6 +255,15 @@ freshness.
 НЕ ДОЛЖЕН: partial startup оставлять goroutine, lease, queue worker или metric series.
 Причина: единый bounded lifecycle.
 Связи: `REQ-FUNC-020`, `AC-HAPPY-009`, `AC-HAPPY-010`, `ADR-008`.
+
+### CON-OWN-006 — Generation publication и T-50 trigger
+
+ОБЯЗАН: один runtime owner координировать публикацию полной auth/transport/subscription identity; handle
+фиксирует snapshot до доставки кадров; stream cutover/потеря инициирует только T-50 coordinator.
+НЕ ДОЛЖЕН: Account adapter, reducer или Runner самостоятельно генерировать generation, пропускать default
+identity как current либо запускать параллельный catch-up.
+Причина: единое fencing и предсказуемый порядок readiness effects.
+Связи: `REQ-REC-010`, `REQ-INV-001/002`, `AC-REC-011`, `CON-OWN-001/003`.
 
 ## 6. Data, store и migrations
 
@@ -274,9 +285,9 @@ freshness.
 
 ### CON-DATA-003 — Account apply result boundary
 
-ОБЯЗАН: T-50 result перечислять per-source read/apply success и generations; re-arm допустим только после
-полного актуального result.
-НЕ ДОЛЖЕН: partial catch-up или unary Account success маскироваться как live Account freshness.
+ОБЯЗАН: T-50 result перечислять Order/Trade per-source read/apply success и generations; re-arm catch-up
+допустим только после полного актуального result. Account freshness требует отдельного live frame apply ack.
+НЕ ДОЛЖЕН: partial catch-up либо unary Account response маскироваться как live Account freshness.
 Причина: разделение transport/data evidence.
 Связи: `REQ-DATA-003`—`REQ-DATA-005`, `AC-DATA-003`—`AC-DATA-006`.
 
@@ -381,7 +392,7 @@ cause; caller переводит его в local recovery, auth, transport, conf
 ОБЯЗАН: `PlaceOrder` выполнить ровно один RPC на attempt и вернуть typed known-failed/unknown outcome;
 `ExecutionRequest` несёт `Intent` и проходит две directional gate checks.
 НЕ ДОЛЖЕН: `RetryUnauthenticated`, `PlaceRetry` либо caller автоматически повторять начатый RPC.
-Причина: duplicate order risk и T-58 crash boundary.
+Причина: duplicate order risk и T-69 crash boundary.
 Связи: `REQ-INV-003`, `REQ-FUNC-013`—`REQ-FUNC-015`, `REQ-DATA-006`, `AC-ERR-011`.
 
 ### CON-ERR-003 — Auth recovery
@@ -436,7 +447,7 @@ health threshold одним source/validation.
 ### CON-CONF-003 — Full reconnect rollout guard
 
 ОБЯЗАН: код реализовать/test-ировать full reconnect, но default и production config оставить
-`FullReconnectEnabled=false` до T-58; при необходимости replacement admission остаётся закрытым/degraded.
+`FullReconnectEnabled=false` до T-69; при необходимости replacement admission остаётся закрытым/degraded.
 НЕ ДОЛЖЕН: transport success сам включать production flag.
 Причина: решение D2 и unknown placement boundary.
 Связи: `REQ-CONF-005`, `REQ-REC-007`, `AC-CONF-004`, `AC-REC-005`.
@@ -528,7 +539,7 @@ current revision.
 
 ### CON-COMP-004 — Neighbor contracts
 
-ОБЯЗАН: T-41 предоставлять generations/loss evidence/hooks T-48/T-50/T-58.
+ОБЯЗАН: T-41 предоставлять generations/loss evidence/hooks T-48/T-50/T-69.
 НЕ ДОЛЖЕН: реализовывать close deadline, net consistency/catch-up business merge или durable placement outcome.
 Причина: ownership соседних задач.
 Связи: `REQ-COMP-008`, `AC-COMP-008`.
@@ -741,8 +752,8 @@ concurrency tests задают interleaving, `-race` только дополня
 
 - `CON-SCOPE-001`: НЕ ДОЛЖЕН переноситься или сопровождаться Quote/OrderBook/OrderTrade/examples и иной
   неиспользуемый upstream surface — отсутствует consumer и это увеличивает цену selective sync.
-- `CON-SCOPE-002`: НЕ ДОЛЖНА T-41 реализовывать T-48 close deadline, T-50 net consistency/business merge или
-  T-58 durable placement outcome — она поставляет только transport/generation/loss/gate primitives.
+- `CON-SCOPE-002`: НЕ ДОЛЖНА T-41 реализовывать T-48 close deadline, T-73 net consistency/business merge или
+  T-69 durable placement outcome — она поставляет только transport/generation/loss/gate primitives.
 - `CON-SCOPE-003`: НЕ ДОЛЖНА T-41 публиковать module в отдельный repository либо удалять local replace — это
   отдельный будущий rollout шаг.
 - `CON-COMP-005`: T-41 НЕ ДОЛЖНА добавлять competing account migration/backfill/query ownership,
@@ -750,9 +761,9 @@ concurrency tests задают interleaving, `-race` только дополня
 
 ## 19. Трассировка REQ/AC → constraints
 
-Полная per-REQ связь `REQ → AC` наследуется из раздела 2 `acceptance_criteria.md` revision 2; ниже каждая
+Полная per-REQ связь `REQ → AC` наследуется из раздела 2 `acceptance_criteria.md` revision 4; ниже каждая
 нормативная группа дополнительно привязана к task-specific архитектурному контракту. Account-scoped inventory
-покрыт явным prerequisite contract T-63; открытых blocker нет.
+покрыт явным prerequisite contract T-63. Новая runtime-generation delta отдельно ожидает SPEC-03.
 
 | Requirements | Acceptance criteria | Constraints / baseline | Статус |
 |---|---|---|---|
@@ -771,9 +782,10 @@ concurrency tests задают interleaving, `-race` только дополня
 | REQ-CONC-001—008 | AC-CONC-001—010 | CON-CONC-001—005, CON-TEST-002 | покрыто |
 | REQ-DATA-001—002 | AC-DATA-001—002 | CON-DATA-001—002 | покрыто |
 | REQ-DATA-003—005 | AC-DATA-003—006 | CON-DATA-003, CON-OWN-003 | покрыто |
-| REQ-DATA-006 | AC-DATA-007, AC-ERR-011 | CON-ERR-002, CON-COMP-004 | покрыто в границе T-41/T-58 |
+| REQ-DATA-006 | AC-DATA-007, AC-ERR-011 | CON-ERR-002, CON-COMP-004 | покрыто в границе T-41/T-69 |
 | REQ-REC-001—006 | AC-REC-001—004, AC-REC-006, AC-REC-010 | CON-OWN-001—003, CON-ERR-003—005 | покрыто |
 | REQ-REC-007—009 | AC-REC-005, AC-HAPPY-005, AC-REC-007—008 | CON-CONF-003, CON-LIFE-002—003, CON-COMP-004 | покрыто |
+| REQ-REC-010 | AC-REC-011 | CON-OWN-006, CON-OWN-001/003 | новая delta; SPEC-03 pending |
 | REQ-ERR-001—010 | AC-ERR-001—013 | CON-ERR-001—006, CON-TEST-002 | покрыто |
 | REQ-CONF-001—007 | AC-CONF-001—006 | CON-CONF-001—003 | покрыто |
 | REQ-TIME-001—005 | AC-TIME-001—005 | CON-TIME-001—002 | покрыто |
@@ -816,7 +828,7 @@ concurrency tests задают interleaving, `-race` только дополня
 | Session boundary | Проверен cached bool в supervisor | Общий interval checker устраняет inclusive end/stale cache | Нет blocker |
 | Account-scoped persisted inventory | Проверены schema, `store.FinamPosition`, `PositionStore`, T-63 revision 2/2/3 и DEC-009 | Baseline сам недостаточен; принят обязательный predecessor T-63 без переноса store scope | CON-COMP-005; blocker закрыт |
 | T-50 catch-up | Сверены требования T-41 и соседний ownership | T-41 зависит от раннего coordinator contract, но не реализует merge | Планировочная dependency |
-| T-58 full reconnect | Сверены D2/config/placement boundary | Реализация допустима, production enablement запрещён | Residual degraded risk принят |
+| T-69 full reconnect | Сверены D2/config/placement boundary | Реализация допустима, production enablement запрещён | Residual degraded risk принят |
 | T-48 close deadline | Сверен deferred scope | Не является частью T-41 | Отдельный alert/reason namespace |
 
 ## 21. Профиль полноты архитектуры

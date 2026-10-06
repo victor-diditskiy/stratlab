@@ -1,8 +1,8 @@
 # Требования: Восстановление потоков и транспорта Finam (T-41)
 
-Статус: ГОТОВО К ФОРМИРОВАНИЮ AC
-Ревизия: 2
-Изменения ревизии: добавлена принятая зависимость account-scoped persisted inventory T-41 от ранней schema/store/query части T-63; добавлен REQ-COMP-010
+Статус: DELTA ДОБАВЛЕНА; ТРЕБУЕТ НЕЗАВИСИМОГО SPEC-03
+Ревизия: 4
+Изменения ревизии: REQ-REC-010 конкретизирует runtime-публикацию полной generation identity в t-50 и trigger catch-up; предыдущие решения сохранены.
 
 ## 1. Резюме
 
@@ -10,8 +10,8 @@ T-41 устраняет неограниченную деградацию дос
 auth-отказа и вводит управляемую process-wide модель Finam transport. Для Bar stream дополнительно
 обнаруживается доказанное молчание внутри торговой сессии; молчание естественно редких Order/Trade/Account
 streams отказом не считается. Задача также закрывает unsafe retry размещения, generation fencing,
-backpressure, lifecycle и наблюдаемость, но не реализует обязательное закрытие T-48, account-consistency T-50
-или durable `placement_unknown` T-58. Account-scoped persisted inventory T-41 потребляет завершённый
+backpressure, lifecycle и наблюдаемость, но не реализует обязательное закрытие T-48, Account read/freshness
+T-50, broker/local net consistency T-73 или durable `placement_unknown` T-69. Account-scoped persisted inventory T-41 потребляет завершённый
 account identity schema/store/query contract T-63 и не дублирует его migration/backfill scope.
 
 ## 2. Подтверждённая проблема и baseline
@@ -27,7 +27,7 @@ account identity schema/store/query contract T-63 и не дублирует е�
 | EVD-007 | Mutating `PlaceOrder` обёрнут в generic auth retry, а close path способен вызвать отдельный `PlaceRetry` после недоказанного сетевого исхода. | order placer, position facade, executor; T41-R02 | Ошибка после начала RPC не доказывает отсутствие внешнего side effect. |
 | EVD-008 | Текущий sessionizer кэширует готовый boolean, а не интервалы; граница конца сессии фактически допускает inclusive-поведение. | `internal/trading_robot/supervisor/health.go`; T41-R04 | Такой cache нельзя использовать для idle recovery без изменения контракта. |
 | EVD-009 | Order/Trade streams могут законно молчать; unary probe не доказывает delivery конкретной server-streaming подписки. | Finam API semantics; T41-R05/D1 | Broker heartbeat отсутствует в используемом API. |
-| EVD-010 | Account payload не имеет causal sequence, позволяющего упорядочить `GetAccount` и live `SubscribeAccount` frame. | generated Finam API и T-50 contract; T41-R03 | Unary catch-up не может служить live freshness evidence. |
+| EVD-010 | Account payload не имеет causal sequence, позволяющего упорядочить unary `GetAccount` и live `SubscribeAccount` frame. | generated Finam API и T-50 contract; T41-R03 | Unary `GetAccount` исключён из catch-up; live freshness требует canonical reducer apply ack. |
 | EVD-011 | Startup создаёт client от `context.Background()`, а shutdown не владеет полным lifecycle price provider/client/refresher. | DI factory, `cmd/trading_robot/main.go`; T41-R08 | Частичный startup способен оставить уже созданные ресурсы. |
 | EVD-012 | Root module использует `github.com/Ruvad39/go-finam-grpc v0.8.1`; обычный `go test ./...` из root не обходит отдельный nested Go module. | root `go.mod`, Go module semantics; T41-R09 | Nested module требует отдельного build boundary. |
 | EVD-013 | Health registry допускает потерю параллельных flags при общем snapshot/mutate/set; store inventory полнее списка активных Runner. | health registry и supervisor paths; T41-R13 | Уже добавленный field-level `SetSupervisorAlive` является незавершённым пользовательским изменением и должен быть сохранён. |
@@ -45,13 +45,13 @@ account identity schema/store/query contract T-63 и не дублирует е�
 | Client view | Узкая generation-bound возможность выполнить разрешённый RPC без доступа к raw/generated client. | Finam transport manager. |
 | Stream provider | Application-владелец подписки для symbol/account stream. | Local reconnect, idle policy и delivery boundary. |
 | Finam transport manager | Единственный process-wide владелец client, auth refresh, generation cutover и transport recovery. | Auth/transport recovery, leases, admission и lifecycle. |
-| Account catch-up coordinator | Узкий контракт ранней T-50 для чтения и применения Order/Trade/Account snapshots. | Catch-up singleflight, retry и consistency result. |
+| Account catch-up coordinator | Узкий контракт ранней T-50 для чтения и применения Order/Trade snapshots; Account freshness подтверждается отдельно live frame ack. | Catch-up singleflight, retry и consistency result. |
 | TradingGate | Внутренний композиционный запрет/разрешение опасных trading capabilities. | Каждый домен — только своими reason keys. |
 | Transport freshness | Свежесть валидного frame, принятого от broker stream до application queues. | Stream/provider boundary. |
 | Delivery freshness | Свежесть frame, успешно переданного конкретному consumer. | Per-consumer delivery boundary. |
 | Gap-fill | Ограниченное монотонное восстановление завершённых price intervals между watermark и live generation. | Price provider с history API. |
 | Activation barrier | Запрет доставки нового поколения business handlers до fencing старого, catch-up/merge и соответствующих ack. | Recovery orchestration. |
-| Placement attempt | Одна доменная попытка размещения, которой в T-41 соответствует не более одного сетевого `PlaceOrder`. | Executor/placement boundary; durable outcome — T-58. |
+| Placement attempt | Одна доменная попытка размещения, которой в T-41 соответствует не более одного сетевого `PlaceOrder`. | Executor/placement boundary; durable outcome — T-69. |
 | Risk-reducing close | Intent уменьшить точно известную persisted позицию без смены знака/увеличения exposure. | Directional TradingGate и position guards. |
 
 ## 4. Принятые решения и допущения
@@ -59,14 +59,15 @@ account identity schema/store/query contract T-63 и не дублирует е�
 | ID | Решение/допущение | Источник/статус | Следствие или способ проверки |
 |---|---|---|---|
 | DEC-001 | Order/Trade/Account silence не является failure evidence; heartbeat и planned rotation не входят в T-41. | D1, принято владельцем | REQ-FUNC-010, RISK-001. |
-| DEC-002 | Full reconnect реализуется, но production default остаётся выключенным до durable-фазы T-58. | D2, принято владельцем | REQ-CONF-005, REQ-REC-007, RISK-002. |
+| DEC-002 | Full reconnect реализуется, но production default остаётся выключенным до durable-фазы T-69. | D2, принято владельцем | REQ-CONF-005, REQ-REC-007, RISK-002. |
 | DEC-003 | Fork является selective nested module с path `github.com/victor-diditskiy/go-finam-grpc`; полная upstream API compatibility не требуется. | Решение владельца в proposal | REQ-COMP-001—REQ-COMP-006. |
 | DEC-004 | Вынос fork в отдельный репозиторий выполняется отдельной будущей задачей. | Решение владельца | RISK-004; T-41 обязана сохранить переносимость API/module path. |
 | DEC-005 | T-41 поглощает transport/lifecycle scope T-49. | proposal | Отдельная runtime-реализация T-49 не создаётся. |
 | DEC-006 | Единственный production account catch-up предоставляет ранний coordinator T-50; временный дубликат в T-41 запрещён. | proposal и T-50 | REQ-REC-004—REQ-REC-006. |
-| DEC-007 | Обязательное закрытие и wall-clock deadline остаются в T-48; unknown placement и safe retry — в T-58. | proposal и связанные задачи | REQ-INV-003, REQ-COMP-008, scope. |
+| DEC-007 | Обязательное закрытие и wall-clock deadline остаются в T-48; unknown placement и safe retry — в T-69. | proposal и связанные задачи | REQ-INV-003, REQ-COMP-008, scope. |
 | DEC-008 | Финальное обновление domain skill является обязательной частью завершения T-41. | решение владельца | REQ-DOC-003—REQ-DOC-004. |
 | DEC-009 | Account identity schema/store/query часть T-63 является ранней зависимостью account-scoped persisted inventory T-41; T-41 не переносит и не дублирует migration/backfill T-63. | Вариант 1, принят владельцем после architectural review | REQ-COMP-010; порядок поставки раздела 19. |
+| DEC-010 | Unary `AccountService.GetAccount` исключён из T-50 catch-up; Order/Trade catch-up не подменяет canonical live Account frame и его apply ack. | Вариант A, принят владельцем 2026-10-05 | REQ-DATA-004/005, REQ-REC-004/005/010, AC-DATA-004—006, AC-REC-004/011. |
 
 Неподтверждённых допущений, меняющих нормативный контракт, нет. Ограничения внешнего API отражены как
 evidence и остаточные риски, а не как скрытые предположения.
@@ -88,8 +89,8 @@ evidence и остаточные риски, а не как скрытые пр�
 ### Не входит
 
 - persisted deadline, wall-clock/price close triggers и гарантия обязательного закрытия — владелец T-48;
-- реализация AccountReconciler, net/watermark consistency и live account freshness policy — владелец T-50;
-- durable attempt, `placement_unknown`, targeted reconciliation и safe placement retry — владелец T-58;
+- AccountReconciler и freshness/read API — T-50; net/watermark consistency — T-73;
+- durable attempt, `placement_unknown`, targeted reconciliation и safe placement retry — владелец T-69;
 - торговые risk-policy, правила формирования open/close signal и автоматические корректирующие сделки;
 - heartbeat/planned rotation естественно молчащих streams;
 - account identity schema/backfill/integrity и базовые account-scoped position store queries — владелец T-63;
@@ -100,11 +101,11 @@ evidence и остаточные риски, а не как скрытые пр�
 
 | ID | Риск | До какого события действует | Наблюдаемость/mitigation | Владелец |
 |---|---|---|---|---|
-| RISK-001 | Silent half-open Order/Trade/Account нельзя доказать по молчанию, поэтому пропуск live facts обнаружится только catch-up. | Появление broker heartbeat/planned rotation либо иной evidence | Периодический единый catch-up и раздельные признаки terminal/freshness. | T-50; будущее transport improvement. |
-| RISK-002 | При необходимости full reconnect production может оставаться degraded длительно. | Приёмка durable-фазы T-58 и отдельное включение флага | Placement admission закрыт; alert/readiness/exhausted state; local reconnect и auth refresh продолжаются. | T-58 + rollout. |
+| RISK-001 | Silent half-open Order/Trade нельзя доказать по молчанию; пропущенные факты обнаруживаются catch-up. Account silence также не является transport failure; его freshness истекает по t-50 TTL и не продлевается probe. | Появление broker heartbeat/planned rotation либо иного delivery evidence | Периодический Order/Trade catch-up; Account freshness fail-closed после TTL и live apply ack после восстановления. | T-41/T-50; будущее transport improvement. |
+| RISK-002 | При необходимости full reconnect production может оставаться degraded длительно. | Приёмка durable-фазы T-69 и отдельное включение флага | Placement admission закрыт; alert/readiness/exhausted state; local reconnect и auth refresh продолжаются. | T-69 + rollout. |
 | RISK-003 | T-41 не гарантирует закрытие позиции без цены и не ограничивает market exposure wall-clock deadline. | Приёмка T-48 | Critical stale-position alert; T-48 независимо исполняет deadline guard. | T-48. |
 | RISK-004 | Local fork до публикации сопровождается внутри monorepo. | Отдельная миграция в репозиторий | Стабильный module path, provenance/allowlist и автономный CI nested module. | Будущая задача fork release. |
-| RISK-005 | Без полного T-50 нельзя доказать broker/local net consistency. | Приёмка соответствующей T-50 фазы | Gate остаётся закрытым по принадлежащим T-50 reason keys. | T-50. |
+| RISK-005 | Без полного T-73 нельзя доказать broker/local net consistency. | Приёмка T-73 | Gate остаётся закрытым по принадлежащим T-73 reason keys. | T-73. |
 
 ## 6. Инварианты
 
@@ -355,7 +356,7 @@ transport operations.
 |---|---|---|
 | Frame N | Публикация N+1 | Frame N, пришедший после cutover, игнорируется. |
 | Catch-up result N | Публикация N+1 | Result N не меняет readiness/gate N+1. |
-| `GetAccount` N+1 success | Live Account frame N+1 | Catch-up может завершить transport scope; `account_state_stale` снимается только вторым событием после apply. |
+| Order/Trade catch-up N+1 success | Live Account frame N+1 | Order/Trade catch-up завершается отдельно; `account_state_stale` снимается только после live frame apply ack. |
 | Live frame N+1 в quarantine | Catch-up N+1 | Frame сливается после catch-up согласно source ordering; до этого business dispatch запрещён. |
 | Subscribe accepted | Немедленная ошибка | Attempt не считается стабильным, backoff/budget не сбрасывается. |
 | Ранняя gate allow | Последующая деградация | Финальная проверка запрещает open и broker call отсутствует. |
@@ -377,19 +378,21 @@ subscription generations как immutable identity, а не извлекать �
 Order snapshot/state ОБЯЗАН применяться без регресса broker state и cumulative filled quantity, а Trade —
 идемпотентно по trade identity; частичное применение НЕ ДОЛЖНО объявляться успешным catch-up.
 
-### REQ-DATA-004 — Account catch-up result
+### REQ-DATA-004 — Order/Trade catch-up result
 
-Catch-up result ОБЯЗАН содержать account, поколения и отдельный apply status каждого Order/Trade/Account
-source; общий success допустим только после подтверждения применения всех обязательных sources.
+Catch-up result ОБЯЗАН содержать account, поколения и отдельный read/apply status для Order и Trade sources;
+общий catch-up success допустим только после подтверждения применения обоих обязательных источников. Live
+Account frame не является read source этого catch-up и подтверждается отдельным apply ack по REQ-DATA-005.
 
 ### REQ-DATA-005 — Live account freshness
 
-После generation change успешный `GetAccount` НЕ ДОЛЖЕН снимать `account_state_stale`; это допускается только
-после успешного применения валидного live account frame текущего generation.
+После generation change Account freshness остаётся stale до успешного применения валидного live Account frame
+текущего generation. Unary `AccountService.GetAccount` не вызывается как catch-up source и не снимает этот
+reason; apply ack live frame предоставляется canonical t-35 reducer.
 
 ### REQ-DATA-006 — Placement crash boundary
 
-До durable T-58 ошибка/timeout/cancel после начала `PlaceOrder` ОБЯЗАНА сохраняться как недоказанный исход
+До durable T-69 ошибка/timeout/cancel после начала `PlaceOrder` ОБЯЗАНА сохраняться как недоказанный исход
 текущего процесса: она НЕ ДОЛЖНА преобразовываться в `Success:false` либо разрешение retry.
 
 ## 11. Restart, recovery, replay и late events
@@ -402,23 +405,29 @@ bounded local resubscribe с текущими auth/transport generations, есл
 ### REQ-REC-002 — Stability confirmation
 
 Local/auth recovery НЕ ДОЛЖЕН сбрасывать attempts после одного accepted Subscribe; стабильность требует
-первого валидного frame либо для законно молчащего stream — успешного bounded probe/catch-up и открытого
-stream в течение `StabilityWindow`.
+первого валидного frame либо для законно молчащего Order/Trade stream — успешного bounded probe и
+Order/Trade catch-up при открытом stream в течение `StabilityWindow`. Для Account успешный probe может
+подтвердить только transport stability; отсутствие live frame сохраняет `account_state_stale` до его apply
+ack, а unary `GetAccount` не используется для catch-up.
 
 ### REQ-REC-003 — Auth recovery
 
 Успешный JWT refresh ОБЯЗАН пересоздать все затронутые account-level streams, при необходимости stale price
-stream, и инициировать один account catch-up; auth readiness до этого остаётся false.
+stream, и инициировать один Order/Trade catch-up; auth readiness до его завершения остаётся false. Account
+freshness остаётся отдельным обязательством до live frame apply ack текущего generation.
 
 ### REQ-REC-004 — Catch-up orchestration
 
-После запуска нового Order/Trade/Account generation T-41 ОБЯЗАНА вызвать единственный coordinator T-50 и
-сохранить transport/catch-up gate reason до apply-ack актуального generation.
+После запуска нового Order/Trade/Account generation T-41 ОБЯЗАНА вызвать единственный coordinator T-50 для
+Order/Trade catch-up и сохранить соответствующий transport/catch-up reason до apply-ack актуального
+generation. Account freshness reason снимается отдельно только по live Account frame apply ack текущего
+generation; Order/Trade catch-up ack не снимает его.
 
 ### REQ-REC-005 — Повторяемость catch-up
 
-Ошибка первого Order/Trade/Account read или apply НЕ ДОЛЖНА необратимо помечать recovery выполненным;
-координатор обязан допускать bounded повтор согласно T-50 policy.
+Ошибка первого Order/Trade read или apply НЕ ДОЛЖНА необратимо помечать catch-up выполненным; координатор
+обязан допускать bounded повтор согласно T-50 policy. Отсутствующий или неуспешно применённый Account frame
+оставляет account freshness stale и не заменяется unary read.
 
 ### REQ-REC-006 — Probe не является recovery evidence данных
 
@@ -442,6 +451,30 @@ local resubscribe и auth refresh остаются доступны.
 Process restart очищает только process-local incidents, generations, timers и queues; persisted positions/
 orders/trades остаются источником recovery, а разрешение open требует повторного актуального catch-up/
 freshness evidence.
+
+### REQ-REC-010 — Runtime publication generation identity и запуск T-50
+
+Production runtime ОБЯЗАН иметь одного generation publisher, связанного с фактическим auth manager,
+transport manager и владельцами account subscriptions. До запуска Account stream publisher ОБЯЗАН передать
+RobotProcess и всем трём account boundaries (stream adapter, canonical reducer и catch-up coordinator)
+начальную полную identity; отсутствие publisher или ещё не опубликованная identity ОБЯЗАНЫ оставлять account
+freshness и readiness закрытыми.
+
+Все три generation counter ОБЯЗАНЫ начинаться с ненулевого значения; `0` зарезервирован как uninitialized.
+Consumer НЕ ДОЛЖЕН считать default/нулевую identity валидной current identity.
+
+Успешная смена credentials увеличивает auth generation; замена client/ClientConn увеличивает transport
+generation; каждое новое account stream handle, включая local resubscribe, получает новую subscription
+generation. Publisher ОБЯЗАН атомарно опубликовать новый snapshot до допуска кадров нового handle. Каждый
+handle фиксирует snapshot при открытии и прикладывает его ко всем кадрам/terminal outcomes; поздний кадр
+старого handle не перечитывает текущую identity и не может получить новое поколение.
+
+Startup и каждый recovery incident от Order/Trade/Account stream loss/overflow либо auth/transport/subscription
+cutover ОБЯЗАНЫ инициировать один T-50 coordinator call для соответствующей полной identity; дублирующие
+signals одного incident должны coalesce в один вызов. T-41 ОБЯЗАНА проверить identity после catch-up до снятия
+причин degraded; Order/Trade apply acknowledgement не заменяет live Account frame apply ack. Старое поколение,
+отсутствующий publisher, ошибка публикации или гонка cutover ОБЯЗАНЫ завершаться fail-closed без допуска
+старого результата к readiness.
 
 ## 12. Ошибки, retry, cancellation и escalation
 
@@ -507,7 +540,7 @@ Queue/handler timeout ОБЯЗАН классифицироваться как c
 | InvalidArgument/PermissionDenied/NotFound | Нет | Configuration incident | Исправление конфигурации/operator action. |
 | Consumer stall | Delivery owner | Consumer либо subscription degraded | Reattach/gap-fill или catch-up. |
 | Gap unresolved | Price recovery | Price readiness/gate closed | Новый bounded gap-fill с достаточным evidence. |
-| Placement outcome unknown | Нет в T-41 | Admission degraded; no retry | Durable T-58 reconciliation. |
+| Placement outcome unknown | Нет в T-41 | Admission degraded; no retry | Durable T-69 reconciliation. |
 
 ## 13. Конфигурация и граничные значения
 
@@ -533,7 +566,7 @@ startup validation; значение НЕ ДОЛЖНО означать случ
 
 ### REQ-CONF-005 — Full reconnect default
 
-До подтверждённой durable-фазы T-58 production default и production-конфигурация ОБЯЗАНЫ иметь
+До подтверждённой durable-фазы T-69 production default и production-конфигурация ОБЯЗАНЫ иметь
 `FullReconnectEnabled=false`; включение требует отдельного rollout change.
 
 ### REQ-CONF-006 — Queue bounds
@@ -717,8 +750,9 @@ Price, Order/Trade/Account adapters, placement, DI/runtime и auth refresh ОБ�
 
 ### REQ-COMP-008 — Сохранение соседних контрактов
 
-T-41 НЕ ДОЛЖНА изменять ownership T-48/T-50/T-58: close deadline, account consistency и placement outcome
-остаются их reason/evidence; recovery только предоставляет generations, loss evidence и вызовы coordinator.
+T-41 НЕ ДОЛЖНА изменять ownership T-48/T-50/T-69/T-73: close deadline принадлежит T-48, Account read/freshness
+— T-50, broker/local net consistency — T-73, placement outcome — T-69; recovery предоставляет generations,
+loss evidence и вызовы coordinator.
 
 ### REQ-COMP-009 — Поведение account streams вне сессии
 
@@ -766,9 +800,9 @@ price-provider, order-management и robot-supervisor либо называть �
 - Migration/backfill/integrity и базовый account-scoped position store contract остаются scope T-63; T-41
   потребляет их и НЕ ДОЛЖНА создавать competing migration или fallback на process-global account.
 - Для production-интеграции recovery T-41 требуется ранний account catch-up coordinator T-50; полный
-  net/watermark scope T-50 не является предпосылкой managed lifecycle.
+  net/watermark scope T-73 не является предпосылкой managed lifecycle.
 - T-48 может развиваться независимо и позднее потребляет восстановление price и directional close gate.
-- T-58 не блокирует реализацию full reconnect, но блокирует его production enablement; unsafe generic
+- T-69 не блокирует реализацию full reconnect, но блокирует его production enablement; unsafe generic
   placement retry устраняется уже в T-41.
 - T-36/T-50 потребляют generation/loss evidence; transport success не заменяет их freshness/consistency.
 - Публикация local fork и удаление local replace выполняются только отдельной будущей задачей.
@@ -805,8 +839,9 @@ price-provider, order-management и robot-supervisor либо называть �
 | T41-R15 / DEC-008 | review/decision | Обязательное обновление skill | REQ-DOC-003/004 | покрыто |
 | architectural BLOCKER-001 / EVD-015 / DEC-009 | baseline/decision/dependency | Persisted inventory не имеет account identity; выбран ранний prerequisite T-63 без переноса migration в T-41 | REQ-INV-006, REQ-FUNC-017, REQ-OBS-007, REQ-SEC-002, REQ-COMP-010 | покрыто; downstream AC/constraints revision 1 stale |
 | T-48 | outside scope | Deadline и обязательное закрытие | RISK-003, REQ-COMP-008 | deferred владельцу |
-| T-50 | dependency/outside scope | Catch-up implementation и consistency/freshness | REQ-REC-004—006, RISK-001/005 | интеграция покрыта; реализация deferred владельцу |
-| T-58 | dependency/outside scope | Durable unknown outcome и safe retry | REQ-INV-003, REQ-REC-007/008, RISK-002 | barrier покрыт; durable scope deferred |
+| T-50 | dependency/outside scope | Order/Trade catch-up implementation и Account read/freshness | REQ-REC-004—006, REQ-REC-010, RISK-001 | runtime publisher/trigger и production integration проверяются AC-REC-011 |
+| T-73 | dependency/outside scope | Broker/local net consistency, watermark и net gate | RISK-005 | Open gate остаётся закрытым до доказанной net-сверки |
+| T-69 | dependency/outside scope | Durable unknown outcome и safe retry | REQ-INV-003, REQ-REC-007/008, RISK-002 | barrier покрыт; durable scope deferred |
 | T-49 | absorbed scope | Reconnect ownership/lifecycle | REQ-INV-001, REQ-STATE-001—006 | поглощено T-41 |
 | T-63 | prerequisite/outside scope | Persisted account identity robots/positions, backfill/integrity и account-filtered held inventory query | REQ-COMP-010; REQ-INV-006, REQ-FUNC-017, REQ-OBS-007, REQ-SEC-002 | ранняя зависимость принята; implementation остаётся владельцу T-63 |
 
@@ -814,11 +849,11 @@ price-provider, order-management и robot-supervisor либо называть �
 
 | Аспект | Применим | Где покрыт / почему N/A |
 |---|---|---|
-| State/lifecycle | да | REQ-STATE-001—006, REQ-FUNC-020 |
+| State/lifecycle | да | REQ-STATE-001—006, REQ-FUNC-020, REQ-REC-010 |
 | Границы | да | REQ-CONF-003/004/006, REQ-TIME-001—005, REQ-FUNC-004/008 |
-| Concurrency/ordering | да | REQ-CONC-001—008 и event-order matrix |
-| Persistence/replay | да | REQ-DATA-001—006, REQ-REC-009 |
-| Errors/retry/cancellation | да | REQ-ERR-001—010 и error outcome table |
+| Concurrency/ordering | да | REQ-CONC-001—008, REQ-REC-010 и event-order matrix |
+| Persistence/replay | да | REQ-DATA-001—006, REQ-REC-009/010 |
+| Errors/retry/cancellation | да | REQ-ERR-001—010, REQ-REC-010 и error outcome table |
 | Config/time | да | REQ-CONF-001—007, REQ-TIME-001—005 |
 | Observability | да | REQ-OBS-001—008 |
 | Security/trust/account isolation | да | REQ-INV-006, REQ-SEC-001—004 |
@@ -835,6 +870,6 @@ price-provider, order-management и robot-supervisor либо называть �
   auth/transport recovery; price delivery/history/session schedule; account catch-up integration; placement
   boundary; TradingGate; health/readiness/metrics/logging; operator/project documentation и domain skill.
 - Внутренние task dependencies: ранняя schema/store/query часть T-63 перед account-scoped inventory effects;
-  contracts T-48/T-50/T-58 сохраняют указанное ownership.
+  contracts T-48/T-50/T-69 сохраняют указанное ownership.
 - Внешние зависимости: Finam gRPC API как trust boundary/upstream source. Изменение Finam backend или других
   сервисов не требуется.

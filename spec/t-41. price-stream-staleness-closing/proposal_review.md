@@ -5,7 +5,7 @@
 Режим: повторный цикл, анализ и однозначные уточнения спецификации
 
 Проверено: текущий proposal, production wiring, четыре stream provider, price delivery,
-order placement, health/readiness, upstream go-finam-grpc v0.8.1, связанные t-48/t-50/t-58/t-49.
+order placement, health/readiness, upstream go-finam-grpc v0.8.1, связанные t-48/t-50/t-69/t-49.
 
 ## Итог
 
@@ -13,7 +13,7 @@ order placement, health/readiness, upstream go-finam-grpc v0.8.1, связанн
 requirements/AC. Открытых продуктовых решений по результатам этого review не осталось. Локальный selective
 fork технически реализуем, реально используемые интерфейсы можно сохранить на миграционный период. Полную
 совместимость upstream поддерживать не нужно. Production full reconnect при этом является осознанно
-отложенным rollout: механизм реализуется и тестируется в T-41, но включается только после durable-фазы t-58.
+отложенным rollout: механизм реализуется и тестируется в T-41, но включается только после durable-фазы t-69.
 
 Критические гарантии теперь сформулированы на правильных границах: terminal outcome managed stream,
 три generation, hard fencing старого клиента, финальная проверка TradingGate перед PlaceOrder, отсутствие
@@ -46,7 +46,7 @@ fork технически реализуем, реально используе�
   Ограничение: необходимо перечислить и закрыть прямые live-вызовы OrderPlacer.
 - Полноценное решение: ранняя проверка в PositionBook + обязательная финальная capability-check в Executor/
   transport manager; reason keys принадлежат отдельным доменам.
-- Рекомендация/владелец: T-41, совместно с t-50/t-58 для их reason keys.
+- Рекомендация/владелец: T-41, совместно с t-50/t-69 для их reason keys.
 - Приёмка: деградация между HandleStrategySignal и Executor.Place даёт zero broker calls для open,
   а доказанный risk-reducing close проходит directional policy.
 - Статус: уточнено в proposal §2.1 и тестовых сценариях.
@@ -60,10 +60,10 @@ fork технически реализуем, реально используе�
 - Контрпример: брокер принял заявку, ответ потерян/timeout; generic retry или close retry отправляет вторую.
 - Риск без закрытия: двойное открытие/закрытие и смена знака позиции.
 - Простое решение: один сетевой PlaceOrder на attempt, любой недоказанный сетевой исход без retry;
-  до t-58 процесс остаётся degraded.
-- Полноценное решение: durable attempt/placement_unknown и targeted reconciliation t-58.
+  до t-69 процесс остаётся degraded.
+- Полноценное решение: durable attempt/placement_unknown и targeted reconciliation t-69.
 - Рекомендация/владелец: удалить generic mutating retry в T-41; full reconnect держать выключенным в
-  production до durable-фазы t-58.
+  production до durable-фазы t-69.
 - Приёмка: Unauthenticated, timeout и reset после начала RPC не создают второй вызов.
 - Статус: закрыто решением D2 — принят простой rollout barrier.
 
@@ -104,10 +104,12 @@ fork технически реализуем, реально используе�
   и аналоги), а для Order/Trade отсутствие событий нормально. Unary probe доказывает доступность сервиса,
   но не delivery конкретной подписки.
 - Риск без закрытия: спецификация обещает восстановить зависший stream, который не умеет обнаружить;
-  потерянные события проявятся только catch-up.
-- Простое решение: честно не считать молчание отказом; correctness закрывать periodic catch-up t-50.
+  потерянные Order/Trade facts проявятся только catch-up, а Account freshness станет stale по TTL.
+- Простое решение: честно не считать молчание отказом; Order/Trade correctness закрывать periodic catch-up t-50,
+  Account admission — fail-closed по freshness до нового live apply ack.
 - Полноценное решение: heartbeat от брокера либо planned rotation с jitter + catch-up.
-- Рекомендация/владелец: не вводить idle-эвристику; correctness обеспечивает периодический catch-up t-50.
+- Рекомендация/владелец: не вводить idle-эвристику; Order/Trade correctness обеспечивает периодический catch-up
+  t-50, Account freshness — t-50 typed read contract и live apply ack.
 - Приёмка: формулировка и alert различают terminal failure, freshness degradation и недоказанный silent hang.
 - Статус: закрыто решением D1 — принят простой вариант.
 
@@ -195,7 +197,7 @@ fork технически реализуем, реально используе�
 - Риск без закрытия: произведение попыток, log/request storm и преждевременный reset после accepted Subscribe.
 - Простое решение: отдельные Local/Auth/Transport configs и один owner на уровень.
 - Полноценное решение: общая recovery state machine с incident singleflight, stability reset и circuit.
-- Рекомендация/владелец: T-41; catch-up budget остаётся t-50, placement — t-58.
+- Рекомендация/владелец: T-41; catch-up budget остаётся t-50, placement — t-69.
 - Приёмка: waiter singleflight не расходует attempt; immediate error продолжает backoff; zero config валидируется.
 - Статус: уточнено в proposal §1.5.
 
@@ -241,7 +243,8 @@ fork технически реализуем, реально используе�
 | ID | Решение | Риск без закрытия | Принято | Полноценная альтернатива | Статус и компромисс |
 |---|---|---|---|---|---|
 | D1 | Как обнаруживать silent half-open Order/Trade/Account | Обещание восстановления недоказуемо; missed events видны лишь catch-up | Не считать молчание отказом, correctness через periodic t-50 catch-up | Heartbeat или planned rotation+jitter+catch-up | ПРИНЯТО: меньше churn; stream не объявляется доказанно healthy только по тишине |
-| D2 | Разрешать ли full reconnect до durable t-58 | Закрытие Conn может оставить unknown и последующий дубль | Production full reconnect выключен до ранней durable-фазы t-58; процесс остаётся degraded | Ранний t-58 durable attempt/unknown/targeted reconciliation | ПРИНЯТО: безопасный rollout barrier ценой более долгой деградации |
+| D2 | Разрешать ли full reconnect до durable t-69 | Закрытие Conn может оставить unknown и последующий дубль | Production full reconnect выключен до приёмки durable-фазы t-69; процесс остаётся degraded | T-69 durable attempt/unknown/targeted reconciliation | ПРИНЯТО: безопасный rollout barrier ценой более долгой деградации |
+| D3 | Нужен ли unary `GetAccount` как catch-up source | Второй account source расходится с canonical freshness и не имеет causal ordering с live stream | Исключить unary из catch-up; Account freshness подтверждать live frame apply ack | Отдельное unary recovery evidence с отдельно определённым apply effect | ПРИНЯТО: вариант A; один canonical AccountState path |
 
 ## Выполненные уточнения proposal
 
@@ -263,3 +266,10 @@ fork технически реализуем, реально используе�
 - Тесты в этом цикле не запускались: изменения только Markdown; выводы о коде статические.
 - Содержимое рабочих секретов, live Finam API и рабочая БД не использовались.
 - В checkout есть многочисленные пользовательские изменения вне T-41; они не изменялись и не откатывались.
+
+## Уточнение решения от 2026-10-05
+
+Пользователь выбрал вариант A для границы Account catch-up: unary `AccountService.GetAccount` исключён из
+T-50 catch-up. Coordinator возвращает Order/Trade per-source result; Account freshness подтверждается
+отдельно только live frame текущего поколения и apply ack canonical t-35 reducer. Решение отражено в DEC-010,
+REQ-DATA-004/005, REQ-REC-003/004/005, AC-DATA-004/005/006 и AC-REC-004, а также в proposal и constraints.

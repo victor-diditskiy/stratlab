@@ -8,8 +8,9 @@ transport scope t-49 поглощён t-41, D1/D2 приняты в просто
 Восстанавливать доставку Bar/Order/Trade/Account streams после наблюдаемого transport- или auth-отказа,
 а для Bar stream также после доказанного молчания внутри торговой сессии. Для естественно молчащих
 Order/Trade/Account streams отсутствие событий само по себе не является доказательством зависания и не
-запускает reconnect. Их correctness при недоказуемом silent half-open обеспечивает периодический единый
-catch-up t-50; heartbeat и planned rotation в t-41 не вводятся (принятое решение D1).
+запускает reconnect. Order/Trade facts восстанавливает периодический catch-up t-50; Account freshness
+ограничивается t-50 TTL и подтверждается только live frame apply ack. Heartbeat и planned rotation в t-41
+не вводятся (принятое решение D1).
 Для каждой подписки нужен один владелец reconnect, проверяемый terminal outcome и безопасный lifecycle.
 На уровне процесса нужны единый auth coordinator, поколения транспорта, bounded backoff и защита от
 массового повторения запросов. Price provider обнаруживает молчание внутри торговой сессии, сохраняет
@@ -28,10 +29,10 @@ T-41 включает managed transport и исправление lifecycle за
 
 - [t-48](../backlog/t-48.%20independent-close-deadline-guard/proposal.md) — вся семантика обязательного
   закрытия: persisted deadline, свечной и wall-clock триггеры, replay/stale-price аудит и overdue alerts;
-- [t-50](../backlog/t-50.%20net-position-reconciliation/proposal.md#account-catch-up) — единое чтение и
-  применение account catch-up, freshness и доказательство согласованности; t-41 инициирует catch-up
+- [t-50](../t-50.%20net-position-reconciliation/proposal.md#account-catch-up) — единое чтение и
+  применение account catch-up и freshness; net consistency/watermark belongs to t-73 and is not a t-41 prerequisite; t-41 инициирует catch-up
   после смены поколения и потребляет его результат;
-- [t-58](../backlog/t-58.%20placement-unknown/proposal.md) — исход размещения и безопасный повтор заявки.
+- [t-69](../backlog/t-69.%20durable-placement-attempts/proposal.md) — исход размещения и безопасный повтор заявки.
   Transport retry не разрешает автоматически повторять PlaceOrder.
 
 ## Зачем это нужно
@@ -53,14 +54,14 @@ T-41 включает managed transport и исправление lifecycle за
   в выходные.
 - Обнаруженное устаревание должно быть активным сигналом восстановления, а не только значением health-метрики.
 - Причина исходного инцидента включает зависимость закрытия от точной минуты свечи; исправление deadline
-  и защита close-пути целиком принадлежат t-48, безопасный placement retry — t-58.
+  и защита close-пути целиком принадлежат t-48, безопасный placement retry — t-69.
 - Если поток не удалось восстановить, наличие открытой позиции должно повышать критичность сбоя и быть видно
   в readiness/алертинге.
 - Периодическое чтение заявок координируется на уровне счёта ранним этапом t-50; t-41 не создаёт
   параллельный AccountReconciler или второй источник account-state.
 - Успешный transport probe не открывает торговлю: readiness и внутренний TradingGate возвращаются только
   после подтверждённого применения catch-up актуального поколения.
-- Full reconnect не разрешает повторять mutating RPC. До ранней реализации t-58 новые placement блокируются,
+- Full reconnect не разрешает повторять mutating RPC. До готовности t-69 новые placement блокируются,
   а неизвестный исход не интерпретируется как безопасная ошибка для retry.
 - Исходная внешняя библиотека используется только как upstream-reference для выбранного API. Полная
   совместимость со всем публичным API upstream и сопровождение неиспользуемых streams не являются целью.
@@ -232,7 +233,8 @@ Unauthenticated
   → общий auth coordinator → Client.JwtRefresh(ctx)
   → auth generation N+1
   → новые streaming RPC используют JWT N+1
-  → account catch-up актуального поколения
+  → Order/Trade catch-up актуального поколения
+  → отдельно дождаться live Account frame apply ack этого поколения
 ```
 
 Прямой refresh из отдельного provider запрещён. Периодический и реактивный refresh используют один
@@ -265,9 +267,10 @@ goroutine завершается по lifecycle context клиента и гар
   → получить новый JWT
   → поднять streams N+1 и атомарно опубликовать новое поколение
   → отменить streams/context N и закрыть старый ClientConn
-  → вызвать coordinator t-50 для catch-up GetOrders/GetTrades/GetAccount поколения N+1
-  → после сходимости снять transport/catch-up reasons;
-    общий open-gate отдельно ждёт live freshness t-50
+  → вызвать coordinator t-50 для catch-up GetOrders/GetTrades поколения N+1
+  → применить quarantined Order/Trade events и получить их apply ack
+  → дождаться валидного live Account frame N+1 и apply ack canonical reducer
+  → снять соответствующие recovery reasons и разрешить open только при выполнении остальных gates
 ```
 
 Композиция владеет заменяемым клиентом через `FinamTransportManager`. Raw `*finam.Client` не выдаётся
@@ -295,10 +298,10 @@ bounded read-only probe того же service family либо при корре�
 Одиночный stale price stream не перезапускает Order/Trade/Account streams. На время cutover process
 readiness и открывающая часть TradingGate закрыты.
 
-In-flight `PlaceOrder` нельзя отменять и повторять как обычный unary RPC. До раннего этапа t-58 full
+In-flight `PlaceOrder` нельзя отменять и повторять как обычный unary RPC. До приёмки t-69 full
 reconnect либо ждёт завершения зарегистрированных placement в пределах deadline, либо оставляет процесс
-деградированным без автоматического повтора. После t-58 незавершённый вызов получает persisted
-`placement_unknown` и разрешается только reconciliation-процедурой t-58.
+деградированным без автоматического повтора. После t-69 незавершённый вызов получает persisted
+`placement_unknown` и разрешается только reconciliation-процедурой t-69.
 
 Текущий `order_management.orderPlacer` вызывает mutating `PlaceOrder` внутри
 `RetryUnauthenticated(..., 1, ...)`, а close-path дополнительно вызывает `Executor.PlaceRetry` после любой
@@ -306,14 +309,14 @@ reconnect либо ждёт завершения зарегистрирован�
 выполняет ровно один сетевой `PlaceOrder`; `Unauthenticated`, timeout, `Unavailable`, cancel или разрыв после
 начала RPC не дают права повторить его. Auth recovery влияет только на последующие операции. Политика
 production cutover зафиксирована решением D2: full reconnect реализуется и тестируется в t-41, но остаётся
-выключенным в production до ранней durable-фазы t-58. Временный неперсистентный флаг в t-41 не считается
-полноценной заменой t-58.
+выключенным в production до durable-фазы t-69. Временный неперсистентный флаг в t-41 не считается
+полноценной заменой t-69.
 
-До готовности t-58 production-конфигурация обязана иметь `TransportRecovery.FullReconnectEnabled=false`.
+До готовности t-69 production-конфигурация обязана иметь `TransportRecovery.FullReconnectEnabled=false`.
 При условии, которое потребовало бы полной замены клиента, manager закрывает admission новых placement,
 переходит в явно degraded/exhausted state и не закрывает старый ClientConn автоматически. Локальная
 переподписка stream и единый auth refresh остаются включёнными. После приёмки durable attempt/
-`placement_unknown` t-58 флаг может быть включён отдельным rollout-изменением.
+`placement_unknown` t-69 флаг может быть включён отдельным rollout-изменением.
 
 <a id="managed-transport"></a>
 
@@ -508,7 +511,8 @@ JwtRefresh успешен
   → пересоздать TradeStream
   → пересоздать AccountStream
   → при необходимости пересоздать stale PriceStream
-  → вызвать GetOrders/GetTrades/GetAccount catch-up через coordinator t-50
+  → вызвать GetOrders/GetTrades catch-up через coordinator t-50
+  → отдельно дождаться валидного live Account frame нового поколения и apply ack canonical reducer
   → проверить сходимость
   → снять auth/transport/catch-up reasons;
     общий open-gate отдельно ждёт live freshness t-50
@@ -574,7 +578,8 @@ Session-aware idle-timeout относится к price stream: отсутств�
 - `Unauthenticated` запускает единый auth-recovery;
 - недоступность AuthService использует общий capped backoff, а не частые stream-local retry;
 - отсутствие событий само по себе не считается зависанием;
-- после восстановления всегда выполняется account-level catch-up.
+- после восстановления выполняется Order/Trade catch-up; Account freshness отдельно подтверждается live frame
+  и apply ack canonical reducer.
 
 #### Требование к границе `go-finam-grpc`
 
@@ -599,10 +604,11 @@ reconnect, unary RPC отдельно обновляют JWT, а Runner повт
 
 - stream provider владеет жизненным циклом подписки, локальным transport-reconnect и idle-timeout;
 - `FinamTransportManager` один на процесс владеет auth refresh и полной заменой transport generation;
-- `AccountReconciler` из раннего этапа t-50 владеет account catch-up и retry его unary-чтений;
+- `AccountReconciler` раннего этапа t-50 владеет Order/Trade catch-up и retry этих unary-чтений; Account
+  freshness подтверждается отдельно canonical live-frame apply ack;
 - Runner и доменные компоненты получают итог состояния, но не создают параллельные сетевые retry;
 - библиотека/managed adapter выполняет одну попытку Subscribe/Recv, без скрытого reconnect;
-- стратегия и close guard не выполняют transport recovery; placement retry регулирует t-58.
+- стратегия и close guard не выполняют transport recovery; placement retry регулирует t-69.
 
 Один `ReconnectConfig` provider не используется как неявный глобальный конфиг всех уровней. Конфигурация
 разделяет как минимум `LocalStreamRecovery`, `AuthRecovery` и `TransportRecovery`; для каждого заданы
@@ -615,8 +621,10 @@ reconnect, unary RPC отдельно обновляют JWT, а Runner повт
 Reconnect считается успешным не после создания RPC, а только после одного из подтверждений:
 
 - получено первое валидное сообщение нового поколения;
-- для допустимо молчащего account-level stream выполнен явный lightweight probe/catch-up;
-- stream остаётся открытым в течение настраиваемого `StabilityWindow` и контрольный unary RPC успешен.
+- для допустимо молчащего Order/Trade stream выполнен bounded probe/catch-up; для Account stream успешный
+  probe подтверждает только transport stability и не заменяет live frame apply ack;
+- stream остаётся открытым в течение настраиваемого `StabilityWindow` и контрольный unary RPC успешен;
+  для Account это только transport stability evidence, не account freshness.
 
 До подтверждения стабильности backoff и счётчик попыток не сбрасываются. При кратком цикле
 `Subscribe accepted → immediate error` задержка продолжает расти. После стабильной работы счётчик можно
@@ -673,23 +681,27 @@ Consumer stall никогда не классифицируется как trans
 
 ### 2. Интеграция с account catch-up t-50
 
-После запуска нового поколения Order/Trade/Account streams менеджер инициирует account catch-up через
-узкий контракт [раннего этапа t-50](../backlog/t-50.%20net-position-reconciliation/proposal.md#account-catch-up).
-T-50 объединяет конкурентные чтения, применяет данные существующими order/trade/account обработчиками
-и возвращает результат с account ID и generation. Результат старого поколения не восстанавливает
-readiness нового. Ошибка применения фактов не маскируется успешным transport probe.
+После запуска нового поколения Order/Trade/Account streams менеджер инициирует Order/Trade catch-up через
+узкий контракт [раннего этапа t-50](../t-50.%20net-position-reconciliation/proposal.md#account-catch-up).
+T-50 объединяет конкурентные чтения, применяет факты существующими order/trade обработчиками и возвращает
+результат с account ID и generation. Unary `AccountService.GetAccount` не является catch-up source. Account
+state поступает только через live `SubscribeAccount` и canonical t-35 reducer; reducer подтверждает apply
+ack отдельно от результата Order/Trade catch-up. Результат старого поколения не восстанавливает readiness
+нового. Ошибка применения фактов не маскируется успешным transport probe.
 
 T-41 владеет транспортной частью readiness и оркестрацией запуска; t-50 — результатом применения и
 согласованности данных. Transport healthy сам по себе не открывает TradingGate. Успешный unary probe
 или StabilityWindow не продлевает freshness risk-state без доказанного актуального payload.
 Ранний catch-up t-50 поставляется отдельно от полного net/watermark этапа: для проверки transport
-recovery не требуется ждать active risk-manager или завершения всей t-50. В production интеграции
+recovery не требуется ждать active risk-manager или завершения t-73. В production интеграции
 используется единственный coordinator t-50, а не временная дублирующая реализация в t-41.
 
-Успех catch-up означает не только успешные GetOrders/GetTrades/GetAccount, но и подтверждённое применение
-каждого snapshot соответствующим handler/reducer. Order reconcile открывает gate только после применения
-всего snapshot; trade recovery должна быть повторяемой после ошибки, а не `sync.Once`; AccountReducer
-возвращает completion/error либо иной явный ack. Частичный успех не маскирует ошибку применения.
+Успех catch-up означает успешные GetOrders/GetTrades и подтверждённое применение каждого результата
+соответствующим handler. Order reconcile открывает свой recovery gate только после применения всего
+snapshot; trade recovery должна быть повторяемой после ошибки, а не `sync.Once`. AccountReducer возвращает
+отдельный completion/error либо иной явный ack для валидного live frame текущего поколения. Unary
+`GetAccount` не читается и не применяется как account source. Общая readiness остаётся закрытой, пока не
+подтверждены Order/Trade catch-up и live Account apply; частичный успех не маскирует ошибку.
 
 Результат содержит account ID, auth/transport/subscription generations и отдельный status каждого источника.
 Результат устаревшего поколения не меняет readiness. Одновременные запросы catch-up одного account/generation
@@ -709,20 +721,19 @@ handlers:
 → снять только те gate reasons, для которых есть отдельный ack
 ```
 
-Order snapshot/state применяется монотонно по брокерскому состоянию и cumulative filled quantity, trade —
-идемпотентно по trade ID. Для Account payload API не предоставляет достаточного causal sequence между
-`GetAccount` и `SubscribeAccount`; поэтому unary catch-up не объявляется новым live freshness evidence.
-Согласно контракту t-50 `account-state-read`, после смены поколения причина `account_state_stale` снимается
-только после получения и успешного применения валидного live account-frame поколения N+1. Если такой кадр
-не приходит, transport/catch-up могут быть отмечены успешными, но общий open-gate остаётся закрытым. Это
-устраняет прежнее противоречие «успешный GetAccount возвращает readiness» с t-50.
+Order snapshot/state применяется монотонно по broker state и cumulative filled quantity, trade —
+идемпотентно по trade ID. Account payload API не предоставляет отдельного unary catch-up контракта:
+`AccountService.GetAccount` не вызывается координатором и не является источником AccountState. Согласно
+контракту t-50 `account-state-read`, после смены поколения причина `account_state_stale` снимается только
+после получения и успешного применения валидного live Account frame поколения N+1. Если такой кадр не
+приходит, Order/Trade catch-up может завершиться, но общий open-gate остаётся закрытым.
 
 ### 2.1. Внутренний TradingGate
 
 HTTP `/readyz` остаётся внешним индикатором и не является торговым запретом. Общий TradingGate композиционный:
 каждый владелец устанавливает/снимает только свои reason keys, не перезаписывая причины других задач. T-41
 публикует `transport_recovering`, `account_catchup_pending`, `price_stale` и generation; t-50 сохраняет
-`account_state_stale`/`net_not_reconciled`, t-58 — `placement_unknown`. Во всех этих состояниях новые
+`account_state_stale`/`net_not_reconciled`, t-69 — `placement_unknown`. Во всех этих состояниях новые
 открытия запрещены.
 
 Проверка gate выполняется минимум дважды: рано в PositionBook до создания draft и окончательно в Executor
@@ -734,7 +745,7 @@ HTTP `/readyz` остаётся внешним индикатором и не я
 Risk-reducing close не должен автоматически блокироваться общим `not_reconciled`. Он разрешается только для
 точно известной persisted позиции при совпадении position ID, отсутствии close/placement in-flight и
 `placement_unknown`; прочие position/order guards сохраняются. T-48 потребляет этот directional gate для
-обязательного закрытия, а t-58 определяет допустимость повтора размещения. Transport/readiness recovery
+обязательного закрытия, а t-69 определяет допустимость повтора размещения. Transport/readiness recovery
 никогда не превращает неизвестный результат `PlaceOrder` в разрешение повторить заявку.
 
 ### 3. Ограничение шума в логах
@@ -911,7 +922,8 @@ T-41 проверяет восстановление транспорта нез
   также до отдельного live freshness evidence t-50;
 - вне торговой сессии отсутствие account-событий не запускает reconnect, но `Unauthenticated` обрабатывается;
 - внутри торговой сессии одно лишь отсутствие Order/Trade/Account событий также не запускает reconnect;
-  пропущенные факты обнаруживает и применяет периодический единый catch-up t-50;
+  пропущенные Order/Trade facts обнаруживает и применяет периодический единый catch-up t-50, Account freshness
+  истекает по TTL и не обновляется до live frame apply ack;
 - после исчерпания auth-recovery создаётся один критический исход без лог-шторма;
 - исчерпание reconnect при открытой позиции отражается в readiness и алертинге;
 - один account-level отказ создаёт один WARN начала, rate-limited summary и один итоговый INFO/ERROR;
@@ -930,10 +942,12 @@ T-41 проверяет восстановление транспорта нез
   degraded без создания N+1/закрытия старого ClientConn; локальный reconnect и auth refresh продолжают работать;
 - локальная переподписка без замены ClientConn меняет subscription generation; старые кадры и
   terminal outcome не изменяют состояние новой подписки;
-- migration plan сохраняет recovery/catch-up всех четырёх streams;
+- migration plan сохраняет recovery всех streams: Order/Trade восстанавливаются через t-50 catch-up,
+  Account freshness — через live frame и apply ack canonical reducer;
 - catch-up result старого поколения не восстанавливает readiness; ошибка t-50 сохраняет деградацию;
 - transport probe не обновляет время актуальности старого account payload и не открывает risk gate;
-- ошибка применения Order/Trade/Account snapshot оставляет catch-up/readiness незавершёнными;
+- ошибка применения Order/Trade snapshot оставляет catch-up незавершённым; ошибка Account frame apply ack
+  оставляет `account_state_stale` и общий open-gate закрытым;
 - неудачный первый trade catch-up можно безопасно повторить; `sync.Once` не маскирует ошибку;
 - одинаковый broker timestamp текущей свечи допустим, replay более старого бара не продлевает freshness;
 - reconnect выполняет gap-fill и не возвращает price readiness до монотонного слияния history/live;
@@ -947,7 +961,8 @@ T-41 проверяет восстановление транспорта нез
 - `PlaceOrder` не оборачивается в generic auth/transport retry; один attempt создаёт не более одного RPC;
 - make-before-break не доставляет одновременно два поколения в business handlers, а overflow quarantine
   buffer оставляет gate закрытым;
-- успешный `GetAccount` catch-up без live account-frame нового поколения не снимает `account_state_stale`;
+- unary `GetAccount` не вызывается как catch-up source и не меняет состояние; без live account-frame нового
+  поколения и его apply ack `account_state_stale` остаётся;
 - partial startup и shutdown во время Subscribe/Recv/catch-up закрывают manager/client/refresher без
   `context.WithoutCancel`-операций после drain;
 - local fork compile-test покрывает весь реально используемый legacy API и не требует неиспользуемых streams;
@@ -969,15 +984,15 @@ catch-up t-50, а stream пересоздаётся только по terminal/a
 Broker-supported heartbeat или planned rotation могут быть отдельным будущим улучшением при появлении
 доказанной необходимости и не входят в t-41.
 
-### D2. Production full reconnect до durable t-58
+### D2. Production full reconnect до durable t-69
 
 Без persisted attempt и `placement_unknown` timeout/cancel/закрытие старого ClientConn не доказывает, была ли
 заявка принята брокером. T-41 не должна изобретать неполный in-memory resolver.
 
-Принят простой вариант: production full reconnect не активируется до ранней durable-фазы t-58. Manager
+Принят простой вариант: production full reconnect не активируется до приёмки durable-фазы t-69. Manager
 закрывает admission и остаётся degraded, не закрывая старое соединение автоматически. T-41 реализует и
 тестирует механизм под выключенным production feature flag; включение разрешается после durable
-intent/attempt, unknown outcome и targeted reconciliation t-58.
+intent/attempt, unknown outcome и targeted reconciliation t-69.
 
 Оба решения не разрешают текущий `RetryUnauthenticated`/`PlaceRetry` после недоказанного сетевого исхода.
 
@@ -1054,7 +1069,7 @@ Skill должен остаться компактным entrypoint без ко�
    backoff, stability confirmation, замену клиента, circuit breaker и классификацию исходов.
 4. **Catch-up и placement boundaries.** Подключить ранний coordinator t-50, ack применения и generation
    fencing; запретить unsafe retry mutating RPC, добавить выключенный production feature flag full reconnect
-   и зафиксировать его включение только после ранней durable-фазы t-58.
+   и зафиксировать его включение только после приёмки durable-фазы t-69.
 5. **Providers и TradingGate.** Перевести Bar/Order/Trade/Account, добавить session-aware idle detection,
    gap-fill, сохранение subscribers, backpressure policy и directional gate.
 6. **Наблюдаемость и приёмка.** Проверить transport/readiness сценарии, selective upstream sync, отмену,
@@ -1072,12 +1087,12 @@ Skill должен остаться компактным entrypoint без ко�
   локальный модуль; правка module cache или внешней зависимости без provenance/тестов результатом не считается.
 - Вынос локального модуля в отдельный репозиторий, его публикация и release process выполняются отдельной
   задачей после стабилизации API; t-41 обязана лишь сохранить автономность модуля для такого переноса.
-- T-50 владеет account catch-up и доказательством согласованности. Её ранний coordinator нужен для
-  интеграционной приёмки t-41; полный net/watermark этап не является предпосылкой managed streams.
+- T-50 владеет account catch-up/read API/freshness; её ранний coordinator нужен для интеграционной
+  приёмки t-41. T-73 владеет net/watermark, но не является предпосылкой managed streams.
 - T-48 владеет всеми deadline/close правилами и не ожидает завершения всей t-41 для wall-clock guard.
   Совместный сценарий восстановления цен и закрытия проверяется при интеграции в t-48.
-- T-58 владеет placement outcome и safe retry. Восстановление транспорта не разрешает повтор PlaceOrder;
-  production full reconnect остаётся выключенным до приёмки durable-фазы t-58.
+- T-69 владеет placement outcome и safe retry. Восстановление транспорта не разрешает повтор PlaceOrder;
+  production full reconnect остаётся выключенным до приёмки durable-фазы t-69.
 - T-36/t-50 потребляют generation/loss evidence t-41; свежесть данных не выводится из одного healthy RPC.
 - Не входят торговые правила открытия/закрытия, persisted deadline, самостоятельный account reconciler,
   risk-policy, вычисление broker/local watermark и автоматические корректирующие сделки.

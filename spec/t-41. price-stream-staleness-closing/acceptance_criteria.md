@@ -1,9 +1,9 @@
 # Критерии приёмки: Восстановление потоков и транспорта Finam (T-41)
 
-Статус: ГОТОВО К АРХИТЕКТУРНЫМ ОГРАНИЧЕНИЯМ
-Ревизия: 2
-Основано на requirements revision: 2
-Изменения ревизии: добавлено покрытие REQ-COMP-010 — account-filtered inventory на prerequisite contract T-63 и отдельный delivery-order AC-COMP-010
+Статус: DELTA ДОБАВЛЕНА; ТРЕБУЕТ НЕЗАВИСИМОГО SPEC-03
+Ревизия: 4
+Основано на requirements revision: 4
+Изменения ревизии: AC-REC-011 проверяет runtime generation publisher, handle-bound identity, catch-up trigger и fail-closed readiness; предыдущие критерии сохранены.
 
 ## 1. Стратегия приёмки
 
@@ -80,6 +80,7 @@
 | REQ-REC-007 | AC-REC-005 | production barrier | component | покрыто |
 | REQ-REC-008 | AC-HAPPY-005, AC-REC-008 | cutover + in-flight placement | component | покрыто |
 | REQ-REC-009 | AC-REC-007 | process restart | e2e-offline | покрыто |
+| REQ-REC-010 | AC-REC-011 | generation publisher/catch-up runtime wiring | component + DI integration | новая delta; SPEC-03 pending |
 | REQ-ERR-001 | AC-ERR-001 | auth classification | component | покрыто |
 | REQ-ERR-002 | AC-ERR-002 | local/escalated transient | component | покрыто |
 | REQ-ERR-003 | AC-ERR-003 | deadline ownership | unit | покрыто |
@@ -183,8 +184,9 @@
 
 ДАНО Order/Trade/Account streams auth generation N и один `Unauthenticated`.
 КОГДА общий refresh завершается новым JWT N+1.
-ТОГДА затронутые streams пересоздаются с N+1 и инициируется один account catch-up.
-ДОЛЖЕН auth/catch-up state оставаться degraded до startup streams и актуального apply-ack.
+ТОГДА затронутые streams пересоздаются с N+1 и инициируется один Order/Trade catch-up.
+ДОЛЖЕН auth/catch-up state оставаться degraded до startup streams и актуального Order/Trade apply-ack;
+`account_state_stale` остаётся отдельно до live Account frame apply ack.
 НЕ ДОЛЖНА ни одна новая подписка использовать JWT N.
 
 Оракул: один auth call, generations созданных RPC и один catch-up request.
@@ -417,14 +419,15 @@
 Оракул: independently specified final order/trade state.
 Детерминизм/evidence: table-driven permutations.
 
-### AC-DATA-004 — Полный catch-up сообщает per-source apply success
+### AC-DATA-004 — Order/Trade catch-up сообщает per-source apply success
 Требования: `REQ-DATA-004`
 Уровень: contract/component
 
-ДАНО Order/Trade/Account reads и apply каждого source успешны для одного generation.
+ДАНО Order и Trade reads и apply обоих источников успешны для одного generation.
 КОГДА coordinator завершает catch-up.
-ТОГДА result содержит account, все generations и success каждого source.
-ДОЛЖЕН общий success появиться только после последнего apply ack.
+ТОГДА result содержит account, все generations и success каждого catch-up source.
+ДОЛЖЕН общий success появиться только после последнего Order/Trade apply ack; live Account frame ack
+отслеживается отдельно и обязателен для снятия `account_state_stale`.
 НЕ ДОЛЖЕН transport probe заменять source status.
 
 Оракул: exact result fixture и ordering acknowledgements.
@@ -434,7 +437,7 @@
 Требования: `REQ-DATA-004`
 Уровень: component
 
-ДАНО два source применились, а read либо apply третьего завершился ошибкой.
+ДАНО один Order/Trade source применился, а read либо apply второго завершился ошибкой.
 КОГДА catch-up возвращает result.
 ТОГДА failing source и общий result отражают failure, readiness остаётся degraded.
 ДОЛЖНЫ уже применённые идемпотентные facts сохраниться для безопасного повтора.
@@ -443,17 +446,20 @@
 Оракул: per-source result и gate/readiness state.
 Детерминизм/evidence: failpoint по каждому source/read/apply.
 
-### AC-DATA-006 — Unary Account success не является live freshness
+### AC-DATA-006 — Только live Account apply ack подтверждает freshness
 Требования: `REQ-DATA-005`, `REQ-INV-005`
 Уровень: component
 
-ДАНО новое account subscription generation и установленный `account_state_stale`.
-КОГДА `GetAccount`/catch-up успешно прочитан и применён без live frame.
-ТОГДА transport/catch-up scopes могут завершиться, но `account_state_stale` остаётся.
-ДОЛЖЕН reason сняться после отдельного валидного live frame того же generation и его apply ack.
+ДАНО новое account subscription generation и установленный `account_state_stale`; coordinator завершил успешный
+Order/Trade catch-up.
+КОГДА live Account frame ещё не получен и применён canonical reducer.
+ТОГДА Order/Trade catch-up status успешен, но `account_state_stale` остаётся; unary `GetAccount` не вызывается
+как recovery source.
+КОГДА приходит валидный live frame того же generation и reducer возвращает apply ack.
+ТОГДА reason снимается только после этого ack.
 НЕ ДОЛЖЕН frame старого generation снять reason.
 
-Оракул: reason sequence вокруг unary и live events.
+Оракул: coordinator source calls, reason sequence и reducer ack.
 Детерминизм/evidence: generation-labelled barriers.
 
 ### AC-DATA-007 — Неизвестный placement outcome не превращается в failure
@@ -505,7 +511,8 @@ negative volume и один полностью валидный control.
 ДАНО открытые Order/Trade/Account subscriptions без events, terminal/auth/consumer evidence.
 КОГДА fake clock проходит несколько price `IdleTimeout` внутри и вне сессии.
 ТОГДА subscriptions остаются теми же и reconnect count равен нулю.
-ДОЛЖЕН периодический T-50 catch-up оставаться независимым механизмом обнаружения пропусков.
+ДОЛЖЕН периодический T-50 Order/Trade catch-up оставаться независимым механизмом обнаружения пропусков;
+для Account отсутствие frame не считается здоровьем, а freshness fail-closed истекает по t-50 TTL.
 НЕ ДОЛЖНА тишина публиковаться как доказательство stream health либо failure.
 
 Оракул: нулевые Subscribe/reconnect deltas и неизменные generations.
@@ -571,7 +578,8 @@ negative volume и один полностью валидный control.
 
 ДАНО providers и Runner одновременно запрашивают catch-up одного account/generation.
 КОГДА requests пересекаются до завершения reads.
-ТОГДА coordinator выполняет один набор Order/Trade/Account reads/apply и раздаёт один result.
+ТОГДА coordinator выполняет один набор Order/Trade reads/apply и раздаёт один result; Account frame продолжает
+идти по canonical stream/reducer path с отдельным apply ack.
 ДОЛЖЕН другой generation получить отдельную операцию.
 НЕ ДОЛЖНЫ consumers запускать обход в обход coordinator.
 
@@ -691,7 +699,8 @@ negative volume и один полностью валидный control.
 ДАНО новое Order/Trade/Account subscription generation запущено.
 КОГДА orchestration отмечает streams ready к quarantine/catch-up.
 ТОГДА вызывается ровно один coordinator T-50 с полной generation identity.
-ДОЛЖЕН catch-up reason сохраняться до apply-ack текущего generation.
+ДОЛЖЕН Order/Trade catch-up reason сохраняться до обоих соответствующих apply ack; `account_state_stale`
+сохраняется отдельно до live Account frame apply ack текущего generation.
 НЕ ДОЛЖНЫ provider/Runner выполнять собственные reads.
 
 Оракул: coordinator call и absence direct read calls.
@@ -774,6 +783,29 @@ negative volume и один полностью валидный control.
 
 Оракул: два attempts, один итоговый effect каждого fact и финальный ack.
 Детерминизм/evidence: fail-once fixtures.
+
+### AC-REC-011 — Production generation publisher интегрирован с T-50
+Требования: `REQ-REC-010`, `REQ-INV-002`, `REQ-REC-004`
+Уровень: DI integration
+
+ДАНО собран production RobotProcess с fake auth/transport manager, Order/Trade/Account stream handles и T-50
+coordinator.
+КОГДА процесс стартует, затем происходят Order loss, Trade overflow и account recovery incident, а также
+auth refresh, transport replacement и local account resubscribe.
+ТОГДА начальная полная identity опубликована до открытия Account stream; каждый handle и его кадры сохраняют
+свой неизменный snapshot; auth/transport/subscription components меняются только на соответствующем событии;
+на каждый recovery incident выполняется один coordinator вызов с полной актуальной identity, а несколько
+signals одного incident coalesce.
+ДОЛЖЕН отсутствующий publisher блокировать readiness; после cutover старый handle не меняет payload/version,
+freshness, persisted event/snapshot, gate или catch-up outcome; readiness возвращается только после успешного
+Order/Trade apply и live Account frame apply ack актуальной identity.
+НЕ ДОЛЖНЫ default/нулевая identity, late frame или завершившийся результат старой generation считаться
+актуальными; Account ack не может быть выведен из успешного Order/Trade catch-up.
+
+Оракул: snapshots publisher/handle/coordinator/reducer, effect deltas в state/store, число coordinator calls
+и readiness transitions.
+Детерминизм/evidence: barriers между publication, open handle, queued old frame, cutover и catch-up completion;
+проверить startup без publisher и каждую из трёх независимых смен generation.
 
 ## 9. Ошибки, retry, cancellation и escalation
 
@@ -996,7 +1028,7 @@ bounded recovery incident.
 ДАНО production config defaults и deployment/config examples.
 КОГДА они загружаются без explicit rollout override.
 ТОГДА `FullReconnectEnabled` равен false.
-ДОЛЖЕН explicit true быть отличимым configuration change и проходить только documented post-T-58 gate.
+ДОЛЖЕН explicit true быть отличимым configuration change и проходить только documented post-T-69 gate.
 НЕ ДОЛЖЕН default/profile автоматически включать replacement.
 
 Оракул: parsed production/default fixtures и static inventory.
@@ -1315,7 +1347,7 @@ handler duration отражают stall.
 Требования: `REQ-COMP-008`
 Уровень: contract/static
 
-ДАНО interfaces/reasons T-48, T-50 и T-58.
+ДАНО interfaces/reasons T-48, T-50 и T-69.
 КОГДА T-41 recovery завершает свои transitions.
 ТОГДА она публикует generations/loss evidence и вызывает T-50 coordinator, но не снимает чужие reasons и не
 создаёт deadline/unknown-placement policy.
@@ -1516,7 +1548,7 @@ bounded consumer-stall outcome при отсутствии capacity.
 production-off full reconnect и exhausted/configuration state.
 ТОГДА для каждого описаны observable signals и допустимое operator action.
 ДОЛЖЕН silent hang называться недоказанным до catch-up evidence.
-НЕ ДОЛЖЕН runbook советовать unsafe placement retry или включение full reconnect до T-58.
+НЕ ДОЛЖЕН runbook советовать unsafe placement retry или включение full reconnect до T-69.
 
 Оракул: checklist всех states/actions против requirements.
 Детерминизм/evidence: static review.
@@ -1576,10 +1608,10 @@ catch-up/fencing, selective fork и redaction.
 | Пункт | Почему не проверяется в этой задаче | Владелец | Текущее mitigation/evidence |
 |---|---|---|---|
 | Обязательное закрытие по price/wall-clock deadline | T-41 проверяет transport recovery и directional gate, но не торговую deadline-semantics. | T-48 | AC-HAPPY-007, AC-OBS-007; интеграционный close-сценарий позже в T-48. |
-| Реализация AccountReconciler и полная net/watermark consistency | T-41 потребляет узкий coordinator contract, не реализует policy. | T-50 | AC-DATA-004—006, AC-REC-004/010; gate остаётся закрытым без ack. |
+| AccountReconciler/read contract (T-50) и net/watermark consistency (T-73) | T-41 потребляет узкий coordinator contract, не реализует policy. | T-50/T-73 | AC-DATA-004—006, AC-REC-004/010; net gate остаётся закрытым без ack. |
 | Silent half-open Order/Trade/Account detection | Silence не является failure evidence, heartbeat/planned rotation отсутствуют. | T-50/будущее improvement | AC-EDGE-003 и периодический catch-up. |
-| Durable `placement_unknown` и safe retry | Требует persistence/reconciliation вне T-41. | T-58 | AC-DATA-007, AC-ERR-011; один RPC и закрытый admission. |
-| Production enablement full reconnect | До durable T-58 небезопасно закрывать Conn с in-flight unknown placement. | T-58 + rollout | AC-REC-005 и production default false. |
+| Durable `placement_unknown` и safe retry | Требует persistence/reconciliation вне T-41. | T-69 | AC-DATA-007, AC-ERR-011; один RPC и закрытый admission. |
+| Production enablement full reconnect | До durable T-69 небезопасно закрывать Conn с in-flight unknown placement. | T-69 + rollout | AC-REC-005 и production default false. |
 | Гарантия close без цен | Не является transport contract. | T-48 | Critical stale alert/readiness; AC-HAPPY-008, AC-OBS-007. |
 | Публикация fork в отдельный repository | Отдельный migration/release step после стабилизации. | будущая задача | AC-COMP-001/004/005 сохраняют переносимость. |
 | Полная upstream API compatibility | Не нужна фактическим consumers. | N/A, осознанно исключено | AC-COMP-002/003 проверяют selective surface. |
@@ -1597,8 +1629,8 @@ catch-up/fencing, selective fork и redaction.
 | State machine | да | AC-STATE-001—008 |
 | Boundaries | да | AC-EDGE-001—003, AC-CONF-002/005, AC-TIME-001—005 |
 | Concurrency/isolation | да | AC-CONC-001—010 |
-| Persistence/replay/crash | да | AC-DATA-001—007, AC-REC-007/010 |
-| Errors/retry/cancellation | да | AC-ERR-001—013, AC-REC-001—006/008/009 |
+| Persistence/replay/crash | да | AC-DATA-001—007, AC-REC-007/010/011 |
+| Errors/retry/cancellation | да | AC-ERR-001—013, AC-REC-001—006/008/009/011 |
 | Config/time | да | AC-CONF-001—006, AC-TIME-001—005 |
 | Observability lifecycle | да | AC-OBS-001—009 |
 | Security/trust/account isolation | да | AC-SEC-001—004, AC-CONC-008 |
