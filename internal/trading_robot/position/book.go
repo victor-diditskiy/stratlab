@@ -355,11 +355,26 @@ type bookSegment struct {
 	// выдаётся только при ИЗМЕНЕНИИ статуса ИЛИ filled_quantity с прошлого тика (AC-EDGE.4), повторное
 	// подтверждение того же состояния — тихо/без info (AC-EDGE.5). НЕ персистится.
 	confirmLast map[string]restoreConfirmState
+	// activeOpenWarnLast хранит последнее неоднозначное recovery-состояние для дедупликации WARN.
+	// Живёт столько же, сколько сегмент: рестарт робота его не сбрасывает, рестарт процесса — да.
+	activeOpenWarnLast map[string]activeOpenWarnState
 
 	// restoreEmptyLogged — флаг одноразового Info «нет позиций на старте» для ТЯЖЁЛОЙ фоновой сверки
 	// (t-44): снимает шум периодической конвергенции (каждые ~30-60с), пишем только при ПЕРВОМ пустом
 	// снимке символа за жизнь сегмента. Guard — segMu. НЕ персистится.
 	restoreEmptyLogged bool
+}
+
+type activeOpenWarnState struct {
+	Symbol            string
+	PositionStatus    string
+	PositionOpenID    string
+	BrokerOrderID     string
+	BrokerOrderStatus string
+	BrokerFilledQty   string
+	CloseResolution   string
+	CloseOrderID      string
+	CloseOrderStatus  string
 }
 
 // restoreConfirmState — последнее подтверждённое состояние позиции при фоновой сверке (t-42, task-3.1).
@@ -391,16 +406,17 @@ func (s *bookSegment) lockPosition(positionID string) func() {
 
 func newBookSegment(book *PositionBook, robotID string) *bookSegment {
 	return &bookSegment{
-		book:        book,
-		robotID:     robotID,
-		exchange:    "finam",
-		byPos:       map[string]*store.FinamPosition{},
-		bySymbol:    map[string][]*store.FinamPosition{},
-		pending:     map[string]pendingEntry{},
-		pendingPos:  map[string]*store.FinamPosition{},
-		doors:       map[string]int{},
-		reconciled:  map[string]bool{},
-		confirmLast: map[string]restoreConfirmState{},
+		book:               book,
+		robotID:            robotID,
+		exchange:           "finam",
+		byPos:              map[string]*store.FinamPosition{},
+		bySymbol:           map[string][]*store.FinamPosition{},
+		pending:            map[string]pendingEntry{},
+		pendingPos:         map[string]*store.FinamPosition{},
+		doors:              map[string]int{},
+		reconciled:         map[string]bool{},
+		confirmLast:        map[string]restoreConfirmState{},
+		activeOpenWarnLast: map[string]activeOpenWarnState{},
 	}
 }
 

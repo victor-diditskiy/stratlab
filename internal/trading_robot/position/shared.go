@@ -301,7 +301,7 @@ type ordersReader interface {
 type BrokerOrder struct {
 	IdentityID     uuid.UUID          // canonical local identity; set on local recovery projections
 	ID             string             // биржевой id ордера
-	ExecID         string             // альтернативный биржевой id (исполнение); связка OrderId/ExecId (t-42, баг №2)
+	ExecID         string             // source-scoped ID операции; диагностический контекст, не alias для OrderID (t-74)
 	Comment        string             // метка robotID:positionID:side (формуется Executor'ом, 12g)
 	Status         orders.OrderStatus // статус заявки из OrderState.Status
 	TransactAt     time.Time          // метка времени заявки (26a-iii: opened_at при наличии)

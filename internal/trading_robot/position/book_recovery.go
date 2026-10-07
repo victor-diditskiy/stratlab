@@ -129,6 +129,13 @@ func (s *bookSegment) RestorePositions(ctx context.Context, runID, accountID, sy
 			target = append(target, p)
 		}
 	}
+	// Успешный held-снимок подтверждает выход из ambiguity для отсутствующих позиций,
+	// даже если далее чтение заявок завершится ошибкой.
+	heldIDs := make(map[string]struct{}, len(target))
+	for _, p := range target {
+		heldIDs[p.ID] = struct{}{}
+	}
+	s.clearMissingActiveOpenWarnings(symbol, heldIDs)
 
 	// (b) draft-позиции символа: сначала локальная заявка позиции (26a-viii), потом брокерская сверка.
 	drafts, err := s.book.positions.GetDraftPositionsByRobot(ctx, s.robotID)
@@ -420,7 +427,13 @@ func (s *bookSegment) LoadHeld(ctx context.Context, symbol string) error {
 //     - терминальная (видна сегодня) → phantom-open → MarkFailed(open_not_confirmed), удалить из held;
 //     - отсутствует вовсе → доверие персист-состоянию (open → keep, held) / рассинхрон (closing → failed +
 //     эскалация) → restoreKeptHeld.
-func (s *bookSegment) reconcileOpenClosing(ctx context.Context, p *store.FinamPosition, byPos map[string][]BrokerOrder) error {
+func (s *bookSegment) reconcileOpenClosing(ctx context.Context, p *store.FinamPosition, byPos map[string][]BrokerOrder) (resultErr error) {
+	ambiguous := false
+	defer func() {
+		if resultErr == nil && !ambiguous {
+			s.clearActiveOpenWarning(p.ID)
+		}
+	}()
 	// (0) t-32 task-5.3: opening-ветка восстанавливается по ОТКРЫВАЮЩЕЙ заявке (сторона == p.Side);
 	// прежняя логика (закрывающая/открывающая) — только для open|closing.
 	if p.Status == store.PositionStatusOpening {
@@ -457,6 +470,7 @@ func (s *bookSegment) reconcileOpenClosing(ctx context.Context, p *store.FinamPo
 		case brokerFilled:
 			return s.restoreOpenConfirmed(ctx, p, openOrder)
 		case brokerActive:
+			ambiguous = true
 			return s.restoreOpenActiveWarn(ctx, p, openOrder, closeOrder, closeResolution)
 		default:
 			// открывающая заявка видна сегодня и терминальна — same-day явный отказ → phantom.
@@ -588,6 +602,19 @@ func (s *bookSegment) restoreOpenActiveWarn(ctx context.Context, p *store.FinamP
 	} else {
 		s.addOpen(restored)
 	}
+	state := activeOpenWarnState{
+		Symbol: p.Symbol, PositionStatus: restored.Status,
+		BrokerOrderID: openOrder.ID, BrokerOrderStatus: openOrder.Status.String(),
+		BrokerFilledQty: brokerOrderFilledQuantity(openOrder).String(),
+		CloseResolution: closeResolution, CloseOrderID: closeOrder.ID,
+		CloseOrderStatus: closeOrder.Status.String(),
+	}
+	if restored.OpenOrderID != nil {
+		state.PositionOpenID = *restored.OpenOrderID
+	}
+	if !s.shouldLogActiveOpenWarning(p.ID, state) {
+		return nil
+	}
 	fields := []zap.Field{
 		zap.String("event_source", "position_restore"), zap.String("exec_id_source", "get_orders"),
 		zap.String("robot_id", s.robotID), zap.String("robot_name", s.robotName), zap.String("run_id", s.runID),
@@ -606,6 +633,38 @@ func (s *bookSegment) restoreOpenActiveWarn(ctx context.Context, p *store.FinamP
 	}
 	s.book.logger.Warn("position has active open order without effective close order; kept held", fields...)
 	return nil
+}
+
+func (s *bookSegment) shouldLogActiveOpenWarning(positionID string, state activeOpenWarnState) bool {
+	s.segMu.Lock()
+	defer s.segMu.Unlock()
+	if s.activeOpenWarnLast == nil {
+		s.activeOpenWarnLast = map[string]activeOpenWarnState{}
+	}
+	if previous, ok := s.activeOpenWarnLast[positionID]; ok && previous == state {
+		return false
+	}
+	s.activeOpenWarnLast[positionID] = state
+	return true
+}
+
+func (s *bookSegment) clearActiveOpenWarning(positionID string) {
+	s.segMu.Lock()
+	delete(s.activeOpenWarnLast, positionID)
+	s.segMu.Unlock()
+}
+
+func (s *bookSegment) clearMissingActiveOpenWarnings(symbol string, heldIDs map[string]struct{}) {
+	s.segMu.Lock()
+	defer s.segMu.Unlock()
+	for positionID, state := range s.activeOpenWarnLast {
+		if state.Symbol != symbol {
+			continue
+		}
+		if _, exists := heldIDs[positionID]; !exists {
+			delete(s.activeOpenWarnLast, positionID)
+		}
+	}
 }
 
 // restorePhantomOpen — открывающая заявка ВИДНА сегодня и терминальна (REJECTED/CANCELED): same-day явный
