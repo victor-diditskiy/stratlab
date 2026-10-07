@@ -40,12 +40,15 @@ type GeneratorConfig struct {
 	StartCapital             float64
 	From                     time.Time
 	To                       time.Time
-	RiskFreeRate             float64
+	RiskFreeRate             *float64
 	TradingDates             []time.Time // Торговые даты периода
 }
 
 // GenerateV2 создаёт CSV-отчёты для торговых сделок
 func (g *ReportGenerator) GenerateV2(ctx context.Context, tsName string, config *GeneratorConfig) error {
+	if config == nil {
+		return fmt.Errorf("report generator config is required")
+	}
 	reportsDir := filepath.Join("reports", tsName)
 
 	// Создание директории для отчётов
@@ -54,15 +57,16 @@ func (g *ReportGenerator) GenerateV2(ctx context.Context, tsName string, config 
 	}
 
 	if config.GeneralReportConfig != nil {
+		reportConfig := *config.GeneralReportConfig
 		// Заполняем общие поля из GeneratorConfig
-		config.GeneralReportConfig.StartCapital = config.StartCapital
-		config.GeneralReportConfig.From = config.From
-		config.GeneralReportConfig.To = config.To
-		config.GeneralReportConfig.RiskFreeRate = config.RiskFreeRate
-		config.GeneralReportConfig.TradingDates = config.TradingDates
+		reportConfig.StartCapital = config.StartCapital
+		reportConfig.From = config.From
+		reportConfig.To = config.To
+		reportConfig.RiskFreeRate = config.RiskFreeRate
+		reportConfig.TradingDates = config.TradingDates
 
 		generalFile := filepath.Join(reportsDir, fmt.Sprintf("%s_general.csv", config.Datetime.Format(filenameDateFormat)))
-		generalReport, err := g.generateGeneralReport(config.GeneralReportConfig)
+		generalReport, err := g.generateGeneralReport(&reportConfig)
 		if err != nil {
 			return fmt.Errorf("failed to generate general report: %w", err)
 		}
@@ -72,13 +76,16 @@ func (g *ReportGenerator) GenerateV2(ctx context.Context, tsName string, config 
 	}
 
 	if config.CapitalReportConfig != nil {
+		reportConfig := *config.CapitalReportConfig
 		// Заполняем общие поля из GeneratorConfig
-		config.CapitalReportConfig.StartCapital = config.StartCapital
-		config.CapitalReportConfig.TradingDates = config.TradingDates
+		reportConfig.StartCapital = config.StartCapital
+		reportConfig.From = config.From
+		reportConfig.To = config.To
+		reportConfig.TradingDates = config.TradingDates
 
 		// Генерация отчёта о капитале
 		capitalFile := filepath.Join(reportsDir, fmt.Sprintf("%s_capital.csv", config.Datetime.Format(filenameDateFormat)))
-		capitalReport, err := g.generateCapitalReport(config.CapitalReportConfig)
+		capitalReport, err := g.generateCapitalReport(&reportConfig)
 		if err != nil {
 			return fmt.Errorf("failed to generate capital report: %w", err)
 		}
@@ -125,56 +132,6 @@ func (g *ReportGenerator) GenerateV2(ctx context.Context, tsName string, config 
 	return nil
 }
 
-// GenerateAndSave генерирует CSV-отчёты и сохраняет их в БД
-func (g *ReportGenerator) GenerateAndSave(ctx context.Context, tsName string, config *GeneratorConfig, executionID string) error {
-	// Сохраняем отчёты в БД
-	if config.GeneralReportConfig != nil {
-		// Заполняем общие поля из GeneratorConfig
-		config.GeneralReportConfig.StartCapital = config.StartCapital
-		config.GeneralReportConfig.From = config.From
-		config.GeneralReportConfig.To = config.To
-		config.GeneralReportConfig.RiskFreeRate = config.RiskFreeRate
-		config.GeneralReportConfig.TradingDates = config.TradingDates
-
-		data, err := g.generateGeneralReport(config.GeneralReportConfig)
-		if err != nil {
-			return fmt.Errorf("failed to generate general report for DB: %w", err)
-		}
-
-		// Сохраняем в БД напрямую (без парсинга из CSV)
-		if err := g.reportStore.SaveGeneralReport(ctx, executionID, data); err != nil {
-			return fmt.Errorf("failed to save general report: %w", err)
-		}
-	}
-
-	if config.CapitalReportConfig != nil {
-		// Заполняем общие поля из GeneratorConfig
-		config.CapitalReportConfig.StartCapital = config.StartCapital
-		config.CapitalReportConfig.TradingDates = config.TradingDates
-
-		data, err := g.generateCapitalReport(config.CapitalReportConfig)
-		if err != nil {
-			return fmt.Errorf("failed to generate capital report for DB: %w", err)
-		}
-
-		if err := g.reportStore.SaveCapitalReport(ctx, executionID, data); err != nil {
-			return fmt.Errorf("failed to save capital report: %w", err)
-		}
-	}
-
-	if config.DivDispersionReportConfig != nil {
-		data, err := g.GenerateDividendProfitDispersionReport(config.DivDispersionReportConfig)
-		if err != nil {
-			return fmt.Errorf("failed to generate div dispersion report for DB: %w", err)
-		}
-
-		if err := g.reportStore.SaveDivDispersionReport(ctx, executionID, data); err != nil {
-			return fmt.Errorf("failed to save div dispersion report: %w", err)
-		}
-	}
-	return nil
-}
-
 func writeFile(filename string, rawReport RawReport) error {
 	file, err := os.Create(filename)
 	if err != nil {
@@ -213,7 +170,7 @@ func formatPercent(v float64) string {
 		sign = "+"
 	}
 
-	formatterValue := formatNumber(fmt.Sprintf("%s%.3f%%", sign, v))
+	formatterValue := formatNumber(fmt.Sprintf("%s%.3f%%", sign, v*100))
 	return formatterValue
 }
 
@@ -260,7 +217,7 @@ func capitalReportToRaw(data *store.CapitalReportData) RawReport {
 			formatDate(cp.Date),
 			formatFloat(cp.Capital),
 			formatFloat(cp.ProfitRub),
-			formatPercent(cp.ProfitPercent),
+			formatNullablePercent(cp.ProfitPercent),
 		}
 		records = append(records, record)
 	}
@@ -272,50 +229,73 @@ func capitalReportToRaw(data *store.CapitalReportData) RawReport {
 func generalReportToRaw(data *store.GeneralReportData) RawReport {
 	return RawReport{
 		{";Все"},
-		{"Чистый П/У", formatFloat(data.TotalProfit)},
-		{"Комиссия", formatFloat(data.TotalCommission)},
-		{"Комиссия %", formatPercent(data.TotalCommissionPercent)},
-		{"Проскальзывание", formatFloat(data.TotalSlippage)},
-		{"Проскальзывание %", formatPercent(data.TotalSlippagePercent)},
-		{"Чистый П/У %", formatPercent(data.ProfitPercent)},
-		{"Общий MFE", formatFloat(data.TotalMFE)},
-		{"Общий MAE", formatFloat(data.TotalMAE)},
-		{"Общий MFE %", formatPercent(data.TotalMFEPercent)},
-		{"Общий MAE %", formatPercent(data.TotalMAEPercent)},
-		{"Доходность в год", formatPercent(data.AnnualReturn)},
-		{"Доходность в месяц", formatPercent(data.MonthlyReturn)},
+		{"Чистый П/У", formatNullableFloat(data.TotalProfit)},
+		{"Комиссия", formatNullableFloat(data.TotalCommission)},
+		{"Комиссия %", formatNullablePercent(data.TotalCommissionPercent)},
+		{"Проскальзывание", formatNullableFloat(data.TotalSlippage)},
+		{"Проскальзывание %", formatNullablePercent(data.TotalSlippagePercent)},
+		{"Чистый П/У %", formatNullablePercent(data.ProfitPercent)},
+		{"Общий MFE", formatNullableFloat(data.TotalMFE)},
+		{"Общий MAE", formatNullableFloat(data.TotalMAE)},
+		{"Общий MFE %", formatNullablePercent(data.TotalMFEPercent)},
+		{"Общий MAE %", formatNullablePercent(data.TotalMAEPercent)},
+		{"Доходность в год", formatNullablePercent(data.AnnualReturn)},
+		{"Доходность в месяц", formatNullablePercent(data.MonthlyReturn)},
 		{";"},
-		{"Количество сделок", fmt.Sprintf("%d", data.DealCount)},
-		{"Средний П/У", formatFloat(data.AvgProfit)},
-		{"Средний П/У %", formatPercent(data.AvgProfitPercent)},
+		{"Количество сделок", formatNullableInt(data.DealCount)},
+		{"Средний П/У", formatNullableFloat(data.AvgProfit)},
+		{"Средний П/У %", formatNullablePercent(data.AvgProfitPercent)},
 		{";"},
-		{"Выиграно сделок", fmt.Sprintf("%d", data.WinCount)},
-		{"Выиграно %", formatPercent(data.WinPercent)},
-		{"Общая прибыль", formatFloat(data.TotalWinProfit)},
-		{"Средняя прибыль", formatFloat(data.AvgWinProfit)},
-		{"Средняя прибыль %", formatPercent(data.AvgWinPercent)},
-		{"Максимум подряд", fmt.Sprintf("%d", data.MaxConsecutiveWins)},
+		{"Выиграно сделок", formatNullableInt(data.WinCount)},
+		{"Выиграно %", formatNullablePercent(data.WinPercent)},
+		{"Общая прибыль", formatNullableFloat(data.TotalWinProfit)},
+		{"Средняя прибыль", formatNullableFloat(data.AvgWinProfit)},
+		{"Средняя прибыль %", formatNullablePercent(data.AvgWinPercent)},
+		{"Максимум подряд", formatNullableInt(data.MaxConsecutiveWins)},
 		{";"},
-		{"Убыточных сделок", fmt.Sprintf("%d", data.LoseCount)},
-		{"Убыточно %", formatPercent(data.LosePercent)},
-		{"Общий убыток", formatFloat(data.TotalLoss)},
-		{"Средний убыток", formatFloat(data.AvgLoss)},
-		{"Средний убыток %", formatPercent(data.AvgLossPercent)},
-		{"Максимум подряд", fmt.Sprintf("%d", data.MaxConsecutiveLosses)},
+		{"Убыточных сделок", formatNullableInt(data.LoseCount)},
+		{"Убыточно %", formatNullablePercent(data.LosePercent)},
+		{"Общий убыток", formatNullableFloat(data.TotalLoss)},
+		{"Средний убыток", formatNullableFloat(data.AvgLoss)},
+		{"Средний убыток %", formatNullablePercent(data.AvgLossPercent)},
+		{"Максимум подряд", formatNullableInt(data.MaxConsecutiveLosses)},
 		{";"},
-		{"Макс. просадка (peak-to-trough)", formatFloat(data.MaxDrawdown)},
-		{"День макс. просадки", formatDate(data.MaxDrawdownDate)},
-		{"Макс. просадка %", formatPercent(data.MaxDrawdownPercent)},
-		{"Макс. убыток по сделке", formatFloat(data.FixedMaxDrawdown)},
-		{"Макс. убыток по сделке %", formatPercent(data.FixedMaxDrawdownPercent)},
-		{"День макс. убытка", formatDate(data.FixedMaxDrawdownDate)},
+		{"Макс. просадка (peak-to-trough)", formatNullableFloat(data.MaxDrawdown)},
+		{"День макс. просадки", formatNullableDate(data.MaxDrawdownDate)},
+		{"Макс. просадка %", formatNullablePercent(data.MaxDrawdownPercent)},
+		{"Макс. убыток по сделке", formatNullableFloat(data.FixedMaxDrawdown)},
+		{"Макс. убыток по сделке %", formatNullablePercent(data.FixedMaxDrawdownPercent)},
+		{"День макс. убытка", formatNullableDate(data.FixedMaxDrawdownDate)},
 		{";"},
-		{"Профит фактор", formatFloat(data.ProfitFactor)},
-		{"Фактор восстановления", formatFloat(data.RecoveryFactor)},
-		{"Фикс. Фактор восст.", formatFloat(data.FixedRecoveryFactor)},
-		{"Коэф. выигрыша", formatFloat(data.WinRate)},
-		{"Коэф. Шарпа", formatFloat(data.SharpeRatio)},
-		{"Коэф. Сортино", formatFloat(data.SortinoRatio)},
+		{"Профит фактор", formatNullableFloat(data.ProfitFactor)},
+		{"Фактор восстановления", formatNullableFloat(data.RecoveryFactor)},
+		{"Фикс. Фактор восст.", formatNullableFloat(data.FixedRecoveryFactor)},
+		{"Коэф. выигрыша", formatNullableFloat(data.PayoffRatio)},
+		{"Коэф. Шарпа", formatNullableFloat(data.SharpeRatio)},
+		{"Коэф. Сортино", formatNullableFloat(data.SortinoRatio)},
+		{"Среднее число баров", formatNullableFloat(data.AvgBars)},
+		{"Медиана баров", formatNullableFloat(data.MedianBars)},
+		{"Минимум баров", formatNullableInt(data.MinBars)},
+		{"Максимум баров", formatNullableInt(data.MaxBars)},
+		{"Среднее баров выигрыша", formatNullableFloat(data.AvgWinBars)},
+		{"Среднее баров убытка", formatNullableFloat(data.AvgLossBars)},
+		{"Безубыточных сделок", formatNullableInt(data.BreakEvenCount)},
+		{"Безубыточно %", formatNullablePercent(data.BreakEvenPercent)},
+		{"Коэф. Калмара", formatNullableFloat(data.CalmarRatio)},
+		{"Отношение числа выигрышей к убыткам", formatNullableFloat(data.WinLossRatio)},
+		{"Максимальная к средней прибыли", formatNullableFloat(data.MaxWinToAvgWin)},
+		{"Средний MFE", formatNullableFloat(data.AvgMFE)},
+		{"Средний MAE", formatNullableFloat(data.AvgMAE)},
+		{"Доля прибыли, потерянная худшей серией", formatNullableFloat(data.ConsecutiveLossDrag)},
+		{"Максимальный период просадки, дни", formatNullableInt(data.MaxDrawdownPeriodDays)},
+		{"Начало периода просадки", formatNullableDate(data.MaxDrawdownPeriodStart)},
+		{"Конец периода просадки", formatNullableDate(data.MaxDrawdownPeriodEnd)},
+		{"Стандартное отклонение", formatNullableFloat(data.StdDev)},
+		{"Отклонение отрицательных доходностей", formatNullableFloat(data.StdNegativeDev)},
+		{"Полуотклонение", formatNullableFloat(data.Semideviation)},
+		{"Верхнее полуотклонение", formatNullableFloat(data.UpsideSemideviation)},
+		{"Нижнее полуотклонение", formatNullableFloat(data.DownsideSemideviation)},
+		{"Стабильность отклонений", formatNullableFloat(data.DeviationStability)},
 	}
 }
 
@@ -328,7 +308,7 @@ func convertDealListReportToTyped(rawReport RawReport) *store.DealListReportData
 	// Пропускаем заголовок
 	for i := 1; i < len(rawReport); i++ {
 		row := rawReport[i]
-		if len(row) < 20 {
+		if len(row) < 21 {
 			continue
 		}
 
@@ -408,7 +388,7 @@ func parseDate(s string) time.Time {
 func parsePercent(s string) float64 {
 	s = strings.ReplaceAll(s, "%", "")
 	s = strings.ReplaceAll(s, " ", "")
-	return parseFloat(s)
+	return parseFloat(strings.ReplaceAll(s, ",", ".")) / 100
 }
 
 // parseDailyValues parses daily values from string format ": val1%, val2%, ..."
@@ -426,8 +406,33 @@ func parseDailyValues(s string) []float64 {
 	for _, p := range parts {
 		p = strings.TrimSuffix(p, "%")
 		p = strings.ReplaceAll(p, ",", ".")
-		result = append(result, parseFloat(p))
+		result = append(result, parseFloat(p)/100)
 	}
 
 	return result
+}
+
+func formatNullableFloat(value *float64) string {
+	if value == nil {
+		return "N/A"
+	}
+	return formatFloat(*value)
+}
+func formatNullablePercent(value *float64) string {
+	if value == nil {
+		return "N/A"
+	}
+	return formatPercent(*value)
+}
+func formatNullableInt(value *int) string {
+	if value == nil {
+		return "N/A"
+	}
+	return fmt.Sprintf("%d", *value)
+}
+func formatNullableDate(value *time.Time) string {
+	if value == nil {
+		return "N/A"
+	}
+	return formatDate(*value)
 }

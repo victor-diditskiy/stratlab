@@ -8,8 +8,9 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
 )
 
-// sortedDeals сортирует сделки по дате входа (ASC) без копирования
-func sortedDeals(deals []*deals.Deal) []*deals.Deal {
+// sortedDeals сортирует копию списка по дате входа (ASC).
+func sortedDeals(list []*deals.Deal) []*deals.Deal {
+	deals := append([]*deals.Deal(nil), list...)
 	sort.SliceStable(deals, func(i, j int) bool {
 		return deals[i].InDate.Before(deals[j].InDate)
 	})
@@ -23,13 +24,16 @@ type DealListReportConfig struct {
 // formatDailyPercentSlice форматирует массив значений в проценты от цены входа
 // Пример: []float64{4.5, 6.7, -3.0} при inPrice=100 -> "4,5%, 6,7%, -3,0%"
 func formatDailyPercentSlice(values []float64, inPrice float64) string {
-	if len(values) == 0 || inPrice <= 0 {
+	if inPrice <= 0 {
+		return "N/A"
+	}
+	if len(values) == 0 {
 		return ""
 	}
 
 	parts := make([]string, len(values))
 	for i, v := range values {
-		percent := v / inPrice * 100
+		percent := v / inPrice
 		parts[i] = formatPercent(percent)
 	}
 
@@ -42,7 +46,13 @@ func (g *ReportGenerator) generateDealListReport(config *DealListReportConfig) (
 		return nil, fmt.Errorf("config is nil")
 	}
 
-	// Сортировка сделок по дате входа (ASC) без копирования
+	for i, deal := range config.DealList {
+		if deal == nil {
+			return nil, fmt.Errorf("nil deal at %d", i)
+		}
+	}
+
+	// Сортировка копии сохраняет ordinal и порядок исходного результата.
 	sortedDeals := sortedDeals(config.DealList)
 
 	// Заголовок

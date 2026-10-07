@@ -1,6 +1,7 @@
 package report
 
 import (
+	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"strings"
 	"testing"
 	"time"
@@ -60,8 +61,8 @@ func TestGenerateBatchReport_Values(t *testing.T) {
 
 	batchConfig := &GeneralBatchReportConfig{
 		Batches: []GeneralBatchReportItem{
-			{Code: "app=0.5,kp=0", DealList: dealsBatch1},
-			{Code: "app=0.5,kp=1", DealList: dealsBatch2},
+			{Context: t67BatchContext(), Code: "app=0.5,kp=0", DealList: dealsBatch1},
+			{Context: t67BatchContext(), Code: "app=0.5,kp=1", DealList: dealsBatch2},
 		},
 	}
 
@@ -182,6 +183,8 @@ func TestGenerateBatchReport_LossDeals(t *testing.T) {
 		{
 			Ticker:     "SBER",
 			Type:       deals.LongType,
+			InDate:     time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
+			OutDate:    time.Date(2025, 1, 5, 0, 0, 0, 0, time.UTC),
 			Profit:     -500,
 			ProfitRel:  -0.005,
 			Commission: 10,
@@ -189,6 +192,8 @@ func TestGenerateBatchReport_LossDeals(t *testing.T) {
 		{
 			Ticker:     "GAZP",
 			Type:       deals.LongType,
+			InDate:     time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
+			OutDate:    time.Date(2025, 1, 5, 0, 0, 0, 0, time.UTC),
 			Profit:     300,
 			ProfitRel:  0.003,
 			Commission: 10,
@@ -197,7 +202,7 @@ func TestGenerateBatchReport_LossDeals(t *testing.T) {
 
 	batchConfig := &GeneralBatchReportConfig{
 		Batches: []GeneralBatchReportItem{
-			{Code: "test", DealList: dealsBatch},
+			{Context: t67BatchContext(), Code: "test", DealList: dealsBatch},
 		},
 	}
 
@@ -253,6 +258,8 @@ func TestGenerateBatchReport_AllMetricsPresent(t *testing.T) {
 		{
 			Ticker:     "SBER",
 			Type:       deals.LongType,
+			InDate:     time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
+			OutDate:    time.Date(2025, 1, 5, 0, 0, 0, 0, time.UTC),
 			Profit:     1000,
 			ProfitRel:  0.01,
 			MFE:        1500,
@@ -265,7 +272,7 @@ func TestGenerateBatchReport_AllMetricsPresent(t *testing.T) {
 
 	batchConfig := &GeneralBatchReportConfig{
 		Batches: []GeneralBatchReportItem{
-			{Code: "test", DealList: dealsBatch},
+			{Context: t67BatchContext(), Code: "test", DealList: dealsBatch},
 		},
 	}
 
@@ -350,7 +357,7 @@ func TestGenerateBatchReport_EmptyDealList(t *testing.T) {
 
 	batchConfig := &GeneralBatchReportConfig{
 		Batches: []GeneralBatchReportItem{
-			{Code: "app=0.5", DealList: []*deals.Deal{}},
+			{Context: t67BatchContext(), Code: "app=0.5", DealList: []*deals.Deal{}},
 		},
 	}
 
@@ -392,3 +399,39 @@ func TestGenerateBatchReport_EmptyDealList(t *testing.T) {
 	}
 }
 
+func t67BatchContext() *store.MetricsContext {
+	from := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	to := from.AddDate(1, 0, 0)
+	capital, rate := 100000.0, 0.0
+	calendar := make([]time.Time, 10)
+	for i := range calendar {
+		calendar[i] = from.AddDate(0, 0, i)
+	}
+	return &store.MetricsContext{Version: store.MetricsContractV1, StartCapital: &capital, RiskFreeRate: &rate, From: &from, To: &to, Calendar: &store.MetricCalendar{Source: "fixture", Dates: calendar}}
+}
+
+func TestT67BatchRequiresOwnContext(t *testing.T) {
+	gen := NewReportGenerator(nil)
+	_, err := gen.GenerateBatchReport(&GeneralBatchReportConfig{Batches: []GeneralBatchReportItem{{Code: "missing"}}})
+	if err == nil {
+		t.Fatal("missing per-item context must fail")
+	}
+	first, second := t67BatchContext(), t67BatchContext()
+	*second.StartCapital = 200000
+	list := []*deals.Deal{{InDate: *first.From, OutDate: *first.From, Profit: 1000}}
+	raw, err := gen.GenerateBatchReport(&GeneralBatchReportConfig{Batches: []GeneralBatchReportItem{
+		{Code: "first", Context: first, DealList: list}, {Code: "second", Context: second, DealList: list},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range raw {
+		if row[0] == "Чистый П/У %" {
+			if row[1] != "+1,000%" || row[2] != "+0,500%" {
+				t.Fatalf("per-item capital lost: %v", row)
+			}
+			return
+		}
+	}
+	t.Fatal("profit row missing")
+}

@@ -2,6 +2,7 @@ package report
 
 import (
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
@@ -12,6 +13,8 @@ import (
 type CapitalReportConfig struct {
 	DealList     []*deals.Deal
 	StartCapital float64
+	From         time.Time
+	To           time.Time
 	TradingDates []time.Time // Торговые даты периода
 }
 
@@ -25,39 +28,29 @@ func (g *ReportGenerator) generateCapitalReport(config *CapitalReportConfig) (*s
 		CapitalCurve: make([]store.CapitalPoint, 0),
 	}
 
-	if len(config.DealList) == 0 {
-		return capitalReport, nil
+	if !config.To.After(config.From) {
+		return nil, fmt.Errorf("report end must be after start")
 	}
-
-	// Построение кривой капитала
-	capitalPoints := statistic.BuildCapitalCurve(config.DealList, config.StartCapital, config.TradingDates)
-
-	var prevCapital float64
-	firstCapital := config.StartCapital
-
-	for i, cp := range capitalPoints {
-		var profitRub, profitPercent float64
-
-		if i == 0 {
-			prevCapital = firstCapital
+	points, err := statistic.BuildCanonicalCapitalCurve(config.DealList, config.StartCapital, config.TradingDates, config.From, config.To)
+	if err != nil {
+		return nil, err
+	}
+	previous := config.StartCapital
+	for _, cp := range points {
+		profit := cp.Capital - previous
+		point := store.CapitalPoint{Date: cp.Date, Capital: cp.Capital, ProfitRub: profit}
+		if previous > 0 {
+			fraction := profit / previous
+			if math.IsNaN(fraction) || math.IsInf(fraction, 0) {
+				point.UnavailableReason = "non_finite_result"
+			} else {
+				point.ProfitPercent = &fraction
+			}
+		} else {
+			point.UnavailableReason = "invalid_equity"
 		}
-
-		profitRub = cp.Capital - prevCapital
-		if prevCapital != 0 {
-			profitPercent = (profitRub / prevCapital) * 100
-		}
-
-		point := store.CapitalPoint{
-			Date:          cp.Date,
-			Capital:       cp.Capital,
-			ProfitRub:     profitRub,
-			ProfitPercent: profitPercent,
-		}
-
 		capitalReport.CapitalCurve = append(capitalReport.CapitalCurve, point)
-
-		prevCapital = cp.Capital
+		previous = cp.Capital
 	}
-
 	return capitalReport, nil
 }

@@ -1,6 +1,8 @@
 package report
 
 import (
+	"fmt"
+	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
 )
 
@@ -9,6 +11,8 @@ type GeneralBatchReportConfig struct {
 }
 
 type GeneralBatchReportItem struct {
+	Data     *store.GeneralReportData // Сохранённая canonical проекция при отсутствии persisted facts.
+	Context  *store.MetricsContext
 	Code     string
 	DealList []*deals.Deal
 }
@@ -33,7 +37,25 @@ func (g *ReportGenerator) generateGeneralBatchReport(config *GeneralBatchReportC
 	header := []string{""}
 	var generalReports []RawReport
 	for _, batch := range config.Batches {
-		generalData, err := g.generateGeneralReport(&GeneralReportConfig{DealList: batch.DealList})
+		if batch.Data != nil {
+			header = append(header, batch.Code)
+			generalReports = append(generalReports, generalReportToRaw(batch.Data))
+			continue
+		}
+		if batch.Context == nil {
+			return nil, fmt.Errorf("batch %q: metric context is required", batch.Code)
+		}
+		if err := batch.Context.Validate(); err != nil {
+			return nil, fmt.Errorf("batch %q: %w", batch.Code, err)
+		}
+		if batch.Context.Calendar == nil {
+			return nil, fmt.Errorf("batch %q: calendar is required", batch.Code)
+		}
+		generalData, err := g.generateGeneralReport(&GeneralReportConfig{
+			DealList: batch.DealList, StartCapital: *batch.Context.StartCapital,
+			From: *batch.Context.From, To: *batch.Context.To, RiskFreeRate: batch.Context.RiskFreeRate,
+			TradingDates: batch.Context.Calendar.Dates,
+		})
 		if err != nil {
 			return nil, err
 		}

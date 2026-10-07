@@ -10,7 +10,6 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
 )
 
-
 func TestFormatFloat(t *testing.T) {
 	tests := []struct {
 		input    float64
@@ -35,8 +34,8 @@ func TestFormatPercent(t *testing.T) {
 		input    float64
 		expected string
 	}{
-		{10.5, "+10,500%"},
-		{-3.2, "-3,200%"},
+		{0.105, "+10,500%"},
+		{-0.032, "-3,200%"},
 		{0.0, "0,000%"},
 	}
 
@@ -91,7 +90,11 @@ func TestGenerateV2_GeneralReportOnly(t *testing.T) {
 	genConfig := &GeneratorConfig{
 		GeneralReportConfig: &GeneralReportConfig{DealList: testDeals},
 		Datetime:            dt,
+		RiskFreeRate:        t67ReportRate(0),
 		StartCapital:        100000,
+		From:                time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
+		To:                  time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		TradingDates:        []time.Time{time.Date(2025, 1, 5, 0, 0, 0, 0, time.UTC)},
 	}
 
 	err := gen.GenerateV2(context.Background(), "test_ts", genConfig)
@@ -134,7 +137,11 @@ func TestGenerateV2_CapitalReportOnly(t *testing.T) {
 	genConfig := &GeneratorConfig{
 		CapitalReportConfig: &CapitalReportConfig{DealList: testDeals},
 		Datetime:            dt,
+		RiskFreeRate:        t67ReportRate(0),
 		StartCapital:        100000,
+		From:                time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
+		To:                  time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		TradingDates:        []time.Time{time.Date(2025, 1, 5, 0, 0, 0, 0, time.UTC)},
 	}
 
 	err := gen.GenerateV2(context.Background(), "test_ts", genConfig)
@@ -179,7 +186,11 @@ func TestGenerateV2_AllReports(t *testing.T) {
 		CapitalReportConfig:       &CapitalReportConfig{DealList: testDeals},
 		DivDispersionReportConfig: nil, // nil to test it doesn't fail
 		Datetime:                  dt,
+		RiskFreeRate:              t67ReportRate(0),
 		StartCapital:              100000,
+		From:                      time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
+		To:                        time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		TradingDates:              []time.Time{time.Date(2025, 1, 5, 0, 0, 0, 0, time.UTC)},
 	}
 
 	err := gen.GenerateV2(context.Background(), "test_ts", genConfig)
@@ -382,7 +393,11 @@ func TestGenerateV2_DealListReport(t *testing.T) {
 	genConfig := &GeneratorConfig{
 		DealListReportConfig: &DealListReportConfig{DealList: testDeals},
 		Datetime:             dt,
+		RiskFreeRate:         t67ReportRate(0),
 		StartCapital:         100000,
+		From:                 time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
+		To:                   time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		TradingDates:         []time.Time{time.Date(2025, 1, 5, 0, 0, 0, 0, time.UTC)},
 	}
 
 	err := gen.GenerateV2(context.Background(), "test_ts", genConfig)
@@ -462,3 +477,5 @@ func TestGenerateDealListReport_NilConfig(t *testing.T) {
 		t.Error("expected error for nil config")
 	}
 }
+
+func t67ReportRate(value float64) *float64 { return &value }
