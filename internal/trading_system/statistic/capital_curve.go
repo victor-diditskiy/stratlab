@@ -1,11 +1,73 @@
 package statistic
 
 import (
+	"fmt"
 	"sort"
 	"time"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
 )
+
+// CanonicalTradingDays нормализует полный календарь источника в уникальные UTC дни.
+// Интервал включителен; nil означает отсутствие календаря, пустой slice — известный N=0.
+func CanonicalTradingDays(dates []time.Time, from, to time.Time) ([]time.Time, error) {
+	if dates == nil {
+		return nil, fmt.Errorf("missing trading calendar")
+	}
+	if to.Before(from) {
+		return nil, fmt.Errorf("calendar interval is reversed")
+	}
+	first, last := from.UTC().Truncate(24*time.Hour), to.UTC().Truncate(24*time.Hour)
+	unique := make(map[time.Time]struct{}, len(dates))
+	for _, date := range dates {
+		day := date.UTC().Truncate(24 * time.Hour)
+		if !day.Before(first) && !day.After(last) {
+			unique[day] = struct{}{}
+		}
+	}
+	result := make([]time.Time, 0, len(unique))
+	for day := range unique {
+		result = append(result, day)
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].Before(result[j]) })
+	return result, nil
+}
+
+// BuildCanonicalCapitalCurve строит realized equity только по календарю источника.
+// Исходные сделки и календарь не сортируются на месте; fallback по OutDate отсутствует.
+func BuildCanonicalCapitalCurve(dealList []*deals.Deal, startCapital float64, tradingDates []time.Time, from, to time.Time) ([]CapitalPoint, error) {
+	if !finiteMetric(startCapital) || startCapital <= 0 {
+		return nil, fmt.Errorf("initial capital must be finite and positive")
+	}
+	days, err := CanonicalTradingDays(tradingDates, from, to)
+	if err != nil {
+		return nil, err
+	}
+	ordered := append([]*deals.Deal(nil), dealList...)
+	for i, deal := range ordered {
+		if deal == nil || !finiteMetric(deal.Profit) {
+			return nil, fmt.Errorf("invalid profit in deal %d", i)
+		}
+		if deal.OutDate.Before(deal.InDate) {
+			return nil, fmt.Errorf("deal %d exits before entry", i)
+		}
+	}
+	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].OutDate.Before(ordered[j].OutDate) })
+	result := make([]CapitalPoint, 0, len(days))
+	capital := startCapital
+	next := 0
+	for _, day := range days {
+		for next < len(ordered) && !ordered[next].OutDate.UTC().Truncate(24*time.Hour).After(day) {
+			capital += ordered[next].Profit
+			if !finiteMetric(capital) {
+				return nil, fmt.Errorf("non-finite equity on %s", day.Format(time.DateOnly))
+			}
+			next++
+		}
+		result = append(result, CapitalPoint{Date: day, Capital: capital})
+	}
+	return result, nil
+}
 
 // BuildCapitalCurve строит кривую капитала с точкой на каждую торговую дату.
 // Для каждой даты из tradingDates вычисляется капитал: startCapital + сумма Profit всех сделок,
