@@ -15,6 +15,7 @@ func TestGetIdempotencyKey(t *testing.T) {
 		name        string
 		config      interface{}
 		expectedKey string
+		expectedErr bool
 	}{
 		{
 			name:        "nil config",
@@ -22,15 +23,20 @@ func TestGetIdempotencyKey(t *testing.T) {
 			expectedKey: "",
 		},
 		{
-			name:        "struct without GenerateKey method",
+			name:        "config without required metrics rate is rejected",
 			config:      &SimpleConfig{},
 			expectedKey: "",
+			expectedErr: true,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			key, _, err := getIdempotencyKey(tt.config)
+			if tt.expectedErr {
+				require.Error(t, err)
+				return
+			}
 			require.NoError(t, err)
 			if tt.expectedKey != "" {
 				assert.NotEmpty(t, key)

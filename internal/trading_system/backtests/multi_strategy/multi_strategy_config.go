@@ -4,14 +4,28 @@ import (
 	"fmt"
 	"gopkg.in/yaml.v3"
 	"os"
+	"time"
+
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
 )
 
 // MultiStrategyConfig конфигурация MultiStrategyTS.
 // Содержит только капитал и список executionIDs для объединения.
 type MultiStrategyConfig struct {
-	StartCapital       float64  `yaml:"start_capital"`
-	AbsoluteCommission *float64 `yaml:"absolute_commission"` // абсолютная комиссия за контракт
-	ExecutionIDs       []string `yaml:"execution_ids"`
+	StartCapital       float64    `yaml:"start_capital"`
+	RiskFreeRate       *float64   `yaml:"risk_free_rate" scenario:"name=risk_free_rate,type=float64"`
+	DateFrom           *time.Time `yaml:"date_from" scenario:"name=date_from,type=time.Time"`
+	DateTo             *time.Time `yaml:"date_to" scenario:"name=date_to,type=time.Time"`
+	AbsoluteCommission *float64   `yaml:"absolute_commission"` // абсолютная комиссия за контракт
+	ExecutionIDs       []string   `yaml:"execution_ids"`
+}
+
+func (c *MultiStrategyConfig) ReportMetricsConfig() trading_system.MetricsConfigValues {
+	if c == nil {
+		return trading_system.MetricsConfigValues{}
+	}
+	capital := c.StartCapital
+	return trading_system.MetricsConfigValues{RiskFreeRate: c.RiskFreeRate, StartCapital: &capital, From: c.DateFrom, To: c.DateTo}
 }
 
 // Validate проверяет корректность конфига

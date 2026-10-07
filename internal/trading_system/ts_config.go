@@ -21,13 +21,16 @@ type SimpleConfig struct {
 	DateTo   *time.Time `yaml:"date_to" scenario:"name=date_to,type=time.Time"`     // Дата окончания прогона
 
 	// Общие настройки
-	CommissionRate        *float64 `yaml:"commission_rate" scenario:"name=commission_rate,type=float64"`         // относительная комиссия в % (1.0 = 100%)
+	CommissionRate        *float64 `yaml:"commission_rate" scenario:"name=commission_rate,type=float64"` // относительная комиссия в % (1.0 = 100%)
+	StartCapital          *float64 `yaml:"start_capital" scenario:"name=start_capital,type=float64"`
+	RiskFreeRate          *float64 `yaml:"risk_free_rate" scenario:"name=risk_free_rate,type=float64"`
 	AbsoluteCommission    *float64 `yaml:"absolute_commission" scenario:"name=absolute_commission,type=float64"` // абсолютная комиссия за акцию
 	Size                  int64    `yaml:"size" scenario:"name=size,type=int64"`                                 // размер позиции в акциях
 	DealType              string   `yaml:"deal_type"`                                                            // "long" или "short"
 	RebalanceDays         int      `yaml:"rebalance_days" scenario:"name=rebalance_days,type=int"`               // интервал перебалансировки в днях
 	EnableSavingDeals     bool     `yaml:"enable_saving_deals"`                                                  // Сохранять сделки в БД
 	EnableSavingExecution bool     `yaml:"enable_saving_execution"`                                              // Сохранять executions в БД
+	IdempotencyKey        []string `yaml:"idempotencyKey"`
 
 	// Настройки SimpleTS
 	Tickers []string `yaml:"tickers"` // Список тикеров для торговли
@@ -71,10 +74,11 @@ type MomentumConfig struct {
 	EnableSlippage        bool     `yaml:"enable_slippage"`                                                      // Включить расчёт проскальзывания
 	EnableSavingDeals     bool     `yaml:"enable_saving_deals"`                                                  // Сохранять сделки в БД
 	EnableSavingExecution bool     `yaml:"enable_saving_execution"`                                              // Сохранять executions в БД
-	Size                  int64    `yaml:"size" scenario:"name=size,type=int64"`                                 // размер позиции в акциях
-	DealType              string   `yaml:"deal_type"`                                                            // "long" или "short"
-	RebalanceDays         int      `yaml:"rebalance_days" scenario:"name=rebalance_days,type=int"`               // интервал перебалансировки в днях
-	RiskFreeRate          *float64 `yaml:"risk_free_rate" scenario:"name=risk_free_rate,type=float64"`           // Безрисковая ставка (например, 0.10 = 10%)
+	IdempotencyKey        []string `yaml:"idempotencyKey"`
+	Size                  int64    `yaml:"size" scenario:"name=size,type=int64"`                       // размер позиции в акциях
+	DealType              string   `yaml:"deal_type"`                                                  // "long" или "short"
+	RebalanceDays         int      `yaml:"rebalance_days" scenario:"name=rebalance_days,type=int"`     // интервал перебалансировки в днях
+	RiskFreeRate          *float64 `yaml:"risk_free_rate" scenario:"name=risk_free_rate,type=float64"` // Безрисковая ставка (например, 0.10 = 10%)
 
 	// Настройки Momentum
 	MomentumRatio       string   `yaml:"momentum_ratio"`                                                     // "5/50", "10/100", "20/200"
@@ -131,7 +135,8 @@ type DivFarmingConfig struct {
 	DateTo   time.Time `yaml:"date_to" scenario:"name=date_to,type=time.Time"`     // Дата окончания прогона
 
 	// Общие настройки
-	StartCapital               *float64 `yaml:"start_capital" scenario:"name=start_capital,type=float64"`                              // начальный капитал в рублях
+	StartCapital               *float64 `yaml:"start_capital" scenario:"name=start_capital,type=float64"` // начальный капитал в рублях
+	RiskFreeRate               *float64 `yaml:"risk_free_rate" scenario:"name=risk_free_rate,type=float64"`
 	CommissionRate             *float64 `yaml:"commission_rate" scenario:"name=commission_rate,type=float64"`                          // относительная комиссия в % (1.0 = 100%)
 	AbsoluteCommission         *float64 `yaml:"absolute_commission" scenario:"name=absolute_commission,type=float64"`                  // абсолютная комиссия за акцию
 	MarginCommissionRate       *float64 `yaml:"margin_commission_rate" scenario:"name=margin_commission_rate,type=float64"`            // годовая маржинальная комиссия в % (1.0 = 100%)
@@ -261,6 +266,46 @@ func (c *DivFarmingConfig) GenerateKey() (string, map[string]interface{}, error)
 	return strings.Join(parts, ";"), nil, nil
 }
 
+// GenerateKey реализует единый контракт ключа для SimpleConfig.
+func (c *SimpleConfig) GenerateKey() (string, map[string]interface{}, error) {
+	if c == nil {
+		return "", nil, fmt.Errorf("config is nil")
+	}
+	return generateConfigKey(c, c.IdempotencyKey)
+}
+
+// GenerateKey реализует единый контракт ключа для MomentumConfig.
+func (c *MomentumConfig) GenerateKey() (string, map[string]interface{}, error) {
+	if c == nil {
+		return "", nil, fmt.Errorf("config is nil")
+	}
+	return generateConfigKey(c, c.IdempotencyKey)
+}
+
+func generateConfigKey(config interface{}, fields []string) (string, map[string]interface{}, error) {
+	if config == nil {
+		return "", nil, fmt.Errorf("config is nil")
+	}
+	if len(fields) == 0 {
+		return "", nil, nil
+	}
+	parts := make([]string, 0, len(fields))
+	params := make(map[string]interface{}, len(fields))
+	for _, field := range fields {
+		value, err := getFieldValue(config, field)
+		if err != nil {
+			return "", nil, err
+		}
+		paramsValue, err := getFieldValueV2(config, field)
+		if err != nil {
+			return "", nil, err
+		}
+		parts = append(parts, field+"="+value)
+		params[field] = paramsValue
+	}
+	return strings.Join(parts, ";"), params, nil
+}
+
 // getFieldValue получает значение поля структуры по имени (с учётом вложенных структур через точку)
 // Использует yaml-теги для поиска полей (date_from -> DateFrom)
 func getFieldValue(obj interface{}, fieldPath string) (string, error) {
@@ -383,10 +428,11 @@ type FuturesSimpleConfig struct {
 	Label *string `yaml:"label" json:"label,omitempty" scenario:"name=label,type=string"`
 
 	// Общие настройки
-	InstrumentType        string  `yaml:"instrument_type" json:"instrument_type" scenario:"name=instrument_type,type=string"`                          // Тип инструмента
-	StartCapital          float64 `yaml:"start_capital" json:"start_capital" scenario:"name=start_capital,type=float64"`                               // начальный капитал
-	AbsoluteCommission    float64 `yaml:"absolute_commission" json:"absolute_commission" scenario:"name=absolute_commission,type=float64"`             // абсолютная комиссия за контракт
-	AllocationPerPosition float64 `yaml:"allocation_per_position" json:"allocation_per_position" scenario:"name=allocation_per_position,type=float64"` // аллокация на позицию
+	InstrumentType        string   `yaml:"instrument_type" json:"instrument_type" scenario:"name=instrument_type,type=string"` // Тип инструмента
+	StartCapital          float64  `yaml:"start_capital" json:"start_capital" scenario:"name=start_capital,type=float64"`      // начальный капитал
+	RiskFreeRate          *float64 `yaml:"risk_free_rate" json:"risk_free_rate,omitempty" scenario:"name=risk_free_rate,type=float64"`
+	AbsoluteCommission    float64  `yaml:"absolute_commission" json:"absolute_commission" scenario:"name=absolute_commission,type=float64"`             // абсолютная комиссия за контракт
+	AllocationPerPosition float64  `yaml:"allocation_per_position" json:"allocation_per_position" scenario:"name=allocation_per_position,type=float64"` // аллокация на позицию
 
 	// Период
 	DateFrom *time.Time `yaml:"date_from" json:"date_from,omitempty" scenario:"name=date_from,type=time.Time"` // начальная дата
@@ -403,36 +449,37 @@ type FuturesSimpleConfig struct {
 	ShortThreshold       float64 `yaml:"short_threshold" json:"short_threshold" scenario:"name=short_threshold,type=float64"`                      // порог для входа в short
 	ThresholdAlivePeriod int     `yaml:"threshold_alive_period" json:"threshold_alive_period" scenario:"name=threshold_alive_period,type=float64"` // период жизни порога
 
-	CloseBeforeWeekend bool     `yaml:"close_before_weekend" json:"close_before_weekend" scenario:"name=close_before_weekend,type=bool"`
+	CloseBeforeWeekend bool `yaml:"close_before_weekend" json:"close_before_weekend" scenario:"name=close_before_weekend,type=bool"`
 	// Досрочное закрытие перед неторговым днём: если на следующий календарный день торгов нет,
 	// закрываем сделку в это время (минуты от 00:00, напр. 1350 = 22:30). 0 — фича выключена.
-	CloseBeforeNonTradingDayTime int `yaml:"close_before_non_trading_day_time" json:"close_before_non_trading_day_time" scenario:"name=close_before_non_trading_day_time,type=int"`
+	CloseBeforeNonTradingDayTime int      `yaml:"close_before_non_trading_day_time" json:"close_before_non_trading_day_time" scenario:"name=close_before_non_trading_day_time,type=int"`
 	TakeProfit                   *float64 `yaml:"take_profit" json:"take_profit,omitempty" scenario:"name=take_profit,type=float64"` //
 	StopLoss                     *float64 `yaml:"stop_loss" json:"stop_loss,omitempty" scenario:"name=stop_loss,type=float64"`       //
 }
 
 func (c *FuturesSimpleConfig) Clone() *FuturesSimpleConfig {
 	return &FuturesSimpleConfig{
-		Version:               c.Version,
-		IdempotencyKey:        c.IdempotencyKey,
-		EnableSavingDeals:     c.EnableSavingDeals,
-		EnableSavingExecution: c.EnableSavingExecution,
-		InstrumentType:        c.InstrumentType,
-		StartCapital:          c.StartCapital,
-		AbsoluteCommission:    c.AbsoluteCommission,
-		AllocationPerPosition: c.AllocationPerPosition,
-		DateFrom:              c.DateFrom,
-		DateTo:                c.DateTo,
-		StartWindowTime:       c.StartWindowTime,
-		EndWindowTime:         c.EndWindowTime,
-		OpenDealTime:          c.OpenDealTime,
-		CloseDealTime:         c.CloseDealTime,
-		LongThreshold:         c.LongThreshold,
-		ShortThreshold:        c.ShortThreshold,
-		CloseBeforeWeekend:        c.CloseBeforeWeekend,
+		Version:                      c.Version,
+		IdempotencyKey:               c.IdempotencyKey,
+		EnableSavingDeals:            c.EnableSavingDeals,
+		EnableSavingExecution:        c.EnableSavingExecution,
+		InstrumentType:               c.InstrumentType,
+		StartCapital:                 c.StartCapital,
+		RiskFreeRate:                 c.RiskFreeRate,
+		AbsoluteCommission:           c.AbsoluteCommission,
+		AllocationPerPosition:        c.AllocationPerPosition,
+		DateFrom:                     c.DateFrom,
+		DateTo:                       c.DateTo,
+		StartWindowTime:              c.StartWindowTime,
+		EndWindowTime:                c.EndWindowTime,
+		OpenDealTime:                 c.OpenDealTime,
+		CloseDealTime:                c.CloseDealTime,
+		LongThreshold:                c.LongThreshold,
+		ShortThreshold:               c.ShortThreshold,
+		CloseBeforeWeekend:           c.CloseBeforeWeekend,
 		CloseBeforeNonTradingDayTime: c.CloseBeforeNonTradingDayTime,
-		TakeProfit:                  c.TakeProfit,
-		StopLoss:                    c.StopLoss,
+		TakeProfit:                   c.TakeProfit,
+		StopLoss:                     c.StopLoss,
 	}
 }
 
@@ -551,8 +598,9 @@ type FundIndexConfig struct {
 	EnableSavingExecution bool     `yaml:"enable_saving_execution"` // Сохранять executions в БД
 
 	// Общие настройки
-	InstrumentType        string   `yaml:"instrument_type"`                                                              // Тип инструмента
-	StartCapital          *float64 `yaml:"start_capital" scenario:"name=start_capital,type=float64"`                     // начальный капитал
+	InstrumentType        string   `yaml:"instrument_type"`                                          // Тип инструмента
+	StartCapital          *float64 `yaml:"start_capital" scenario:"name=start_capital,type=float64"` // начальный капитал
+	RiskFreeRate          *float64 `yaml:"risk_free_rate" scenario:"name=risk_free_rate,type=float64"`
 	AbsoluteCommission    *float64 `yaml:"absolute_commission" scenario:"name=absolute_commission,type=float64"`         // абсолютная комиссия за контракт
 	AllocationPerPosition *float64 `yaml:"allocation_per_position" scenario:"name=allocation_per_position,type=float64"` // аллокация на позицию
 
@@ -569,6 +617,7 @@ func (c *FundIndexConfig) Clone() *FundIndexConfig {
 		EnableSavingExecution: c.EnableSavingExecution,
 		InstrumentType:        c.InstrumentType,
 		StartCapital:          c.StartCapital,
+		RiskFreeRate:          c.RiskFreeRate,
 		AbsoluteCommission:    c.AbsoluteCommission,
 		AllocationPerPosition: c.AllocationPerPosition,
 		DateFrom:              c.DateFrom,
@@ -618,8 +667,9 @@ type TrendCheckConfig struct {
 	EnableSavingExecution bool     `yaml:"enable_saving_execution"` // Сохранять executions в БД
 
 	// Общие настройки
-	InstrumentType        string   `yaml:"instrument_type"`                                                              // Тип инструмента
-	StartCapital          *float64 `yaml:"start_capital" scenario:"name=start_capital,type=float64"`                     // начальный капитал
+	InstrumentType        string   `yaml:"instrument_type"`                                          // Тип инструмента
+	StartCapital          *float64 `yaml:"start_capital" scenario:"name=start_capital,type=float64"` // начальный капитал
+	RiskFreeRate          *float64 `yaml:"risk_free_rate" scenario:"name=risk_free_rate,type=float64"`
 	AbsoluteCommission    *float64 `yaml:"absolute_commission" scenario:"name=absolute_commission,type=float64"`         // абсолютная комиссия за контракт
 	AllocationPerPosition *float64 `yaml:"allocation_per_position" scenario:"name=allocation_per_position,type=float64"` // аллокация на позицию
 
@@ -645,6 +695,7 @@ func (c *TrendCheckConfig) Clone() *TrendCheckConfig {
 		EnableSavingExecution: c.EnableSavingExecution,
 		InstrumentType:        c.InstrumentType,
 		StartCapital:          c.StartCapital,
+		RiskFreeRate:          c.RiskFreeRate,
 		AbsoluteCommission:    c.AbsoluteCommission,
 		AllocationPerPosition: c.AllocationPerPosition,
 		DateFrom:              c.DateFrom,
