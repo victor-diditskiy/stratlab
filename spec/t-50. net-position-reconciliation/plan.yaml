@@ -1,12 +1,16 @@
 plan:
   name: "Единый account catch-up и typed read API"
   task_id: "t-50"
-  status: "ОДОБРЕН К РЕАЛИЗАЦИИ"
-  revision: 3
-  correction_cycle: "COR-001"
+  status: "COR-003 DELTA REVIEW REQUIRED"
+  revision: 5
+  correction_cycle: "COR-003"
   based_on: "verification.md#SPEC-005"
 
   integration_contracts:
+    - id: "T74-ORDER-IDENTITY"
+      owner: "t-74"
+      contract: "OrderID/OrderIdentityID — каноническая identity заявки; ExecID остаётся raw source-scoped context и не склеивается между операциями/источниками. GetOrders recovery отклоняет весь snapshot без OrderID до применения первой строки."
+      runtime_acceptance: "T-50 обязан соблюдать этот контракт в Order/Trade catch-up и coverage; проверки включены в VAL-SOURCE-ADAPTERS."
     - id: "T41-GENERATION-LIFECYCLE"
       owner: "t-41"
       contract: "Полная identity неизменна в пределах stream handle; t-50 принимает identity от владельца, fencing-ит старые результаты и требует catch-up плюс Account apply ack для текущей identity."
@@ -36,18 +40,23 @@ plan:
 
     VAL-SOURCE-ADAPTERS:
       level: task
-      ac_coverage: ["AC-EDGE-001", "AC-EDGE-002"]
-      check: "Целевые tests source/application adapters подтверждают incomplete при недоказуемой границе GetTrades и отказ/неполный исход для чужого либо неатрибутируемого факта; повторы проходят существующую идемпотентную обработку."
+      ac_coverage: ["AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-007"]
+      check: "Source/application adapters возвращают incomplete при непокрытом per-order fill и отказ/ошибку для чужого либо неатрибутируемого факта; GetOrders snapshot preflight-ится по canonical OrderID до применения и отклоняется без partial side effects при отсутствующем ID; ExecID не используется для cross-source attribution; повторы проходят существующую идемпотентную обработку."
 
     VAL-CATCHUP-JOINT:
       level: phase
       requires: ["task-2.1"]
       ac_coverage: ["AC-HAPPY-002", "AC-EDGE-003", "AC-ERR-001", "AC-EDGE-004"]
-      check: "Проверка контракта t-50 на fake broker и изолированной *_test БД: конкурентные process consumers дают одно чтение каждого источника; Order/Trade проходят существующие application boundaries с сохранённой attribution, replay не удваивает эффект; fake generation owner подаёт полную identity и переключает subscription generation — старый результат и Account frame не подтверждают readiness; отказ чтения/применения каждого источника и отсутствие Account apply ack закрывают readiness; contract fake targeted attempt query, работающий параллельно с bulk catch-up, сохраняет собственную account/attempt identity и outcome и не принимает bulk result. Эта проверка принимает только границы t-50; фактические runtime owner t-41 и resolver t-69 принимаются в своих задачах."
+      check: "Подтвердить process outcomes/readiness, replay и generation fencing на настоящих t-50 application boundaries. Для AC-EDGE-004 проверить caller path t-50: bulk catch-up не вызывает targeted resolver и не выдаёт attempt outcome; не использовать отдельную hardcoded goroutine как доказательство. Runtime targeted resolver и его race с bulk outcome проверяются только в t-69."
+
+    VAL-TRADE-COVERAGE:
+      level: task
+      ac_coverage: ["AC-HAPPY-002", "AC-EDGE-001"]
+      check: "Для удерживаемых позиций проверить по каждой известной атрибутированной заявке abs(sum(Trade.size)-filled_quantity) <= 0.0001*filled_quantity (t-34 tolerance 0.01%). Attribution основана на OrderIdentityID/canonical OrderID; source-scoped ExecID не используется как межисточниковый alias. SourceApplied только при parity всех ожидаемых fills; недобор/избыток, в том числе положительные trades при fill=0, неизвестная атрибуция/fill дают SourceIncomplete. Не использовать общий account total и не сравнивать фактический fill закрытия с planned position.size."
 
     VAL-FINAL:
       level: final
-      requires: ["VAL-ACCOUNT-READ", "VAL-COORDINATOR", "VAL-SOURCE-ADAPTERS", "VAL-CATCHUP-JOINT"]
+      requires: ["VAL-ACCOUNT-READ", "VAL-COORDINATOR", "VAL-SOURCE-ADAPTERS", "VAL-CATCHUP-JOINT", "VAL-TRADE-COVERAGE"]
       check: "go build ./...; итоговая сверка всех REQ/AC/CON, caller→DI→application paths, error/partial outcomes, persistence boundary и evidence актуальности по task_flow §6."
 
   phases:
@@ -96,8 +105,20 @@ plan:
             - "internal/di/*_test.go"
           depends_on: ["task-1.1", "task-1.2"]
           skills_to_load: ["core/code-style", "core/testing", "domain/trading-position", "domain/order-management", "domain/finam-grpc-client"]
-          ac_coverage: ["AC-HAPPY-002", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-ERR-001", "AC-EDGE-004"]
+          ac_coverage: ["AC-HAPPY-002", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-ERR-001", "AC-EDGE-004", "AC-EDGE-007"]
           validation: ["VAL-SOURCE-ADAPTERS"]
-      validation: ["VAL-CATCHUP-JOINT"]
+        - id: task-2.2
+          name: "Проверка Trade coverage по фактическим fills удерживаемых позиций"
+          artifact:
+            - "internal/di/robot_process.go"
+            - "internal/trading_robot/position/trade_recovery.go"
+            - "internal/trading_robot/position/shared.go"
+            - "internal/store/position_store.go"
+            - "internal/trading_robot/position/trade_recovery_db_test.go"
+          depends_on: ["task-2.1"]
+          skills_to_load: ["core/code-style", "domain/finam-grpc-client", "domain/trading-position"]
+          ac_coverage: ["AC-HAPPY-002", "AC-EDGE-001"]
+          validation: ["VAL-TRADE-COVERAGE"]
+      validation: ["VAL-CATCHUP-JOINT", "VAL-TRADE-COVERAGE"]
 
   final_validation: ["VAL-FINAL"]

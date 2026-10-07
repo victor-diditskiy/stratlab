@@ -1,7 +1,66 @@
 # Ревью постановки t-50
 
-Дата: 2026-10-05  
-Проверяемая версия: актуальная узкая постановка `spec/t-50. net-position-reconciliation/proposal.md`; объединённый прежний proposal сохранён в backlog-каталоге как история до переноса t-73.  
+## Проверка итогового решения — 2026-10-07 (COR-003 delta)
+
+### F-06 — T-50 не полностью соблюдал актуальный OrderID contract t-74
+
+- **Тип:** интеграционный дефект реализации и пробел требований, выявленный при обновлении t-50 на актуальный master.
+- **Доказательства:** t-74 `task.md` закрепляет `OrderID`/canonical `OrderIdentityID` как identity заявки, а `ExecID` — source-scoped operation context. В COR-002 `tradeMatchesKnownOrder` мог сопоставить `Trade.OrderID` с `KnownOrder.Ref.ExecID`, то есть склеить ID разных источников. Кроме того, t-74 требует отклонять весь `GetOrders` snapshot без `OrderID` до частичных мутаций; T-50 catch-up путь ранее применял строки последовательно и не делал такого preflight.
+- **Контрпример:** trade имеет `OrderID` равный operation `ExecID` другой заявки, а legacy fallback принимает его как coverage; либо валидная первая строка snapshot применяется до обнаружения второй строки без `OrderID`.
+- **Последствие / приоритет:** высокий для корректности attribution и fail-closed recovery; при неверной связи Trade coverage может подтвердить не ту заявку, а частичный snapshot может изменить позиции без успешного общего catch-up.
+- **Решение:** убрать ExecID fallback из Trade coverage; до первого application вызова валидировать весь GetOrders snapshot; отразить обе гарантии в REQ-010 / AC-EDGE-007 / CON-006 и validation plan.
+- **Владелец:** t-50 исполняет интеграционный контракт t-74; t-74 остаётся владельцем canonical identity semantics.
+- **Проверяемый сценарий:** два разных source-scoped ExecID не меняют attribution при одном canonical OrderID; смешанный snapshot с валидной строкой до строки без OrderID отклоняется без частичного apply и не открывает gate.
+- **Статус:** код и нормативная delta обновлены в COR-003; независимый SPEC-007 и обязательные validations ещё не выполнены.
+
+### F-01 — Production generation/readiness wiring отсутствует
+
+- **Тип / владелец:** интеграционная граница; runtime publisher, lifecycle и trigger принадлежат t-41.
+- **Доказательства:** t-50 adapter получения identity не имеет production caller; `AccountRecoveryReady` не является production health/readiness wiring. t-41 draft AC-REC-011 описывает эту обязанность и отдельную проверку.
+- **Решение:** не расширять t-50 кодом t-41. Оставить t-50 component contract и считать production readiness неподтверждённой до прохождения t-41 AC-REC-011.
+- **Статус:** граница подтверждена; runtime gate открыт в t-41.
+
+### F-02 — Trade catch-up production outcome недостижимо объявить успешным
+
+- **Тип:** source capability gap с fail-closed реализацией.
+- **Доказательства:** `GetTrades` принимает interval/limit; `TradesResponse` содержит только trades, без cursor, continuation token, snapshot boundary или completeness flag. Текущий reader ограничивает окно и лимит; process adapter возвращает `SourceIncomplete` после применения.
+- **Последствие:** корректное fail-closed поведение не даёт production readiness, требуемую REQ-007. Тестовый SourceApplied не доказывает, что production source когда-либо может выдать доказуемо полный результат.
+- **Исходное решение (отозвано 2026-10-07):** не ослаблять outcome; считать обязательным API/reader coverage boundary и блокировать успешный production catch-up без него. Пересмотр по существующему t-34 volume oracle приведён ниже.
+- **Владелец:** t-50 для корректности своего source adapter; upstream completeness capability — явная зависимость, ещё не назначенная другой задаче. Это не автоматически t-73.
+
+#### Пересмотр F-02 — 2026-10-07
+
+Предыдущее решение о блокере API cursor отозвано. t-34 уже задаёт объёмный критерий: сумма трейдов заявки сравнивается с её фактическим `filled_quantity` с допуском 0,01%; t-32 задаёт фактический fill открытия как размер закрытия. Поэтому t-50 может подтвердить coverage удерживаемых позиций через per-order volume parity, не полагаясь на pagination cursor. Partial opening сравнивается с фактическим fill; planned `position.size` остаётся диагностикой частичного входа. Эта граница не доказывает идентичность набора сделок при равных компенсирующих объёмах.
+
+- **Текущий статус:** реализация добавлена в `trade_recovery.go`/DI, account-wide held positions читаются из store; целевые поведенческие проверки PASS. Независимая повторная SPEC-006 проверка после устранения F01 и zero-fill edge case — PASS.
+
+Перепроверка SPEC-006-F01 выявила и закрыла implementation edge case: нулевой filled quantity теперь проходит только при известной identity и нулевой сумме связанных трейдов. В `TestDB_TradeCatchUpCoverageUsesPerOrderFills` добавлены сценарии нулевого fill без трейдов и с положительным Trade volume; первый complete, второй incomplete.
+
+### F-03 — Тест изоляции targeted query не проверяет production boundary
+
+- **Тип:** недостоверное validation evidence.
+- **Доказательства:** `TestT50BulkCatchUpDoesNotResolveTargetedAttemptQuery` использовал отдельную горутину с заранее заданным targeted result и не вызывал resolver/interface или production caller.
+- **Решение:** убрать его из PASS-доказательств t-50; t-69 проверяет собственный runtime resolver. В t-50 оставлять только утверждение, что bulk catch-up не выдаёт attempt outcome.
+- **Владелец:** t-50 — корректность собственного плана/evidence; t-69 — runtime resolver.
+
+### F-04 — Proposal содержал устаревшие TTL/gate требования
+
+- **Тип:** расхождение документации и владельцев решения.
+- **Доказательства:** proposal требовал t-50-owned `account_state_max_age`/open-gate, хотя requirements/constraints отдают policy/admission t-36 и код t-50 хранит evidence, а не admission policy.
+- **Исправление:** proposal уточнён: t-50 выдаёт receive/apply evidence; TTL/admission принадлежат t-36.
+
+### F-05 — Final verification не соответствует доказанному target tree
+
+- **Тип:** недостоверная фиксация результата.
+- **Доказательства:** отчёт ссылался на `SetSupervisorAlive` и архив исходного WIP, но archive не закреплял проверяемый текущий target HEAD; наличие локального unstaged метода не доказывает его присутствие в проверенном commit.
+- **Решение:** отозвать прежний COMPLETE/verdict и повторить финальную проверку именно целевого дерева после corrections.
+
+### Итог COR-002
+
+F-01 остаётся у t-41; production resolver F-03 — у t-69. F-02 исправлен по согласованному volume coverage из t-34: отсутствие API cursor больше не считается blocker; ограничения volume oracle и результат SPEC-006 отражены в status.
+
+Дата: 2026-10-05
+Проверяемая версия: актуальная узкая постановка `spec/t-50. net-position-reconciliation/proposal.md`; объединённый прежний proposal сохранён в backlog-каталоге как история до переноса t-73.
 Область: повторный цикл по account stream/reducer, order/trade recovery, typed read/freshness и связанным постановкам t-36, t-41 и t-73. R1–R6 ниже сохранены из предыдущего цикла; R7–R9 проверены по текущему коду, R10 — по межспецификационной согласованности. Тесты не запускались.
 
 ## Findings
@@ -52,9 +111,9 @@
 - **Доказательства:** `ReconcileFromTrades` выполняет одноразовое восстановление (`internal/trading_robot/position/trade_recovery.go`, строки 34–54); `GetTrades` ограничен окном и лимитом, по умолчанию 24 часа и 1000 строк (`internal/config/recovery.go`, `RecoveryConfig`). Proposal t-50 требует account/generation outcome и успешное применение фактов, но не задаёт доказательство отсутствия усечения/пропуска за пределами окна.
 - **Контрпример:** процесс не работал дольше 24 часов или в окне более 1000 сделок; RPC успешен, но часть сделок не вернулась. Catch-up может выглядеть успешным без полного восстановления фактов для сверки.
 - **Риск / приоритет:** высокий для восстановления и coverage watermark.
-- **Рекомендация:** уточнено в t-50: outcome успешен только при известной границе покрытия и отсутствии неразрешённого усечения; иначе он `incomplete` и не подтверждает readiness/net-сверку. Требуется определить поддерживаемый брокером способ пагинации/coverage либо явную границу доступности истории.
+- **Рекомендация (историческая):** исходное предложение требовало API boundary/cursor. Пересмотрено 2026-10-07: volume parity по каждой удерживаемой заявке применяется как допустимое evidence в согласованной границе t-34; pagination cursor не требуется для этого критерия.
 - **Проверяемый сценарий:** outage длиннее окна, ответ достигает лимита и API возвращает неполный диапазон — система не объявляет catch-up полным.
-- **Статус:** УТОЧНЕНО В T-50; реализуемость способа получения полного диапазона требует проверки API.
+- **Статус:** РЕШЕНО В COR-002; объёмная проверка внедрена. Ограничение равных компенсирующихся пропусков задокументировано; оно не опровергает принятый volume oracle.
 
 ### T50-R6 — Некорректная относительная ссылка на t-63
 

@@ -25,3 +25,44 @@ approval: "2026-10-06, пользователь: «проработай и вы�
 - Перед изменением порядка внешних зависимостей в плане и добавлением task handoff artifacts сохранён snapshot: `/private/tmp/t50-ordering-baseline/docs.tgz`, SHA-256 `3e1c117535ae56a68591b6f173e25fa191104301f870f3132db49df5f13c0283`.
 - Phase-2 contract evidence сохранено в `/private/tmp/t50-phase2-contract-validation-20261006.tgz`, SHA-256 `958c77057d27b876b6e62b1afef31b9905d01a3420fc047bb99db6ba52605ced`; `VAL-CATCHUP-JOINT` прошла.
 - Пользователь одобрил восстановление exporter API и устранение оставшихся compile blockers. `VAL-FINAL` PASS, все FIX VERIFIED; COR-001 закрыт по `T50-EV-FINAL-01`, `/private/tmp/t50-final-verified-20261006.tgz`, SHA-256 `fd87645bc9275f463ce60fe53094efb691dc1cae11eec4df2b8db8454041f542`.
+
+## COR-002 — исправление итоговых findings (CLOSED)
+
+```yaml
+cycle_id: COR-002
+state: CLOSED
+fixes: [FIX-004, FIX-005, FIX-006, FIX-007, FIX-008]
+scope: "Исправить документацию/evidence t-50 и собственные кодовые/validation дефекты по findings F-01…F-05; не переносить production lifecycle t-41 или resolver t-69 в t-50; Trade completeness доказывается per-order volume parity с фактическими fills удерживаемых позиций."
+approval: "2026-10-07, пользователь: «исправь все найденные проблемы — сначала документацию, потом код, следу task-flow»"
+```
+
+| FIX | Источник | Результат | Impact | Task/evidence | Статус |
+|---|---|---|---|---|---|
+| FIX-004 | F-02: production Trade source всегда `SourceIncomplete` | Подключить симметричный per-order volume coverage по удерживаемым позициям, включая нулевые fills, с t-34 tolerance 0,01%; не покрытый объём/неизвестные fills или identity остаются incomplete | REQ-003/007; отдельные ордера, partial fills, excess trades и отсутствие взаимозачёта | COR-002 task-2.2; SPEC-006 и `final-verification.md` | VERIFIED |
+| FIX-005 | F-03: targeted-query тест не вызывал production boundary | Удалён ложный PASS-тест; просмотр caller path подтвердил, что t-50 не вызывает targeted resolver и не выдаёт attempt outcome; runtime resolver проверяет t-69 | План/validation/evidence t-50; runtime t-69 вне scope | `internal/di/robot_process_account_catchup_test.go`; caller search | VERIFIED (граница t-50) |
+| FIX-006 | F-04: proposal расходился с t-36 policy/admission и текущим контрактом | Согласовать proposal: t-50 выдаёт freshness evidence, t-36 владеет TTL/admission; убрать статус BACKLOG/PROPOSAL из активной задачи | Документация t-50 | `proposal.md`; статическая сверка proposal/REQ/CON и ссылок | VERIFIED |
+| FIX-007 | F-05: final verification/evidence не привязаны к target tree | Отозвать прежнее COMPLETE; повторить проверки на текущем worktree и различить historical archive от текущего evidence | status/final evidence | `T50-EV-COR-002-02` в `status.md` | VERIFIED |
+| FIX-008 | F-01: production lifecycle wiring отсутствует | Не дублировать t-41 runtime работу; сохранить handoff и статус отдельного t-41 gate | Без изменения кода t-50; t-41 AC-REC-011 остаётся обязательным там | t-41 `integration-contract-t50.md` / AC-REC-011 | NO_CHANGE; owner confirmed |
+
+### Порядок COR-002
+
+1. Документационные изменения выполнены до code changes: proposal, review, status, final verification и plan.
+2. REQ/AC/CON уточнены в r6/r6/r5, чтобы зафиксировать t-34 volume oracle и границу held positions. Независимая SPEC-006 проверка выявила и помогла закрыть AC ambiguity; повторная SPEC-006 проверка подтвердила согласованность delta.
+3. Кодовая correction удаляет ложный targeted-query test. Для FIX-004 полнота определяется по фактическим fills удерживаемых позиций согласно t-34; отсутствие cursor само по себе не является blocker. `SourceIncomplete` сохраняется при непокрытом объёме или невозможности проверить ожидаемый fill/identity.
+4. SPEC-006-F01 исправлен и независимо перепроверен. Целевые checks, полная сборка и exact-worktree diff review закрыли FIX-004/007; итоговое evidence — `T50-EV-COR-002-02` в `status.md` и `final-verification.md`.
+
+## COR-003 — интеграция с актуальным master и t-74 identity contract (ACTIVE)
+
+```yaml
+cycle_id: COR-003
+state: ACTIVE
+fixes: [FIX-009]
+scope: "Обновить t-50 на master 8980ccf, разрешить кодовые/документальные конфликты и соблюдать t-74 OrderID/OrderIdentityID-only attribution; без изменения владельцев t-41/t-69 и без переноса unrelated runtime scope."
+approval: "2026-10-07, пользователь: «сделай изменения сначала в ворктрее, исправь конфликты и актуализируй задачу»"
+```
+
+| FIX | Источник | Результат | Impact | Task/evidence | Статус |
+|---|---|---|---|---|---|
+| FIX-009 | F-06: T-50 Trade coverage использовал ExecID fallback; GetOrders catch-up не preflight-ил весь snapshot | Использовать canonical OrderIdentityID/OrderID; отклонять snapshot со строкой без OrderID до первого application side effect; сохранить t-74 diagnostics и t-50 строгий source outcome | REQ/AC/CON r7/r7/r6, task-2.1/2.2, VAL-SOURCE-ADAPTERS, CHANGELOG и интеграционный код | worktree `codex/t50-master-integration`, current merge с master `8980ccf`; baseline `/private/tmp/t50-cor003-integration-baseline/` | CODE/DOC UPDATED; targeted validations PASS; VAL-FINAL и independent SPEC-007 PENDING |
+
+COR-003 не закрывается до независимой SPEC-007 проверки delta, обязательных task/phase validations и нового 06 на интегрированном дереве. COR-002 evidence остаётся историческим и не переносится на новый target tree.

@@ -1,6 +1,6 @@
 # Proposal: Единый account catch-up и typed read API (t-50)
 
-Статус: BACKLOG / PROPOSAL. Актуализировано: 2026-10-05 — основная net-сверка вынесена в t-73.
+Актуализировано: 2026-10-07 — уточнены границы freshness policy и evidence catch-up после итоговой проверки.
 
 ## Что нужно сделать
 
@@ -58,16 +58,19 @@ GetOrders одного счёта и умножать retry при общем о
   изменённого состояния либо подтверждённого dedup идентичного состояния. Ошибка persistence, drop,
   отмена или устаревшая generation оставляют account freshness неподтверждённой; T-41 не снимает общий
   recovery gate до Order/Trade catch-up и live Account frame ack.
-- Успех RPC сам по себе не доказывает полноту catch-up. Для каждого источника фиксируется граница
-  покрытия и признак усечения/неполного окна; текущий `GetTrades` recovery ограничен окном и лимитом,
-  поэтому при невозможности подтвердить, что пропусков нет, результат остаётся incomplete и не
-  подтверждает readiness или net-сверку.
+- Успех RPC сам по себе не доказывает полноту catch-up. Для удерживаемых позиций Trade coverage
+  проверяется по каждой атрибутированной заявке: сумма `Trade.size` должна совпадать с фактическим
+  `filled_quantity` в пределах допуска t-34 0,01%. Ограниченное окно/лимит `GetTrades` не мешают успеху,
+  если фактические fills всех удерживаемых заявок покрыты; недостающий объём и неизвестная атрибуция
+  оставляют outcome incomplete. Объёмная сверка не доказывает точный состав сделок, если пропуск
+  компенсируется лишним трейдом того же объёма.
 - T-41 владеет auth refresh, транспортом и его поколениями. Catch-up передаёт auth-отказ координатору
   t-41 и не создаёт собственный auth/reconnect loop. Результат старого поколения не применяется как
   подтверждение восстановления нового; после переключения требуется catch-up текущего поколения.
-- Readiness recovery использует успешное применение фактов, а не только успешный RPC. T-41 объединяет
-  успешный Order/Trade catch-up с отдельным live Account frame apply ack; успех Order/Trade catch-up сам
-  по себе не подтверждает account freshness и не объявляет net_position_reconciled.
+- T-50 выдаёт outcome применения Order/Trade источников и отдельное evidence live Account frame.
+  T-41 владеет production lifecycle, вызовами catch-up и своим transport readiness; этот proposal
+  не заявляет, что production readiness уже интегрирована. Успешный outcome t-50 сам по себе не
+  объявляет `net_position_reconciled`.
 - Probe/keepalive и факт живого соединения не обновляют freshness account payload. Данные проходят
   канонический reducer/read contract. Для risk admission сохраняется строгая политика t-36 R1:
   один unary probe не заменяет применённый валидный кадр актуального поколения.
@@ -120,19 +123,14 @@ managed streams с fake catch-up, но production интеграция испо�
   значением, срез остаётся несопоставимым и потребители fail-closed.
 - Идентичный валидный кадр обновляет подтверждение freshness после применения, даже если дедуп t-35
   не создаёт новый account event. `account_events.seq` не заменяет время получения или broker watermark.
-- Гидратированный snapshot после рестарта остаётся неподтверждённым для admission до live-подтверждения
-  актуального поколения. Потеря связи, смена поколения, отсутствие подтверждения, превышение настроенного
-  `account_state_max_age` или несведённость дают **fail-closed для open**; close не блокируется этим gate.
-- `account_state_max_age` — обязательный положительный параметр account-level YAML policy. Freshness
-  отсчитывается строго от времени приёма последнего применённого валидного кадра текущего connection
-  generation. Факт открытого соединения, keepalive, readiness или отсутствие изменений счёта не продлевают
-  freshness сами по себе.
+- Гидратированный snapshot после рестарта не имеет live evidence текущего поколения. T-50 хранит исходное
+  время получения и время успешного применения кадра; срок допустимой свежести и admission принадлежат
+  потребителю t-36. T-50 не вводит собственный `account_state_max_age`, YAML policy или open-gate. Потеря
+  связи и смена поколения делают прежнее evidence непригодным.
 - T-35 остаётся источником состояния, [t-41](../t-41.%20price-stream-staleness-closing/proposal.md#managed-transport)
-  предоставляет transport lifecycle/generation, а t-50
-  реализует согласованный read API и условия восстановления gate. T-36 потребляет их без второго reader.
-  В первой версии отдельный probe/catch-up для продления freshness молчащего потока не вводится: после
-  TTL open остаётся заблокированным до нового валидного кадра текущего поколения и успешной сверки.
-  Это сознательный безопасный отказ, даже если фактически здоровый, но молчащий поток снижает доступность.
+  предоставляет transport lifecycle/generation, t-50 — согласованный read API и freshness evidence,
+  а t-36 — TTL policy и admission. Один probe не заменяет применённый валидный кадр; при отсутствии
+  свежего кадра потребитель применяет собственную fail-closed policy.
 - Расчёт читает decimal из канонического payload или типизированного in-memory `AccountState`, а не
   полагается на округлённую материализованную колонку `account_snapshots.equity`.
 
@@ -149,7 +147,8 @@ managed streams с fake catch-up, но production интеграция испо�
 - unary GetAccount не вызывается как catch-up source; успешный Order/Trade catch-up и живой transport без
   применённого Account frame не обновляют account freshness;
 - hydration, reconnect и поздний кадр старого поколения не дают нового live-подтверждения;
-- молчание сверх TTL закрывает open-gate, keepalive/readiness/probe TTL не продлевают;
+- consumer t-36 применяет собственный TTL к неизменному receive evidence; keepalive/readiness/probe
+  не продлевают возраст payload;
 - decimal equity читается без усечения материализованной колонкой.
 
 ## Зависимости и границы

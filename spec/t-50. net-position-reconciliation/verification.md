@@ -1,4 +1,20 @@
 # Проверка спецификации: единый account catch-up и typed read API (t-50)
+
+## SPEC-007 — delta COR-003 (ожидает независимой проверки)
+
+verification_id: SPEC-007
+Статус: PENDING — независимая проверка не выполнена
+Входы: requirements.md r7; acceptance_criteria.md r7; constraints.md r6; plan.yaml r5
+Проверяющий контекст: требуется независимый reviewer
+
+- **Статус:** PENDING — текущая сессия является автором исправлений; независимый reviewer verdict не получен.
+- **Входы:** requirements.md r7; acceptance_criteria.md r7; constraints.md r6; plan.yaml r5.
+- **Delta:** t-50 принимает t-74 OrderID/OrderIdentityID-only identity; operation ExecID не связывает Trade или данные разных источников. GetOrders catch-up валидирует весь snapshot до применения первой строки и fail-closes при любой строке без OrderID.
+- **Обязательные вопросы:** соответствуют ли REQ-010/AC-EDGE-007/CON-006 коду и t-74; проверяет ли preflight реальные bulk и process catch-up callers; не трактуется ли отсутствие OrderID как успешный или частично применённый source; не расходится ли Trade coverage с canonical `Trade.OrderIdentityID`/`OrderID`.
+- **Verdict:** не выставлен. После независимой проверки обновить этот раздел; прежняя история SPEC-005 остаётся исторической.
+
+## Сохранённая история SPEC-005
+
 verification_id: SPEC-005
 Статус: ГОТОВО К ПЛАНИРОВАНИЮ
 Входы: requirements.md r5; acceptance_criteria.md r5; constraints.md r4; delta после SPEC-004

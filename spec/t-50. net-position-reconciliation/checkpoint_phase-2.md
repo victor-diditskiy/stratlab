@@ -1,6 +1,6 @@
 # Checkpoint фазы 2 — source/application wiring и process boundary
 
-Статус: COMPLETE / APPROVED по одобренному плану t-50.  
+Статус: ИСТОРИЧЕСКИЙ CHECKPOINT COR-001; AC-EDGE-004 / targeted boundary evidence отозвано в COR-002.
 Дата: 2026-10-06
 
 ## Результат
@@ -10,17 +10,19 @@
 ## Проверки
 
 - `VAL-SOURCE-ADAPTERS` — PASS: `T50-EV-05-03`.
-- `VAL-CATCHUP-JOINT` — PASS: `T50-EV-COR-001-02`; process, account stream/coordinator, PositionBook и DI compile checks прошли. Новый `TestT50BulkCatchUpDoesNotResolveTargetedAttemptQuery` подтверждает, что успешный bulk result не заменяет собственные attempt identity, coverage и `unknown` outcome targeted query.
+- Проверки process, account stream/coordinator, PositionBook и DI compile checks прошли в COR-001. Однако `TestT50BulkCatchUpDoesNotResolveTargetedAttemptQuery` не проверял production boundary: он создавал независимый hardcoded targeted result. Поэтому это evidence не подтверждает AC-EDGE-004 и исключено из итогового verdict COR-002; runtime resolver проверяется в t-69.
 - DB-backed process validation обращается к тестовой БД только через `internal/testdb.URL(t)`.
 - `git diff --check` — PASS.
 
 Evidence: `/private/tmp/t50-phase2-contract-validation-20261006.tgz`, SHA-256 `958c77057d27b876b6e62b1afef31b9905d01a3420fc047bb99db6ba52605ced`. Остаток итоговой проверки зафиксирован в `final-verification.md` и `status.md`.
 
+Обновление COR-003: этот checkpoint не покрывает интеграцию с актуальным master и t-74 OrderID-only contract. Проверка preflight GetOrders snapshot, отсутствие ExecID cross-source fallback и новое evidence назначены в `plan.yaml` revision 5; до их прохождения checkpoint остаётся историческим.
+
 *** Add File: /Users/vdiditskiy/.o3-cli/o3_plugin_agent/codex/worktrees/b950/finam-downloader/spec/t-50. net-position-reconciliation/final-verification.md
 # Финальная проверка: единый account catch-up и typed read API (t-50)
 
-Статус: ЗАБЛОКИРОВАНО  
-Проверка: исполнителем  
+Статус: ЗАБЛОКИРОВАНО
+Проверка: исполнителем
 Область: актуальные REQ/AC/CON r5/r5/r4, plan revision 3, COR-001 и implementation evidence `T50-EV-COR-001-02`
 
 ## Findings

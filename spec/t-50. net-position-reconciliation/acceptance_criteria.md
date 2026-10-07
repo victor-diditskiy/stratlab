@@ -1,8 +1,8 @@
 # Критерии приёмки: единый account catch-up и typed read API (t-50)
-Статус: ГОТОВО К ПЛАНИРОВАНИЮ ПО SPEC-005
-Ревизия: 5
-Требования: requirements.md, ревизия 5
-Изменение r5: поздний кадр прежней subscription generation является no-op для канонического payload, version и persisted state (SPEC-005-F01).
+Статус: COR-003 — DELTA REVIEW REQUIRED
+Ревизия: 7
+Требования: requirements.md, ревизия 7
+Изменение r7: AC-EDGE-007 закрепляет fail-closed preflight GetOrders snapshot без OrderID по контракту t-74; AC-EDGE-001 исключает source-scoped ExecID из Trade attribution.
 
 ## AC-HAPPY-001 — Общее чтение для конкурирующих потребителей
 REQ: REQ-001, REQ-008
@@ -41,10 +41,10 @@ REQ: REQ-005, REQ-006
 Проверка: component — сохранить исходный payload/version/evidence, удержать старый кадр на границе очереди до cutover, затем доставить его и проверить отсутствие state/evidence/event delta; после этого доставить новый кадр и проверить его обычное применение.
 
 ## AC-EDGE-001 — Incomplete или ограниченное покрытие
-REQ: REQ-003, REQ-007
-Когда: окно/лимит источника исполнений усечены либо полноту покрытия нельзя доказать.
-Тогда: результат помечен incomplete и не подтверждает readiness.
-Проверка: component — ограниченный источник с явным и неизвестным coverage boundary.
+REQ: REQ-003, REQ-007, REQ-010
+Когда: для удерживаемой позиции хотя бы одна атрибутированная заявка имеет `|Σ Trade.size − filled_quantity| > 0.0001 × filled_quantity`, либо ожидаемый fill/идентичность заявки недоступны.
+Тогда: Trade outcome помечен incomplete и не подтверждает readiness. Условие симметрично: и недобор, и избыток трейдов сверх допуска являются неполнотой. Для каждой заявки используется отдельная сумма; объёмы разных заявок не взаимозачитываются. Ожидаемая сумма берётся из фактического filled quantity, а не из запрошенного количества заявки. `position.size` остаётся отдельной базой диагностики неполного открытия по t-34; частичное исполнение открытия само по себе не превращается в неполноту Trade-source, если сумма трейдов совпала с фактическим fill.
+Проверка: component — полное покрытие, недобор/избыток, partial opening, известный нулевой fill с нулевым и положительным Trade volume, несколько заявок с взаимно компенсирующими пропусками и неизвестная identity/fill. Проверить canonical identity / OrderID attribution и отсутствие fallback к ExecID.
 
 ## AC-EDGE-002 — Повторный или чужой факт
 REQ: REQ-004
@@ -81,3 +81,9 @@ REQ: REQ-009
 Когда: targeted query выполняется одновременно с bulk catch-up, но предъявляет иные требования к свежести/полноте.
 Тогда: query сохраняет собственный доказанный исход и не принимает несовместимый bulk snapshot.
 Проверка: component — несовпадающие freshness/coverage границы.
+
+## AC-EDGE-007 — GetOrders snapshot без OrderID отклоняется до применения
+REQ: REQ-002, REQ-004, REQ-010
+Когда: GetOrders snapshot содержит одну или несколько строк без `OrderID`, включая случай, когда до такой строки идут валидные заявки.
+Тогда: весь snapshot отклоняется до применения любой строки; Order source не успешен, никакой предшествующий факт не оставляет частичное изменение состояния от этого snapshot, а reconciled gate не открывается. `ExecID` и comment не подменяют отсутствующий `OrderID`.
+Проверка: component — передать смешанный snapshot с валидной строкой до строки без `OrderID`; подтвердить preflight до application boundary, отказ source и закрытый gate. Проверить, что разные source-scoped `ExecID` не меняют attribution при совпадающем canonical `OrderID`.

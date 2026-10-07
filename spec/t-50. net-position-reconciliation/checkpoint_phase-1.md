@@ -1,6 +1,6 @@
 # Checkpoint фазы 1 — канонический AccountState и coordinator
 
-Статус: COMPLETE / APPROVED (по одобренному плану t-50).  
+Статус: COMPLETE / APPROVED (по одобренному плану t-50).
 Дата: 2026-10-06
 
 ## Результат
