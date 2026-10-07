@@ -1,5 +1,5 @@
 # Требования: единый account catch-up и typed read API (t-50)
-Статус: COR-003 — DELTA REVIEW REQUIRED
+Статус: COR-003 — VALIDATED
 Ревизия: 7
 Изменение r7: уточнена граница order identity по t-74: `OrderID`/канонический `OrderIdentityID` атрибутируют заявку; source-scoped `ExecID` не является alias и не участвует в Trade coverage. GetOrders catch-up предварительно отклоняет snapshot без `OrderID` до применения строк.
 

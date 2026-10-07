@@ -1,17 +1,18 @@
 # Проверка спецификации: единый account catch-up и typed read API (t-50)
 
-## SPEC-007 — delta COR-003 (ожидает независимой проверки)
+## SPEC-007 — delta COR-003 (PASS)
 
 verification_id: SPEC-007
-Статус: PENDING — независимая проверка не выполнена
+Статус: PASS — новых findings по delta не выявлено
 Входы: requirements.md r7; acceptance_criteria.md r7; constraints.md r6; plan.yaml r5
-Проверяющий контекст: требуется независимый reviewer
+Проверяющий контекст: независимый reviewer, 2026-10-07; master HEAD a693d041366c16cb82c2489e814d3ea7bffe212a
 
-- **Статус:** PENDING — текущая сессия является автором исправлений; независимый reviewer verdict не получен.
+- **Статус:** PASS — независимый reviewer не выявил findings. REQ-010/AC-EDGE-007/CON-006 и plan r5 согласуются с t-74; canonical OrderID/OrderIdentityID используются в order/trade attribution, ExecID остаётся source-scoped diagnostics; preflight выполняется до application boundary в обычном и process catch-up путях; отказ не открывает reconciled gate и не оставляет частичных side effects.
 - **Входы:** requirements.md r7; acceptance_criteria.md r7; constraints.md r6; plan.yaml r5.
 - **Delta:** t-50 принимает t-74 OrderID/OrderIdentityID-only identity; operation ExecID не связывает Trade или данные разных источников. GetOrders catch-up валидирует весь snapshot до применения первой строки и fail-closes при любой строке без OrderID.
 - **Обязательные вопросы:** соответствуют ли REQ-010/AC-EDGE-007/CON-006 коду и t-74; проверяет ли preflight реальные bulk и process catch-up callers; не трактуется ли отсутствие OrderID как успешный или частично применённый source; не расходится ли Trade coverage с canonical `Trade.OrderIdentityID`/`OrderID`.
-- **Verdict:** не выставлен. После независимой проверки обновить этот раздел; прежняя история SPEC-005 остаётся исторической.
+- **Evidence:** T50-EV-COR-003-SPEC-007-01; reviewer подтвердил совпадение SHA-256 REQ/AC/CON/plan с master HEAD. Код и тесты reviewer не запускал; implementation validations приведены в status.md. Findings: нет.
+- **Verdict:** PASS по нормативной и кодовой delta COR-003. Это не заменяет task/phase validations и финальный 06; история SPEC-005 сохранена ниже.
 
 ## Сохранённая история SPEC-005
 

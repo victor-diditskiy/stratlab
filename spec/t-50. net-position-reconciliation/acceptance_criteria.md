@@ -1,5 +1,5 @@
 # Критерии приёмки: единый account catch-up и typed read API (t-50)
-Статус: COR-003 — DELTA REVIEW REQUIRED
+Статус: COR-003 — VALIDATED
 Ревизия: 7
 Требования: requirements.md, ревизия 7
 Изменение r7: AC-EDGE-007 закрепляет fail-closed preflight GetOrders snapshot без OrderID по контракту t-74; AC-EDGE-001 исключает source-scoped ExecID из Trade attribution.

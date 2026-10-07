@@ -1,7 +1,7 @@
 plan:
   name: "Единый account catch-up и typed read API"
   task_id: "t-50"
-  status: "COR-003 DELTA REVIEW REQUIRED"
+  status: "COR-003 COMPLETE"
   revision: 5
   correction_cycle: "COR-003"
   based_on: "verification.md#SPEC-005"

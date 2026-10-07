@@ -1,8 +1,8 @@
 # Финальная проверка: единый account catch-up и typed read API (t-50)
 
-Статус: PENDING — COR-003
-Проверка: COR-002 verdict сохранён как исторический; интеграция с актуальным master требует нового 06
-Область: COR-003 REQ/AC/CON r7/r7/r6, plan revision 5 и интегрированный target tree
+Статус: ГОТОВО К ПРИЁМКЕ — COR-003 COMPLETE
+Проверка: итоговая exact-worktree verification 2026-10-07; независимый SPEC-007 PASS
+Область: master HEAD a693d041366c16cb82c2489e814d3ea7bffe212a плюс scoped COR-003 и HealthRegistry.SetSupervisorAlive
 
 ## Findings
 
@@ -23,8 +23,20 @@
 
 SPEC-006 первоначально выявил одностороннюю AC-формулировку и нулевой fill edge case. Оба замечания исправлены; независимая повторная проверка подтвердила PASS. После последнего изменения повторно пройдены целевые tests, полная сборка и `git diff --check`. `VAL-TRADE-COVERAGE` и `VAL-FINAL` — PASS на текущем worktree.
 
-## COR-003 — итоговая проверка ожидает выполнения
+## COR-003 — итоговый verdict
 
-Интеграция с master `8980ccf` выявила несовместимость T-50 с t-74 OrderID-only контрактом. В коде убран ExecID fallback для Trade coverage и добавлен GetOrders preflight всей выборки до применения. Нормативная delta внесена в requirements/AC/constraints r7/r7/r6 и plan revision 5. До независимого SPEC-007, `VAL-SOURCE-ADAPTERS`, фазовой/финальной верификации этот документ не подтверждает PASS для интегрированного дерева.
+F-06 закрыт: canonical OrderIdentityID/OrderID attribution соблюдён; ExecID не связывает операции и источники; обычный и process catch-up GetOrders пути отклоняют весь snapshot без OrderID до первого side effect. Ни один путь не открывает reconciled gate после preflight отказа. Независимый SPEC-007 — PASS без findings (T50-EV-COR-003-SPEC-007-01).
 
-Промежуточные validations COR-003: preflight обычного и process catch-up путей, Trade coverage без ExecID fallback, полный `internal/trading_robot/position`, `TestDB_TradeCatchUpCoverageUsesPerOrderFills`, process-level source outcome/Account ack test, YAML parse и `git diff --check` — PASS. DB-backed test использовал `internal/testdb.URL(t)` на `*_test` БД. `go build ./...` не проходит из-за отсутствующего в интегрированном master tree `HealthRegistry.SetSupervisorAlive`, который присутствует только в пользовательском незакоммиченном WIP основного checkout; это изменение не переносилось в T-50. SPEC-007 независимым контекстом не проверен; `VAL-FINAL` остаётся PENDING. После синхронизации с master `08e679c` кодовый пакет `internal/trading_robot/position` повторно прошёл; итоговый merge commit в master — `2f66d2d`.
+В master integration worktree добавлен nil-safe HealthRegistry.SetSupervisorAlive из сохранённого пользовательского WIP: он обновляет только SupervisorAlive под mutex и нужен существующим вызовам в cmd/trading_robot. Добавлен тест, проверяющий сохранение всех остальных readiness flags.
+
+Проверки на ветке codex/t50-finalize от master HEAD a693d041366c16cb82c2489e814d3ea7bffe212a:
+- go test ./internal/monitoring -run TestHealthRegistry_SetSupervisorAlivePreservesOtherFlags -count=1 — PASS.
+- Дополнительный полный `go test ./internal/monitoring -count=1` — FAIL в двух DB-backed тестах метрик: ожидали `trading_robots 0`, получили 116. Они используют общую тестовую БД через `internal/testdb.URL(t)`. Этот suite не входит в VAL-FINAL; тесты и данные не менялись ради зелёного результата, полный suite не считается PASS.
+- go test ./internal/trading_robot/position -count=1 — PASS.
+- go test ./internal/trading_robot/position -run TestDB_TradeCatchUpCoverageUsesPerOrderFills -count=1 — PASS через internal/testdb.URL(t), тестовая БД.
+- go test ./internal/di -run TestT50RobotProcessCatchUpKeepsSourceOutcomesAndAccountAckSeparate -count=1 — PASS.
+- go test ./internal/account_stream -count=1 и go test ./internal/trading_robot/account_reconciler -count=1 — PASS. Account stream suite повторно запускалась отдельно после одного сбоя при первом параллельном запуске DB suites.
+- go build ./... — exit 0; Go сообщил только о невозможности записать локальный module stat cache из-за sandbox. Компиляция всех пакетов завершилась.
+- git diff --check — PASS.
+
+Незакрытых T-50 findings нет. Runtime generation publisher t-41, targeted resolver t-69 и net-position watermark t-73 остаются отдельными владельцами и не являются блокерами завершения T-50.

@@ -1,5 +1,5 @@
 # Ограничения: единый account catch-up и typed read API (t-50)
-Статус: COR-003 — DELTA REVIEW REQUIRED
+Статус: COR-003 — VALIDATED
 Ревизия: 6
 Входы: requirements.md r7; acceptance_criteria.md r7
 Изменение r6: учтён t-74 order identity contract: OrderID/canonical identity only, ExecID source-scoped; GetOrders snapshot preflight предотвращает частичное применение строки без OrderID.

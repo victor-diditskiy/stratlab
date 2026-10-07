@@ -51,18 +51,17 @@ approval: "2026-10-07, пользователь: «исправь все най�
 3. Кодовая correction удаляет ложный targeted-query test. Для FIX-004 полнота определяется по фактическим fills удерживаемых позиций согласно t-34; отсутствие cursor само по себе не является blocker. `SourceIncomplete` сохраняется при непокрытом объёме или невозможности проверить ожидаемый fill/identity.
 4. SPEC-006-F01 исправлен и независимо перепроверен. Целевые checks, полная сборка и exact-worktree diff review закрыли FIX-004/007; итоговое evidence — `T50-EV-COR-002-02` в `status.md` и `final-verification.md`.
 
-## COR-003 — интеграция с актуальным master и t-74 identity contract (ACTIVE)
+## COR-003 — интеграция с актуальным master и t-74 identity contract (CLOSED)
 
-```yaml
 cycle_id: COR-003
-state: ACTIVE
-fixes: [FIX-009]
-scope: "Обновить t-50 на master 8980ccf, затем синхронизировать с актуальным master 08e679c, разрешить кодовые/документальные конфликты и соблюдать t-74 OrderID/OrderIdentityID-only attribution; без изменения владельцев t-41/t-69 и без переноса unrelated runtime scope."
-approval: "2026-10-07, пользователь: «сделай изменения сначала в ворктрее, исправь конфликты и актуализируй задачу»"
-```
+state: CLOSED
+fixes: [FIX-009, FIX-010]
+scope: "Синхронизировать T-50 с master и соблюдать t-74 OrderID/OrderIdentityID-only attribution; по отдельному поручению пользователя перенести HealthRegistry.SetSupervisorAlive из сохранённого WIP как необходимую зависимость полной сборки. Остальные пользовательские изменения не переносить."
+approval: "2026-10-07, пользователь: «сделай изменения сначала в ворктрее, исправь конфликты и актуализируй задачу»; дополнено: «перенеси себе этот метод и завершай t-50»"
 
 | FIX | Источник | Результат | Impact | Task/evidence | Статус |
 |---|---|---|---|---|---|
-| FIX-009 | F-06: T-50 Trade coverage использовал ExecID fallback; GetOrders catch-up не preflight-ил весь snapshot | Использовать canonical OrderIdentityID/OrderID; отклонять snapshot со строкой без OrderID до первого application side effect; сохранить t-74 diagnostics и t-50 строгий source outcome | REQ/AC/CON r7/r7/r6, task-2.1/2.2, VAL-SOURCE-ADAPTERS, CHANGELOG и интеграционный код | worktree `codex/t50-master-integration`, current merge с master `8980ccf`; baseline `/private/tmp/t50-cor003-integration-baseline/` | CODE/DOC UPDATED; targeted validations PASS; VAL-FINAL и independent SPEC-007 PENDING |
+| FIX-009 | F-06: Trade coverage использовал ExecID fallback; GetOrders catch-up не preflight-ил snapshot | Canonical OrderIdentityID/OrderID; полный preflight обычного и process GetOrders пути до применения; fail-closed outcome/gate | REQ/AC/CON r7/r7/r6; task-2.1/2.2; VAL-SOURCE-ADAPTERS | T50-EV-COR-003-SPEC-007-01; T50-EV-COR-003-VAL-FINAL-01 | VERIFIED |
+| FIX-010 | VAL-FINAL блокировался вызовами отсутствующего HealthRegistry.SetSupervisorAlive в cmd/trading_robot | Перенести только nil-safe mutex-protected setter и добавить тест сохранения остальных readiness flags; прочий кодовый WIP не переносить | internal/monitoring/health_registry.go и тест; CHANGELOG; полная сборка | T50-EV-COR-003-VAL-FINAL-01 | VERIFIED |
 
-COR-003 не закрывается до независимой SPEC-007 проверки delta, обязательных task/phase validations и нового 06 на интегрированном дереве. COR-002 evidence остаётся историческим и не переносится на новый target tree.
+Все FIX COR-003 проверены; финальный статус и результаты приведены в final-verification.md. COR-002 evidence остаётся историческим и не использовано вместо COR-003 проверки.

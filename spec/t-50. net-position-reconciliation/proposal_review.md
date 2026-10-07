@@ -11,7 +11,7 @@
 - **Решение:** убрать ExecID fallback из Trade coverage; до первого application вызова валидировать весь GetOrders snapshot; отразить обе гарантии в REQ-010 / AC-EDGE-007 / CON-006 и validation plan.
 - **Владелец:** t-50 исполняет интеграционный контракт t-74; t-74 остаётся владельцем canonical identity semantics.
 - **Проверяемый сценарий:** два разных source-scoped ExecID не меняют attribution при одном canonical OrderID; смешанный snapshot с валидной строкой до строки без OrderID отклоняется без частичного apply и не открывает gate.
-- **Статус:** код и нормативная delta обновлены в COR-003; независимый SPEC-007 и обязательные validations ещё не выполнены.
+- **Статус:** код и нормативная delta обновлены; независимый SPEC-007 — PASS, обязательные task/phase validations и финальный 06 — PASS по T50-EV-COR-003-VAL-FINAL-01.
 
 ### F-01 — Production generation/readiness wiring отсутствует
 
