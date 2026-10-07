@@ -4,6 +4,7 @@ description: "Dividend farming strategy - trade based on dividend events"
 
 enable_saving_execution: false
 enable_saving_deals: false
+risk_free_rate: 0.15 # Явная годовая ставка сохраняет прежнее значение executor
 
 idempotencyKey:
   - date_from

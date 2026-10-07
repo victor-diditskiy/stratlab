@@ -5,6 +5,7 @@ description: "Filtered trend V1 trading system based on MA crossover with price 
 # Common settings
 enable_saving_execution: true
 enable_saving_deals: false
+risk_free_rate: 0.15 # Явная годовая ставка сохраняет прежнее значение executor
 
 idempotencyKey:
   - version

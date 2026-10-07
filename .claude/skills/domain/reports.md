@@ -1,8 +1,8 @@
 # Domain skill: Компонент отчётов trading system
-_Для AI-агента. Обновлено: 2026-05-14_
+_Для AI-агента. Обновлено: 2026-10-08_
 
 ## Суть домена
-Генерация CSV-отчётов по сделкам торговой системы. Компонент принимает массив сделок и генерирует статистические отчёты.
+Расчёт и выдача отчётов trading system: canonical metric calculators, атомарная публикация, API projections и CSV.
 
 ## Ключевые сущности
 
@@ -37,36 +37,8 @@ type Deal struct {
 }
 ```
 
-### DealType
-```go
-type DealType string
-
-const (
-    ShortType DealType = "short"
-    LongType  DealType = "long"
-)
-```
-
-### ReportConfig
-```go
-type ReportConfig struct {
-    StartCapital float64   // Начальный капитал
-    From         time.Time // Начало периода
-    To           time.Time // Конец периода
-    RiskFreeRate float64   // Годовая безрисковая ставка (0.10 = 10%)
-}
-```
-
-### GeneratorConfig (для V2)
-```go
-type GeneratorConfig struct {
-    GeneralReportConfig       *GeneralReportConfig
-    CapitalReportConfig       *CapitalReportConfig
-    DivDispersionReportConfig *DivDispersionReportConfig
-    DealListReportConfig      *DealListReportConfig
-    Datetime                  time.Time
-}
-```
+Конфиги отчётов и context собираются в `internal/trading_system/metrics_config.go` и
+`internal/trading_system/report_context.go`; не создавай отдельный контекст для CSV/API.
 
 ## Отчёты
 
@@ -109,48 +81,19 @@ type GeneratorConfig struct {
 | internal/trading_system/report/div_dispersion_report.go | Дисперсия дивидендов |
 | internal/trading_system/report/generator_test.go | Тесты генератора |
 
-## Использование
-
-### V1 (basic)
-```go
-config := report.ReportConfig{
-    StartCapital: 100000,
-    From:         time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
-    To:           time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC),
-    RiskFreeRate: 0.10,
-}
-
-gen := report.NewReportGenerator(config)
-err := gen.Generate(ctx, "strategy_name", deals, time.Now())
-// Создаст reports/strategy_name/general_*.csv и capital_*.csv
-```
-
-### V2 (модульный)
-```go
-gen := report.NewReportGenerator(config)
-
-err := gen.GenerateV2(ctx, "strategy_name", &report.GeneratorConfig{
-    GeneralReportConfig:       &report.GeneralReportConfig{DealList: deals},
-    CapitalReportConfig:       &report.CapitalReportConfig{DealList: deals, StartCapital: 100000},
-    DealListReportConfig:      &report.DealListReportConfig{DealList: deals},
-    DivDispersionReportConfig: &report.DivDispersionReportConfig{DealList: deals},
-    Datetime:                  time.Now(),
-})
-// Создаст все запрошенные отчёты в reports/strategy_name/
-```
-
 ## Формат имён файлов
 V1: `{name}_{YYYY-MM-DD}T{HH-MM-SS}Z.csv`
 V2: `{YYYY-MM-DD HH-MM-SZ}_{type}.csv`
 
-## Формулы
+## Контракт метрик t67-v1
 
-- **Чистый П/У %**: `(SUM(Profit) / StartCapital) * 100%`
-- **Общий MFE %**: `(SUM(MFE) / StartCapital) * 100%`
-- **Фикс. макс. просадка**: `(пик - минимум) / пик * 100%`
-- **Коэф. Шарпа**: `(ср. доходность - riskFreeRate/365) / stdDev(дневные доходности)`
-- **Коэф. Сортино**: как Шарпо, но stdDev только по отрицательным доходностям
-- **DailyMFE в отчёте**: `(value / InPrice) * 100%` для каждого дня
+- Доли хранятся как fractions (`0.5` = 50%); NULL — unknown, explicit zero остаётся известным нулём.
+- General/capital/deal facts и execution context публикуются общей транзакцией через report Publisher.
+- Метрики риска требуют одного сохранённого calendar/context; неизвестные входы не заменяются нулём.
+- Daily MFE/MAE в facts остаются денежными величинами; UI рассчитывает долю от InPrice, CSV следует
+  контрактному output formatter.
+- Формулы, единицы, aliases, reasons и compatibility policy: [report metrics contract](../../../docs/trading_system/report-metrics-contract.md).
+- Порядок обслуживания, bounded normalization и DOWN restrictions: [rollout runbook](../../../docs/trading_system/report-metrics-rollout.md).
 
 ## Формат вывода
 

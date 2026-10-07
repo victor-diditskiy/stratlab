@@ -5,6 +5,7 @@ description: "Trading system for futures trend checking"
 # Common settings
 enable_saving_execution: true
 enable_saving_deals: true
+risk_free_rate: 0.15 # Явная годовая ставка сохраняет прежнее значение executor
 
 # Period
 date_from: "2022-01-01T00:00:00Z"

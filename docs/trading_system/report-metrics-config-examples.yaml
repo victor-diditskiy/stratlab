@@ -1,0 +1,30 @@
+# Примеры новых execution settings. Ставка годовая, как доля: 0.15 = 15%.
+# Нулевое значение допустимо и отличается от отсутствующей настройки.
+metrics_contract_version: t67-v1
+risk_free_rate: 0.15
+start_capital: 1000000
+date_from: "2025-01-01T00:00:00Z"
+date_to: "2025-12-31T00:00:00Z"
+
+# Альтернативный config с явной нулевой ставкой (отдельный документ YAML).
+---
+metrics_contract_version: t67-v1
+risk_free_rate: 0
+start_capital: 100000
+date_from: "2025-01-01T00:00:00Z"
+date_to: "2025-02-01T00:00:00Z"
+
+# JSON response shape для consumers (не config; numeric percent values are fractions).
+---
+canonical_fraction:
+  profit_fraction: 0.5
+  profit_percent: 0.5
+  payoff_ratio: 2.0
+  avg_bars: 1.5
+  metrics_contract_version: t67-v1
+explicit_unknown_and_zero:
+  profit_fraction: 0
+  profit_percent: null
+  payoff_ratio: null
+  unavailable_reasons:
+    payoff_ratio: insufficient_samples

@@ -1,8 +1,8 @@
 # Domain skill: Хранение данных (store)
-_Для AI-агента. Обновлено: 2026-04-08_
+_Для AI-агента. Обновлено: 2026-10-08 (t-67: nullable report metric contract)._
 
 ## Суть домена
-Работа с PostgreSQL: сохранение и получение цен акций, фьючерсов, momentum-данных.
+PostgreSQL: цены, momentum-данные и persistent identity/история торгового робота.
 
 ## Ключевые сущности
 
@@ -30,7 +30,43 @@ _Для AI-агента. Обновлено: 2026-04-08_
 - `ID`, `TradeCode`, `ISIN`, `FullName`, и др.
 
 ## Жизненный цикл
-Данные добавляются один раз, never update. Запросы с фильтрацией по ticker, дате, timeframe.
+Ценовые данные добавляются один раз; запросы фильтруются по ticker, дате, timeframe.
+Торговые сущности имеют guarded updates; их account/owner и исходная broker history неизменны.
+
+## Метрики отчётов (t-67)
+- SQL `profit_rel` у execution — историческое имя для canonical `profit_fraction`; API/UI работают с долями.
+- NULL и 0 различны. Чтение метрики разрешается только при canonical provenance; raw legacy numeric
+  без evidence не становится canonical и не используется как fallback.
+- Execution context/provenance и report projections сохраняются совместно с публикацией; неизвестные
+  значения не backfill-ятся нулями.
+- Legacy normalization идёт bounded transactional batches через `report.LegacyNormalizer`; restart
+  продолжает committed cursor, повтор batch идемпотентен. API/read path normalizer не запускает.
+- Контракт полей и rollout/DOWN guard: [report metrics](../../../docs/trading_system/report-metrics-contract.md),
+  [runbook](../../../docs/trading_system/report-metrics-rollout.md).
+
+## Identity и replay торгового робота (t-63)
+- Store API получает account явно; пустой account не означает «все счета». Scope проверяется и по UUID,
+  включая list/count/write/lease/sweep; label или предварительное чтение не заменяет SQL guard.
+- Ключ робота — `(account_id, name)`, UUID остаётся ключом истории. `account_id:name` — только display.
+  `CountByAccount` считает все статусы. Account/owner защищены constraints/FK/triggers и parent checks.
+- `finam_order_identities` хранит canonical UUID и раздельные aliases O (`OrderId`) / E (`ExecId`).
+  Уникальность O и E — отдельно внутри account; trade dedup — `(account_id, trade_id)` без даты.
+  E-only не превращается в O; равенство строк разных типов не доказывает общую identity.
+- Lookup read-only. Durable evidence/materialization выполняются атомарно под отсортированными
+  advisory locks по identity; CAS/concurrent conflict не считается успехом и не сливает историю.
+- `OrderRef` передаёт account, UUID и typed aliases; `KnownOrder` добавляет сохранённый payload.
+  Раннее evidence может создать identity без фиктивного order payload; UUID сохраняется при materialization.
+- Trade outcomes: inserted / compatible replay / legacy replay. Агрегаты применяются только при inserted.
+  Replay сравнивает существенные поля, decimal по значению (1.0 = 1.00), без `CreatedAt`;
+  content conflict сохраняет первый факт и не уходит в infrastructure retry.
+- Orphan/source history сохраняется. Unknown legacy остаётся unresolved; runtime не угадывает alias
+  по comment/форме/одному кандидату и не снимает immutable marker. Repair API в t-63 нет.
+- Обе миграции t-63 — одно maintenance-окно без old/new writers. D3 down отказывает до изменений;
+  после новых facts нужен forward-fix. Backup/restore и gate — в runbook ниже.
+
+Контракты и процедуры: [broker identity](../../../docs/robot/broker-id-contract.md),
+[rollout](../../../docs/robot/account-identity-rollout.md). Код: `account_scope.go`,
+`order_identity_store.go`, `robot_store.go`, `finam_trade.go` в `internal/store/`.
 
 ## Интерфейсы
 Repository-методы на структуре Store:

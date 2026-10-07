@@ -5,10 +5,14 @@ description: "Simple trading system that trades specified tickers"
 
 # Common settings
 enable_saving_deals: true
+risk_free_rate: 0.15 # Явная годовая ставка сохраняет прежнее значение executor
 commission_rate: 0.001  # 0.1% commission
 size: 100               # Number of shares per position
 deal_type: "long"       # "long" or "short"
 rebalance_days: 60      # Rebalance every 60 days
+start_capital: 1000000
+date_from: "2025-01-01T00:00:00Z"
+date_to: "2025-12-31T00:00:00Z"
 
 # SimpleTS specific settings
 tickers:

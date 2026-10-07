@@ -97,6 +97,26 @@ const docTemplate = `{
                     }
                 }
             }
+        },
+        "/api/v2/reports/general": {
+            "get": {
+                "description": "Canonical nullable report metrics. Percent values are fractions; unknown numeric values are null.",
+                "produces": ["application/json"],
+                "tags": ["reports"],
+                "summary": "Get canonical general reports",
+                "parameters": [
+                    {"type": "string", "name": "execution_id", "in": "query"},
+                    {"type": "string", "name": "ts_name", "in": "query"},
+                    {"type": "string", "name": "cursor", "in": "query"},
+                    {"type": "integer", "name": "limit", "in": "query"}
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Reports with nullable metrics, context and provenance.",
+                        "schema": {"$ref": "#/definitions/internal_api.GetGeneralReportsResponse"}
+                    }
+                }
+            }
         }
     },
     "definitions": {
@@ -116,8 +136,18 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "profit_rel": {
-                    "type": "number"
+                    "type": "number",
+                    "x-nullable": true,
+                    "description": "Deprecated alias of profit_fraction; fractions, not percentage points."
                 },
+                "profit_fraction": {
+                    "type": "number",
+                    "x-nullable": true,
+                    "description": "Canonical execution profit fraction; 0.5 means 50 percent."
+                },
+                "metrics_contract_version": {"type": "string"},
+                "metrics_context": {"$ref": "#/definitions/internal_store.MetricsContext"},
+                "metrics_provenance": {"type": "object"},
                 "to_date": {
                     "type": "string"
                 },
@@ -149,6 +179,44 @@ const docTemplate = `{
                         "$ref": "#/definitions/github_com_victor-diditskiy_finam-downloader_internal_store.TradingSystemExecution"
                     }
                 }
+            }
+        },
+        "internal_api.GetGeneralReportsResponse": {
+            "type": "object",
+            "properties": {
+                "total": {"type": "integer"},
+                "next_cursor": {"type": "string"},
+                "reports": {
+                    "type": "array",
+                    "items": {"$ref": "#/definitions/internal_api.GeneralReportMetrics"}
+                }
+            }
+        },
+        "internal_api.GeneralReportMetrics": {
+            "type": "object",
+            "description": "Numeric fields are nullable. Percent values are fractions. win_rate is a deprecated payoff_ratio alias.",
+            "properties": {
+                "profit_percent": {"type": "number", "x-nullable": true},
+                "annual_return": {"type": "number", "x-nullable": true},
+                "payoff_ratio": {"type": "number", "x-nullable": true},
+                "win_rate": {"type": "number", "x-nullable": true},
+                "avg_bars": {"type": "number", "x-nullable": true},
+                "median_bars": {"type": "number", "x-nullable": true},
+                "metrics_contract_version": {"type": "string"},
+                "metrics_context": {"$ref": "#/definitions/internal_store.MetricsContext"},
+                "metrics_provenance": {"type": "object"},
+                "unavailable_reasons": {"type": "object"}
+            }
+        },
+        "internal_store.MetricsContext": {
+            "type": "object",
+            "properties": {
+                "metrics_contract_version": {"type": "string"},
+                "risk_free_rate": {"type": "number", "x-nullable": true, "description": "Annual rate fraction; explicit zero is valid."},
+                "start_capital": {"type": "number", "x-nullable": true},
+                "from": {"type": "string", "x-nullable": true},
+                "to": {"type": "string", "x-nullable": true},
+                "calendar": {"type": "object", "x-nullable": true}
             }
         },
         "internal_api.HealthResponse": {

@@ -226,6 +226,24 @@ CRUD для сохранённых фильтров в localStorage.
 - `report_type` — тип отчёта (general, deals_list, capital, div_dispersion)
 - `limit` — лимит результатов
 
+## 8. Контракт метрик отчётов (t67-v1)
+
+Числовые метрики в general/execution responses nullable: `null` означает неизвестное или
+математически неопределённое значение, а `0` — измеренный ноль. Доли API передаются как fractions:
+`0.5` отображается как `50.00%`; UI не определяет единицы по magnitude. Canonical field имеет
+приоритет над legacy alias по наличию свойства, в том числе при явном `null`.
+
+Ключевые поля: `profit_fraction` — доля прибыли execution; `profit_percent` — прибыль отчёта /
+начальный капитал; `payoff_ratio` — отношение среднего выигрыша к среднему убытку; `win_percent` —
+частота побед; `avg_bars`/`median_bars` — торговые дни и допускают дробные значения. `win_rate` остаётся
+deprecated alias для `payoff_ratio`, а не частотой побед. `math_expectation` удалён; используйте
+`avg_profit`.
+
+Responses содержат `metrics_contract_version`, `metrics_context`, `metrics_provenance` и
+`unavailable_reasons` для воспроизводимости и объяснения NULL. Полная матрица формул и единиц:
+[`report-metrics-contract.md`](../../docs/trading_system/report-metrics-contract.md); rollout boundary:
+[`report-metrics-rollout.md`](../../docs/trading_system/report-metrics-rollout.md).
+
 ---
 
 # Версия

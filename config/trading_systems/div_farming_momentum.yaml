@@ -3,6 +3,7 @@ name: "div_farming_momentum"
 description: "Dividend farming strategy with momentum - long positions"
 
 enable_saving_deals: true
+risk_free_rate: 0.15 # Явная годовая ставка сохраняет прежнее значение executor
 
 idempotencyKey:
   - date_from

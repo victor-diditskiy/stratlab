@@ -5,6 +5,9 @@ description: "Multi strategy that combines deals from existing executions"
 
 # Капитал для расчёта процентных метрик
 start_capital: 100_000
+risk_free_rate: 0.15 # Явная годовая ставка для объединённого отчёта
+date_from: "2025-01-01T00:00:00Z"
+date_to: "2026-01-01T00:00:00Z"
 absolute_commission: 0.45 # 0.45 RUB per contract
 
 # Список executionIDs для объединения
@@ -17,4 +20,3 @@ execution_ids:
   - "94beece0-be73-42a6-845b-9680b70024f5"
   - "ff5874dd-85a9-48e4-90fe-6aedac17f0d4"
   - "6967cec9-7a68-4b1d-b719-76e2ff3a395c"
-
