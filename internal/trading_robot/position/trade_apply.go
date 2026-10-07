@@ -60,6 +60,10 @@ func (b *PositionBook) applyTradeOutcome(ctx context.Context, ev *events.TradeEv
 		}
 		fields := []zap.Field{zap.String("account", ev.AccountID), zap.String("expected_account", b.accountID),
 			zap.String("trade_id", ev.TradeID), zap.String("order_id", ev.OrderID), zap.String("reason", reason), zap.Error(outcomeErr)}
+		var contentConflict *types.ContentConflictError
+		if errors.As(outcomeErr, &contentConflict) && len(contentConflict.Mismatches) > 0 {
+			fields = append(fields, zap.Any("content_mismatches", contentConflict.Mismatches))
+		}
 		if attributedPosition != nil {
 			fields = append(fields, zap.String("robot_id", attributedPosition.RobotID), zap.String("position_id", attributedPosition.ID))
 		}
@@ -79,7 +83,7 @@ func (b *PositionBook) applyTradeOutcome(ctx context.Context, ev *events.TradeEv
 		return false, errors.Wrap(err, "CRITICAL failed to apply trade (trade store unwired)")
 	}
 
-	att, p, err := b.resolveAttribution(ctx, ev.OrderID, "", ev.Comment, ev.Symbol, sideString(ev.Side))
+	att, p, err := b.resolveAttribution(ctx, ev.OrderID, ev.Comment, ev.Symbol, sideString(ev.Side))
 	attributedPosition = p
 	if err != nil {
 		return false, err

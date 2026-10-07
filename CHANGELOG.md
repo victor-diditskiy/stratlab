@@ -6,6 +6,7 @@
 
 ## Оглавление
 
+- [t-74 order-identity-diagnostics](#t-74)
 - [t-58 decimal-filled-quantities](#t-58)
 - [t-71 store-integration-test-isolation](#t-71)
 - [t-63 account-identity-scoping](#t-63)
@@ -621,6 +622,11 @@
 
 
 ---
+
+<a id="t-74"></a>
+## [t-74] order-identity-diagnostics
+
+В order-state и recovery `OrderId` используется как ключ заявки; source-scoped `ExecId` остаётся диагностическим контекстом. Добавлена диагностика identity-конфликтов и trade replay, а snapshot без `OrderId` не открывает reconcile gate. Watermark fallback без `OrderId` остаётся fail-closed и ведётся в T-75. Спецификация: `spec/t-74. order-identity-diagnostics/`.
 
 <a id="t-58"></a>
 ## [t-58] decimal-filled-quantities

@@ -88,7 +88,7 @@ func TestT63_AC_COMP_004_Component(t *testing.T) { assertTradeOutcomes(t) }
 
 // Отказ проверяется через оба production entry points, до сегмента и evidence write.
 func TestT63AttributionBeforeEffects(t *testing.T) {
-	for _, mode := range []string{"conflict", "outage", "second_alias", "symbol"} {
+	for _, mode := range []string{"conflict", "outage", "different_exec_id", "symbol"} {
 		t.Run(mode, func(t *testing.T) {
 			positions, local, trades := newFakePositions(), newFakeLocalOrders(), newFakeTrades()
 			book := NewPositionBook("account-1", positions, local, newFakeOrders(), testRisk(), nil, zap.NewNop())
@@ -110,13 +110,16 @@ func TestT63AttributionBeforeEffects(t *testing.T) {
 				require.ErrorIs(t, book.ApplyTrade(context.Background(), ev), expected)
 			} else {
 				ev := events.OrderStateEvent{AccountID: "account-1", OrderID: "O", Comment: comment, Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: 1}
-				if mode == "second_alias" {
+				if mode == "different_exec_id" {
 					ev.ExecID = "other-E"
+					require.NoError(t, book.ApplyOrderState(context.Background(), ev), "ExecId from another operation does not conflict with the known OrderId")
+					require.Equal(t, store.PositionStatusOpen, positions.pos[p.ID].Status)
+					require.Equal(t, "O-x", local.orders[p.ID][0].ExecID, "incoming operation ExecId must not replace the canonical value")
+					require.True(t, local.orders[p.ID][0].FilledQuantity.Equal(decimal.NewFromInt(1)), "fill write-through uses OrderId only")
+					return
 				}
 				require.ErrorIs(t, book.ApplyOrderState(context.Background(), ev), expected)
-				if mode != "second_alias" {
-					require.ErrorIs(t, book.ApplyTrade(context.Background(), tradeEvent("T", "O", comment, 100, 1, v1.Side_SIDE_BUY)), expected)
-				}
+				require.ErrorIs(t, book.ApplyTrade(context.Background(), tradeEvent("T", "O", comment, 100, 1, v1.Side_SIDE_BUY)), expected)
 			}
 			require.False(t, book.hasRobot(p.RobotID))
 			require.Zero(t, trades.calls)
@@ -161,16 +164,33 @@ func TestT63PayloadlessKnownOrdersRecoverCanonicalRefsAndDecimalFills(t *testing
 	local.known[closeID] = store.KnownOrder{Ref: closeRef, RobotID: ptrStr(p.RobotID), PositionID: ptrStr(p.ID), Symbol: ptrStr(p.Symbol), Side: ptrStr("SELL"), ObservedFilledQuantity: decimal.RequireFromString("0.75")}
 
 	restored, err := seg.tryRestoreFromLocalOrder(context.Background(), p)
-	require.NoError(t, err)
-	require.True(t, restored)
+	require.ErrorContains(t, err, "has no OrderId")
+	require.False(t, restored)
 	stored, err := positions.GetPositionByID(context.Background(), p.ID)
 	require.NoError(t, err)
-	require.Equal(t, &openID, stored.OpenOrderIdentityID, "E-only identity survives local recovery without payload")
+	require.Equal(t, store.PositionStatusDraft, stored.Status)
+	require.Nil(t, stored.OpenOrderIdentityID, "E-only local identity cannot restore a broker order reference")
 
 	openFilled, closeFilled, err := seg.fillBreakdown(context.Background(), p)
 	require.NoError(t, err)
 	require.True(t, openFilled.Equal(decimal.RequireFromString("1.25")))
 	require.True(t, closeFilled.Equal(decimal.RequireFromString("0.75")))
+}
+
+func TestT74RestoreHeldRejectsExecIDOnlyLocalOrder(t *testing.T) {
+	positions, local, fo := newFakePositions(), newFakeLocalOrders(), newFakeOrders()
+	seg := newTestBookFull(positions, local, fo)
+	p := createPosition(t, positions, seg, store.PositionStatusOpen)
+	seedHeld(seg, p)
+	identityID := uuid.New()
+	ref := types.OrderRef{AccountID: "account-1", IdentityID: identityID, ExecID: "placement-operation-E"}
+	local.known[identityID] = store.KnownOrder{Ref: ref, RobotID: ptrStr(p.RobotID), PositionID: ptrStr(p.ID), Symbol: ptrStr(p.Symbol), Side: ptrStr("BUY")}
+
+	err := seg.RestorePositions(context.Background(), seg.runID, "account-1", p.Symbol)
+	require.ErrorContains(t, err, "has no OrderId")
+	stored, err := positions.GetPositionByID(context.Background(), p.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.PositionStatusOpen, stored.Status, "E-only recovery evidence must not change held position state")
 }
 
 func TestT63ProductionBookAcceptsExactOrphanTradeReplayBeforeParentRead(t *testing.T) {
@@ -204,7 +224,7 @@ func TestT63RecoveryKeepsSubunitObservedFill(t *testing.T) {
 	p := &store.FinamPosition{RobotID: "robot-1", Symbol: "SiU6@RTSX", Side: "BUY", Status: store.PositionStatusOpening}
 	require.NoError(t, positions.CreatePosition(context.Background(), p))
 	identityID := uuid.New()
-	local.known[identityID] = store.KnownOrder{Ref: types.OrderRef{AccountID: "account-1", IdentityID: identityID, ExecID: "E-subunit"},
+	local.known[identityID] = store.KnownOrder{Ref: types.OrderRef{AccountID: "account-1", IdentityID: identityID, OrderID: "O-subunit"},
 		RobotID: ptrStr(p.RobotID), PositionID: ptrStr(p.ID), Symbol: ptrStr(p.Symbol), Side: ptrStr("BUY"),
 		ObservedFilledQuantity: decimal.RequireFromString("0.25")}
 
@@ -329,15 +349,23 @@ func t63R11MigratedRestart(t *testing.T) {
 			ev.Symbol = "X"
 			inserted, err := fresh.applyTradeOutcome(ctx, ev)
 			require.NoError(t, err)
-			require.True(t, inserted)
 			trades, err := store.NewTradeStore(reader).FindByPositionID(ctx, "1993176", position)
 			require.NoError(t, err)
+			if !withComment {
+				require.False(t, inserted, "ExecId alone cannot attribute an order or trade across streams")
+				require.Empty(t, trades)
+				p, err := store.NewPositionStore(reader).GetPositionByID(ctx, "1993176", position)
+				require.NoError(t, err)
+				require.Nil(t, p.OpenOrderID)
+				return
+			}
+			require.True(t, inserted)
 			require.Len(t, trades, 1)
-			require.Equal(t, &old.IdentityID, trades[0].OrderIdentityID)
+			require.NotEqual(t, old.IdentityID, *trades[0].OrderIdentityID, "OrderId evidence must not alias the historical ExecId identity")
 			require.Equal(t, &robot, trades[0].RobotID)
 			p, err := store.NewPositionStore(reader).GetPositionByID(ctx, "1993176", position)
 			require.NoError(t, err)
-			require.Equal(t, &old.IdentityID, p.OpenOrderIdentityID)
+			require.Equal(t, trades[0].OrderIdentityID, p.OpenOrderIdentityID)
 			require.Equal(t, "linked-O", *p.OpenOrderID)
 			require.Nil(t, p.EntryFillPrice, "открытая позиция не получает финансовые агрегаты")
 			lens := computeTradeLens(p, trades)
@@ -348,17 +376,10 @@ func t63R11MigratedRestart(t *testing.T) {
 			require.NoError(t, err)
 			require.False(t, inserted)
 			require.False(t, again.hasRobot(robot))
-			canonical := *old
-			canonical.OrderID = "linked-O"
-			ref, inserted, err := store.NewOrderStore(reader).CreateOrderRef(ctx, "1993176", &canonical)
-			require.NoError(t, err)
-			require.False(t, inserted)
-			require.Equal(t, old.IdentityID, ref.IdentityID)
-			require.Equal(t, sourceID, canonical.ID)
 			require.Equal(t, snapshot, t63R11PositionSource(t, reader))
 			var after string
 			require.NoError(t, reader.QueryRow(`SELECT to_jsonb(o)::text FROM finam_orders o WHERE id=$1`, sourceID).Scan(&after))
-			require.Equal(t, before, after)
+			require.Equal(t, before, after, "historical E-only row remains unchanged")
 		})
 	}
 }
@@ -378,13 +399,17 @@ func t63R11EarlyRestart(t *testing.T) {
 	ref, added, err := store.NewOrderStore(reader).CreateOrderRef(ctx, "1993176", late)
 	require.NoError(t, err)
 	require.True(t, added)
-	require.Equal(t, known.Ref, ref)
+	require.NotEqual(t, known.Ref.IdentityID, ref.IdentityID, "operation ExecId must not alias the OrderId identity")
 	for _, pair := range [][2]string{{"early-O", ""}, {"", "early-E"}} {
 		got, err := store.NewOrderStore(reader).GetOrderByID(ctx, "1993176", pair[0], pair[1])
 		require.NoError(t, err)
+		if pair[0] == "early-O" {
+			require.Nil(t, got, "O-only evidence is not materialized by an E-only payload")
+			continue
+		}
 		require.NotNil(t, got)
 		require.Equal(t, late.ID, got.ID)
-		require.Equal(t, known.Ref.IdentityID, got.IdentityID)
+		require.Equal(t, ref.IdentityID, got.IdentityID)
 		require.Nil(t, got.SourceOrderID)
 		require.Equal(t, "early-E", *got.SourceExecID)
 	}
@@ -470,13 +495,17 @@ func t63R11TypedPosition(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, before.OpenOrderID)
 	require.Equal(t, &result.OrderRef.IdentityID, before.OpenOrderIdentityID)
-	require.NoError(t, fresh.ApplyOrderState(ctx, events.OrderStateEvent{AccountID: "1993176", OrderID: "placement-O", ExecID: "placement-E", Status: orders.OrderStatus_ORDER_STATUS_NEW}))
+	require.NoError(t, fresh.ApplyOrderState(ctx, events.OrderStateEvent{AccountID: "1993176", OrderID: "placement-O", ExecID: "order-stream-E", Status: orders.OrderStatus_ORDER_STATUS_NEW}))
 	after, err := store.NewPositionStore(reader).GetPositionByID(ctx, "1993176", position)
 	require.NoError(t, err)
-	require.Equal(t, "placement-O", *after.OpenOrderID)
+	require.Nil(t, after.OpenOrderID, "OrderId cannot be joined to an E-only placement by operation ExecId")
 	require.Equal(t, before.OpenOrderIdentityID, after.OpenOrderIdentityID)
 	payload, err := store.NewOrderStore(reader).GetOrderByID(ctx, "1993176", "placement-O", "")
 	require.NoError(t, err)
+	require.Nil(t, payload, "unknown OrderId without watermark is not materialized")
+	payload, err = store.NewOrderStore(reader).GetOrderByID(ctx, "1993176", "", "placement-E")
+	require.NoError(t, err)
+	require.NotNil(t, payload)
 	require.Nil(t, payload.SourceOrderID)
 	require.Equal(t, "placement-E", *payload.SourceExecID)
 	require.True(t, payload.Quantity.Equal(decimal.RequireFromString("1.25")))
@@ -574,7 +603,8 @@ func TestT63R11RunProvenance(t *testing.T) {
 	t.Run("AC_DATA_007", func(t *testing.T) {
 		for _, mode := range []string{"live_order", "live_trade", "recovery_known", "recovery_unknown", "live_unknown", "live_trade_unknown", "live_nil_run"} {
 			t.Run(mode, func(t *testing.T) {
-				_, dsn, robot, position, _ := t63R11LegacyPosition(t, false)
+				fixture := t63R11AttributionDB(t, true)
+				dsn, robot, position := fixture.dsn, fixture.robot, fixture.position
 				ctx := context.Background()
 				book, db := t63R11Book(t, dsn)
 				runs := store.NewRobotRunStore(db)
@@ -636,7 +666,7 @@ func TestT63R11RunProvenance(t *testing.T) {
 					book.orders = &fakeOrders{orders: []BrokerOrder{{ID: closeOrder.OrderID, ExecID: closeOrder.ExecID, Comment: robot + ":" + position + ":SELL", Status: orders.OrderStatus_ORDER_STATUS_NEW}}}
 					require.NoError(t, seg.RestorePositions(ctx, current.ID, "1993176", "X"))
 				}
-				got, err := store.NewOrderIdentityStore(reader).LookupKnownOrder(ctx, "1993176", closeOrder.OrderID, closeOrder.ExecID)
+				got, err := store.NewOrderIdentityStore(reader).LookupKnownOrder(ctx, "1993176", closeOrder.OrderID, "")
 				require.NoError(t, err)
 				require.NotNil(t, got)
 				if known && mode != "live_nil_run" {
@@ -851,7 +881,7 @@ func TestT63R11Attribution(t *testing.T) {
 					case "position":
 						ev.Comment = f.robot + ":" + f.otherPosition + ":BUY"
 					case "canonical_order":
-						ev.OrderID = "O-other"
+						ev.OrderID = "O2"
 					case "symbol":
 						ev.Symbol = "OTHER"
 					case "side":
@@ -911,13 +941,7 @@ func TestT63R11Attribution(t *testing.T) {
 							case "AC_ERR_006":
 								ev.Comment = f.otherRobot + ":" + f.otherPosition + ":BUY"
 							case "AC_ERR_007":
-								eid = "O2-E"
-								_, conflict := store.NewOrderIdentityStore(f.db).LookupKnownOrder(context.Background(), "1993176", "O1", eid)
-								require.ErrorIs(t, conflict, types.ErrIdentityConflict)
-								if path != "order" {
-									lookup = &t63R11LookupFailure{localOrders: book.localOrders, err: conflict}
-									book.localOrders = lookup
-								}
+								ev.OrderID = "O2"
 							case "AC_ERR_008":
 								expected = errors.New("identity database unavailable")
 								lookup = &t63R11LookupFailure{localOrders: book.localOrders, err: expected}

@@ -10,10 +10,12 @@ package order_stream
 
 import (
 	"context"
+	stderrors "errors"
 
 	"go.uber.org/zap"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
+	"github.com/victor-diditskiy/finam-downloader/internal/types"
 )
 
 // OrderApplier — ядро, применяющее факты заявок к позициям (реализация: *position.PositionBook).
@@ -48,7 +50,26 @@ func (h *OrderStreamHandler) SendOrderState(ctx context.Context, ev *events.Orde
 		return
 	}
 	if err := h.applier.ApplyOrderState(ctx, *ev); err != nil {
-		h.logger.Error("order stream: failed to apply order state",
-			zap.String("order_id", ev.OrderID), zap.String("comment", ev.Comment), zap.Error(err))
+		fields := []zap.Field{
+			zap.String("event_source", "order_stream"),
+			zap.String("account_id", ev.AccountID),
+			zap.String("order_id", ev.OrderID), zap.String("exec_id", ev.ExecID),
+			zap.String("comment", ev.Comment), zap.String("broker_status", ev.Status.String()),
+			zap.Int64("filled_quantity", ev.FilledQuantity),
+			zap.Time("transact_at", ev.TransactAt), zap.Time("accept_at", ev.AcceptAt),
+		}
+		var identityErr *types.IdentityError
+		if stderrors.As(err, &identityErr) && identityErr.Diagnostics != nil {
+			d := identityErr.Diagnostics
+			fields = append(fields,
+				zap.String("position_id", d.PositionID), zap.String("robot_id", d.RobotID), zap.String("run_id", d.RunID),
+				zap.String("symbol", d.Symbol), zap.String("side", d.Side), zap.String("identity_id", d.IdentityID),
+				zap.String("incoming_order_id", d.IncomingOrderID),
+				zap.String("canonical_order_id", d.CanonicalOrderID),
+				zap.String("mismatch_field", d.MismatchField),
+				zap.String("expected_value", d.ExpectedValue), zap.String("actual_value", d.ActualValue))
+		}
+		fields = append(fields, zap.Error(err))
+		h.logger.Error("order stream: failed to apply order state", fields...)
 	}
 }

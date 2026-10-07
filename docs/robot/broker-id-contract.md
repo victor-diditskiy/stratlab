@@ -1,7 +1,6 @@
 # Контракт account и broker identity
 
-Эта страница фиксирует реализованный контракт t-63 для runtime, store и восстановления. Она описывает
-поведение текущего сервиса и не расширяет гарантии внешнего Finam API.
+Эта страница фиксирует broker identity contract. T-63 задаёт исходную реализацию; T-74 уточняет order-state/recovery identity. Документ не расширяет гарантии внешнего Finam API.
 
 ## Account и identity робота
 
@@ -15,28 +14,24 @@
   in-memory state. Один процесс обслуживает один account; несколько account запускаются отдельными
   assemblies и могут использовать общую БД.
 
-## Typed O/E и canonical order
+## OrderId и operation ExecId
 
-Broker возвращает два разных вида идентификаторов:
+Broker возвращает идентификатор заявки и идентификатор конкретной операции:
 
-- `OrderId` (`O`) — идентификатор заявки;
-- `ExecId` (`E`) — идентификатор исполнения/операции в соответствующем broker payload.
+- `OrderId` (`O`) — идентификатор заявки, устойчивый для order-level lookup;
+- `ExecId` (`E`) — идентификатор операции в соответствующем источнике/стриме.
 
-Одинаковая строка O и E не доказывает одну identity. Store хранит typed aliases в разных namespaces и
-связывает их с canonical UUID только по наблюдаемому evidence. Runtime передаёт:
+`ExecId` scoped к конкретному источнику и операции. Значения из live order stream, `GetOrders`, live trade stream и `GetTrades` не являются общей identity: для одной заявки/сделки они могут различаться. Пара `OrderId`/`ExecId` описывает только наблюдение в конкретной операции соответствующего источника и не доказывает постоянную связь 1:1 между заявкой и `ExecId`.
 
-- `OrderRef` — scoped ссылка с account, canonical UUID и известными typed aliases;
-- `KnownOrder` — подтверждённая canonical identity с доступным сохранённым payload.
+Для order identity и order-level fill update используется canonical `OrderId`. В текущей дельте T-74 live order-state без incoming `OrderId` диагностически игнорируется без мутаций. Целевая watermark-атрибуция после T-75: валидный comment watermark `robotID:positionID:side` разрешает позицию/направление, и событие применяется лишь через уже сохранённый canonical OrderRef этого направления; fill write-through адресуется его `OrderId`. Для `GetOrders`/recovery `OrderId` обязателен: строка без него не применяется и не позволяет снять reconciled-gate. Incoming `ExecId` сохраняется в контексте события и логах с указанием источника, но не участвует в lookup, evidence, canonical aliases или fill write-through. Для trade identity используются trade ID и связанный `OrderId`; operation `ExecId` из `GetTrades` не подменяет их.
 
-E-only response допустим: `ExecID` сохраняется, а `OrderID` остаётся пустым. Подстановка E в O запрещена.
-Lookup остаётся read-only; materialization новой доказанной пары выполняется атомарно и не может сообщить
-успех, если concurrent winner сохранил противоречащую связь.
+T-74 уточняет этот контракт. O-only lookup и fail-closed для строк без OrderId внесены в рабочую дельту. Watermark fallback для live-событий без OrderId не активен до завершения T-75; требование ниже описывает целевую семантику.
 
 ## Provenance и legacy
 
-Source history хранит, какой источник доказал O, E или их пару. DEC-008 опирается на отдельно принятое
-подтверждение поведения текущего Finam API, но **не является публичной API-гарантией** непересечения,
-стабильности или семантики строк O/E.
+Исторические записи T-63 с typed O/E сохраняются без переписывания. Их прежняя интерпретация E как
+долговременного alias не переносится на operation ExecId из разных источников. DEC-008 не является
+публичной API-гарантией семантики и стабильности ExecId между операциями.
 
 Старый raw ID без доказанного типа остаётся `unresolved legacy`. Runtime не угадывает тип по форме,
 равенству строк, comment или числу кандидатов и отказывает до нового торгового effect. Маркер unresolved

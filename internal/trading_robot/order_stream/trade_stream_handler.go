@@ -11,10 +11,12 @@ package order_stream
 
 import (
 	"context"
+	stderrors "errors"
 
 	"go.uber.org/zap"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
+	"github.com/victor-diditskiy/finam-downloader/internal/types"
 )
 
 // TradeApplier — ядро, принимающее факты исполнений (реализация: *position.PositionBook).
@@ -49,8 +51,17 @@ func (h *TradeStreamHandler) SendTrade(ctx context.Context, ev *events.TradeEven
 		return
 	}
 	if err := h.applier.ApplyTrade(ctx, ev); err != nil {
-		h.logger.Error("trade stream: failed to apply trade",
+		fields := []zap.Field{
+			zap.String("event_source", "trade_stream"),
+			zap.String("account_id", ev.AccountID),
 			zap.String("trade_id", ev.TradeID), zap.String("order_id", ev.OrderID),
-			zap.String("comment", ev.Comment), zap.Error(err))
+			zap.String("comment", ev.Comment),
+		}
+		var contentConflict *types.ContentConflictError
+		if stderrors.As(err, &contentConflict) && len(contentConflict.Mismatches) > 0 {
+			fields = append(fields, zap.Any("content_mismatches", contentConflict.Mismatches))
+		}
+		fields = append(fields, zap.Error(err))
+		h.logger.Error("trade stream: failed to apply trade", fields...)
 	}
 }

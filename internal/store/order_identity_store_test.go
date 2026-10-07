@@ -497,6 +497,9 @@ func TestT63_AC_CONC_008_Store(t *testing.T) {
 	conflict := tradeForFixture(f, id, decimal.RequireFromString("1.50"))
 	_, err = s.InsertOutcome(context.Background(), f.account, conflict)
 	require.ErrorIs(t, err, types.ErrContentConflict)
+	var contentConflict *types.ContentConflictError
+	require.ErrorAs(t, err, &contentConflict)
+	require.Equal(t, []types.ContentConflictDetail{{Field: "size", StoredValue: "1.25", IncomingValue: "1.5"}}, contentConflict.Mismatches)
 	rows, err := s.FindByPositionID(context.Background(), f.account, f.position.ID)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)

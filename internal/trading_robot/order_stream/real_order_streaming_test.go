@@ -13,10 +13,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestConvertOrderState_CarriesBothIDs — t-42 (баг №2, task-1.3, AC-HAPPY.1): convertOrderState кладёт
-// в событие и OrderId, и ExecId заявки (связка OrderId/ExecId), чтобы падение атрибуции по любому
-// ключу находило локальную заявку (записанную под OrderId или ExecId).
-func TestConvertOrderState_CarriesBothIDs(t *testing.T) {
+// TestConvertOrderState_CarriesOrderIDAndRawOperationExecID проверяет, что конвертер сохраняет OrderId
+// для order identity и raw ExecId конкретной операции только как диагностический контекст.
+func TestConvertOrderState_CarriesOrderIDAndRawOperationExecID(t *testing.T) {
 	ev := convertOrderState("acc-1", &orders_service.OrderState{
 		OrderId: "order-1",
 		ExecId:  "exec-1",

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -146,7 +147,11 @@ func sameOrderIdentityReplay(ctx context.Context, store *OrderIdentityStore, db 
 // Для legacy readTradeReplay требует исходный raw alias, для обычного факта — canonical identity.
 func tradeReplayOutcome(ctx context.Context, identities *OrderIdentityStore, db dbQuerier, accountID string, t *FinamTrade, legacy bool, stored sql.NullString, compatible bool) (TradeInsertOutcome, error) {
 	if !compatible {
-		return 0, &types.ContentConflictError{Entity: "trade"}
+		mismatches, err := readTradeContentMismatches(ctx, db, accountID, t, legacy)
+		if err != nil {
+			return 0, errors.Wrap(err, "read stored trade content for conflict diagnostics")
+		}
+		return 0, &types.ContentConflictError{Entity: "trade", Mismatches: mismatches}
 	}
 	if legacy {
 		return TradeLegacyReplay, nil
@@ -159,6 +164,62 @@ func tradeReplayOutcome(ctx context.Context, identities *OrderIdentityStore, db 
 		return 0, &types.ContentConflictError{Entity: "trade identity"}
 	}
 	return TradeCompatibleReplay, nil
+}
+
+func readTradeContentMismatches(ctx context.Context, db dbQuerier, accountID string, incoming *FinamTrade, legacy bool) ([]types.ContentConflictDetail, error) {
+	var positionID, symbol string
+	var robotID, runID, orderID, side, comment sql.NullString
+	var price float64
+	var size string
+	var transactAt time.Time
+	err := db.QueryRowContext(ctx, `SELECT position_id::text, robot_id::text, run_id::text, order_id,
+		symbol, side, price, size::text, comment, transact_at
+		FROM finam_trades WHERE account_id=$1 AND trade_id=$2`, accountID, incoming.TradeID).Scan(
+		&positionID, &robotID, &runID, &orderID, &symbol, &side, &price, &size, &comment, &transactAt)
+	if err != nil {
+		return nil, errors.Wrap(err, "read stored trade")
+	}
+
+	var mismatches []types.ContentConflictDetail
+	add := func(field, storedValue, incomingValue string) {
+		if storedValue != incomingValue {
+			mismatches = append(mismatches, types.ContentConflictDetail{Field: field, StoredValue: storedValue, IncomingValue: incomingValue})
+		}
+	}
+	add("position_id", positionID, incoming.PositionID)
+	addNullable := func(field string, stored sql.NullString, value *string) {
+		incomingValue := nullableConflictValue(value)
+		storedValue := "<null>"
+		if stored.Valid {
+			storedValue = stored.String
+		}
+		add(field, storedValue, incomingValue)
+	}
+	addNullable("robot_id", robotID, incoming.RobotID)
+	addNullable("run_id", runID, incoming.RunID)
+	if legacy {
+		addNullable("order_id", orderID, &incoming.OrderID)
+	}
+	add("symbol", symbol, incoming.Symbol)
+	addNullable("side", side, &incoming.Side)
+	add("price", fmt.Sprintf("%.17g", price), fmt.Sprintf("%.17g", incoming.Price))
+	storedSize, err := decimal.NewFromString(size)
+	if err != nil {
+		return nil, errors.Wrap(err, "parse stored trade size for conflict diagnostics")
+	}
+	add("size", storedSize.String(), incoming.Size.String())
+	addNullable("comment", comment, &incoming.Comment)
+	storedTransactAt := transactAt.UTC().Round(time.Microsecond)
+	incomingTransactAt := incoming.TransactAt.UTC().Round(time.Microsecond)
+	add("transact_at", storedTransactAt.Format(time.RFC3339Nano), incomingTransactAt.Format(time.RFC3339Nano))
+	return mismatches, nil
+}
+
+func nullableConflictValue(value *string) string {
+	if value == nil || *value == "" {
+		return "<null>"
+	}
+	return *value
 }
 
 // InsertOutcome арбитрирует trade_id и сравнивает canonical content до возврата replay.
