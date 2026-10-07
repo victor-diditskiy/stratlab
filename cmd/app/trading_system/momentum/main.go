@@ -76,8 +76,11 @@ func main() {
 		log.Fatalf("Ошибка валидации конфигурации: %v", err)
 	}
 
+	reportStore := store.NewReportStore(db)
+	reportGenerator := report.NewReportGenerator(reportStore)
+
 	// Создание MomentumTS с конфигом из файла
-	momentumTS, err := trading_system.NewMomentumTS(configPath, momentumStore, priceCandleStore, tradingDateStore, executionStore, dealStore, nil)
+	momentumTS, err := trading_system.NewMomentumTS(configPath, momentumStore, priceCandleStore, tradingDateStore, executionStore, dealStore, reportGenerator)
 	if err != nil {
 		log.Fatalf("Ошибка создания MomentumTS: %v", err)
 	}
@@ -108,10 +111,20 @@ func main() {
 
 	// Выполнение торговой системы
 	log.Println("Запуск Momentum Trading System...")
-	deals, _, err := factory.Execute(ctx)
+	system, err := factory.GetTradingSystem()
+	if err != nil {
+		log.Fatalf("Ошибка выбора ТС: %v", err)
+	}
+	result, err := trading_system.NewTradingSystemExecutor(executionStore, dealStore, reportStore, reportGenerator, tradingDateStore).WithReportOutput().Execute(ctx, system)
 	if err != nil {
 		log.Fatalf("Ошибка выполнения ТС: %v", err)
 	}
+
+	if result.IsSkipped {
+		log.Printf("Использован сохранённый результат %s", result.Execution.ID)
+		return
+	}
+	deals := result.Deals
 
 	// Вывод результатов
 	log.Printf("ТС выполнена успешно. Создано сделок: %d", len(deals))
@@ -175,13 +188,7 @@ func main() {
 		totalCommission/(*config.StartCapital)*100,
 		totalProfit)
 
-	reportStore := store.NewReportStore(db)
-	reportGenerator := report.NewReportGenerator(reportStore)
-	err = reportGenerator.GenerateV2(ctx, "momentum", &report.GeneratorConfig{
-		GeneralReportConfig: &report.GeneralReportConfig{DealList: deals},
-		CapitalReportConfig: &report.CapitalReportConfig{DealList: deals},
-		Datetime:            time.Now(),
-	})
+	err = reportGenerator.GenerateV2(ctx, "momentum", result.ReportConfig)
 	if err != nil {
 		log.Fatalf("Ошибка генерации отчета: %v", err)
 	}

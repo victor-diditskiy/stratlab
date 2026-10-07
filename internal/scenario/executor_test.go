@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -125,8 +126,8 @@ func TestExecute_InvalidDateFrom(t *testing.T) {
 	if err == nil {
 		t.Error("Expected error for invalid date")
 	}
-	if !strings.Contains(err.Error(), "invalid from_date") {
-		t.Errorf("Expected 'invalid from_date' error, got %v", err)
+	if !strings.Contains(err.Error(), "failed to parse date_from") {
+		t.Errorf("Expected date_from parse error, got %v", err)
 	}
 }
 
@@ -148,8 +149,8 @@ func TestExecute_InvalidDateTo(t *testing.T) {
 	if err == nil {
 		t.Error("Expected error for invalid date")
 	}
-	if !strings.Contains(err.Error(), "invalid to_date") {
-		t.Errorf("Expected 'invalid to_date' error, got %v", err)
+	if !strings.Contains(err.Error(), "failed to parse date_to") {
+		t.Errorf("Expected date_to parse error, got %v", err)
 	}
 }
 
@@ -279,16 +280,15 @@ func TestExecutor_Execute_WithParamsError(t *testing.T) {
 				Name:          "test",
 				Status:        StatusEnabled,
 				TradingSystem: "mock",
-				Parameters:    []Parameter{},
+				Parameters:    []Parameter{{Name: "field", Type: ParameterTypeList, Values: []interface{}{1}}},
 			},
 		},
 	}
 
-	// Выполняем - ошибки в ApplyParams должны быть залогированы, но не должны остановить выполнение
+	// Ошибка конфигурации комбинации должна дойти до caller.
 	err := executor.Execute(context.Background(), config)
-	// Нет критической ошибки - только логирование
-	if err != nil {
-		t.Logf("Error: %v", err)
+	if err == nil {
+		t.Fatal("expected parameter application error")
 	}
 }
 
@@ -326,10 +326,10 @@ func TestExecutor_Execute_ApplyConfigError(t *testing.T) {
 		},
 	}
 
-	// Выполняем - ошибка ApplyConfig должна быть залогирована
+	// Ошибка ApplyConfig должна дойти до caller.
 	err := executor.Execute(context.Background(), config)
-	if err != nil {
-		t.Logf("Error: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "config error") {
+		t.Fatalf("expected propagated config error, got %v", err)
 	}
 }
 
@@ -374,9 +374,9 @@ func TestExecutor_Execute_WithParameters(t *testing.T) {
 	}
 
 	err := executor.Execute(context.Background(), config)
-	// Ожидаем ошибку о дубликатах, т.к. мок не меняет idempotency key
-	if err == nil {
-		t.Errorf("Execute() expected duplicate error, got nil")
+	// Исполнитель не гарантирует уникальность idempotency key для каждой комбинации.
+	if err != nil {
+		t.Fatalf("Execute() error = %v", err)
 	}
 }
 
@@ -396,21 +396,60 @@ func TestExecutor_Execute_TSExecutorError(t *testing.T) {
 	executor.SetEnablePriceCache(false)
 
 	config := &ScenarioConfig{
-		Description: "Test",
+		Description:        "Test",
+		CombinationWorkers: 2,
 		Scenarios: []Scenario{
 			{
 				Name:          "test",
 				Status:        StatusEnabled,
 				TradingSystem: "mock",
-				Parameters:    []Parameter{},
+				Parameters:    []Parameter{{Name: "value", Type: ParameterTypeList, Values: []interface{}{1, 2, 3}}},
 			},
 		},
 	}
 
-	// Ожидаем ошибку от tsExecutor
+	// Параллельный worker path тоже должен вернуть ошибку, а не только залогировать её.
 	err := executor.Execute(context.Background(), config)
+	if err == nil || !strings.Contains(err.Error(), "executor error") {
+		t.Fatalf("expected propagated tsExecutor error, got %v", err)
+	}
+}
+
+type cancelScenarioExecutor struct {
+	cancel context.CancelFunc
+	calls  atomic.Int32
+}
+
+func (e *cancelScenarioExecutor) Execute(ctx context.Context, _ trading_system.TradingSystem) (*trading_system.ExecutionResult, error) {
+	e.calls.Add(1)
+	e.cancel()
+	return nil, ctx.Err()
+}
+
+func TestExecutor_Execute_ParallelCancellationStopsScheduling(t *testing.T) {
+	mockTS := &mockTradingSystemWithConfig{
+		mockTradingSystem: &mockTradingSystem{},
+		mockConfig:        &TestTSConfig{},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	executorMock := &cancelScenarioExecutor{cancel: cancel}
+	executor := NewExecutorWithTSExecutor(nil, nil, nil, executorMock, tsfactory.NewFactory(mockTS))
+	executor.SetEnablePriceCache(false)
+	values := make([]interface{}, 20)
+	for i := range values {
+		values[i] = i
+	}
+	err := executor.Execute(ctx, &ScenarioConfig{
+		Description:        "cancellation",
+		CombinationWorkers: 2,
+		Scenarios: []Scenario{{Name: "cancel", Status: StatusEnabled, TradingSystem: "mock",
+			Parameters: []Parameter{{Name: "value", Type: ParameterTypeList, Values: values}}}},
+	})
 	if err == nil {
-		t.Error("Expected error from tsExecutor")
+		t.Fatal("expected cancellation to reach caller")
+	}
+	if calls := executorMock.calls.Load(); calls >= int32(len(values)) {
+		t.Fatalf("cancellation did not stop scheduling: executed %d of %d combinations", calls, len(values))
 	}
 }
 
@@ -532,6 +571,10 @@ type mockTradingSystemWithConfig struct {
 
 func (m *mockTradingSystemWithConfig) GetConfig() interface{} {
 	return m.mockConfig
+}
+
+func (m *mockTradingSystemWithConfig) Clone() trading_system.TradingSystem {
+	return &mockTradingSystemWithConfig{mockTradingSystem: &mockTradingSystem{}, mockConfig: m.mockConfig}
 }
 
 // TestTSConfig - тестовый конфиг с time.Time

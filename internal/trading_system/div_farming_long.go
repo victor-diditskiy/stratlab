@@ -16,6 +16,7 @@ import (
 
 // DivFarmingLongTS реализует интерфейс TradingSystem для стратегии дивидендного фарминга (long)
 type DivFarmingLongTS struct {
+	publication     PublicationDependencies
 	name            TradingSystemName
 	dividendStore   store.DividendStore
 	priceStore      store.PriceCandleStoreInterface
@@ -35,6 +36,7 @@ func NewDivFarmingLongTS(
 	reportGenerator *report.ReportGenerator,
 	executions *store.ExecutionStore,
 	dealStore *store.DealStore,
+	publication ...PublicationDependencies,
 ) (*DivFarmingLongTS, error) {
 	config, err := loadDivFarmingLongConfig(configPath)
 	if err != nil {
@@ -45,7 +47,15 @@ func NewDivFarmingLongTS(
 		return nil, fmt.Errorf("invalid div farming config: %w", err)
 	}
 
+	deps := PublicationDependencies{Generator: reportGenerator}
+	if len(publication) > 0 {
+		deps = publication[0]
+		if deps.Generator == nil {
+			deps.Generator = reportGenerator
+		}
+	}
 	return &DivFarmingLongTS{
+		publication:     deps,
 		name:            DivFarmingLongSystemName,
 		dividendStore:   dividendStore,
 		priceStore:      priceStore,
@@ -66,6 +76,10 @@ func NewDivFarmingLongTS(
 //     c. В ценах найти 5-ю цену конца дня (цена выхода)
 //     d. Создать сделку на основе этих цен
 func (mts *DivFarmingLongTS) Execute(ctx context.Context) ([]*store.Deal, string, error) {
+	if !report.IsManagedExecution(ctx) {
+		return executeDirect(ctx, mts, mts.executions, mts.dealStore, mts.publication)
+	}
+
 	start := time.Now()
 	config := mts.config
 
@@ -279,7 +293,12 @@ func (mts *DivFarmingLongTS) Execute(ctx context.Context) ([]*store.Deal, string
 }
 
 func (mts *DivFarmingLongTS) Clone() TradingSystem {
-	return nil
+	copy := *mts
+	copy.config = mts.config.Clone()
+	if mts.dealFactory != nil {
+		copy.dealFactory = mts.dealFactory.Clone().Reset()
+	}
+	return &copy
 }
 
 // configureDealFactory настраивает deal factory с настройками комиссии
@@ -358,52 +377,6 @@ func (mts *DivFarmingLongTS) sumVolume(prices []*store.PriceCandle) int64 {
 	}
 
 	return vol
-}
-
-// saveDealsToStore сохраняет execution и сделки в БД
-// Возвращает executionID для использования в отчетах
-func (mts *DivFarmingLongTS) saveDealsToStore(ctx context.Context, idempotencyKey string, allDeals []*deals.Deal, from, to time.Time) (string, error) {
-	// Вычисляем относительную прибыль
-	var initialCapital float64
-	if mts.config.StartCapital != nil {
-		initialCapital = *mts.config.StartCapital
-	}
-	var profitRel float64
-	if initialCapital > 0 {
-		var totalProfit float64
-		for _, d := range allDeals {
-			totalProfit += d.Profit
-		}
-		profitRel = totalProfit / initialCapital
-	}
-
-	// Создаём execution
-	exec := &store.TradingSystemExecution{
-		TSName:         string(mts.name),
-		IdempotencyKey: idempotencyKey,
-		FromDate:       from,
-		ToDate:         to,
-		TotalDeals:     len(allDeals),
-		ProfitRel:      profitRel,
-	}
-
-	createdExec, err := mts.executions.CreateExecution(ctx, exec)
-	if err != nil {
-		return "", fmt.Errorf("failed to create execution: %w", err)
-	}
-
-	// Устанавливаем ExecutionID для всех сделок
-	for _, d := range allDeals {
-		d.ExecutionID = createdExec.ID
-	}
-
-	// Сохраняем сделки
-	err = mts.dealStore.SaveDeals(ctx, allDeals)
-	if err != nil {
-		return "", fmt.Errorf("failed to save deals: %w", err)
-	}
-
-	return createdExec.ID, nil
 }
 
 // GetConfig возвращает текущую торговую конфигурацию

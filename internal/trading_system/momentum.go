@@ -69,7 +69,12 @@ func NewMomentumTS(
 }
 
 func (mts *MomentumTS) Clone() TradingSystem {
-	return nil
+	copy := *mts
+	copy.config = mts.config.Clone()
+	if mts.dealFactory != nil {
+		copy.dealFactory = mts.dealFactory.Clone().Reset()
+	}
+	return &copy
 }
 
 // LoadConfig загружает MomentumConfig из файла
@@ -127,6 +132,10 @@ func (mts *MomentumTS) ApplyConfig(config interface{}) error {
 
 // Execute реализует интерфейс TradingSystem
 func (mts *MomentumTS) Execute(ctx context.Context) ([]*store.Deal, string, error) {
+	if !report.IsManagedExecution(ctx) {
+		return executeDirect(ctx, mts, mts.executions, mts.dealStore, PublicationDependencies{TradingDates: mts.tradingDatesStore, Generator: mts.reportGenerator})
+	}
+
 	config := mts.config
 
 	// Извлекаем даты из конфига
@@ -257,28 +266,6 @@ func (mts *MomentumTS) Execute(ctx context.Context) ([]*store.Deal, string, erro
 	sort.Slice(allDeals, func(i, j int) bool {
 		return allDeals[i].InDate.Before(allDeals[j].InDate)
 	})
-
-	// Сохраняем сделки в БД, если включено в конфиге
-	var executionID string
-	if config.EnableSavingDeals && len(allDeals) > 0 {
-		execID, err := mts.saveDealsToStore(ctx, allDeals, from, to)
-		if err != nil {
-			return nil, "", fmt.Errorf("failed to save deals: %w", err)
-		}
-		executionID = execID
-	}
-
-	// Сохраняем отчёты в БД
-	if executionID != "" && mts.reportGenerator != nil {
-		generateConfig := &report.GeneratorConfig{
-			GeneralReportConfig: &report.GeneralReportConfig{DealList: allDeals},
-			CapitalReportConfig: &report.CapitalReportConfig{DealList: allDeals},
-			Datetime:            time.Now(),
-		}
-		if err := mts.reportGenerator.GenerateAndSave(ctx, "momentum", generateConfig, executionID); err != nil {
-			fmt.Printf("failed to save reports to store: %v\n", err)
-		}
-	}
 
 	return allDeals, "", nil
 }
@@ -470,51 +457,6 @@ func (mts *MomentumTS) buildTickerMomentumMap(momentums []*store.Momentum) map[s
 	}
 
 	return tickerMap
-}
-
-// saveDealsToStore сохраняет execution и сделки в БД
-// Возвращает executionID для использования в отчетах
-func (mts *MomentumTS) saveDealsToStore(ctx context.Context, allDeals []*deals.Deal, from, to time.Time) (string, error) {
-	// Вычисляем относительную прибыль
-	var initialCapital float64
-	if mts.config.StartCapital != nil {
-		initialCapital = *mts.config.StartCapital
-	}
-	var profitRel float64
-	if initialCapital > 0 {
-		var totalProfit float64
-		for _, d := range allDeals {
-			totalProfit += d.Profit
-		}
-		profitRel = totalProfit / initialCapital
-	}
-
-	// Создаём execution
-	exec := &store.TradingSystemExecution{
-		TSName:         string(mts.name),
-		IdempotencyKey: fmt.Sprintf("%s_%s_%s", mts.name, from.Format("2006-01-02"), to.Format("2006-01-02")),
-		FromDate:       from,
-		ToDate:         to,
-		TotalDeals:     len(allDeals),
-		ProfitRel:      profitRel,
-	}
-
-	createdExec, err := mts.executions.CreateExecution(ctx, exec)
-	if err != nil {
-		return "", fmt.Errorf("failed to create execution: %w", err)
-	}
-
-	// Устанавливаем ExecutionID для всех сделок
-	for _, d := range allDeals {
-		d.ExecutionID = createdExec.ID
-	}
-
-	// Сохраняем сделки
-	if err := mts.dealStore.SaveDeals(ctx, allDeals); err != nil {
-		return "", fmt.Errorf("failed to save deals: %w", err)
-	}
-
-	return createdExec.ID, nil
 }
 
 // GetMomentumHistory возвращает историю моментума для тикера

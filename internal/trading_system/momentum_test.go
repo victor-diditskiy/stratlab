@@ -104,6 +104,9 @@ func TestMomentumTS_Execute_HappyPath(t *testing.T) {
 
 	// Create test config
 	configPath := createMomentumTestConfigFile(t, `
+risk_free_rate: 0
+date_from: "2024-01-01T00:00:00Z"
+date_to: "2024-01-16T00:00:00Z"
 size: 100
 deal_type: "long"
 rebalance_days: 10
@@ -242,6 +245,9 @@ func TestMomentumTS_Execute_NoMomentumData(t *testing.T) {
 
 	// Create test config
 	configPath := createMomentumTestConfigFile(t, `
+risk_free_rate: 0
+date_from: "2024-01-01T00:00:00Z"
+date_to: "2024-01-16T00:00:00Z"
 size: 100
 deal_type: "long"
 rebalance_days: 10

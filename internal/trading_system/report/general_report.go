@@ -12,227 +12,189 @@ import (
 
 type GeneralReportConfig struct {
 	DealList     []*deals.Deal
-	StartCapital float64     // Начальный капитал
-	From         time.Time   // Начало периода
-	To           time.Time   // Конец периода
-	RiskFreeRate float64     // Годовая безрисковая ставка
-	TradingDates []time.Time // Торговые даты периода
+	StartCapital float64
+	From         time.Time
+	To           time.Time
+	RiskFreeRate *float64
+	TradingDates []time.Time
+	// AllowMissingRiskFreeRate предназначен только для offline legacy recovery.
+	AllowMissingRiskFreeRate bool
+	// AllowMissingCalendar оставляет независимые deal metrics доступными при legacy recovery.
+	AllowMissingCalendar bool
 }
 
-// generateGeneralReport создаёт общий статистический отчёт и возвращает структуру для БД
+// generateGeneralReport собирает nullable результаты из общих канонических калькуляторов.
 func (g *ReportGenerator) generateGeneralReport(config *GeneralReportConfig) (*store.GeneralReportData, error) {
 	if config == nil {
-		return nil, fmt.Errorf("config is nil")
+		return nil, fmt.Errorf("general report config is required")
 	}
-
-	dealList := config.DealList
-	dealCount := len(dealList)
-	startCapital := config.StartCapital
-
-	if dealCount == 0 {
-		return &store.GeneralReportData{}, nil
+	if config.RiskFreeRate == nil && !config.AllowMissingRiskFreeRate {
+		return nil, fmt.Errorf("explicit risk-free rate is required")
 	}
-
-	// === Базовые метрики ===
-	totalProfit := statistic.SumProfit(dealList)
-	totalCommission := statistic.SumCommission(dealList)
-	totalCommissionPercent := 0.0
-	if startCapital > 0 {
-		totalCommissionPercent = totalCommission / startCapital
+	if config.TradingDates == nil && !config.AllowMissingCalendar {
+		return nil, fmt.Errorf("explicit trading calendar is required")
 	}
-	totalSlippage := statistic.SumSlippage(dealList)
-	totalSlippagePercent := 0.0
-	if startCapital > 0 {
-		totalSlippagePercent = totalSlippage / startCapital
+	if !config.To.After(config.From) {
+		return nil, fmt.Errorf("report end must be after start")
 	}
-	profitPercent := 0.0
-	if startCapital > 0 {
-		profitPercent = totalProfit / startCapital
+	metrics, err := statistic.CalculateDealMetrics(config.DealList, config.StartCapital, config.TradingDates)
+	if err != nil {
+		return nil, err
 	}
-	totalMFE := statistic.SumMFE(dealList)
-	totalMAE := statistic.SumMAE(dealList)
-	totalMFEPercent := 0.0
-	if startCapital > 0 {
-		totalMFEPercent = totalMFE / startCapital
-	}
-	totalMAEPercent := 0.0
-	if startCapital > 0 {
-		totalMAEPercent = totalMAE / startCapital
-	}
-
-	// === Выигрышные сделки ===
-	wins := statistic.FilterWins(dealList)
-	winCount := len(wins)
-	winPercent := float64(winCount) / float64(dealCount)
-	totalWinProfit := statistic.SumProfit(wins)
-	avgWinProfit := statistic.AvgProfit(wins)
-	avgWinPercent := statistic.AvgProfitPercent(wins)
-
-	// === Убыточные сделки ===
-	losses := statistic.FilterLosses(dealList)
-	loseCount := len(losses)
-	losePercent := float64(loseCount) / float64(dealCount)
-	totalLoss := statistic.SumProfit(losses)
-	avgLoss := statistic.AvgProfit(losses)
-	avgLossPercent := statistic.AvgProfitPercent(losses)
-
-	// === Max consecutive ===
-	maxConsecutiveWins := statistic.MaxConsecutive(dealList, true)
-	maxConsecutiveLosses := statistic.MaxConsecutive(dealList, false)
-
-	// === Profit factor ===
-	var profitFactor float64
-	if totalLoss != 0 {
-		profitFactor = math.Abs(totalWinProfit / totalLoss)
-	}
-
-	// === Win rate ===
-	var winRate float64
-	if avgLoss != 0 {
-		winRate = math.Abs(avgWinProfit / avgLoss)
-	}
-
-	// === Годовая/месячная доходность ===
-	var annualReturn, monthlyReturn float64
-	if config.To.After(config.From) {
-		annualReturn = statistic.AnnualReturn(profitPercent, config.From, config.To)
-		monthlyReturn = statistic.MonthlyReturn(profitPercent, config.From, config.To)
-	}
-
-	// === Просадки ===
-	capitalPoints := statistic.BuildCapitalCurve(dealList, startCapital, config.TradingDates)
-	maxDrawdown, maxDrawdownPercent, maxDrawdownDate, fixedMaxDrawdown, fixedMaxDrawdownPercent, fixedMaxDrawdownDate := statistic.Drawdowns(capitalPoints, dealList, startCapital)
-	maxDrawdownPeriod := statistic.MaxDrawdownPeriod(capitalPoints)
-
-	// === Факторы восстановления ===
-	recoveryFactor := statistic.RecoveryFactor(totalProfit, maxDrawdown)
-	var fixedRecoveryFactor float64
-	if fixedMaxDrawdown > 0 {
-		fixedRecoveryFactor = totalProfit / fixedMaxDrawdown
-	}
-
-	// === ConsecutiveLossDrag ===
-	var consecutiveLossDrag float64
-	if profitPercent != 0 {
-		consecutiveLossDrag = (float64(maxConsecutiveLosses) * avgLossPercent) / profitPercent
-	} else {
-		consecutiveLossDrag = -0.00001
-	}
-
-	// === Sharpe, Sortino, StdDev, StdNegativeDev ===
-	dailyReturns := statistic.DailyReturns(capitalPoints)
-
-	var sharpeRatio, sortinoRatio, stdDev, stdNegativeDev float64
-	var semideviation, upsideSemideviation, downsideSemideviation, deviationStability float64
-	if len(dailyReturns) >= 2 {
-		stdDev = statistic.StdDev(dailyReturns)
-		stdNegativeDev = statistic.StdNegativeDev(dailyReturns)
-		avgDailyReturn := statistic.Mean(dailyReturns)
-
-		sharpeRatio = statistic.SharpeRatio(avgDailyReturn, stdDev, config.RiskFreeRate)
-		sortinoRatio = statistic.SortinoRatio(avgDailyReturn, stdNegativeDev, config.RiskFreeRate)
-
-		// === Полуотклонения (Semideviation) ===
-		semideviation = statistic.SemideviationWorseThanAvg(dailyReturns, avgDailyReturn)
-		upsideSemideviation = statistic.UpsideSemideviation(dailyReturns)
-		downsideSemideviation = statistic.DownsideSemideviation(dailyReturns)
-		deviationStability = statistic.DeviationStability(upsideSemideviation, downsideSemideviation)
-	}
-
-	// === Win/Loss Ratio ===
-	var winLossRatio float64
-	if loseCount > 0 {
-		winLossRatio = float64(winCount) / float64(loseCount)
-	} else if winCount > 0 {
-		winLossRatio = float64(winCount)
-	}
-
-	// === MaxWinToAvgWin ===
-	var maxWinToAvgWin float64
-	maxWin := 0.0
-	for _, w := range wins {
-		if w.Profit > maxWin {
-			maxWin = w.Profit
+	var points []statistic.CapitalPoint
+	if config.TradingDates != nil {
+		points, err = statistic.BuildCanonicalCapitalCurve(config.DealList, config.StartCapital, config.TradingDates, config.From, config.To)
+		if err != nil {
+			return nil, err
 		}
 	}
-	if avgWinProfit > 0 {
-		maxWinToAvgWin = maxWin / avgWinProfit
+	var risk statistic.RiskMetricResults
+	if config.TradingDates == nil {
+		risk.UnavailableReasons = map[string]string{
+			"sharpe_ratio": "missing_calendar", "sortino_ratio": "missing_calendar", "std_dev": "missing_calendar",
+			"std_negative_dev": "missing_calendar", "semideviation": "missing_calendar",
+			"upside_semideviation": "missing_calendar", "downside_semideviation": "missing_calendar",
+			"deviation_stability": "missing_calendar",
+		}
+	} else if config.RiskFreeRate == nil {
+		risk.UnavailableReasons = map[string]string{
+			"sharpe_ratio": "missing_input", "sortino_ratio": "missing_input", "std_dev": "missing_input",
+			"std_negative_dev": "missing_input", "semideviation": "missing_input",
+			"upside_semideviation": "missing_input", "downside_semideviation": "missing_input",
+			"deviation_stability": "missing_input",
+		}
+	} else {
+		risk, err = statistic.RiskMetricsFromCapital(points, config.StartCapital, *config.RiskFreeRate)
+		if err != nil {
+			return nil, err
+		}
 	}
-
-	// === Calmar Ratio ===
-	var calmarRatio float64
-	if maxDrawdown != 0 {
-		calmarRatio = annualReturn / maxDrawdown
+	var drawdown statistic.DrawdownResults
+	if config.TradingDates == nil {
+		for _, field := range []string{"max_drawdown", "max_drawdown_percent", "max_drawdown_date", "max_drawdown_period_days", "max_drawdown_period_start", "max_drawdown_period_end", "recovery_factor", "calmar_ratio"} {
+			metrics.UnavailableReasons[field] = "missing_calendar"
+		}
+	} else {
+		drawdown, err = statistic.CalculateDrawdowns(points, config.StartCapital, config.From)
+		if err != nil {
+			return nil, err
+		}
 	}
-
-	// === AvgMFE ===
-	avgMFE := 0.0
-	if dealCount > 0 {
-		avgMFE = totalMFE / float64(dealCount)
+	reasons := metrics.UnavailableReasons
+	for field, reason := range risk.UnavailableReasons {
+		reasons[field] = reason
 	}
-
-	// === AvgMAE ===
-	avgMAE := 0.0
-	if dealCount > 0 {
-		avgMAE = totalMAE / float64(dealCount)
+	ratio := func(field string, numerator, denominator float64) *float64 {
+		if denominator == 0 {
+			reasons[field] = "zero_denominator"
+			return nil
+		}
+		value := numerator / denominator
+		if math.IsNaN(value) || math.IsInf(value, 0) {
+			reasons[field] = "non_finite_result"
+			return nil
+		}
+		return &value
 	}
-
-	data := &store.GeneralReportData{
-		TotalProfit:             totalProfit,
-		TotalCommission:         totalCommission,
-		TotalCommissionPercent:  totalCommissionPercent,
-		TotalSlippage:           totalSlippage,
-		TotalSlippagePercent:    totalSlippagePercent,
-		ProfitPercent:           profitPercent,
-		TotalMFE:                totalMFE,
-		TotalMAE:                totalMAE,
-		TotalMFEPercent:         totalMFEPercent,
-		TotalMAEPercent:         totalMAEPercent,
-		AnnualReturn:            annualReturn,
-		MonthlyReturn:           monthlyReturn,
-		DealCount:               dealCount,
-		AvgProfit:               statistic.AvgProfit(dealList),
-		AvgProfitPercent:        statistic.AvgProfitPercent(dealList),
-		WinCount:                winCount,
-		WinPercent:              winPercent,
-		TotalWinProfit:          totalWinProfit,
-		AvgWinProfit:            avgWinProfit,
-		AvgWinPercent:           avgWinPercent,
-		MaxConsecutiveWins:      maxConsecutiveWins,
-		LoseCount:               loseCount,
-		LosePercent:             losePercent,
-		TotalLoss:               totalLoss,
-		AvgLoss:                 avgLoss,
-		AvgLossPercent:          avgLossPercent,
-		MaxConsecutiveLosses:    maxConsecutiveLosses,
+	annual := statistic.CompoundedReturn(metrics.ProfitFraction, config.From, config.To, 365)
+	monthly := statistic.CompoundedReturn(metrics.ProfitFraction, config.From, config.To, 30)
+	for field, value := range map[string]*float64{"annual_return": annual, "monthly_return": monthly} {
+		if value == nil {
+			reasons[field] = "mathematically_undefined"
+		}
+	}
+	calmar := statistic.CalmarRatio(annual, &drawdown.MaxDrawdownFraction)
+	if calmar == nil {
+		if reasons["calmar_ratio"] == "" {
+			reasons["calmar_ratio"] = "zero_denominator"
+		}
+		if annual == nil && reasons["calmar_ratio"] == "zero_denominator" {
+			reasons["calmar_ratio"] = reasons["annual_return"]
+		}
+	}
+	recovery := ratio("recovery_factor", metrics.TotalProfit, drawdown.MaxDrawdown)
+	if config.TradingDates == nil {
+		recovery = nil
+		reasons["recovery_factor"] = "missing_calendar"
+	}
+	for field, value := range map[string]*time.Time{
+		"max_drawdown_date":         drawdown.MaxDrawdownDate,
+		"max_drawdown_period_start": drawdown.PeriodStart,
+		"max_drawdown_period_end":   drawdown.PeriodEnd,
+		"fixed_max_drawdown_date":   metrics.FixedMaxDrawdownDate,
+	} {
+		if value == nil && reasons[field] == "" {
+			reasons[field] = "no_drawdown"
+		}
+	}
+	maxDrawdown, maxDrawdownFraction := &drawdown.MaxDrawdown, &drawdown.MaxDrawdownFraction
+	maxDrawdownPeriodDays := &drawdown.PeriodDays
+	if config.TradingDates == nil {
+		maxDrawdown, maxDrawdownFraction, maxDrawdownPeriodDays = nil, nil, nil
+	}
+	return &store.GeneralReportData{
+		TotalProfit:             &metrics.TotalProfit,
+		TotalCommission:         &metrics.TotalCommission,
+		TotalCommissionPercent:  &metrics.CommissionFraction,
+		TotalSlippage:           &metrics.TotalSlippage,
+		TotalSlippagePercent:    &metrics.SlippageFraction,
+		ProfitPercent:           &metrics.ProfitFraction,
+		TotalMFE:                &metrics.TotalMFE,
+		TotalMAE:                &metrics.TotalMAE,
+		TotalMFEPercent:         &metrics.MFEFraction,
+		TotalMAEPercent:         &metrics.MAEFraction,
+		AnnualReturn:            annual,
+		MonthlyReturn:           monthly,
+		DealCount:               &metrics.DealCount,
+		AvgProfit:               metrics.AvgProfit,
+		AvgProfitPercent:        metrics.AvgProfitFraction,
+		AvgBars:                 metrics.AvgBars,
+		MedianBars:              metrics.MedianBars,
+		MinBars:                 metrics.MinBars,
+		MaxBars:                 metrics.MaxBars,
+		AvgWinBars:              metrics.AvgWinBars,
+		AvgLossBars:             metrics.AvgLossBars,
+		WinCount:                &metrics.WinCount,
+		WinPercent:              metrics.WinFraction,
+		TotalWinProfit:          &metrics.TotalWinProfit,
+		AvgWinProfit:            metrics.AvgWinProfit,
+		AvgWinPercent:           metrics.AvgWinFraction,
+		MaxConsecutiveWins:      metrics.MaxConsecutiveWins,
+		LoseCount:               &metrics.LoseCount,
+		LosePercent:             metrics.LoseFraction,
+		TotalLoss:               &metrics.TotalLoss,
+		AvgLoss:                 metrics.AvgLoss,
+		AvgLossPercent:          metrics.AvgLossFraction,
+		MaxConsecutiveLosses:    metrics.MaxConsecutiveLosses,
+		BreakEvenCount:          &metrics.BreakEvenCount,
+		BreakEvenPercent:        metrics.BreakEvenFraction,
 		MaxDrawdown:             maxDrawdown,
-		MaxDrawdownDate:         maxDrawdownDate,
-		MaxDrawdownPercent:      maxDrawdownPercent,
-		FixedMaxDrawdown:        fixedMaxDrawdown,
-		FixedMaxDrawdownPercent: fixedMaxDrawdownPercent,
-		FixedMaxDrawdownDate:    fixedMaxDrawdownDate,
-		ConsecutiveLossDrag:     consecutiveLossDrag,
-		MaxDrawdownPeriodDays:   maxDrawdownPeriod.DurationDays,
-		MaxDrawdownPeriodStart:  maxDrawdownPeriod.StartDate,
-		MaxDrawdownPeriodEnd:    maxDrawdownPeriod.EndDate,
-		ProfitFactor:            profitFactor,
-		RecoveryFactor:          recoveryFactor,
-		FixedRecoveryFactor:     fixedRecoveryFactor,
-		WinRate:                 winRate,
-		SharpeRatio:             sharpeRatio,
-		SortinoRatio:            sortinoRatio,
-		StdDev:                  stdDev,
-		StdNegativeDev:          stdNegativeDev,
-		CalmarRatio:             calmarRatio,
-		WinLossRatio:            winLossRatio,
-		MaxWinToAvgWin:          maxWinToAvgWin,
-		AvgMFE:                  avgMFE,
-		AvgMAE:                  avgMAE,
-		Semideviation:           semideviation,
-		UpsideSemideviation:     upsideSemideviation,
-		DownsideSemideviation:   downsideSemideviation,
-		DeviationStability:      deviationStability,
-	}
-
-	return data, nil
+		MaxDrawdownPercent:      maxDrawdownFraction,
+		MaxDrawdownDate:         drawdown.MaxDrawdownDate,
+		MaxDrawdownPeriodDays:   maxDrawdownPeriodDays,
+		MaxDrawdownPeriodStart:  drawdown.PeriodStart,
+		MaxDrawdownPeriodEnd:    drawdown.PeriodEnd,
+		FixedMaxDrawdown:        &metrics.FixedMaxDrawdown,
+		FixedMaxDrawdownPercent: &metrics.FixedMaxDrawdownFraction,
+		FixedMaxDrawdownDate:    metrics.FixedMaxDrawdownDate,
+		ConsecutiveLossDrag:     metrics.ConsecutiveLossDrag,
+		ProfitFactor:            metrics.ProfitFactor,
+		PayoffRatio:             metrics.PayoffRatio,
+		WinLossRatio:            metrics.WinLossRatio,
+		MaxWinToAvgWin:          metrics.MaxWinToAvgWin,
+		RecoveryFactor:          recovery,
+		FixedRecoveryFactor:     ratio("fixed_recovery_factor", metrics.TotalProfit, metrics.FixedMaxDrawdown),
+		AvgMFE:                  metrics.AvgMFE,
+		AvgMAE:                  metrics.AvgMAE,
+		SharpeRatio:             risk.SharpeRatio,
+		SortinoRatio:            risk.SortinoRatio,
+		CalmarRatio:             calmar,
+		StdDev:                  risk.StdDev,
+		StdNegativeDev:          risk.StdNegativeDev,
+		Semideviation:           risk.Semideviation,
+		UpsideSemideviation:     risk.UpsideSemideviation,
+		DownsideSemideviation:   risk.DownsideSemideviation,
+		DeviationStability:      risk.DeviationStability,
+		UnavailableReasons:      reasons,
+	}, nil
 }

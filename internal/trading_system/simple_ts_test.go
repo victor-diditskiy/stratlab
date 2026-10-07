@@ -158,6 +158,10 @@ tickers:
 // TestSimpleTS_Execute_NoTickers tests behavior when no tickers provided
 func TestSimpleTS_Execute_NoTickers(t *testing.T) {
 	configPath := createTestConfigFile(t, `
+risk_free_rate: 0
+date_from: "2024-01-01T00:00:00Z"
+date_to: "2024-01-16T00:00:00Z"
+start_capital: 100000
 size: 100
 deal_type: "long"
 rebalance_days: 60
@@ -179,6 +183,10 @@ tickers:
 // TestSimpleTS_Execute_Success tests successful execution with mock store
 func TestSimpleTS_Execute_Success(t *testing.T) {
 	configPath := createTestConfigFile(t, `
+risk_free_rate: 0
+date_from: "2024-01-01T00:00:00Z"
+date_to: "2024-01-16T00:00:00Z"
+start_capital: 100000
 size: 100
 deal_type: "long"
 rebalance_days: 60
@@ -213,6 +221,10 @@ tickers:
 // TestSimpleTS_Execute_NoPriceData tests handling when no price data available
 func TestSimpleTS_Execute_NoPriceData(t *testing.T) {
 	configPath := createTestConfigFile(t, `
+risk_free_rate: 0
+date_from: "2024-01-01T00:00:00Z"
+date_to: "2024-01-16T00:00:00Z"
+start_capital: 100000
 size: 100
 deal_type: "long"
 rebalance_days: 60

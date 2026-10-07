@@ -30,8 +30,10 @@ type ExecutionResult struct {
 
 // ResultItem хранит результат одной комбинации для batch отчёта
 type ResultItem struct {
-	Code     string
-	DealList []*deals.Deal
+	GeneralReport  *store.GeneralReportData
+	MetricsContext *store.MetricsContext
+	Code           string
+	DealList       []*deals.Deal
 }
 
 // Executor выполняет сценарии
@@ -219,39 +221,59 @@ func (e *Executor) execute(ctx context.Context, config *ScenarioConfig, from, to
 				}
 			}
 		} else {
-			// Параллельное выполнение с воркерами
-			comboChan := make(chan Combination, len(combinations))
+			// Первая ошибка останавливает подачу новых combinations и возвращается caller.
+			workerCtx, cancel := context.WithCancel(ctx)
+			comboChan := make(chan Combination)
 			var wg sync.WaitGroup
-
-			// Ограничитель параллельности
-			sem := make(chan struct{}, combinationWorkers)
+			var firstErr error
+			var errorOnce sync.Once
 
 			// Запускаем воркеры
 			for w := 0; w < combinationWorkers; w++ {
 				wg.Add(1)
 
 				ts := ts.Clone()
-				go func(workerID int) {
+				go func() {
 					defer wg.Done()
-					for combo := range comboChan {
-						sem <- struct{}{} // захватываем слот
-						idx := atomic.AddInt64(&combinationIndex, 1)
-						err := e.executeCombination(ctx, ts, tsConfig, combo, from, to, idx, int64(len(combinations)), &skipped)
-						if err != nil {
-							log.Printf("ERROR: worker id %d: %v", workerID, err)
+					for {
+						select {
+						case <-workerCtx.Done():
+							return
+						case combo, ok := <-comboChan:
+							if !ok || workerCtx.Err() != nil {
+								return
+							}
+							idx := atomic.AddInt64(&combinationIndex, 1)
+							if err := e.executeCombination(workerCtx, ts, tsConfig, combo, from, to, idx, int64(len(combinations)), &skipped); err != nil {
+								errorOnce.Do(func() {
+									firstErr = fmt.Errorf("scenario %s combination %s: %w", scenario.Name, combo.Code, err)
+									cancel()
+								})
+								return
+							}
 						}
-						<-sem // освобождаем слот
 					}
-				}(w)
+				}()
 			}
 
-			// Отправляем комбинации в канал
+		produce:
 			for _, combo := range combinations {
-				comboChan <- combo
+				select {
+				case <-workerCtx.Done():
+					break produce
+				case comboChan <- combo:
+				}
 			}
 			close(comboChan)
 
 			wg.Wait()
+			cancel()
+			if firstErr != nil {
+				return firstErr
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -270,10 +292,10 @@ func (e *Executor) executeCombination(
 	idx int64,
 	total int64,
 	skipped *int64,
-) error {
+) (resultErr error) {
 	defer func() {
 		if r := recover(); r != nil {
-			println("panic recovered: %v", r)
+			resultErr = fmt.Errorf("panic while executing combination %s: %v", combo.Code, r)
 		}
 	}()
 
@@ -288,20 +310,17 @@ func (e *Executor) executeCombination(
 	// Клонируем конфиг и применяем параметры
 	clonedConfig, err := CloneConfig(tsConfig)
 	if err != nil {
-		log.Printf("    ERROR: failed to clone config: %v", err)
-		return nil
+		return fmt.Errorf("clone config: %w", err)
 	}
 
 	err = ApplyParams(clonedConfig, combo.Params)
 	if err != nil {
-		log.Printf("    ERROR: failed to apply params: %v", err)
-		return nil
+		return fmt.Errorf("apply parameters: %w", err)
 	}
 
 	err = ts.ApplyConfig(clonedConfig)
 	if err != nil {
-		log.Printf("failed to apply config to TS %s: %v", ts.Name(), err)
-		return nil
+		return fmt.Errorf("apply config to TS %s: %w", ts.Name(), err)
 	}
 
 	dateFromStr, ok := combo.Params["date_from"]
@@ -328,8 +347,7 @@ func (e *Executor) executeCombination(
 
 	// TODO: здесь парсин дат из конфига сценария и прокинуть в конфиг ТС
 	if err := ApplyParams(clonedConfig, dateParams); err != nil {
-		log.Printf("    ERROR: failed to apply date params: %v", err)
-		return nil
+		return fmt.Errorf("apply date parameters: %w", err)
 	}
 
 	// Выполняем ТС через executor
@@ -557,13 +575,15 @@ func (e *Executor) generateIndividualReport(tsName, code string, dealList []*dea
 }
 
 // generateBatchReport генерирует агрегированный отчёт
-func (e *Executor) generateBatchReport(tsName trading_system.TradingSystemName, results []ResultItem) {
+func (e *Executor) generateBatchReport(tsName trading_system.TradingSystemName, results []ResultItem) error {
 	batchConfig := &report.GeneralBatchReportConfig{
 		Batches: make([]report.GeneralBatchReportItem, 0, len(results)),
 	}
 
 	for _, r := range results {
 		batchConfig.Batches = append(batchConfig.Batches, report.GeneralBatchReportItem{
+			Context:  r.MetricsContext,
+			Data:     r.GeneralReport,
 			Code:     r.Code,
 			DealList: r.DealList,
 		})
@@ -574,10 +594,10 @@ func (e *Executor) generateBatchReport(tsName trading_system.TradingSystemName, 
 		Datetime:                 time.Now(),
 	})
 	if err != nil {
-		log.Printf("ERROR: failed to generate batch report: %v", err)
-		return
+		return fmt.Errorf("generate batch report: %w", err)
 	}
 
 	// Запись в файл - нужно добавить
 	log.Printf("Batch report generated with %d combinations", len(results))
+	return nil
 }

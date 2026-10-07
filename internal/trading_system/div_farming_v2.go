@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/report"
-	"log"
 	"time"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
@@ -13,6 +12,7 @@ import (
 
 // DivFarmingV2TS реализует интерфейс TradingSystem для стратегии дивидендного фарминга
 type DivFarmingV2TS struct {
+	publication     PublicationDependencies
 	name            TradingSystemName
 	dividendStore   store.DividendStore
 	priceStore      store.PriceCandleStoreInterface
@@ -27,6 +27,7 @@ func NewDivFarmingV2TS(
 	dividendStore store.DividendStore,
 	priceStore store.PriceCandleStoreInterface,
 	reportGenerator *report.ReportGenerator,
+	publication ...PublicationDependencies,
 ) (*DivFarmingV2TS, error) {
 	config, err := loadDivFarmingConfig(configPath)
 	if err != nil {
@@ -37,7 +38,16 @@ func NewDivFarmingV2TS(
 		return nil, fmt.Errorf("invalid div farming config: %w", err)
 	}
 
+	deps := PublicationDependencies{Generator: reportGenerator, WriteCSV: reportGenerator != nil}
+	if len(publication) > 0 {
+		deps = publication[0]
+		if deps.Generator == nil {
+			deps.Generator = reportGenerator
+		}
+		deps.WriteCSV = reportGenerator != nil
+	}
 	return &DivFarmingV2TS{
+		publication:     deps,
 		name:            DivFarmingSystemName,
 		dividendStore:   dividendStore,
 		priceStore:      priceStore,
@@ -82,7 +92,6 @@ func (mts *DivFarmingV2TS) ShouldSaveExecution() bool {
 	return false
 }
 
-
 // Execute реализует интерфейс TradingSystem
 // Логика:
 //  1. Получить все дивиденды через DividendStore.GetBy с фильтром по дате (from-to)
@@ -92,6 +101,10 @@ func (mts *DivFarmingV2TS) ShouldSaveExecution() bool {
 //     c. В ценах найти 5-ю цену конца дня (цена выхода)
 //     d. Создать сделку на основе этих цен
 func (mts *DivFarmingV2TS) Execute(ctx context.Context) ([]*deals.Deal, error) {
+	if !report.IsManagedExecution(ctx) {
+		facts, _, err := executeDirect(ctx, divFarmingV2Invocation{mts}, nil, nil, mts.publication)
+		return facts, err
+	}
 	config := mts.config
 
 	// Извлекаем даты из конфига
@@ -260,25 +273,7 @@ func (mts *DivFarmingV2TS) Execute(ctx context.Context) ([]*deals.Deal, error) {
 		dealsList = append(dealsList, deal)
 	}
 
-	generateConfig := &report.GeneratorConfig{
-		GeneralReportConfig: &report.GeneralReportConfig{DealList: dealsList},
-		CapitalReportConfig: &report.CapitalReportConfig{DealList: dealsList},
-		DivDispersionReportConfig: &report.DivDispersionReportConfig{
-			StartCapital: *config.StartCapital,
-			Dividends:    dividends,
-			DivToDelMap:  divToDealMap,
-		},
-		DealListReportConfig: &report.DealListReportConfig{DealList: dealsList},
-		Datetime:             time.Now(),
-	}
-
-	// Generate reports only if reportGenerator is provided
-	if mts.reportGenerator != nil {
-		err = mts.reportGenerator.GenerateV2(ctx, "div_farming", generateConfig)
-		if err != nil {
-			log.Fatalf("failed to generate reports: %v", err)
-		}
-	}
+	report.SetDividendReport(ctx, &report.DivDispersionReportConfig{StartCapital: *config.StartCapital, Dividends: dividends, DivToDelMap: divToDealMap})
 
 	return dealsList, nil
 }

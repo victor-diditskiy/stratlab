@@ -109,6 +109,7 @@ func BuildContainer() (*Container, error) {
 		reportGen,
 		c.MustResolve("executionStore").(*store.ExecutionStore),
 		c.MustResolve("dealStore").(*store.DealStore),
+		trading_system.PublicationDependencies{TradingDates: tradingDatesStore, Generator: reportGen},
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create DivFarmingLongTS: %w", err)
@@ -122,6 +123,7 @@ func BuildContainer() (*Container, error) {
 		reportGen,
 		c.MustResolve("executionStore").(*store.ExecutionStore),
 		c.MustResolve("dealStore").(*store.DealStore),
+		trading_system.PublicationDependencies{TradingDates: tradingDatesStore, Generator: reportGen},
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create DivFarmingMomentumTS: %w", err)

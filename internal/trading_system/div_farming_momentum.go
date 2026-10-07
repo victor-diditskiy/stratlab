@@ -3,7 +3,6 @@ package trading_system
 import (
 	"context"
 	"fmt"
-	"log"
 	"os"
 	"time"
 
@@ -17,6 +16,7 @@ import (
 
 // DivFarmingMomentumTS реализует интерфейс TradingSystem для стратегии дивидендного фарминга с momentum
 type DivFarmingMomentumTS struct {
+	publication     PublicationDependencies
 	name            TradingSystemName
 	dividendStore   store.DividendStore
 	priceStore      store.PriceCandleStoreInterface
@@ -36,6 +36,7 @@ func NewDivFarmingMomentumTS(
 	reportGenerator *report.ReportGenerator,
 	executions *store.ExecutionStore,
 	dealStore *store.DealStore,
+	publication ...PublicationDependencies,
 ) (*DivFarmingMomentumTS, error) {
 	config, err := loadDivFarmingMomentumConfig(configPath)
 	if err != nil {
@@ -46,7 +47,16 @@ func NewDivFarmingMomentumTS(
 		return nil, fmt.Errorf("invalid div farming config: %w", err)
 	}
 
+	deps := PublicationDependencies{Generator: reportGenerator, WriteCSV: reportGenerator != nil}
+	if len(publication) > 0 {
+		deps = publication[0]
+		if deps.Generator == nil {
+			deps.Generator = reportGenerator
+		}
+		deps.WriteCSV = reportGenerator != nil
+	}
 	return &DivFarmingMomentumTS{
+		publication:     deps,
 		name:            DivFarmingMomentumSystemName,
 		dividendStore:   dividendStore,
 		priceStore:      priceStore,
@@ -67,6 +77,10 @@ func NewDivFarmingMomentumTS(
 //     c. В ценах найти 5-ю цену конца дня (цена выхода)
 //     d. Создать сделку на основе этих цен
 func (mts *DivFarmingMomentumTS) Execute(ctx context.Context) ([]*store.Deal, string, error) {
+	if !report.IsManagedExecution(ctx) {
+		return executeDirect(ctx, mts, mts.executions, mts.dealStore, mts.publication)
+	}
+
 	start := time.Now()
 	config := mts.config
 
@@ -288,54 +302,17 @@ func (mts *DivFarmingMomentumTS) Execute(ctx context.Context) ([]*store.Deal, st
 		))
 	}
 
-	generateConfig := &report.GeneratorConfig{
-		GeneralReportConfig: &report.GeneralReportConfig{DealList: dealsList},
-		CapitalReportConfig: &report.CapitalReportConfig{DealList: dealsList},
-		DivDispersionReportConfig: &report.DivDispersionReportConfig{
-			StartCapital: *config.StartCapital,
-			Dividends:    dividends,
-			DivToDelMap:  divToDealMap,
-		},
-		DealListReportConfig: &report.DealListReportConfig{DealList: dealsList},
-		Datetime:             time.Now(),
-	}
-
-	// Generate reports only if reportGenerator is provided
-	if mts.reportGenerator != nil {
-		err = mts.reportGenerator.GenerateV2(ctx, "div_farming_momentum", generateConfig)
-		if err != nil {
-			log.Fatalf("failed to generate reports: %v", err)
-		}
-	}
-
-	// Сохраняем execution и сделки в БД
-	var executionID string
-	if mts.config.EnableSavingDeals && len(dealsList) > 0 {
-		key, _, err := config.GenerateKey()
-		if err != nil {
-			return nil, "", fmt.Errorf("failed to generate key: %w", err)
-		}
-
-		execID, err := mts.saveDealsToStore(ctx, key, dealsList, from, to)
-		if err != nil {
-			log.Printf("failed to save deals to store: %v", err)
-		} else {
-			executionID = execID
-		}
-	}
-
-	// Сохраняем отчёты в БД
-	if executionID != "" && mts.reportGenerator != nil {
-		if err := mts.reportGenerator.GenerateAndSave(ctx, "div_farming_momentum", generateConfig, executionID); err != nil {
-			log.Printf("failed to save reports to store: %v", err)
-		}
-	}
-
+	report.SetDividendReport(ctx, &report.DivDispersionReportConfig{StartCapital: *config.StartCapital, Dividends: dividends, DivToDelMap: divToDealMap})
 	return dealsList, "", nil
 }
 
 func (mts *DivFarmingMomentumTS) Clone() TradingSystem {
-	return nil
+	copy := *mts
+	copy.config = mts.config.Clone()
+	if mts.dealFactory != nil {
+		copy.dealFactory = mts.dealFactory.Clone().Reset()
+	}
+	return &copy
 }
 
 // configureDealFactory настраивает deal factory с настройками комиссии
@@ -414,52 +391,6 @@ func (mts *DivFarmingMomentumTS) sumVolume(prices []*store.PriceCandle) int64 {
 	}
 
 	return vol
-}
-
-// saveDealsToStore сохраняет execution и сделки в БД
-// Возвращает executionID для использования в отчетах
-func (mts *DivFarmingMomentumTS) saveDealsToStore(ctx context.Context, idempotencyKey string, allDeals []*deals.Deal, from, to time.Time) (string, error) {
-	// Вычисляем относительную прибыль
-	var initialCapital float64
-	if mts.config.StartCapital != nil {
-		initialCapital = *mts.config.StartCapital
-	}
-	var profitRel float64
-	if initialCapital > 0 {
-		var totalProfit float64
-		for _, d := range allDeals {
-			totalProfit += d.Profit
-		}
-		profitRel = totalProfit / initialCapital
-	}
-
-	// Создаём execution
-	exec := &store.TradingSystemExecution{
-		TSName:         string(mts.name),
-		IdempotencyKey: idempotencyKey,
-		FromDate:       from,
-		ToDate:         to,
-		TotalDeals:     len(allDeals),
-		ProfitRel:      profitRel,
-	}
-
-	createdExec, err := mts.executions.CreateExecution(ctx, exec)
-	if err != nil {
-		return "", fmt.Errorf("failed to create execution: %w", err)
-	}
-
-	// Устанавливаем ExecutionID для всех сделок
-	for _, d := range allDeals {
-		d.ExecutionID = createdExec.ID
-	}
-
-	// Сохраняем сделки
-	err = mts.dealStore.SaveDeals(ctx, allDeals)
-	if err != nil {
-		return "", fmt.Errorf("failed to save deals: %w", err)
-	}
-
-	return createdExec.ID, nil
 }
 
 // GetConfig возвращает текущую торговую конфигурацию
