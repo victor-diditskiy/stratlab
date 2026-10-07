@@ -26,7 +26,7 @@ func NewExecutionStore(db *sql.DB) *ExecutionStore {
 
 // BeginTx starts a new transaction
 func (s *ExecutionStore) BeginTx(ctx context.Context) (*sql.Tx, error) {
-	return s.db.Begin()
+	return s.db.BeginTx(ctx, nil)
 }
 
 // dbQuerier интерфейс для работы с БД (支持 *sql.DB и *sql.Tx)
@@ -81,6 +81,70 @@ func (s *ExecutionStore) CreateExecution(ctx context.Context, exec *TradingSyste
 	}
 
 	return exec, nil
+}
+
+// CreateExecutionWithIdentity atomically arbitrates duplicate result publication.
+// On a winner conflict it returns the committed identity without inserting a second row.
+func (s *ExecutionStore) CreateExecutionWithIdentity(ctx context.Context, exec *TradingSystemExecution) (*TradingSystemExecution, bool, error) {
+	db := s.getDB(ctx)
+	parameters, err := json.Marshal(exec.Parameters)
+	if err != nil {
+		return nil, false, errors.Wrap(err, "failed to encode execution parameters")
+	}
+	var metricContext []byte
+	if exec.MetricsContext != nil {
+		metricContext, err = json.Marshal(exec.MetricsContext)
+		if err != nil {
+			return nil, false, errors.Wrap(err, "failed to encode metric context")
+		}
+	}
+	provenance := exec.MetricsProvenance
+	if provenance == nil {
+		provenance = MetricsProvenance{}
+	}
+	provenanceJSON, err := json.Marshal(provenance)
+	if err != nil {
+		return nil, false, errors.Wrap(err, "failed to encode metric provenance")
+	}
+	query := `INSERT INTO trading_system_executions
+		(ts_name,idempotency_key,result_fingerprint,from_date,to_date,total_deals,profit_rel,parameters,metrics_contract_version,metrics_context,metrics_provenance)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+		ON CONFLICT (ts_name,idempotency_key,result_fingerprint) DO NOTHING
+		RETURNING id,created_at`
+	err = db.QueryRowContext(ctx, query, exec.TSName, exec.IdempotencyKey, exec.ResultFingerprint,
+		exec.FromDate, exec.ToDate, exec.TotalDeals, exec.ProfitRel, string(parameters),
+		nullableMetricsVersion(exec.MetricsContractVersion), nullableJSON(metricContext), string(provenanceJSON)).Scan(&exec.ID, &exec.CreatedAt)
+	if err == nil {
+		if err := s.bindLabelsToExecution(ctx, exec); err != nil {
+			return nil, false, errors.Wrap(err, "failed to bind labels to identity execution")
+		}
+		return exec, true, nil
+	}
+	if err != sql.ErrNoRows {
+		return nil, false, errors.Wrap(err, "failed to insert execution identity")
+	}
+	winner, err := s.GetExecutionByIdentity(ctx, exec.TSName, exec.IdempotencyKey, exec.ResultFingerprint)
+	if err != nil {
+		return nil, false, err
+	}
+	if winner == nil {
+		return nil, false, fmt.Errorf("execution identity conflict without visible winner")
+	}
+	return winner, false, nil
+}
+
+func nullableMetricsVersion(version MetricsContractVersion) interface{} {
+	if version == "" {
+		return nil
+	}
+	return string(version)
+}
+
+func nullableJSON(value []byte) interface{} {
+	if len(value) == 0 {
+		return nil
+	}
+	return string(value)
 }
 
 // bindLabelsToExecution связывает метки с прогоном на основе idempotencyKey
@@ -151,78 +215,104 @@ func (s *ExecutionStore) bindLabelsToExecution(ctx context.Context, exec *Tradin
 
 // GetExecutionByIdempotencyKey returns an execution by its idempotency key
 func (s *ExecutionStore) GetExecutionByIdempotencyKey(ctx context.Context, tsName string, key string) (*TradingSystemExecution, error) {
+	found, err := s.GetExecutionsByIdempotencyKey(ctx, tsName, key)
+	if err != nil {
+		return nil, err
+	}
+	if len(found) == 0 {
+		return nil, nil
+	}
+	if len(found) > 1 {
+		return nil, fmt.Errorf("ambiguous legacy execution identity for ts_name=%q idempotency_key=%q: %d rows", tsName, key, len(found))
+	}
+	return found[0], nil
+}
+
+// GetExecutionByIdentity reads only a complete, current result identity.
+func (s *ExecutionStore) GetExecutionByIdentity(ctx context.Context, tsName, key, fingerprint string) (*TradingSystemExecution, error) {
+	return s.getExecution(ctx, `WHERE ts_name=$1 AND idempotency_key=$2 AND result_fingerprint=$3`, tsName, key, fingerprint)
+}
+
+func (s *ExecutionStore) getExecution(ctx context.Context, where string, args ...interface{}) (*TradingSystemExecution, error) {
 	db := s.getDB(ctx)
-
-	query := `
-		SELECT id, ts_name, idempotency_key, from_date, to_date, total_deals, profit_rel, created_at, parameters
-		FROM trading_system_executions
-		WHERE ts_name = $1 and idempotency_key = $2
-	`
-
+	query := `SELECT id,ts_name,idempotency_key,from_date,to_date,total_deals,CASE WHEN metrics_provenance->'execution.profit_rel'->>'state'='canonical' THEN profit_rel ELSE NULL END,created_at,parameters,result_fingerprint,metrics_contract_version,metrics_context,metrics_provenance FROM trading_system_executions ` + where
 	exec := &TradingSystemExecution{}
-	var parameters []byte
-	err := db.QueryRowContext(ctx, query, tsName, key).Scan(
-		&exec.ID,
-		&exec.TSName,
-		&exec.IdempotencyKey,
-		&exec.FromDate,
-		&exec.ToDate,
-		&exec.TotalDeals,
-		&exec.ProfitRel,
-		&exec.CreatedAt,
-		&parameters,
-	)
-
+	var params, metricContext, provenance []byte
+	var version, fingerprint sql.NullString
+	err := db.QueryRowContext(ctx, query, args...).Scan(&exec.ID, &exec.TSName, &exec.IdempotencyKey, &exec.FromDate, &exec.ToDate, &exec.TotalDeals, &exec.ProfitRel, &exec.CreatedAt, &params, &fingerprint, &version, &metricContext, &provenance)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, errors.Wrapf(err, "failed to get execution by idempotency key %s", key)
+		return nil, errors.Wrap(err, "failed to get execution by full identity")
 	}
-
-	if parameters != nil {
-		_ = json.Unmarshal(parameters, &exec.Parameters)
+	if len(params) > 0 {
+		if err := json.Unmarshal(params, &exec.Parameters); err != nil {
+			return nil, errors.Wrap(err, "failed to decode execution parameters")
+		}
 	}
-
+	exec.ResultFingerprint = fingerprint.String
+	if version.Valid {
+		exec.MetricsContractVersion = MetricsContractVersion(version.String)
+	}
+	if len(metricContext) > 0 {
+		if err := json.Unmarshal(metricContext, &exec.MetricsContext); err != nil {
+			return nil, errors.Wrap(err, "failed to decode execution metric context")
+		}
+	}
+	if len(provenance) > 0 {
+		if err := json.Unmarshal(provenance, &exec.MetricsProvenance); err != nil {
+			return nil, errors.Wrap(err, "failed to decode execution metric provenance")
+		}
+	}
 	return exec, nil
+}
+
+func (s *ExecutionStore) GetExecutionsByIdempotencyKey(ctx context.Context, tsName, key string) ([]*TradingSystemExecution, error) {
+	db := s.getDB(ctx)
+	rows, err := db.QueryContext(ctx, `SELECT id,ts_name,idempotency_key,from_date,to_date,total_deals,CASE WHEN metrics_provenance->'execution.profit_rel'->>'state'='canonical' THEN profit_rel ELSE NULL END,created_at,parameters,result_fingerprint,metrics_contract_version,metrics_context,metrics_provenance FROM trading_system_executions WHERE ts_name=$1 AND idempotency_key=$2 ORDER BY created_at,id`, tsName, key)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to list executions by idempotency key")
+	}
+	defer rows.Close()
+	var result []*TradingSystemExecution
+	for rows.Next() {
+		e := &TradingSystemExecution{}
+		var params, ctxBytes, provenance []byte
+		var version, fingerprint sql.NullString
+		if err := rows.Scan(&e.ID, &e.TSName, &e.IdempotencyKey, &e.FromDate, &e.ToDate, &e.TotalDeals, &e.ProfitRel, &e.CreatedAt, &params, &fingerprint, &version, &ctxBytes, &provenance); err != nil {
+			return nil, err
+		}
+		if len(params) > 0 {
+			if err := json.Unmarshal(params, &e.Parameters); err != nil {
+				return nil, errors.Wrap(err, "failed to decode execution parameters")
+			}
+		}
+		e.ResultFingerprint = fingerprint.String
+		if version.Valid {
+			e.MetricsContractVersion = MetricsContractVersion(version.String)
+		}
+		if len(ctxBytes) > 0 {
+			if err := json.Unmarshal(ctxBytes, &e.MetricsContext); err != nil {
+				return nil, err
+			}
+		}
+		if len(provenance) > 0 {
+			if err := json.Unmarshal(provenance, &e.MetricsProvenance); err != nil {
+				return nil, errors.Wrap(err, "failed to decode execution metric provenance")
+			}
+		}
+		result = append(result, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 // GetExecutionByID returns an execution by its ID
 func (s *ExecutionStore) GetExecutionByID(ctx context.Context, id string) (*TradingSystemExecution, error) {
-	db := s.getDB(ctx)
-
-	query := `
-		SELECT id, ts_name, idempotency_key, from_date, to_date, total_deals, profit_rel, created_at, parameters
-		FROM trading_system_executions
-		WHERE id = $1
-	`
-
-	exec := &TradingSystemExecution{}
-	var parameters []byte
-	err := db.QueryRowContext(ctx, query, id).Scan(
-		&exec.ID,
-		&exec.TSName,
-		&exec.IdempotencyKey,
-		&exec.FromDate,
-		&exec.ToDate,
-		&exec.TotalDeals,
-		&exec.ProfitRel,
-		&exec.CreatedAt,
-		&parameters,
-	)
-
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, errors.Wrapf(err, "failed to get execution by id %s", id)
-	}
-
-	if parameters != nil {
-		_ = json.Unmarshal(parameters, &exec.Parameters)
-	}
-
-	return exec, nil
+	return s.getExecution(ctx, `WHERE id=$1`, id)
 }
 
 // UpdateExecution updates an existing execution
@@ -231,7 +321,13 @@ func (s *ExecutionStore) UpdateExecution(ctx context.Context, exec *TradingSyste
 
 	query := `
 		UPDATE trading_system_executions
-		SET total_deals = $1, profit_rel = $2, parameters = $3
+		SET total_deals = $1, profit_rel = $2, parameters = $3,
+		    metrics_provenance = CASE
+		        WHEN profit_rel IS DISTINCT FROM $2 THEN
+		            COALESCE(metrics_provenance, '{}'::jsonb) || jsonb_build_object(
+		                'execution.profit_rel', jsonb_build_object('state', 'unknown', 'reason', 'missing_provenance'))
+		        ELSE metrics_provenance
+		    END
 		WHERE id = $4
 	`
 
@@ -308,12 +404,12 @@ func (s *ExecutionStore) FindBy(ctx context.Context, filters ExecutionFilters) (
 	db := s.getDB(ctx)
 
 	// Базовый запрос с JOIN к reports_general для получения метрик
-	selectCols := "e.id, e.ts_name, e.idempotency_key, e.from_date, e.to_date, e.total_deals, e.profit_rel, e.created_at, e.parameters, " +
-		"COALESCE(r.annual_return, 0), COALESCE(r.avg_profit_percent, 0), COALESCE(r.profit_factor, 0), COALESCE(r.max_drawdown_percent, 0), COALESCE(r.deal_count, 0)"
+	selectCols := "e.id, e.ts_name, e.idempotency_key, e.from_date, e.to_date, e.total_deals, CASE WHEN e.metrics_provenance -> 'execution.profit_rel' ->> 'state'='canonical' THEN e.profit_rel END, e.created_at, e.parameters, e.result_fingerprint,e.metrics_contract_version,e.metrics_context,e.metrics_provenance, " +
+		"r.annual_return, r.avg_profit_percent, r.profit_factor, r.max_drawdown_percent, r.deal_count"
 
 	builder := squirrel.Select(
 		selectCols,
-	).From("trading_system_executions e").LeftJoin("reports_general r ON e.id = r.execution_id")
+	).From("trading_system_executions e").LeftJoin("reports_general_canonical r ON e.id = r.execution_id")
 
 	// Фильтр по ExecutionIDs
 	if len(filters.ExecutionIDs) > 0 {
@@ -330,37 +426,13 @@ func (s *ExecutionStore) FindBy(ctx context.Context, filters ExecutionFilters) (
 		builder = builder.Where(squirrel.Eq{"e.idempotency_key": filters.IdempotencyKey})
 	}
 
-	// Фильтр по JSONB parameters - аналогично FindGeneralByV2
-	if len(filters.Parameters) > 0 {
-		for key, values := range filters.Parameters {
-			l := len(values)
-			if l > 1 {
-				builder = builder.Where(squirrel.Eq{
-					fmt.Sprintf("e.parameters ->> '%s'", key): values,
-				})
-			} else if l == 1 {
-				var v interface{}
-				// Type assertion
-				str, ok := values[0].(string)
-				if ok && str != "null" {
-					v = fmt.Sprintf("\"%s\"", str)
-				} else {
-					v = values[0]
-				}
-				// Проверяем и строку, и массив
-				builder = builder.Where(squirrel.Expr(
-					fmt.Sprintf("e.parameters @> '{\"%s\": %v}'", key, v),
-				))
-			} else {
-				builder = builder.Where(squirrel.Expr(
-					"e.parameters ?? ?", key,
-				))
-			}
-		}
+	builder, err := applyGeneralParameters(builder, filters.Parameters)
+	if err != nil {
+		return nil, err
 	}
 
 	// Order и Limit
-	builder = builder.OrderBy("e.created_at DESC")
+	builder = builder.OrderBy("e.created_at DESC", "e.id DESC")
 
 	if filters.Limit > 0 {
 		builder = builder.Limit(uint64(filters.Limit))
@@ -380,17 +452,28 @@ func (s *ExecutionStore) FindBy(ctx context.Context, filters ExecutionFilters) (
 	var executions []*TradingSystemExecution
 	for rows.Next() {
 		exec := &TradingSystemExecution{}
-		var parameters []byte
+		var parameters, metricContext, provenance []byte
+		var fingerprint, version sql.NullString
 		err := rows.Scan(
 			&exec.ID, &exec.TSName, &exec.IdempotencyKey, &exec.FromDate, &exec.ToDate,
 			&exec.TotalDeals, &exec.ProfitRel, &exec.CreatedAt, &parameters,
+			&fingerprint, &version, &metricContext, &provenance,
 			&exec.AnnualReturn, &exec.AvgProfitPercent, &exec.ProfitFactor, &exec.MaxDrawdown, &exec.DealCount,
 		)
 		if err != nil {
 			return nil, errors.Wrap(err, "failed to scan execution")
 		}
-		if parameters != nil {
-			_ = json.Unmarshal(parameters, &exec.Parameters)
+		exec.ResultFingerprint = fingerprint.String
+		exec.MetricsContractVersion = MetricsContractVersion(version.String)
+		for _, item := range []struct {
+			raw    []byte
+			target any
+		}{{parameters, &exec.Parameters}, {metricContext, &exec.MetricsContext}, {provenance, &exec.MetricsProvenance}} {
+			if len(item.raw) > 0 {
+				if err := json.Unmarshal(item.raw, item.target); err != nil {
+					return nil, errors.Wrap(err, "decode execution list metadata")
+				}
+			}
 		}
 		executions = append(executions, exec)
 	}

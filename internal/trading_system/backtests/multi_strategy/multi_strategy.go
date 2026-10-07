@@ -2,6 +2,7 @@ package multi_strategy
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
@@ -18,11 +19,74 @@ import (
 // FuturesSimpleTS, применяет параметры и выполняет.
 type MultiStrategyTS struct {
 	name            trading_system.TradingSystemName
-	executionStore  *store.ExecutionStore
+	executionStore  executionReader
 	dealStore       *store.DealStore
 	dealFactory     deals.DealFactory
-	futuresSimpleTS *trading_system.FuturesSimpleTS
+	futuresSimpleTS trading_system.TradingSystem
 	config          *MultiStrategyConfig
+}
+
+type executionReader interface {
+	GetExecutionByID(context.Context, string) (*store.TradingSystemExecution, error)
+}
+
+type executionSnapshotContextKey struct{}
+
+type executionSnapshot struct {
+	owner      *MultiStrategyTS
+	executions []*store.TradingSystemExecution
+}
+
+func inputExecutionSnapshot(ctx context.Context) ([]*store.TradingSystemExecution, bool) {
+	snapshot, ok := ctx.Value(executionSnapshotContextKey{}).(*executionSnapshot)
+	if !ok || snapshot == nil {
+		return nil, false
+	}
+	return snapshot.executions, true
+}
+
+// PrepareExecution resolves and retains every configured source before callers
+// perform result-cache lookups or start nested executions.
+func (m *MultiStrategyTS) PrepareExecution(ctx context.Context) (context.Context, []*store.TradingSystemExecution, error) {
+	if m.config == nil || len(m.config.ExecutionIDs) == 0 {
+		return nil, nil, fmt.Errorf("execution_ids must not be empty")
+	}
+	if m.executionStore == nil {
+		return nil, nil, fmt.Errorf("execution store is required for MultiStrategy preflight")
+	}
+	snapshots := make([]*store.TradingSystemExecution, 0, len(m.config.ExecutionIDs))
+	byID := make(map[string]*store.TradingSystemExecution, len(m.config.ExecutionIDs))
+	for _, id := range m.config.ExecutionIDs {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		execution, exists := byID[id]
+		if !exists {
+			var err error
+			execution, err = m.executionStore.GetExecutionByID(ctx, id)
+			if err != nil {
+				return nil, nil, fmt.Errorf("failed to preflight execution %s: %w", id, err)
+			}
+			if execution == nil {
+				return nil, nil, fmt.Errorf("configured execution %s was not found", id)
+			}
+			if execution.ID != id {
+				return nil, nil, fmt.Errorf("preflight execution %s returned mismatched ID %s", id, execution.ID)
+			}
+			encoded, err := json.Marshal(execution)
+			if err != nil {
+				return nil, nil, fmt.Errorf("failed to snapshot execution %s: %w", id, err)
+			}
+			var copy store.TradingSystemExecution
+			if err := json.Unmarshal(encoded, &copy); err != nil {
+				return nil, nil, fmt.Errorf("failed to decode execution snapshot %s: %w", id, err)
+			}
+			execution = &copy
+			byID[id] = execution
+		}
+		snapshots = append(snapshots, execution)
+	}
+	return context.WithValue(ctx, executionSnapshotContextKey{}, &executionSnapshot{owner: m, executions: snapshots}), snapshots, nil
 }
 
 // NewMultiStrategyTS создаёт новый экземпляр MultiStrategyTS
@@ -59,44 +123,72 @@ func (m *MultiStrategyTS) Name() trading_system.TradingSystemName {
 // Execute для каждого executionID загружает execution, извлекает Parameters,
 // клонирует FuturesSimpleTS, применяет параметры, выполняет.
 func (m *MultiStrategyTS) Execute(ctx context.Context) ([]*store.Deal, string, error) {
+	if m.config == nil {
+		return nil, "", fmt.Errorf("multi strategy config is nil")
+	}
 	executionIDs := m.config.ExecutionIDs
+	snapshots, ok := inputExecutionSnapshot(ctx)
+	if snapshot, exists := ctx.Value(executionSnapshotContextKey{}).(*executionSnapshot); exists && snapshot != nil && snapshot.owner != m {
+		ok = false
+	}
+	if !ok {
+		var err error
+		ctx, snapshots, err = m.PrepareExecution(ctx)
+		if err != nil {
+			return nil, "", err
+		}
+	}
+	if len(snapshots) != len(executionIDs) {
+		return nil, "", fmt.Errorf("preflight snapshot does not match configured execution IDs")
+	}
+	// Проверяем весь набор до первого вложенного Execute.
+	for i, execution := range snapshots {
+		if execution == nil || execution.ID != executionIDs[i] {
+			return nil, "", fmt.Errorf("preflight snapshot does not match execution ID %s", executionIDs[i])
+		}
+	}
 
 	var allDeals []*deals.Deal
 
-	for _, execID := range executionIDs {
+	for i, execution := range snapshots {
+		execID := executionIDs[i]
 		fmt.Printf("Обрабатываю execution: %s\n", execID)
-
-		// 1. Загружаем execution
-		execution, err := m.executionStore.GetExecutionByID(ctx, execID)
-		if err != nil {
-			return nil, "", fmt.Errorf("failed to get execution %s: %w", execID, err)
-		}
-		if execution == nil {
-			fmt.Printf("  execution %s не найден, пропускаю\n", execID)
-			continue
-		}
 
 		fmt.Printf("  TS: %s, даты: %s - %s\n", execution.TSName,
 			execution.FromDate.Format("2006-01-02"),
 			execution.ToDate.Format("2006-01-02"))
 
 		// 2. Клонируем FuturesSimpleTS (вместе с конфигом)
+		if m.futuresSimpleTS == nil {
+			return nil, "", fmt.Errorf("nested trading system prototype is required")
+		}
 		clonedTS := m.futuresSimpleTS.Clone()
+		if clonedTS == nil {
+			return nil, "", fmt.Errorf("nested trading system clone is nil")
+		}
 
 		// 3. Получаем клонированный конфиг и настраиваем
-		cfg := clonedTS.GetConfig().(*trading_system.FuturesSimpleConfig)
+		cfg, ok := clonedTS.GetConfig().(*trading_system.FuturesSimpleConfig)
+		if !ok || cfg == nil {
+			return nil, "", fmt.Errorf("nested trading system config must be FuturesSimpleConfig")
+		}
 
-		tmpParams := execution.Parameters
-		tmpParams["date_from"] = execution.FromDate.Format(time.DateOnly)
-		tmpParams["date_to"] = execution.ToDate.Format(time.DateOnly)
 		// 4. Применяем параметры из execution.Parameters
-		applyParameters(cfg, execution.Parameters)
+		params := make(map[string]interface{}, len(execution.Parameters)+2)
+		for key, value := range execution.Parameters {
+			params[key] = value
+		}
+		params["date_from"] = execution.FromDate.Format(time.DateOnly)
+		params["date_to"] = execution.ToDate.Format(time.DateOnly)
+		applyParameters(cfg, params)
 
 		// 5. Переопределяем флаги
 		cfg.EnableSavingExecution = false
 		cfg.EnableSavingDeals = true
 
-		clonedTS.ApplyConfig(cfg)
+		if err := clonedTS.ApplyConfig(cfg); err != nil {
+			return nil, "", fmt.Errorf("failed to apply source execution %s config: %w", execID, err)
+		}
 
 		// 6. Выполняем ТС
 		deals, _, err := clonedTS.Execute(ctx)
@@ -109,7 +201,7 @@ func (m *MultiStrategyTS) Execute(ctx context.Context) ([]*store.Deal, string, e
 	}
 
 	if len(allDeals) == 0 {
-		return nil, "", fmt.Errorf("no deals produced for specified execution IDs: %v", executionIDs)
+		return []*deals.Deal{}, "", nil
 	}
 
 	sort.Slice(allDeals, func(i, j int) bool {
@@ -154,13 +246,35 @@ func (m *MultiStrategyTS) Execute(ctx context.Context) ([]*store.Deal, string, e
 
 func (m *MultiStrategyTS) Clone() trading_system.TradingSystem {
 	dealFactory := m.dealFactory.Clone().Reset()
-	//config := m.config.Clone()
+	var config *MultiStrategyConfig
+	if m.config != nil {
+		copy := *m.config
+		copy.ExecutionIDs = append([]string(nil), m.config.ExecutionIDs...)
+		if copy.RiskFreeRate != nil {
+			value := *copy.RiskFreeRate
+			copy.RiskFreeRate = &value
+		}
+		if copy.AbsoluteCommission != nil {
+			value := *copy.AbsoluteCommission
+			copy.AbsoluteCommission = &value
+		}
+		if copy.DateFrom != nil {
+			value := *copy.DateFrom
+			copy.DateFrom = &value
+		}
+		if copy.DateTo != nil {
+			value := *copy.DateTo
+			copy.DateTo = &value
+		}
+		config = &copy
+	}
 	return &MultiStrategyTS{
-		name:           m.name,
-		executionStore: m.executionStore,
-		dealStore:      m.dealStore,
-		dealFactory:    dealFactory,
-		config:         m.config,
+		name:            m.name,
+		executionStore:  m.executionStore,
+		dealStore:       m.dealStore,
+		dealFactory:     dealFactory,
+		config:          config,
+		futuresSimpleTS: m.futuresSimpleTS,
 	}
 }
 
