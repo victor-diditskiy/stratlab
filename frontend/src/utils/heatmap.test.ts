@@ -137,4 +137,11 @@ describe('computeHeatmap', () => {
     // Единственное значение — 100%
     expect(result['a']['b']['c']).toBe('#28A745')
   })
+
+  it('исключает NULL из шкалы и не присваивает ему цвет', () => {
+    const withUnknown = { z: { x: { known: 0.5, unknown: null } } }
+    const result = computeHeatmap(withUnknown, 'table')
+    expect(result.z.x.known).toBe('#28A745')
+    expect(result.z.x).not.toHaveProperty('unknown')
+  })
 })

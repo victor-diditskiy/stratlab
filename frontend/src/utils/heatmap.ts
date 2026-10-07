@@ -41,7 +41,7 @@ export const HEATMAP_COLORS = {
 
 // Рассчитать тепловую карту для куба данных
 export function computeHeatmap(
-  data: Record<string, Record<string, Record<string, number>>>,
+  data: Record<string, Record<string, Record<string, number | null>>>,
   mode: 'layer' | 'table'
 ): Record<string, Record<string, Record<string, string>>> {
   const heatmap: Record<string, Record<string, Record<string, string>>> = {}
@@ -54,7 +54,7 @@ export function computeHeatmap(
       for (const [, xyData] of Object.entries(data)) {
         for (const [, yData] of Object.entries(xyData)) {
           for (const [, value] of Object.entries(yData)) {
-            allValues.push(value)
+            if (value != null && Number.isFinite(value)) allValues.push(value)
           }
         }
       }
@@ -62,7 +62,7 @@ export function computeHeatmap(
       // Per-table шкала: значения только из текущего слоя
       for (const [, yData] of Object.entries(colData)) {
         for (const [, value] of Object.entries(yData)) {
-          allValues.push(value)
+          if (value != null && Number.isFinite(value)) allValues.push(value)
         }
       }
     }
@@ -74,6 +74,7 @@ export function computeHeatmap(
     for (const [colValue, rowData] of Object.entries(colData)) {
       heatmap[layerValue][colValue] = {}
       for (const [rowValue, value] of Object.entries(rowData)) {
+        if (value == null || !Number.isFinite(value)) continue
         heatmap[layerValue][colValue][rowValue] = getHeatmapColor(value, allValues)
       }
     }

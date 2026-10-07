@@ -184,7 +184,7 @@ describe('Scatter3DPage', () => {
 
   it('показывает количество загруженных точек после загрузки данных', () => {
     mockReports = [
-      { id: '1', profit_factor: 1.5, recovery_factor: 2.0, max_drawdown_percent: 10, idempotency_key: 'window=20' },
+      { id: '1', profit_factor: 1.5, recovery_factor: 2.0, max_drawdown_percent: 0.1, idempotency_key: 'window=20' },
     ]
     render(<Scatter3DPage />, { wrapper: createWrapper() })
     expect(screen.getByText('Загружено точек: 1')).toBeInTheDocument()
@@ -192,7 +192,7 @@ describe('Scatter3DPage', () => {
 
   it('рендерит ScatterChart3D с переданными данными', () => {
     mockReports = [
-      { id: '1', profit_factor: 1.5, recovery_factor: 2.0, max_drawdown_percent: 10, idempotency_key: 'window=20' },
+      { id: '1', profit_factor: 1.5, recovery_factor: 2.0, max_drawdown_percent: 0.1, idempotency_key: 'window=20' },
     ]
     render(<Scatter3DPage />, { wrapper: createWrapper() })
     expect(screen.getByTestId('scatter-chart-3d')).toBeInTheDocument()
@@ -203,7 +203,7 @@ describe('Scatter3DPage', () => {
       id: '1',
       profit_factor: 1.5,
       recovery_factor: 2.0,
-      max_drawdown_percent: 10,
+      max_drawdown_percent: 0.1,
       idempotency_key: 'window=20',
       ts_name: 'Test TS',
     }
@@ -215,9 +215,9 @@ describe('Scatter3DPage', () => {
     fireEvent.click(screen.getByTestId('select-point'))
 
     expect(screen.getByText('Выбранная точка')).toBeInTheDocument()
-    expect(screen.getByText('1.50')).toBeInTheDocument() // profit_factor.toFixed(2)
-    expect(screen.getByText('2.00')).toBeInTheDocument() // recovery_factor.toFixed(2)
-    expect(screen.getByText('10.00%')).toBeInTheDocument() // max_drawdown_percent.toFixed(2) + '%'
+    expect(screen.getByText('1,5')).toBeInTheDocument()
+    expect(screen.getByText('2')).toBeInTheDocument()
+    expect(screen.getByText('10.00%')).toBeInTheDocument()
   })
 
   it('показывает параметры стратегии для выбранной точки', () => {
@@ -225,7 +225,7 @@ describe('Scatter3DPage', () => {
       id: '1',
       profit_factor: 1.5,
       recovery_factor: 2.0,
-      max_drawdown_percent: 10,
+      max_drawdown_percent: 0.1,
       idempotency_key: 'window=20',
     }
     mockReports = [mockReport]
@@ -257,7 +257,7 @@ describe('Scatter3DPage', () => {
       id: `${i}`,
       profit_factor: Math.random() * 3,
       recovery_factor: Math.random() * 3,
-      max_drawdown_percent: Math.random() * 50,
+      max_drawdown_percent: Math.random() / 2,
       idempotency_key: 'window=20',
     }))
 

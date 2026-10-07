@@ -5,7 +5,7 @@ import { GeneralReportModal, CapitalReportModal } from '../components/reports'
 import { useLabels, useFilterState } from '../hooks'
 import { useExecutions, useReportByExecution, useCapitalReport, useDeleteExecutions } from '../api/hooks'
 import { buildSearchParams } from '../utils/api'
-import { parseIdempotencyKey } from '../utils'
+import { formatMetricValue, parseIdempotencyKey } from '../utils'
 
 export function ExecutionsPage() {
   const queryClient = useQueryClient()
@@ -35,7 +35,7 @@ export function ExecutionsPage() {
   }, [])
 
   const [limit, setLimit] = useState(500)
-  const [sortField, setSortField] = useState<'from_date' | 'total_deals' | 'profit_rel' | 'annual_return' | 'avg_profit_percent' | 'profit_factor' | 'max_drawdown' | null>(null)
+  const [sortField, setSortField] = useState<'from_date' | 'total_deals' | 'profit_fraction' | 'annual_return' | 'avg_profit_percent' | 'profit_factor' | 'max_drawdown' | null>(null)
   const [sortAsc, setSortAsc] = useState(true)
 
   const sortedExecutions = useMemo(() => {
@@ -195,8 +195,8 @@ export function ExecutionsPage() {
               <th onClick={() => handleSort('total_deals')} style={{ cursor: 'pointer' }}>
                 Сделок{getSortIcon('total_deals')}
               </th>
-              <th onClick={() => handleSort('profit_rel')} style={{ cursor: 'pointer' }}>
-                Прибыль %{getSortIcon('profit_rel')}
+              <th onClick={() => handleSort('profit_fraction')} style={{ cursor: 'pointer' }}>
+                Прибыль %{getSortIcon('profit_fraction')}
               </th>
               <th onClick={() => handleSort('annual_return')} style={{ cursor: 'pointer' }}>
                 Годовая доходность %{getSortIcon('annual_return')}
@@ -208,7 +208,7 @@ export function ExecutionsPage() {
                 PF{getSortIcon('profit_factor')}
               </th>
               <th onClick={() => handleSort('max_drawdown')} style={{ cursor: 'pointer' }}>
-                Max DD %{getSortIcon('max_drawdown')}
+                Max DD (₽){getSortIcon('max_drawdown')}
               </th>
               <th>Отчеты</th>
               <th></th>
@@ -238,13 +238,13 @@ export function ExecutionsPage() {
                 </td>
                 <td>{exec.from_date} — {exec.to_date}</td>
                 <td>{exec.total_deals}</td>
-                <td className={exec.profit_rel >= 0 ? 'profit-positive' : 'profit-negative'}>
-                  {exec.profit_rel.toFixed(2)}%
+                <td className={exec.profit_fraction == null ? '' : exec.profit_fraction >= 0 ? 'profit-positive' : 'profit-negative'}>
+                  {formatMetricValue(exec.profit_fraction, 'percent')}
                 </td>
-                <td>{exec.annual_return ? (exec.annual_return * 100).toFixed(2) + '%' : '-'}</td>
-                <td>{exec.avg_profit_percent ? (exec.avg_profit_percent * 100).toFixed(2) + '%' : '-'}</td>
-                <td>{exec.profit_factor ? exec.profit_factor.toFixed(2) : '-'}</td>
-                <td>{exec.max_drawdown ? (exec.max_drawdown * 100).toFixed(2) + '%' : '-'}</td>
+                <td>{formatMetricValue(exec.annual_return, 'percent')}</td>
+                <td>{formatMetricValue(exec.avg_profit_percent, 'percent')}</td>
+                <td>{formatMetricValue(exec.profit_factor, 'number')}</td>
+                <td>{formatMetricValue(exec.max_drawdown, 'number')}</td>
                 <td>
                   <button
                     className="search-button"

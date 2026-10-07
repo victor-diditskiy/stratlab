@@ -5,6 +5,7 @@ import { parseIdempotencyKey, METRICS, formatMetricValue, computeHeatmap } from 
 import { useLabels, useFilterState } from '../hooks'
 import { useGeneralReports } from '../api/hooks'
 import { buildSearchParams } from '../utils/api'
+import { getSavedMetricPreference } from '../utils/savedFilters'
 import {
   useComparisonReportIds,
   addToComparison,
@@ -93,7 +94,7 @@ export function CubePage() {
   const [heatmapMode, setHeatmapMode] = useState<'layer' | 'table'>('layer')
   const [heatmapModePerTable, setHeatmapModePerTable] = useState<'layer' | 'table'>('table')
   const [cubeMetric, setCubeMetric] = useState<string>(() => {
-    return localStorage.getItem('cubeMetric') || 'profit_percent'
+    return getSavedMetricPreference('cubeMetric', 'profit_percent')
   })
 
   // Save cube metric to localStorage
@@ -147,8 +148,8 @@ export function CubePage() {
 
       if (!value1 || !value2 || !value3) continue
 
-      const metricValue = (report as any)[metric] ?? null
-      if (metricValue === null) continue
+      const metricValue = (report as unknown as Record<string, unknown>)[metric]
+      if (typeof metricValue !== 'number' || !Number.isFinite(metricValue)) continue
 
       if (!cube[value1]) cube[value1] = {}
       if (!cube[value1][value2]) cube[value1][value2] = {}

@@ -6,6 +6,7 @@ import { useGeneralReports } from '../api/hooks'
 import { buildSearchParams } from '../utils/api'
 import type { GeneralReportItem } from '../types'
 import { parseIdempotencyKey } from '../utils'
+import { formatMetricValue } from '../utils/formatting'
 import ScatterChart3D from '../components/charts/ScatterChart3D'
 
 export function Scatter3DPage() {
@@ -85,9 +86,9 @@ export function Scatter3DPage() {
         <div className="selected-point-panel">
           <h3>Выбранная точка</h3>
           <div className="metrics">
-            <div><span>Profit Factor:</span> <strong>{selectedReport.profit_factor?.toFixed(2)}</strong></div>
-            <div><span>Recovery Factor:</span> <strong>{selectedReport.recovery_factor?.toFixed(2)}</strong></div>
-            <div><span>Max Drawdown %:</span> <strong>{selectedReport.max_drawdown_percent?.toFixed(2)}%</strong></div>
+            <div><span>Profit Factor:</span> <strong>{formatMetricValue(selectedReport.profit_factor, 'number')}</strong></div>
+            <div><span>Recovery Factor:</span> <strong>{formatMetricValue(selectedReport.recovery_factor, 'number')}</strong></div>
+            <div><span>Max Drawdown %:</span> <strong>{formatMetricValue(selectedReport.max_drawdown_percent, 'percent')}</strong></div>
           </div>
           <div className="params">
             <h4>Параметры стратегии</h4>

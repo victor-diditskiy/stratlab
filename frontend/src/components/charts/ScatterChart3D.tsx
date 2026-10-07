@@ -1,6 +1,7 @@
 import { useEffect, useRef, useMemo, useCallback } from 'react'
 import { lightningChart, Chart3D, PointSeries3D, ColorHEX, SolidFill } from '@lightningchart/lcjs'
 import type { GeneralReportItem } from '../../types'
+import { canonicalScatterCoordinates } from '../../utils/metrics'
 
 interface Point3D {
   x: number
@@ -58,14 +59,14 @@ const ScatterChart3D = ({ reports = [], onPointSelect, xLabel = 'X', yLabel = 'Y
     // Group reports by year
     const groups: Record<number, Point3D[]> = {}
     reports.forEach(report => {
+      const coordinates = canonicalScatterCoordinates(report)
+      if (!coordinates) return
       const year = getYear(report.created_at)
       if (!groups[year]) {
         groups[year] = []
       }
       groups[year].push({
-        x: report.profit_factor ?? 0,
-        y: report.recovery_factor ?? 0,
-        z: report.max_drawdown_percent ?? 0,
+        ...coordinates,
         report,
         year,
       })
@@ -144,10 +145,14 @@ const ScatterChart3D = ({ reports = [], onPointSelect, xLabel = 'X', yLabel = 'Y
   // Update points when they change - create separate series for each year
   useEffect(() => {
     const chart = chartRef.current
-    if (!chart || yearGroups.length === 0) return
+    if (!chart) return
 
     // Clear existing series
     chart.getSeries().forEach(s => s.dispose())
+    if (yearGroups.length === 0) {
+      yearGroupsRef.current = []
+      return
+    }
 
     const minYear = Math.min(...yearGroups.map(g => g.year))
     yearGroupsRef.current = []

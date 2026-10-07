@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import type { DealItem } from '../types'
 import { useDeals } from '../api/hooks'
 import { ModalShell } from './ModalShell'
+import { formatMetricValue } from '../utils/formatting'
 
 interface DealsModalProps {
   executionId: string
@@ -37,6 +38,9 @@ function DealsTable({ deals }: { deals: DealItem[] }) {
           : new Date(b.in_date).getTime() - new Date(a.in_date).getTime()
       }
       if (sortField === 'profit_rel') {
+        if (a.profit_rel == null && b.profit_rel == null) return 0
+        if (a.profit_rel == null) return 1
+        if (b.profit_rel == null) return -1
         return sortAsc ? a.profit_rel - b.profit_rel : b.profit_rel - a.profit_rel
       }
       return 0
@@ -92,18 +96,18 @@ function DealsTable({ deals }: { deals: DealItem[] }) {
               <td>{deal.ticker}</td>
               <td>{deal.type === 'long' ? 'L' : 'S'}</td>
               <td>{new Date(deal.in_date).toLocaleDateString('ru-RU')}</td>
-              <td>{deal.in_price?.toFixed(2) ?? '-'}</td>
+              <td>{formatMetricValue(deal.in_price, 'number')}</td>
               <td>{deal.out_date ? new Date(deal.out_date).toLocaleDateString('ru-RU') : '-'}</td>
-              <td>{deal.out_price > 0 ? deal.out_price.toFixed(2) : '-'}</td>
-              <td>{deal.size}</td>
-              <td>{deal.commission?.toFixed(2) ?? '-'}</td>
-              <td className={deal.profit >= 0 ? 'profit' : 'loss'}>{deal.profit?.toFixed(2) ?? '-'}</td>
-              <td className={deal.profit_rel >= 0 ? 'profit' : 'loss'}>{(deal.profit_rel * 100).toFixed(2)}%</td>
-              <td>{deal.mfe?.toFixed(2) ?? '-'}</td>
-              <td className={deal.mfe_rel >= 0 ? 'profit' : 'loss'}>{(deal.mfe_rel * 100).toFixed(2)}%</td>
-              <td className={deal.mae < 0 ? 'loss' : ''}>{deal.mae?.toFixed(2) ?? '-'}</td>
-              <td className={deal.mae_rel < 0 ? 'loss' : ''}>{(deal.mae_rel * 100).toFixed(2)}%</td>
-              <td>{deal.slippage?.toFixed(2) ?? '-'}</td>
+              <td>{formatMetricValue(deal.out_price, 'number')}</td>
+              <td>{formatMetricValue(deal.size, 'number')}</td>
+              <td>{formatMetricValue(deal.commission, 'number')}</td>
+              <td className={deal.profit == null ? '' : deal.profit >= 0 ? 'profit' : 'loss'}>{formatMetricValue(deal.profit, 'number')}</td>
+              <td className={deal.profit_rel == null ? '' : deal.profit_rel >= 0 ? 'profit' : 'loss'}>{formatMetricValue(deal.profit_rel, 'percent')}</td>
+              <td>{formatMetricValue(deal.mfe, 'number')}</td>
+              <td className={deal.mfe_rel == null ? '' : deal.mfe_rel >= 0 ? 'profit' : 'loss'}>{formatMetricValue(deal.mfe_rel, 'percent')}</td>
+              <td className={deal.mae == null ? '' : deal.mae < 0 ? 'loss' : ''}>{formatMetricValue(deal.mae, 'number')}</td>
+              <td className={deal.mae_rel == null ? '' : deal.mae_rel < 0 ? 'loss' : ''}>{formatMetricValue(deal.mae_rel, 'percent')}</td>
+              <td>{formatMetricValue(deal.slippage, 'number')}</td>
             </tr>
           ))}
         </tbody>

@@ -1,12 +1,6 @@
 import { createChart, ColorType } from 'lightweight-charts';
 import { useEffect, useRef } from 'react';
-
-interface CapitalPoint {
-  date: string;
-  capital: number;
-  profit_rub: number;
-  profit_percent: number;
-}
+import type { CapitalPoint } from '../../types'
 
 interface CapitalChartProps {
   data: CapitalPoint[];
@@ -22,15 +16,15 @@ export function CapitalChart({ data }: CapitalChartProps) {
     // Prepare data for line series - lightweight-charts expects yyyy-mm-dd
     const formatDate = (dateStr: string) => dateStr.slice(0, 10);
 
-    const lineData = data.map(d => ({
+    const lineData = data.flatMap(d => d.capital == null ? [] : [{
       time: formatDate(d.date),
       value: d.capital,
-    }));
+    }]);
 
-    const percentData = data.map(d => ({
+    const percentData = data.flatMap(d => d.profit_percent == null ? [] : [{
       time: formatDate(d.date),
       value: d.profit_percent,
-    }));
+    }]);
 
     const chart = createChart(chartContainerRef.current, {
       layout: {
@@ -63,15 +57,20 @@ export function CapitalChart({ data }: CapitalChartProps) {
       lineWidth: 2,
       priceScaleId: 'left',
     });
-    capitalSeries.setData(lineData);
+    if (lineData.length > 0) capitalSeries.setData(lineData);
 
     // Profit % line on right scale
     const profitSeries = chart.addLineSeries({
       color: '#f59e0b',
       lineWidth: 2,
       priceScaleId: 'right',
+      priceFormat: {
+        type: 'custom',
+        minMove: 0.0001,
+        formatter: (value: number) => `${(value * 100).toFixed(2)}%`,
+      },
     });
-    profitSeries.setData(percentData);
+    if (percentData.length > 0) profitSeries.setData(percentData);
 
     // Configure price scales
     chart.priceScale('left').applyOptions({
