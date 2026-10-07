@@ -1,0 +1,27 @@
+{
+  "execution": {
+    "ts_name": "t67-shared-fixture",
+    "idempotency_key": "t67-shared-fixture-v1",
+    "result_fingerprint": "t67-shared-fixture-result-v1",
+    "from_date": "2025-01-01T00:00:00Z",
+    "to_date": "2026-01-01T00:00:00Z",
+    "start_capital": 100,
+    "risk_free_rate": 0,
+    "calendar_source": "t67_shared_fixture",
+    "calendar": ["2025-01-01T00:00:00Z", "2025-01-02T00:00:00Z", "2025-01-03T00:00:00Z"],
+    "deals": [
+      {"in_date": "2025-01-01T00:00:00Z", "out_date": "2025-01-01T00:00:00Z", "profit": 25, "profit_rel": 0.25},
+      {"in_date": "2025-01-02T00:00:00Z", "out_date": "2025-01-03T00:00:00Z", "profit": 25, "profit_rel": 0.25}
+    ]
+  },
+  "expected": {
+    "profit_percent": 0.5,
+    "annual_return": 0.5,
+    "payoff_ratio": null,
+    "avg_bars": 1.5,
+    "metrics_contract_version": "t67-v1",
+    "risk_free_rate": 0,
+    "calendar_source": "t67_shared_fixture",
+    "provenance_source": "t67-v1"
+  }
+}
