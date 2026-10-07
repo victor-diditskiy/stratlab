@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	v1 "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1"
+	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -17,6 +19,26 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/types"
 )
+
+func TestTradeMatchesKnownOrderDoesNotUseSourceScopedExecID(t *testing.T) {
+	identityID := uuid.New()
+	trade := &store.FinamTrade{OrderID: "trade-source-id", Size: decimal.NewFromInt(2)}
+	canonicalOrderID := "canonical-order-id"
+
+	require.False(t, tradeMatchesKnownOrder(trade, &canonicalOrderID, identityID),
+		"Trade.OrderID equal to a different source's ExecID must not count toward coverage")
+
+	trade.OrderID = canonicalOrderID
+	require.True(t, tradeMatchesKnownOrder(trade, &canonicalOrderID, identityID),
+		"canonical OrderID remains a valid legacy attribution key")
+
+	otherIdentityID := uuid.New()
+	trade.OrderIdentityID = &otherIdentityID
+	require.False(t, tradeMatchesKnownOrder(trade, &canonicalOrderID, identityID),
+		"a conflicting canonical identity must not fall back to OrderID")
+	trade.OrderIdentityID = &identityID
+	require.True(t, tradeMatchesKnownOrder(trade, &canonicalOrderID, identityID))
+}
 
 // fakeTradeSource — фейк tradesReader: возвращает заданный срез трейдов; failGet/failSeq эмулируют сбой
 // GetTrades (AC-HAPPY.10: Unavailable ×N → успех; AC-ERR.2: персистентный флап).

@@ -118,16 +118,13 @@ func (b *PositionBook) tradeCatchUpCoverage(ctx context.Context) (bool, error) {
 			if identityID == uuid.Nil {
 				return false, nil
 			}
-			var orderID, execID *string
+			var orderID *string
 			if order.Ref.OrderID != "" {
 				orderID = &order.Ref.OrderID
 			}
-			if order.Ref.ExecID != "" {
-				execID = &order.Ref.ExecID
-			}
 			sum := decimal.Zero
 			for _, trade := range trades {
-				if tradeMatchesKnownOrder(trade, orderID, execID, identityID) {
+				if tradeMatchesKnownOrder(trade, orderID, identityID) {
 					sum = sum.Add(trade.Size)
 				}
 			}
@@ -140,14 +137,14 @@ func (b *PositionBook) tradeCatchUpCoverage(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
-func tradeMatchesKnownOrder(trade *store.FinamTrade, orderID, execID *string, identityID uuid.UUID) bool {
+func tradeMatchesKnownOrder(trade *store.FinamTrade, orderID *string, identityID uuid.UUID) bool {
 	if trade == nil {
 		return false
 	}
 	if trade.OrderIdentityID != nil {
 		return *trade.OrderIdentityID == identityID
 	}
-	return (orderID != nil && trade.OrderID == *orderID) || (execID != nil && trade.OrderID == *execID)
+	return orderID != nil && trade.OrderID == *orderID
 }
 
 // reconcileFromTradesOnce — реализация одноразового восстановления (см. ReconcileFromTrades).
