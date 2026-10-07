@@ -27,7 +27,7 @@ func URL(t testing.TB) string {
 		t.Fatalf("КРИТИЧНО: интеграционные тесты ЗАПРЕЩЕНО запускать на основной БД %q (данные бектестов удаляются через cleanup)", dbname)
 	}
 	if dbname == "" {
-		t.Fatalf("не удалось определить имя БД из TEST_DATABASE_URL=%q", dsn)
+		t.Fatalf("не удалось определить имя БД из TEST_DATABASE_URL")
 	}
 	if !strings.HasSuffix(dbname, "_test") {
 		t.Fatalf("интеграционные тесты — ТОЛЬКО на БД с суффиксом _test; задана БД %q", dbname)
