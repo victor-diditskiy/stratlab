@@ -25,20 +25,24 @@ type ExecutionFilters struct {
 }
 
 type TradingSystemExecution struct {
-	ID             string                 `json:"id"`
-	TSName         string                 `json:"ts_name"`
-	IdempotencyKey string                 `json:"idempotency_key"`
-	FromDate       time.Time              `json:"from_date"`
-	ToDate         time.Time              `json:"to_date"`
-	TotalDeals     int                    `json:"total_deals"`
-	ProfitRel      float64                `json:"profit_rel"`
-	CreatedAt      time.Time              `json:"created_at"`
-	Parameters     map[string]interface{} `json:"parameters"`
+	ID                     string                 `json:"id"`
+	TSName                 string                 `json:"ts_name"`
+	IdempotencyKey         string                 `json:"idempotency_key"`
+	FromDate               time.Time              `json:"from_date"`
+	ToDate                 time.Time              `json:"to_date"`
+	TotalDeals             int                    `json:"total_deals"`
+	ProfitRel              *float64               `json:"profit_rel"`
+	ResultFingerprint      string                 `json:"result_fingerprint,omitempty"`
+	CreatedAt              time.Time              `json:"created_at"`
+	Parameters             map[string]interface{} `json:"parameters"`
+	MetricsContractVersion MetricsContractVersion `json:"metrics_contract_version,omitempty"`
+	MetricsContext         *MetricsContext        `json:"metrics_context,omitempty"`
+	MetricsProvenance      MetricsProvenance      `json:"metrics_provenance,omitempty"`
 
 	// Метрики из general report
-	AnnualReturn     float64 `json:"annual_return"`
-	AvgProfitPercent float64 `json:"avg_profit_percent"`
-	ProfitFactor     float64 `json:"profit_factor"`
-	MaxDrawdown      float64 `json:"max_drawdown"`
-	DealCount        int     `json:"deal_count"`
+	AnnualReturn     *float64 `json:"annual_return"`
+	AvgProfitPercent *float64 `json:"avg_profit_percent"`
+	ProfitFactor     *float64 `json:"profit_factor"`
+	MaxDrawdown      *float64 `json:"max_drawdown"`
+	DealCount        *int     `json:"deal_count"`
 }

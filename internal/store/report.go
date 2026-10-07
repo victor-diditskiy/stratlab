@@ -31,24 +31,28 @@ const (
 
 // Report represents a report entity stored in the database
 type Report struct {
-	ID             string          `json:"id"`
-	ExecutionID    string          `json:"execution_id"`
-	TSName         string          `json:"ts_name"`
-	ReportType     ReportType      `json:"report_type"`
-	Data           json.RawMessage `json:"data"`
-	IdempotencyKey string          `json:"idempotency_key"`
-	CreatedAt      time.Time       `json:"created_at"`
+	ID                string            `json:"id"`
+	ExecutionID       string            `json:"execution_id"`
+	TSName            string            `json:"ts_name"`
+	ReportType        ReportType        `json:"report_type"`
+	Data              json.RawMessage   `json:"data"`
+	MetricsContext    *MetricsContext   `json:"metrics_context,omitempty"`
+	MetricsProvenance MetricsProvenance `json:"metrics_provenance,omitempty"`
+	IdempotencyKey    string            `json:"idempotency_key"`
+	CreatedAt         time.Time         `json:"created_at"`
 }
 
 // GeneralReport contains general report data with metadata
 type GeneralReport struct {
-	ID             string                 `json:"id"`
-	ExecutionID    string                 `json:"execution_id"`
-	TSName         string                 `json:"ts_name"`
-	IdempotencyKey string                 `json:"idempotency_key"`
-	CreatedAt      time.Time              `json:"created_at"`
-	Data           GeneralReportData      `json:"data"`
-	Parameters     map[string]interface{} `json:"parameters"`
+	ID                string                 `json:"id"`
+	ExecutionID       string                 `json:"execution_id"`
+	TSName            string                 `json:"ts_name"`
+	IdempotencyKey    string                 `json:"idempotency_key"`
+	CreatedAt         time.Time              `json:"created_at"`
+	Data              GeneralReportData      `json:"data"`
+	MetricsContext    *MetricsContext        `json:"metrics_context,omitempty"`
+	MetricsProvenance MetricsProvenance      `json:"metrics_provenance,omitempty"`
+	Parameters        map[string]interface{} `json:"parameters"`
 }
 
 // GeneralReportFilters defines filters for getting general reports
@@ -77,6 +81,8 @@ type FilterByMetrics struct {
 	// Продвинутые метрики
 	ProfitFactor            *ValueFilter `json:"profit_factor"`
 	RecoveryFactor          *ValueFilter `json:"recovery_factor"`
+	PayoffRatio             *ValueFilter `json:"payoff_ratio"`
+	WinRate                 *ValueFilter `json:"win_rate"`
 	MaxDrawdownPercent      *ValueFilter `json:"max_drawdown_percent"`
 	FixedMaxDrawdownPercent *ValueFilter `json:"fixed_max_drawdown_percent"`
 	MaxDrawdownPeriodDays   *ValueFilter `json:"max_drawdown_period_days"`
@@ -108,113 +114,116 @@ type GeneralReportFiltersV2 struct {
 
 // MetricDistribution contains distribution statistics for a metric
 type MetricDistribution struct {
-	UniqueCount int     `json:"unique_count"`
-	Total       int     `json:"total"`
-	Min         float64 `json:"min"`
-	Max         float64 `json:"max"`
-	P001        float64 `json:"p001"`
-	P005        float64 `json:"p005"`
-	P01         float64 `json:"p01"`
-	P05         float64 `json:"p05"`
-	P10         float64 `json:"p10"`
-	P15         float64 `json:"p15"`
-	P25         float64 `json:"p25"`
-	P35         float64 `json:"p35"`
-	P50         float64 `json:"p50"`
-	P65         float64 `json:"p65"`
-	P75         float64 `json:"p75"`
-	P85         float64 `json:"p85"`
-	P90         float64 `json:"p90"`
-	P95         float64 `json:"p95"`
-	P99         float64 `json:"p99"`
-	P995        float64 `json:"p995"`
-	P999        float64 `json:"p999"`
+	UniqueCount int      `json:"unique_count"`
+	Total       int      `json:"total"`
+	Min         *float64 `json:"min"`
+	Max         *float64 `json:"max"`
+	P001        *float64 `json:"p001"`
+	P005        *float64 `json:"p005"`
+	P01         *float64 `json:"p01"`
+	P05         *float64 `json:"p05"`
+	P10         *float64 `json:"p10"`
+	P15         *float64 `json:"p15"`
+	P25         *float64 `json:"p25"`
+	P35         *float64 `json:"p35"`
+	P50         *float64 `json:"p50"`
+	P65         *float64 `json:"p65"`
+	P75         *float64 `json:"p75"`
+	P85         *float64 `json:"p85"`
+	P90         *float64 `json:"p90"`
+	P95         *float64 `json:"p95"`
+	P99         *float64 `json:"p99"`
+	P995        *float64 `json:"p995"`
+	P999        *float64 `json:"p999"`
 }
 
 // GeneralReportData contains the data for general reports
 type GeneralReportData struct {
 	// Базовые метрики
-	TotalProfit            float64 `json:"total_profit"`             // SUM(Deal.Profit)
-	TotalCommission        float64 `json:"total_commission"`         // SUM(Deal.Commission)
-	TotalCommissionPercent float64 `json:"total_commission_percent"` // SUM(Deal.Commission) / StartCapital * 100%
-	TotalSlippage          float64 `json:"total_slippage"`           // SUM(Deal.Slippage)
-	TotalSlippagePercent   float64 `json:"total_slippage_percent"`   // SUM(Deal.Slippage) / StartCapital * 100%
-	ProfitPercent          float64 `json:"profit_percent"`           // (SUM(Deal.Profit) / StartCapital) * 100%
-	TotalMFE               float64 `json:"total_mfe"`                // SUM(Deal.MFE)
-	TotalMAE               float64 `json:"total_mae"`                // SUM(Deal.MAE)
-	TotalMFEPercent        float64 `json:"total_mfe_percent"`        // SUM(Deal.MFERel) / StartCapital
-	TotalMAEPercent        float64 `json:"total_mae_percent"`        // SUM(Deal.MAERel) / StartCapital
-	AnnualReturn           float64 `json:"annual_return"`
-	MonthlyReturn          float64 `json:"monthly_return"`
-	DealCount              int     `json:"deal_count"`         // COUNT(Deals)
-	AvgProfit              float64 `json:"avg_profit"`         // AVG(Deal.Profit)
-	AvgProfitPercent       float64 `json:"avg_profit_percent"` // AVG(Deal.ProfitRel)
-	AvgBars                int     `json:"avg_loss_bars"`      //
-	MedianBars             int     `json:"median_bars"`        //
-	MinBars                int     `json:"min_bars"`           //
-	MaxBars                int     `json:"max_bars"`           //
+	TotalProfit            *float64 `json:"total_profit"`
+	TotalCommission        *float64 `json:"total_commission"`
+	TotalCommissionPercent *float64 `json:"total_commission_percent"`
+	TotalSlippage          *float64 `json:"total_slippage"`
+	TotalSlippagePercent   *float64 `json:"total_slippage_percent"`
+	ProfitPercent          *float64 `json:"profit_percent"`
+	TotalMFE               *float64 `json:"total_mfe"`
+	TotalMAE               *float64 `json:"total_mae"`
+	TotalMFEPercent        *float64 `json:"total_mfe_percent"`
+	TotalMAEPercent        *float64 `json:"total_mae_percent"`
+	AnnualReturn           *float64 `json:"annual_return"`
+	MonthlyReturn          *float64 `json:"monthly_return"`
+	DealCount              *int     `json:"deal_count"`
+	AvgProfit              *float64 `json:"avg_profit"`
+	AvgProfitPercent       *float64 `json:"avg_profit_percent"`
+	AvgBars                *float64 `json:"avg_bars"`
+	MedianBars             *float64 `json:"median_bars"`
+	MinBars                *int     `json:"min_bars"`
+	MaxBars                *int     `json:"max_bars"`
 
 	// Выигрышные сделки
-	WinCount           int     `json:"win_count"`            // COUNT(Deals WHERE Profit > 0)
-	WinPercent         float64 `json:"win_percent"`          // WinCount / DealCount * 100%
-	TotalWinProfit     float64 `json:"total_win_profit"`     // SUM(Deals WHERE Profit > 0)
-	AvgWinProfit       float64 `json:"avg_win_profit"`       // AVG(Deals WHERE Profit > 0)
-	AvgWinPercent      float64 `json:"avg_win_percent"`      // AVG(Deals WHERE Profit > 0).ProfitRel
-	MaxConsecutiveWins int     `json:"max_consecutive_wins"` // Max consecutive Profit > 0
-	AvgWinBars         int     `json:"avg_win_bars"`         //
+	WinCount           *int     `json:"win_count"`
+	WinPercent         *float64 `json:"win_percent"`
+	TotalWinProfit     *float64 `json:"total_win_profit"`
+	AvgWinProfit       *float64 `json:"avg_win_profit"`
+	AvgWinPercent      *float64 `json:"avg_win_percent"`
+	MaxConsecutiveWins *int     `json:"max_consecutive_wins"`
+	AvgWinBars         *float64 `json:"avg_win_bars"`
 
 	// Убыточные сделки
-	LoseCount            int     `json:"lose_count"`             // COUNT(Deals WHERE Profit < 0)
-	LosePercent          float64 `json:"lose_percent"`           // LoseCount / DealCount * 100%
-	TotalLoss            float64 `json:"total_loss"`             // SUM(Deals WHERE Profit < 0)
-	AvgLoss              float64 `json:"avg_loss"`               // AVG(Deals WHERE Profit < 0)
-	AvgLossPercent       float64 `json:"avg_loss_percent"`       // AVG(Deals WHERE Profit < 0).ProfitRel
-	MaxConsecutiveLosses int     `json:"max_consecutive_losses"` // Max consecutive Profit < 0
-	AvgLossBars          int     `json:"avg_loss_bars"`          //
+	LoseCount            *int     `json:"lose_count"`
+	LosePercent          *float64 `json:"lose_percent"`
+	TotalLoss            *float64 `json:"total_loss"`
+	AvgLoss              *float64 `json:"avg_loss"`
+	AvgLossPercent       *float64 `json:"avg_loss_percent"`
+	MaxConsecutiveLosses *int     `json:"max_consecutive_losses"`
+	AvgLossBars          *float64 `json:"avg_loss_bars"`
 
 	// Продвинутые метрики
-	MaxDrawdown             float64   `json:"max_drawdown"`               // MAX(peak - trough) по кривой капитала
-	MaxDrawdownDate         time.Time `json:"max_drawdown_date"`          // Date at max drawdown
-	MaxDrawdownPercent      float64   `json:"max_drawdown_percent"`       // (maxDrawdown / peak) * 100%
-	FixedMaxDrawdown        float64   `json:"fixed_max_drawdown"`         // MAX(|Profit|) среди убыточных сделок
-	FixedMaxDrawdownPercent float64   `json:"fixed_max_drawdown_percent"` // (fixedMaxDrawdown / startCapital) * 100%
-	FixedMaxDrawdownDate    time.Time `json:"fixed_max_drawdown_date"`    // Date of deal with max loss
-	ConsecutiveLossDrag     float64   `json:"consecutive_loss_drag"`      // Доля прибыли, съедаемая худшей серией убытков max_consecutive_losses * avg_loss_percent * (-1)/profit_percent
+	MaxDrawdown             *float64   `json:"max_drawdown"`
+	MaxDrawdownDate         *time.Time `json:"max_drawdown_date"`
+	MaxDrawdownPercent      *float64   `json:"max_drawdown_percent"`
+	FixedMaxDrawdown        *float64   `json:"fixed_max_drawdown"`
+	FixedMaxDrawdownPercent *float64   `json:"fixed_max_drawdown_percent"`
+	FixedMaxDrawdownDate    *time.Time `json:"fixed_max_drawdown_date"`
+	ConsecutiveLossDrag     *float64   `json:"consecutive_loss_drag"`
 
 	// Максимальный период просадки
-	MaxDrawdownPeriodDays  int       `json:"max_drawdown_period_days"`  // Период просадки в днях (от пика до восстановления)
-	MaxDrawdownPeriodStart time.Time `json:"max_drawdown_period_start"` // Дата достижения пика
-	MaxDrawdownPeriodEnd   time.Time `json:"max_drawdown_period_end"`   // Дата восстановления
+	MaxDrawdownPeriodDays  *int       `json:"max_drawdown_period_days"`
+	MaxDrawdownPeriodStart *time.Time `json:"max_drawdown_period_start"`
+	MaxDrawdownPeriodEnd   *time.Time `json:"max_drawdown_period_end"`
 
-	ProfitFactor        float64 `json:"profit_factor"`         // ABS(TotalWinProfit / TotalLoss), 0 if TotalLoss = 0
-	RecoveryFactor      float64 `json:"recovery_factor"`       // TotalProfit / MaxDrawdown, 0 if MaxDrawdown = 0
-	FixedRecoveryFactor float64 `json:"fixed_recovery_factor"` // TotalProfit / FixedMaxDrawdown
-	WinRate             float64 `json:"win_rate"`              // ABS(AvgWinProfit / AvgLoss), 0 if AvgLoss = 0
+	ProfitFactor        *float64 `json:"profit_factor"`
+	RecoveryFactor      *float64 `json:"recovery_factor"`
+	FixedRecoveryFactor *float64 `json:"fixed_recovery_factor"`
+	PayoffRatio         *float64 `json:"payoff_ratio"`
 
-	SharpeRatio  float64 `json:"sharpe_ratio"`  // (avgDailyReturn - riskFreeRate/365) / stdDev
-	SortinoRatio float64 `json:"sortino_ratio"` // Similar to Sharpe, but stdDev only of negative returns
-	CalmarRatio  float64 `json:"calmar_ratio"`  // AnnualReturn / MaxDrawdown3Y
+	SharpeRatio  *float64 `json:"sharpe_ratio"`
+	SortinoRatio *float64 `json:"sortino_ratio"`
+	CalmarRatio  *float64 `json:"calmar_ratio"`
 
 	// Новые метрики
-	WinLossRatio          float64 `json:"win_loss_ratio"`         // winCount / loseCount
-	MathExpectation       float64 `json:"math_expectation"`       // AvgProfit (то же что и avg_profit, для совместимости)
-	MaxWinToAvgWin        float64 `json:"max_win_to_avg_win"`     // MaxWin / AvgWinProfit
-	AvgMFE                float64 `json:"avg_mfe"`                // totalMFE / dealCount
-	AvgMAE                float64 `json:"avg_mae"`                // totalMAE / dealCount
-	StdDev                float64 `json:"std_dev"`                // Стандартное отклонение дневных доходностей
-	StdNegativeDev        float64 `json:"std_negative_dev"`       // Стандартное отклонение только отрицательных дневных доходностей
-	Semideviation         float64 `json:"semideviation"`          // Полуотклонение
-	UpsideSemideviation   float64 `json:"upside_semideviation"`   // Верхняя Полуотклонение
-	DownsideSemideviation float64 `json:"downside_semideviation"` // Нижняя Полуотклонение
-	DeviationStability    float64 `json:"deviation_stability"`    // Коэффициент стабильности (upside/downside)
+	WinLossRatio          *float64          `json:"win_loss_ratio"`
+	MaxWinToAvgWin        *float64          `json:"max_win_to_avg_win"`
+	AvgMFE                *float64          `json:"avg_mfe"`
+	AvgMAE                *float64          `json:"avg_mae"`
+	StdDev                *float64          `json:"std_dev"`
+	StdNegativeDev        *float64          `json:"std_negative_dev"`
+	Semideviation         *float64          `json:"semideviation"`
+	UpsideSemideviation   *float64          `json:"upside_semideviation"`
+	DownsideSemideviation *float64          `json:"downside_semideviation"`
+	DeviationStability    *float64          `json:"deviation_stability"`
+	BreakEvenCount        *int              `json:"break_even_count"`
+	BreakEvenPercent      *float64          `json:"break_even_percent"`
+	UnavailableReasons    map[string]string `json:"unavailable_reasons,omitempty"`
 }
 
 // CapitalPoint represents a point on the capital curve
 type CapitalPoint struct {
-	Date          time.Time `json:"date"`
-	Capital       float64   `json:"capital"`
-	ProfitRub     float64   `json:"profit_rub"`
-	ProfitPercent float64   `json:"profit_percent"`
+	Date              time.Time `json:"date"`
+	Capital           float64   `json:"capital"`
+	ProfitRub         float64   `json:"profit_rub"`
+	ProfitPercent     *float64  `json:"profit_percent"`
+	UnavailableReason string    `json:"unavailable_reason,omitempty"`
 }
 
 // CapitalReportData contains the data for capital reports
