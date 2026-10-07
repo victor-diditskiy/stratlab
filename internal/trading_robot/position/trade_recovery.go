@@ -199,13 +199,22 @@ func (b *PositionBook) reconcileFromTrades(ctx context.Context, accountID string
 	var refusal error
 	for _, ev := range trades {
 		if ev == nil {
+			if refusal == nil {
+				refusal = errors.New("recovered trade event is missing")
+			}
 			continue
 		}
 		if ev.AccountID == "" || ev.AccountID != b.accountID {
 			rec.TradeRecoveryFailed()
 			return &ReconciliationError{Stage: ReconciliationApply, Err: errors.Errorf("recovered trade account %q does not match book account %q", ev.AccountID, b.accountID)}
 		}
-		inserted, aerr := b.applyTradeOutcome(ctx, ev)
+		inserted, unattributed, aerr := b.applyTradeOutcomeClassified(ctx, ev)
+		if unattributed {
+			if refusal == nil {
+				refusal = errors.Errorf("recovered trade %q could not be attributed to a known position", ev.TradeID)
+			}
+			continue
+		}
 		if aerr != nil {
 			if isIdentityRefusal(aerr) {
 				if refusal == nil {

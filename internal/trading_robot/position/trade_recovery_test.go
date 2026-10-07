@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/google/uuid"
 	v1 "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1"
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
@@ -174,6 +175,33 @@ func TestRecovery_DedupTradeID(t *testing.T) {
 	}
 	trades.mu.Unlock()
 	require.Equal(t, 1, cnt, "дубль trade_id не плодит строку при recovery")
+}
+
+func TestRecovery_UnattributedTradeDoesNotReportSuccess(t *testing.T) {
+	src := newFakeTradeSource()
+	book, rec := recoveryBook(t, src)
+	src.trades = []*events.TradeEvent{
+		tradeEvent("tr-unattributed", "unknown-order", "", 100, 1, v1.Side_SIDE_BUY),
+	}
+
+	err := book.ReconcileFromTrades(context.Background(), "acc-1")
+	require.Error(t, err, "неатрибутируемый факт не должен завершать Trade source успехом")
+	var reconciliationErr *ReconciliationError
+	require.ErrorAs(t, err, &reconciliationErr)
+	require.Equal(t, ReconciliationApply, reconciliationErr.Stage)
+	require.Equal(t, 1, rec.failed)
+	require.Zero(t, rec.finished)
+}
+
+func TestTradeCoverageDoesNotFallbackFromOrderIDToExecID(t *testing.T) {
+	identityID := uuid.New()
+	orderID := "canonical-order"
+	trade := &store.FinamTrade{OrderID: "broker-exec-id"}
+
+	require.False(t, tradeMatchesKnownOrder(trade, &orderID, identityID),
+		"legacy trade order_id containing ExecID must not count as canonical order coverage")
+	trade.OrderID = orderID
+	require.True(t, tradeMatchesKnownOrder(trade, &orderID, identityID))
 }
 
 // TestRecovery_TransientFlap_ThenSuccess — AC-HAPPY.10: GetTrades на recovery-пути возвращает транзиентную

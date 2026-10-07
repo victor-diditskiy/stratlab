@@ -41,6 +41,14 @@ func (b *PositionBook) ApplyTrade(ctx context.Context, ev *events.TradeEvent) er
 
 // applyTradeOutcome отличает новое исполнение от replay и стороннего события для recovery.
 func (b *PositionBook) applyTradeOutcome(ctx context.Context, ev *events.TradeEvent) (applied bool, outcomeErr error) {
+	applied, _, outcomeErr = b.applyTradeOutcomeClassified(ctx, ev)
+	return applied, outcomeErr
+}
+
+// applyTradeOutcomeClassified различает replay и факт, который нельзя
+// атрибутировать позиции. Live-путь сохраняет прежнее поведение игнорирования
+// сторонних сделок; account catch-up обязан сообщить такой факт как неполный.
+func (b *PositionBook) applyTradeOutcomeClassified(ctx context.Context, ev *events.TradeEvent) (applied, unattributed bool, outcomeErr error) {
 	var attributedPosition *store.FinamPosition
 	defer func() {
 		if ev == nil || outcomeErr == nil || b.logger == nil {
@@ -70,23 +78,23 @@ func (b *PositionBook) applyTradeOutcome(ctx context.Context, ev *events.TradeEv
 		b.logger.Error("trade identity refused", fields...)
 	}()
 	if ev == nil {
-		return false, errors.New("ApplyTrade: nil trade event")
+		return false, false, errors.New("ApplyTrade: nil trade event")
 	}
 	if err := types.ValidateAccountID(ev.AccountID); err != nil {
-		return false, err
+		return false, false, err
 	}
 	if ev.AccountID != b.accountID {
-		return false, &types.OwnerMismatchError{Entity: "trade event"}
+		return false, false, &types.OwnerMismatchError{Entity: "trade event"}
 	}
 	trades, err := b.tradeStore()
 	if err != nil {
-		return false, errors.Wrap(err, "CRITICAL failed to apply trade (trade store unwired)")
+		return false, false, errors.Wrap(err, "CRITICAL failed to apply trade (trade store unwired)")
 	}
 
 	att, p, err := b.resolveAttribution(ctx, ev.OrderID, ev.Comment, ev.Symbol, sideString(ev.Side))
 	attributedPosition = p
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	orphanInserted := false
 	if p == nil {
@@ -94,7 +102,7 @@ func (b *PositionBook) applyTradeOutcome(ctx context.Context, ev *events.TradeEv
 		// A new fact still cannot be inserted without a present, fully attributed position.
 		if att.identityID == uuid.Nil || att.positionID == "" || att.robotID == "" {
 			b.tradeLensOrNil().TradeRejectedExternal("unknown", 1)
-			return false, nil
+			return false, true, nil
 		}
 		t := &store.FinamTrade{AccountID: b.accountID, TradeID: ev.TradeID, OrderID: ev.OrderID,
 			OrderIdentityID: &att.identityID, PositionID: att.positionID, Comment: ev.Comment,
@@ -104,16 +112,16 @@ func (b *PositionBook) applyTradeOutcome(ctx context.Context, ev *events.TradeEv
 		if replayErr != nil {
 			if errors.Is(replayErr, store.ErrPositionNotFound) || errors.Is(replayErr, types.ErrNotFound) {
 				b.tradeLensOrNil().TradeRejectedExternal("unknown", 1)
-				return false, nil
+				return false, true, nil
 			}
 			if isIdentityRefusal(replayErr) {
-				return false, errors.Wrap(replayErr, "orphan trade replay refused")
+				return false, false, errors.Wrap(replayErr, "orphan trade replay refused")
 			}
-			return false, errors.Wrapf(replayErr, "inspect orphan trade replay %s", ev.TradeID)
+			return false, false, errors.Wrapf(replayErr, "inspect orphan trade replay %s", ev.TradeID)
 		}
 		if outcome != store.TradeInserted {
 			b.tradeLensOrNil().TradeReplayed()
-			return false, nil
+			return false, false, nil
 		}
 		orphanInserted = true
 		p, err = b.positions.GetPositionByID(ctx, att.positionID)
@@ -121,11 +129,11 @@ func (b *PositionBook) applyTradeOutcome(ctx context.Context, ev *events.TradeEv
 			if err == nil {
 				err = types.ErrIdentityConflict
 			}
-			return true, errors.Wrapf(err, "trade %s inserted but its position could not be reread", ev.TradeID)
+			return true, false, errors.Wrapf(err, "trade %s inserted but its position could not be reread", ev.TradeID)
 		}
 	}
 	if p.ID != att.positionID || p.RobotID != att.robotID {
-		return false, &types.IdentityError{Kind: types.ErrIdentityConflict, Reason: "trade position differs from resolved canonical attribution"}
+		return false, false, &types.IdentityError{Kind: types.ErrIdentityConflict, Reason: "trade position differs from resolved canonical attribution"}
 	}
 	var identityID *uuid.UUID
 	if att.identityID != uuid.Nil {
@@ -140,20 +148,20 @@ func (b *PositionBook) applyTradeOutcome(ctx context.Context, ev *events.TradeEv
 		inserted, err = insertTradeWithRetryWait(ctx, trades, t, attempts, base, cap, b.tradePersistWait)
 		if err != nil {
 			if ctx.Err() != nil {
-				return false, errors.Wrap(ctx.Err(), "trade persist aborted during shutdown")
+				return false, false, errors.Wrap(ctx.Err(), "trade persist aborted during shutdown")
 			}
 			if isIdentityRefusal(err) {
-				return false, errors.Wrap(err, "trade identity refused")
+				return false, false, errors.Wrap(err, "trade identity refused")
 			}
 			b.tradeLensOrNil().TradePersistFail(att.robotID)
 			persistErr := errors.Wrapf(err, "CRITICAL failed to insert trade %s", ev.TradeID)
 			b.escalateCritical(persistErr)
 			b.escalateFatalPersist(persistErr)
-			return false, persistErr
+			return false, false, persistErr
 		}
 		if !inserted {
 			b.tradeLensOrNil().TradeReplayed()
-			return false, nil
+			return false, false, nil
 		}
 	}
 	// Только committed новый факт разрешает создание сегмента и финансовый apply.
@@ -162,7 +170,7 @@ func (b *PositionBook) applyTradeOutcome(ctx context.Context, ev *events.TradeEv
 	defer unlock()
 	b.tradeLensOrNil().TradeLagObserve(att.robotID, time.Since(ev.TransactAt).Seconds())
 	_, err = seg.recalcPosition(ctx, p.ID, true)
-	return true, err
+	return true, false, err
 }
 
 type tradeIdentity struct {
