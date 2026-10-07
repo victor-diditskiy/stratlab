@@ -4,6 +4,8 @@ daily_prices
 shares/
 files/
 reports/
+!frontend/src/components/reports/
+!frontend/src/components/reports/**
 vendor/
 logs/
 *.pprof

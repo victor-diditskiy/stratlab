@@ -31,7 +31,6 @@ export function MultiFilter({
   onApplyFilter,
   onApplySavedFilter,
   onDeleteFilter,
-  onMaxLabelsError,
   storageKey,
   maxLabels,
   cubeLabels,

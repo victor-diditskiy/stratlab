@@ -1,4 +1,5 @@
 import type { LabelFilterState } from '../types'
+import { normalizeMetricRecord, type MetricRecord } from './metricContract'
 
 /**
  * Форматирует даты в полный формат для отправки на бэк
@@ -69,4 +70,11 @@ export function parseReportData<T>(data: unknown): T | null {
     }
   }
   return data as T
+}
+
+export function normalizeReportMetrics(data: unknown): MetricRecord | null {
+  const parsed = parseReportData<MetricRecord>(data)
+  return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+    ? normalizeMetricRecord(parsed)
+    : null
 }

@@ -34,6 +34,39 @@ export interface MultiFilterProps {
 }
 
 // Report types
+export type NullableMetric = number | null
+export type MetricsContractVersion = 't67-v1' | string
+
+export interface MetricsContractMetadata {
+  metrics_contract_version?: MetricsContractVersion
+  metrics_context?: {
+    risk_free_rate?: NullableMetric
+    metrics_contract_version?: MetricsContractVersion
+    [key: string]: unknown
+  } | null
+  metrics_provenance?: Record<string, { state?: string; source?: string; reason?: string }>
+  unavailable_reasons?: Record<string, string>
+}
+
+export type CanonicalMetricRecord = MetricsContractMetadata & {
+  [key: string]: unknown
+  profit_fraction?: NullableMetric
+  profit_percent?: NullableMetric
+  payoff_ratio?: NullableMetric
+  win_loss_ratio?: NullableMetric
+  max_win_to_avg_win?: NullableMetric
+  calmar_ratio?: NullableMetric
+  avg_mfe?: NullableMetric
+  avg_mae?: NullableMetric
+  consecutive_loss_drag?: NullableMetric
+  std_dev?: NullableMetric
+  std_negative_dev?: NullableMetric
+  semideviation?: NullableMetric
+  upside_semideviation?: NullableMetric
+  downside_semideviation?: NullableMetric
+  deviation_stability?: NullableMetric
+}
+
 export interface Report {
   id: string
   execution_id: string
@@ -51,83 +84,94 @@ export interface Execution {
   from_date: string
   to_date: string
   total_deals: number
-  profit_rel: number
+  profit_rel: NullableMetric
   created_at: string
-  annual_return?: number
-  avg_profit_percent?: number
-  profit_factor?: number
-  max_drawdown?: number
-  deal_count?: number
+  annual_return?: NullableMetric
+  avg_profit_percent?: NullableMetric
+  profit_factor?: NullableMetric
+  max_drawdown?: NullableMetric
+  max_drawdown_percent?: NullableMetric
+  deal_count?: number | null
+  profit_fraction?: NullableMetric
+  metrics_contract_version?: MetricsContractVersion
+  metrics_context?: MetricsContractMetadata['metrics_context']
+  metrics_provenance?: MetricsContractMetadata['metrics_provenance']
 }
 
 // GeneralReportItem - response from /api/v1/reports/general
-export interface GeneralReportItem {
+export interface GeneralReportItem extends MetricsContractMetadata {
   id: string
   execution_id: string
   ts_name: string
   idempotency_key: string
   created_at: string
-  total_profit: number
-  total_commission: number
-  total_commission_percent: number
-  total_slippage: number
-  total_slippage_percent: number
-  profit_percent: number
-  total_mfe: number
-  total_mae: number
-  total_mfe_percent: number
-  total_mae_percent: number
-  annual_return: number
-  monthly_return: number
-  deal_count: number
-  avg_profit: number
-  avg_profit_percent: number
-  win_count: number
-  win_percent: number
-  total_win_profit: number
-  avg_win_profit: number
-  avg_win_percent: number
-  max_consecutive_wins: number
-  lose_count: number
-  lose_percent: number
-  total_loss: number
-  avg_loss: number
-  avg_loss_percent: number
-  max_consecutive_losses: number
-  max_drawdown: number
-  max_drawdown_percent: number
-  max_drawdown_period_days: number
-  max_drawdown_period_start: string
-  max_drawdown_period_end: string
-  fixed_max_drawdown: number
-  fixed_max_drawdown_percent: number
-  profit_factor: number
-  recovery_factor: number
-  fixed_recovery_factor: number
-  win_rate: number
-  sharpe_ratio: number
-  sortino_ratio: number
-  win_loss_ratio: number
-  max_win_to_avg_win: number
-  calmar_ratio: number
-  avg_mfe: number
-  avg_mae: number
-  consecutive_loss_drag: number
-  std_dev: number
-  std_negative_dev: number
-  semideviation: number
-  upside_semideviation: number
-  downside_semideviation: number
-  deviation_stability: number
-  max_drawdown_date?: string
-  fixed_max_drawdown_date?: string
+  total_profit: NullableMetric
+  total_commission: NullableMetric
+  total_commission_percent: NullableMetric
+  total_slippage: NullableMetric
+  total_slippage_percent: NullableMetric
+  profit_percent: NullableMetric
+  total_mfe: NullableMetric
+  total_mae: NullableMetric
+  total_mfe_percent: NullableMetric
+  total_mae_percent: NullableMetric
+  annual_return: NullableMetric
+  monthly_return: NullableMetric
+  deal_count: number | null
+  avg_profit: NullableMetric
+  avg_profit_percent: NullableMetric
+  win_count: number | null
+  win_percent: NullableMetric
+  total_win_profit: NullableMetric
+  avg_win_profit: NullableMetric
+  avg_win_percent: NullableMetric
+  max_consecutive_wins: number | null
+  lose_count: number | null
+  lose_percent: NullableMetric
+  total_loss: NullableMetric
+  avg_loss: NullableMetric
+  avg_loss_percent: NullableMetric
+  max_consecutive_losses: number | null
+  max_drawdown: NullableMetric
+  max_drawdown_percent: NullableMetric
+  max_drawdown_period_days: number | null
+  max_drawdown_period_start: string | null
+  max_drawdown_period_end: string | null
+  fixed_max_drawdown: NullableMetric
+  fixed_max_drawdown_percent: NullableMetric
+  profit_factor: NullableMetric
+  recovery_factor: NullableMetric
+  fixed_recovery_factor: NullableMetric
+  win_rate: NullableMetric
+  payoff_ratio?: NullableMetric
+  avg_bars?: NullableMetric
+  median_bars?: NullableMetric
+  break_even_count?: number | null
+  break_even_percent?: NullableMetric
+  sharpe_ratio: NullableMetric
+  sortino_ratio: NullableMetric
+  win_loss_ratio: NullableMetric
+  max_win_to_avg_win: NullableMetric
+  calmar_ratio: NullableMetric
+  avg_mfe: NullableMetric
+  avg_mae: NullableMetric
+  consecutive_loss_drag: NullableMetric
+  std_dev: NullableMetric
+  std_negative_dev: NullableMetric
+  semideviation: NullableMetric
+  upside_semideviation: NullableMetric
+  downside_semideviation: NullableMetric
+  deviation_stability: NullableMetric
+  max_drawdown_date?: string | null
+  fixed_max_drawdown_date?: string | null
 }
 
 export interface CapitalPoint {
   date: string
-  capital: number
-  profit_rub: number
-  profit_percent: number
+  capital: NullableMetric
+  profit_rub: NullableMetric
+  profit_percent: NullableMetric
+  unavailable_reason?: string
 }
 
 export interface CapitalReportData {
@@ -144,20 +188,22 @@ export interface DealItem {
   num: number
   ticker: string
   type: string
+  deal_type?: string
   in_date: string
-  in_price: number
-  out_date: string
-  out_price: number
-  size: number
-  commission: number
-  profit: number
-  profit_rel: number
-  slippage: number
-  slippage_rel: number
-  mfe: number
-  mfe_rel: number
-  mfe_date: string
-  mae: number
-  mae_rel: number
-  mae_date: string
+  in_price: NullableMetric
+  out_date: string | null
+  out_price: NullableMetric
+  size: number | null
+  commission: NullableMetric
+  profit: NullableMetric
+  profit_rel: NullableMetric
+  slippage: NullableMetric
+  slippage_rel: NullableMetric
+  mfe: NullableMetric
+  mfe_rel: NullableMetric
+  mfe_date: string | null
+  mae: NullableMetric
+  mae_rel: NullableMetric
+  mae_date: string | null
+  report_ordinal?: number | null
 }

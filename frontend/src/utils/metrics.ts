@@ -1,3 +1,5 @@
+import type { GeneralReportItem } from '../types'
+
 // Метрики для отображения в таблице сравнения (порядок как в окне general отчета)
 export const METRICS = [
   // Группа 1: Ключевые метрики
@@ -11,6 +13,11 @@ export const METRICS = [
   { key: 'max_drawdown_percent', label: 'Макс. просадка %', format: 'percent' },
   { key: 'max_drawdown_period_days', label: 'Период макс. просадки', format: 'number' },
   { key: 'fixed_max_drawdown_percent', label: 'Фикс. макс. просадка %', format: 'percent' },
+  { key: 'avg_bars', label: 'Среднее число торговых дней', format: 'number' },
+  { key: 'median_bars', label: 'Медиана торговых дней', format: 'number' },
+  { key: 'break_even_percent', label: 'Безубыточные сделки %', format: 'percent' },
+  { key: 'break_even_count', label: 'Безубыточные сделки', format: 'number' },
+  { key: 'consecutive_loss_drag', label: 'Доля прибыли, потерянная худшей серией', format: 'percent' },
   // Группа 2: Базовые метрики
   { key: 'total_profit', label: 'Прибыль', format: 'number' },
   { key: 'total_commission', label: 'Комиссия', format: 'number' },
@@ -48,7 +55,7 @@ export const METRICS = [
   { key: 'max_drawdown_period_end', label: 'Дата окончания', format: 'date' },
   { key: 'fixed_max_drawdown', label: 'Фикс. макс. просадка', format: 'number' },
   { key: 'fixed_max_drawdown_date', label: 'День фикс. макс. просадки', format: 'date' },
-  { key: 'win_rate', label: 'Коэф. выигрыша', format: 'number' },
+  { key: 'payoff_ratio', label: 'Отношение среднего выигрыша к среднему убытку', format: 'number' },
   { key: 'sharpe_ratio', label: 'Sharpe Ratio', format: 'number' },
   { key: 'sortino_ratio', label: 'Sortino Ratio', format: 'number' },
   { key: 'calmar_ratio', label: 'Calmar Ratio', format: 'number' },
@@ -67,14 +74,21 @@ export const METRICS = [
 export type MetricKey = typeof METRICS[number]['key']
 export type MetricFormat = 'percent' | 'number' | 'date' | 'string'
 
+export function canonicalScatterCoordinates(report: Pick<GeneralReportItem, 'profit_factor' | 'recovery_factor' | 'max_drawdown_percent'>) {
+  const { profit_factor: x, recovery_factor: y, max_drawdown_percent: z } = report
+  if (x == null || y == null || z == null) return null
+  if (![x, y, z].every(Number.isFinite)) return null
+  return { x, y, z }
+}
+
 // Группы метрик для разделителей (порядок как в окне general отчета)
 export const METRIC_GROUPS: string[][] = [
-  ['profit_percent', 'annual_return', 'avg_profit_percent', 'deal_count', 'profit_factor', 'recovery_factor', 'fixed_recovery_factor', 'max_drawdown_percent', 'max_drawdown_period_days', 'fixed_max_drawdown_percent'],
+  ['profit_percent', 'annual_return', 'avg_profit_percent', 'deal_count', 'profit_factor', 'recovery_factor', 'fixed_recovery_factor', 'max_drawdown_percent', 'max_drawdown_period_days', 'fixed_max_drawdown_percent', 'avg_bars', 'median_bars', 'break_even_count', 'break_even_percent', 'consecutive_loss_drag'],
   ['total_profit', 'total_commission', 'total_commission_percent', 'total_slippage', 'total_slippage_percent'],
   ['monthly_return', 'total_mfe', 'total_mfe_percent', 'total_mae', 'total_mae_percent', 'avg_mfe', 'avg_mae'],
   ['avg_profit'],
   ['win_count', 'win_percent', 'total_win_profit', 'avg_win_profit', 'avg_win_percent', 'max_consecutive_wins'],
   ['lose_count', 'lose_percent', 'total_loss', 'avg_loss', 'avg_loss_percent', 'max_consecutive_losses'],
-  ['max_drawdown', 'max_drawdown_date', 'max_drawdown_period_start', 'max_drawdown_period_end', 'fixed_max_drawdown', 'fixed_max_drawdown_date', 'win_rate', 'sharpe_ratio', 'sortino_ratio', 'calmar_ratio', 'win_loss_ratio', 'max_win_to_avg_win', 'consecutive_loss_drag'],
+  ['max_drawdown', 'max_drawdown_date', 'max_drawdown_period_start', 'max_drawdown_period_end', 'fixed_max_drawdown', 'fixed_max_drawdown_date', 'payoff_ratio', 'sharpe_ratio', 'sortino_ratio', 'calmar_ratio', 'win_loss_ratio', 'max_win_to_avg_win'],
   ['std_dev', 'std_negative_dev', 'semideviation', 'upside_semideviation', 'downside_semideviation', 'deviation_stability'],
 ]

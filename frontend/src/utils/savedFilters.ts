@@ -1,19 +1,48 @@
 import type { SavedFilter, LabelFilterState } from '../types'
+import { canonicalMetricName } from './metricContract'
 
 const STORAGE_KEY = 'savedFilters'
 
 export function getSavedFilters(): SavedFilter[] {
   try {
     const data = localStorage.getItem(STORAGE_KEY)
-    return data ? JSON.parse(data) : []
+    if (!data) return []
+    const parsed: unknown = JSON.parse(data)
+    if (!Array.isArray(parsed)) return []
+    const migrated = parsed.map(migrateSavedMetricPreferences)
+    if (JSON.stringify(migrated) !== JSON.stringify(parsed)) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(migrated))
+    }
+    return migrated as SavedFilter[]
   } catch {
     return []
   }
 }
 
+function migrateSavedMetricPreferences(value: unknown): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value
+  const filter = { ...value } as Record<string, unknown>
+  for (const key of ['metric', 'metricKey', 'metric_name', 'cubeMetric']) {
+    if (typeof filter[key] === 'string') filter[key] = canonicalMetricName(filter[key] as string)
+  }
+  return filter
+}
+
 export function getSavedFiltersForKey(key: string): SavedFilter[] {
   const all = getSavedFilters()
   return all.filter(f => f.id.startsWith(key + ':'))
+}
+
+export function getSavedMetricPreference(key: string, fallback: string): string {
+  try {
+    const saved = localStorage.getItem(key)
+    if (!saved) return fallback
+    const canonical = canonicalMetricName(saved)
+    if (canonical !== saved) localStorage.setItem(key, canonical)
+    return canonical
+  } catch {
+    return fallback
+  }
 }
 
 export function saveFilter(key: string, name: string, filter: LabelFilterState, cubeLabels?: [string, string, string]): SavedFilter {

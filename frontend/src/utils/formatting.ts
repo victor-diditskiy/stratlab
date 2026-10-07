@@ -1,4 +1,5 @@
 import type { MetricFormat } from './metrics'
+import { nullableNumber } from './metricContract'
 
 // Parse idempotencyKey в формате key=value;key2=value2
 export function parseIdempotencyKey(key: string): Record<string, string> {
@@ -20,11 +21,9 @@ export function parseIdempotencyKey(key: string): Record<string, string> {
 
 // Форматировать значение метрики
 export function formatMetricValue(value: unknown, format: MetricFormat | string): string {
-  if (value === null || value === undefined || value === '') {
-    return '—'
-  }
-  const num = Number(value)
-  if (isNaN(num)) {
+  const num = nullableNumber(value)
+  if (num === null) {
+    if (value === null || value === undefined || value === '') return '—'
     return String(value)
   }
   if (format === 'date') {
@@ -51,13 +50,8 @@ export function formatMetricValue(value: unknown, format: MetricFormat | string)
 
 // Определить класс для значения метрики (положительное/отрицательное)
 export function getNumericClass(value: unknown): string {
-  if (value === null || value === undefined || value === '') {
-    return ''
-  }
-  const num = Number(value)
-  if (isNaN(num)) {
-    return ''
-  }
+  const num = nullableNumber(value)
+  if (num === null) return ''
   if (num > 0) {
     return 'positive'
   }

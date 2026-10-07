@@ -161,7 +161,7 @@ describe('useExecutions', () => {
     const { result } = renderHook(() => useExecutions('limit=10'), { wrapper: createWrapper() })
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
-    expect(result.current.data).toEqual(executions)
+    expect(result.current.data).toEqual([{ ...executions[0], profit_fraction: 0.05 }])
   })
 
   it('возвращает пустой массив при пустом ответе', async () => {

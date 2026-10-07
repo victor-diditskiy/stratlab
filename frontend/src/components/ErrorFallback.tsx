@@ -9,6 +9,8 @@ import type { FallbackProps } from 'react-error-boundary'
 export function ToastErrorFallback({ error }: FallbackProps) {
   const [dismissed, setDismissed] = useState(false)
   const [showTrace, setShowTrace] = useState(false)
+  const errorMessage = error instanceof Error ? error.message : String(error)
+  const errorStack = error instanceof Error ? error.stack ?? '' : ''
 
   if (dismissed) {
     return <div className="error-fallback-empty" />
@@ -24,7 +26,7 @@ export function ToastErrorFallback({ error }: FallbackProps) {
           <span className="error-toast-icon">⚠️</span>
           <div className="error-toast-text">
             <strong>Ошибка</strong>
-            <p className="error-toast-message">{error.message}</p>
+            <p className="error-toast-message">{errorMessage}</p>
             <button
               className="error-toast-trace-toggle"
               onClick={() => setShowTrace(!showTrace)}
@@ -32,13 +34,13 @@ export function ToastErrorFallback({ error }: FallbackProps) {
               {showTrace ? '▲' : '▼'} {showTrace ? 'Скрыть' : 'Показать'} trace
             </button>
             {showTrace && (
-              <pre className="error-toast-trace">{error.stack}</pre>
+              <pre className="error-toast-trace">{errorStack || errorMessage}</pre>
             )}
           </div>
           <div className="error-toast-actions">
             <button
               className="error-toast-copy"
-              onClick={() => navigator.clipboard.writeText(error.stack || error.message)}
+              onClick={() => navigator.clipboard.writeText(errorStack || errorMessage)}
               title="Копировать trace"
               aria-label="Копировать trace"
             >
@@ -63,12 +65,13 @@ export function ToastErrorFallback({ error }: FallbackProps) {
  * Полноэкранная заглушка с кнопками "Попробовать снова" и "На главную".
  */
 export function FullPageErrorFallback({ error, resetErrorBoundary }: FallbackProps) {
+  const errorMessage = error instanceof Error ? error.message : String(error)
   return (
     <div className="error-fallback-fullpage">
       <div className="error-card">
         <div className="error-card-emoji">💥</div>
         <h2>Что-то пошло не так</h2>
-        <p className="error-card-message">{error.message}</p>
+        <p className="error-card-message">{errorMessage}</p>
         <div className="error-card-actions">
           <button className="btn-primary" onClick={resetErrorBoundary}>
             ⟳ Попробовать снова

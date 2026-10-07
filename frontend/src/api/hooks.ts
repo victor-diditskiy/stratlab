@@ -1,7 +1,8 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { config } from '../config'
 import { ApiError } from './errors'
-import { parseReportData } from '../utils/api'
+import { normalizeReportMetrics, parseReportData } from '../utils/api'
+import { normalizeExecution, normalizeGeneralReport } from '../utils/metricContract'
 import type { GeneralReportItem, Execution, Report, CapitalReportData, DealListReportData, DealItem } from '../types'
 
 // --- Ключи кэша ---
@@ -37,7 +38,7 @@ export function useGeneralReports(paramsString: string) {
       const data = await apiFetch<{ reports: GeneralReportItem[] }>(
         `/api/v2/reports/general?${paramsString}`, signal,
       )
-      return data.reports ?? []
+      return (data.reports ?? []).map(report => normalizeGeneralReport(report)) as unknown as GeneralReportItem[]
     },
     enabled: paramsString.length > 0,
   })
@@ -51,7 +52,11 @@ export function useReports(paramsString: string) {
       const data = await apiFetch<{ reports: Report[] }>(
         `/api/v1/reports?${paramsString}`, signal,
       )
-      return data.reports ?? []
+      return (data.reports ?? []).map(report => {
+        if (report.report_type !== 'general') return report
+        const normalized = normalizeReportMetrics(report.data)
+        return normalized ? { ...report, data: JSON.stringify(normalized) } : report
+      })
     },
     enabled: paramsString.length > 0,
   })
@@ -65,7 +70,7 @@ export function useExecutions(paramsString: string) {
       const data = await apiFetch<{ executions: Execution[] }>(
         `/api/v1/executions?${paramsString}`, signal,
       )
-      return data.executions ?? []
+      return (data.executions ?? []).map(execution => normalizeExecution(execution)) as unknown as Execution[]
     },
     enabled: paramsString.length > 0,
   })
@@ -80,7 +85,8 @@ export function useReportByExecution(executionId: string | null) {
       const data = await apiFetch<{ reports: GeneralReportItem[] }>(
         `/api/v2/reports/general?${params}`, signal,
       )
-      return data.reports?.[0] ?? null
+      const report = data.reports?.[0]
+      return report ? normalizeGeneralReport(report) as unknown as GeneralReportItem : null
     },
     enabled: !!executionId,
   })

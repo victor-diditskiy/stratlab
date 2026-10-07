@@ -2,7 +2,7 @@ import type { SavedFiltersModalProps } from './types'
 import { ModalShell } from '../ModalShell'
 
 export function SavedFiltersModal({
-  show, onClose, savedFilters, expandedFilters, editingFilterId, editingFilterName, storageKey,
+  show, onClose, savedFilters, expandedFilters, editingFilterId, editingFilterName,
   onToggleFilterExpand, onApplyFilter, onDeleteFilter,
   onStartEdit, onSaveEdit, onCancelEdit, onEditingFilterNameChange,
 }: SavedFiltersModalProps) {
