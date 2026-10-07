@@ -306,6 +306,30 @@ func (s *PositionStore) GetHeldPositionsByRobot(ctx context.Context, accountID, 
 	return s.getPositionsByRobotStatusIn(ctx, accountID, robotID, PositionStatusOpen, PositionStatusClosing, PositionStatusOpening)
 }
 
+// GetHeldPositionsByAccount возвращает все удерживаемые позиции счёта независимо от robotID.
+// Используется account-level catch-up, который должен учитывать позиции неактивного процесса робота.
+func (s *PositionStore) GetHeldPositionsByAccount(ctx context.Context, accountID string) ([]*FinamPosition, error) {
+	if err := validateAccountID(accountID); err != nil {
+		return nil, err
+	}
+	rows, err := s.getDB(ctx).QueryContext(ctx,
+		`SELECT `+positionColumns+` FROM finam_positions WHERE account_id = $1 AND status IN ($2, $3, $4) ORDER BY opened_at`,
+		accountID, PositionStatusOpen, PositionStatusClosing, PositionStatusOpening)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to get held positions for account")
+	}
+	defer rows.Close()
+	var positions []*FinamPosition
+	for rows.Next() {
+		p, err := positionScan(rows)
+		if err != nil {
+			return nil, errors.Wrap(err, "failed to scan held position")
+		}
+		positions = append(positions, p)
+	}
+	return positions, rows.Err()
+}
+
 // getPositionsByRobotStatusIn выбирает позиции робота, чей статус входит в statuses.
 func (s *PositionStore) getPositionsByRobotStatusIn(ctx context.Context, accountID, robotID string, statuses ...string) ([]*FinamPosition, error) {
 	if err := validateAccountID(accountID); err != nil {

@@ -14,6 +14,7 @@ import (
 	v1 "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1"
 	"github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/orders"
 	"github.com/google/uuid"
+	"github.com/pkg/errors"
 	"github.com/shopspring/decimal"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
@@ -111,6 +112,14 @@ type scopedPositionStore interface {
 	MarkClosingRef(context.Context, string, string, types.OrderRef, time.Time) error
 }
 
+type accountHeldPositionsReader interface {
+	GetHeldPositionsByAccount(context.Context) ([]*store.FinamPosition, error)
+}
+
+type scopedAccountHeldPositionsReader interface {
+	GetHeldPositionsByAccount(context.Context, string) ([]*store.FinamPosition, error)
+}
+
 type boundPositionStore struct {
 	accountID string
 	store     scopedPositionStore
@@ -161,6 +170,13 @@ func (s *boundPositionStore) SetCloseOrderID(ctx context.Context, id, oid string
 }
 func (s *boundPositionStore) GetHeldPositionsByRobot(ctx context.Context, robotID string) ([]*store.FinamPosition, error) {
 	return s.store.GetHeldPositionsByRobot(ctx, s.accountID, robotID)
+}
+func (s *boundPositionStore) GetHeldPositionsByAccount(ctx context.Context) ([]*store.FinamPosition, error) {
+	reader, ok := s.store.(scopedAccountHeldPositionsReader)
+	if !ok {
+		return nil, errors.New("account-wide held-position query is not supported")
+	}
+	return reader.GetHeldPositionsByAccount(ctx, s.accountID)
 }
 
 func (s *boundPositionStore) SetOpenOrderRef(ctx context.Context, id string, ref types.OrderRef) error {

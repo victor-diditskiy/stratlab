@@ -14,10 +14,13 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/pkg/errors"
+	"github.com/shopspring/decimal"
 	"go.uber.org/zap"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
+	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/brokerretry"
 )
 
@@ -56,12 +59,95 @@ func (b *PositionBook) ReconcileFromTrades(ctx context.Context, accountID string
 
 // ReconcileFromTradesForCatchUp выполняет один read/apply проход без legacy sync.Once.
 // Координатор счёта владеет дедупликацией и общим generation key.
-func (b *PositionBook) ReconcileFromTradesForCatchUp(ctx context.Context, accountID string) error {
+func (b *PositionBook) ReconcileFromTradesForCatchUp(ctx context.Context, accountID string) (bool, error) {
+	if accountID != b.accountID {
+		return false, &ReconciliationError{Stage: ReconciliationApply,
+			Err: errors.Errorf("trade catch-up account %q does not match position book account %q", accountID, b.accountID)}
+	}
 	reader, rec := b.tradesBrokerOrNil()
 	if reader == nil {
-		return &ReconciliationError{Stage: ReconciliationRead, Err: errors.New("trade recovery source is not configured")}
+		return false, &ReconciliationError{Stage: ReconciliationRead, Err: errors.New("trade recovery source is not configured")}
 	}
-	return b.reconcileFromTrades(ctx, accountID, reader, rec, false)
+	if err := b.reconcileFromTrades(ctx, accountID, reader, rec, false); err != nil {
+		return false, err
+	}
+	return b.tradeCatchUpCoverage(ctx)
+}
+
+// tradeCatchUpCoverage сверяет уже применённые трейды с фактическими исполнениями
+// каждой известной заявки удерживаемых позиций. Размер позиции здесь не заменяет fill:
+// частичное исполнение открытия допустимо по t-34, но trades должны покрыть именно его.
+func (b *PositionBook) tradeCatchUpCoverage(ctx context.Context) (bool, error) {
+	positionReader, ok := b.positions.(accountHeldPositionsReader)
+	if !ok {
+		return false, errors.New("account-wide held-position reader is not configured")
+	}
+	tradeStore, err := b.tradeStore()
+	if err != nil {
+		return false, errors.Wrap(err, "read trade catch-up coverage")
+	}
+	positions, err := positionReader.GetHeldPositionsByAccount(ctx)
+	if err != nil {
+		return false, errors.Wrap(err, "list held positions for trade coverage")
+	}
+	for _, position := range positions {
+		if position == nil || position.ID == "" {
+			return false, nil
+		}
+		orders, err := b.localOrders.ListKnownOrders(ctx, position.ID)
+		if err != nil {
+			return false, errors.Wrapf(err, "list known orders for trade coverage position %s", position.ID)
+		}
+		if len(orders) == 0 {
+			return false, nil
+		}
+		trades, err := tradeStore.FindByPositionID(ctx, position.ID)
+		if err != nil {
+			return false, errors.Wrapf(err, "list trades for trade coverage position %s", position.ID)
+		}
+		for _, order := range orders {
+			filled := order.ObservedFilledQuantity
+			if order.Payload == nil {
+				if filled.Sign() <= 0 {
+					return false, nil // observed=0 без payload не отличает нулевой fill от неизвестного
+				}
+			} else if order.Payload.FilledQuantity.GreaterThan(filled) {
+				filled = order.Payload.FilledQuantity
+			}
+			identityID := order.Ref.IdentityID
+			if identityID == uuid.Nil {
+				return false, nil
+			}
+			var orderID, execID *string
+			if order.Ref.OrderID != "" {
+				orderID = &order.Ref.OrderID
+			}
+			if order.Ref.ExecID != "" {
+				execID = &order.Ref.ExecID
+			}
+			sum := decimal.Zero
+			for _, trade := range trades {
+				if tradeMatchesKnownOrder(trade, orderID, execID, identityID) {
+					sum = sum.Add(trade.Size)
+				}
+			}
+			tolerance := filled.Mul(decimal.RequireFromString(syncTolerance))
+			if sum.Sub(filled).Abs().GreaterThan(tolerance) {
+				return false, nil
+			}
+		}
+	}
+	return true, nil
+}
+
+func tradeMatchesKnownOrder(trade *store.FinamTrade, orderID, execID *string, identityID uuid.UUID) bool {
+	if trade == nil {
+		return false
+	}
+	if trade.OrderIdentityID != nil {
+		return *trade.OrderIdentityID == identityID
+	}
+	return (orderID != nil && trade.OrderID == *orderID) || (execID != nil && trade.OrderID == *execID)
 }
 
 // reconcileFromTradesOnce — реализация одноразового восстановления (см. ReconcileFromTrades).

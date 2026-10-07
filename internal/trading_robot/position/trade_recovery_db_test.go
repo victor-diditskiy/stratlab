@@ -6,10 +6,12 @@ package position
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	v1 "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1"
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 
@@ -97,6 +99,96 @@ func TestDB_Recovery_ReconcilesTradesPersist(t *testing.T) {
 	require.NotNil(t, got.SlippageEntry)
 	require.InDelta(t, 0.6, *got.SlippageEntry, 1e-6, "|entry_fill − signal_entry|")
 	require.NotNil(t, got.SlippageExit)
+}
+
+func TestDB_TradeCatchUpCoverageUsesPerOrderFills(t *testing.T) {
+	st, db := setupDBTestDB(t)
+	positions := store.NewPositionStore(db)
+	trades := store.NewTradeStore(db)
+	ctx := context.Background()
+	accountID := "t50-coverage-" + uuid.NewString()
+	robot, err := st.Robots.CreateOrGetByName(ctx, accountID, &store.Robot{
+		Name: "db-coverage-" + uuid.NewString()[:8], StrategyType: "FuturesUniversalClassic",
+		Symbol: testSymbol, Status: store.RobotStatusRunning,
+	})
+	require.NoError(t, err)
+	run, err := st.Runs.AcquireRun(ctx, accountID, robot.ID, "", 0, nowUTC())
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = db.Exec(`DELETE FROM finam_trades WHERE position_id IN (SELECT id FROM finam_positions WHERE robot_id=$1)`, robot.ID)
+		_, _ = db.Exec(`DELETE FROM finam_orders WHERE robot_id=$1`, robot.ID)
+		_, _ = db.Exec(`DELETE FROM position_events WHERE position_id IN (SELECT id FROM finam_positions WHERE robot_id=$1)`, robot.ID)
+		_, _ = db.Exec(`DELETE FROM finam_positions WHERE robot_id=$1`, robot.ID)
+		_, _ = db.Exec(`DELETE FROM robot_runs WHERE id=$1`, run.ID)
+		_ = st.Robots.Delete(ctx, accountID, robot.ID)
+	})
+
+	localOrders := newFakeLocalOrders()
+	book := NewPositionBook(accountID, BindPositionStore(accountID, positions), localOrders, dbOrdersReader{}, testRisk(), nil, zap.NewNop())
+	book.SetTradeStore(BindTradesStore(accountID, trades))
+	createHeldPosition := func(label string, openFill, closeFill int64, openTrade, closeTrade int64) *store.FinamPosition {
+		t.Helper()
+		openID, closeID := "open-"+label, "close-"+label
+		symbol := "T50-COVERAGE-" + label
+		plannedSize := decimal.NewFromInt(5)
+		p := &store.FinamPosition{
+			RobotID: robot.ID, RunID: &run.ID, Symbol: symbol, Side: "BUY", Status: store.PositionStatusClosing,
+			Exchange: "finam", OpenOrderID: &openID, Size: &plannedSize,
+		}
+		require.NoError(t, positions.CreatePosition(ctx, accountID, p))
+		_, err := db.Exec(`UPDATE finam_positions SET close_order_id=$1 WHERE id=$2`, closeID, p.ID)
+		require.NoError(t, err)
+		localOrders.addOrderFilled(p.ID, openID, "BUY", openFill)
+		localOrders.addOrderFilled(p.ID, closeID, "SELL", closeFill)
+		for _, order := range localOrders.orders[p.ID] {
+			order.AccountID, order.RobotID, order.RunID, order.Symbol = accountID, ptrStr(robot.ID), &run.ID, symbol
+			ref, err := store.NewOrderIdentityStore(db).RecordEvidence(ctx, store.OrderEvidence{
+				AccountID: accountID, OrderID: order.OrderID, RobotID: &robot.ID, PositionID: p.ID,
+				RunID: &run.ID, Symbol: symbol, Side: order.Side, Filled: &order.FilledQuantity,
+			})
+			require.NoError(t, err)
+			order.IdentityID = ref.IdentityID
+		}
+		for i, item := range []struct {
+			orderID string
+			side    v1.Side
+			comment string
+			size    int64
+		}{{openID, v1.Side_SIDE_BUY, robot.ID + ":" + p.ID + ":BUY", openTrade}, {closeID, v1.Side_SIDE_SELL, robot.ID + ":" + p.ID + ":SELL", closeTrade}} {
+			if item.size == 0 {
+				continue
+			}
+			tradeID := fmt.Sprintf("%s-%s-trade-%d", label, uuid.NewString(), i+1)
+			event := tradeEvent(tradeID, item.orderID, item.comment, 100, float64(item.size), item.side)
+			event.AccountID, event.Symbol = accountID, symbol
+			require.NoError(t, book.ApplyTrade(ctx, event))
+		}
+		return p
+	}
+
+	// Planned size открытия равен 5, фактический fill — 3. Равенство по каждой заявке
+	// подтверждает coverage, хотя размер открытия был частичным.
+	createHeldPosition("covered", 3, 2, 3, 2)
+	complete, err := book.tradeCatchUpCoverage(ctx)
+	require.NoError(t, err)
+	require.True(t, complete)
+
+	createHeldPosition("zero-covered", 0, 0, 0, 0)
+	complete, err = book.tradeCatchUpCoverage(ctx)
+	require.NoError(t, err)
+	require.True(t, complete, "известный нулевой fill без трейдов покрыт")
+
+	createHeldPosition("zero-overfill", 0, 0, 1, 0)
+	complete, err = book.tradeCatchUpCoverage(ctx)
+	require.NoError(t, err)
+	require.False(t, complete, "положительный Trade против нулевого fill неполон")
+
+	// Общие суммы обеих заявок совпадают (5), но пропуск 1 лота на входе скрыт
+	// лишним лотом на выходе. Per-order проверка обязана оставить source incomplete.
+	createHeldPosition("crossed", 3, 2, 2, 3)
+	complete, err = book.tradeCatchUpCoverage(ctx)
+	require.NoError(t, err)
+	require.False(t, complete)
 }
 
 // t63R12LegacyFixture создаёт настоящую pre-D1 history; миграции сами классифицируют unknown.

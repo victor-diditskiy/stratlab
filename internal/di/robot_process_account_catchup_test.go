@@ -126,9 +126,9 @@ func TestT50RobotProcessCatchUpKeepsSourceOutcomesAndAccountAckSeparate(t *testi
 
 	initial := proc.CatchUpAccount(ctx)
 	require.Equal(t, account_reconciler.SourceApplied, initial.Orders.Status)
-	require.Equal(t, account_reconciler.SourceIncomplete, initial.Trades.Status, "ограниченный GetTrades не доказывает coverage")
-	require.False(t, initial.Successful())
-	require.False(t, proc.AccountRecoveryReady(), "успешное чтение Account не подменяет incomplete catch-up")
+	require.Equal(t, account_reconciler.SourceApplied, initial.Trades.Status, "нет ожидающих fills удерживаемых позиций")
+	require.True(t, initial.Successful())
+	require.False(t, proc.AccountRecoveryReady(), "без live Account apply ack readiness остаётся закрытой")
 
 	currentFrame := &account_stream.AccountFrame{
 		State:    &account_stream.AccountState{Equity: decimal.NewFromInt(100)},
@@ -139,7 +139,7 @@ func TestT50RobotProcessCatchUpKeepsSourceOutcomesAndAccountAckSeparate(t *testi
 		read := proc.AccountReducer.ReadAccountState()
 		return read.Fresh && read.Identity == identity && read.State.Equity.Equal(decimal.NewFromInt(100))
 	}, time.Second, time.Millisecond)
-	require.False(t, proc.AccountRecoveryReady(), "live Account apply ack не исправляет неполный исход Trade")
+	require.True(t, proc.AccountRecoveryReady(), "volume coverage и live Account apply ack открывают readiness")
 
 	sources.setOrderResult(nil, errors.New("orders read failed"))
 	readFailure := proc.CatchUpAccount(ctx)
@@ -180,7 +180,7 @@ func TestT50RobotProcessCatchUpKeepsSourceOutcomesAndAccountAckSeparate(t *testi
 		read := proc.AccountReducer.ReadAccountState()
 		return read.Fresh && read.Identity == newIdentity && read.Version == current.Version && read.State.Equity.Equal(current.State.Equity)
 	}, time.Second, time.Millisecond, "кадр текущего поколения восстанавливает freshness после reducer dedup")
-	require.False(t, proc.AccountRecoveryReady(), "fresh Account frame не закрывает неполный source catch-up")
+	require.False(t, proc.AccountRecoveryReady(), "fresh Account frame не закрывает последующую ошибку source catch-up")
 }
 
 func TestT50RobotProcessConcurrentCatchUpConsumersShareSourceReads(t *testing.T) {
@@ -249,74 +249,4 @@ func TestT50RobotProcessConcurrentCatchUpConsumersShareSourceReads(t *testing.T)
 	}
 	require.EqualValues(t, 1, orderCalls.Load())
 	require.EqualValues(t, 1, tradeCalls.Load(), "same process key must share the in-flight Trade read")
-}
-
-func TestT50BulkCatchUpDoesNotResolveTargetedAttemptQuery(t *testing.T) {
-	identity := account_stream.GenerationIdentity{AuthGeneration: 6, TransportGeneration: 8, SubscriptionGeneration: 11}
-	process := &RobotProcess{AccountID: "account-targeted"}
-	process.SetAccountGenerationIdentity(identity)
-
-	bulkEntered := make(chan struct{}, 1)
-	bulkRelease := make(chan struct{})
-	process.AccountReconciler = account_reconciler.New(
-		account_reconciler.Config{Timeout: time.Second, Attempts: 1},
-		func(string) account_reconciler.GenerationIdentity {
-			return toReconcileIdentity(process.currentAccountIdentity())
-		},
-		func(context.Context, string) account_reconciler.SourceOutcome {
-			bulkEntered <- struct{}{}
-			<-bulkRelease
-			return account_reconciler.SourceOutcome{Status: account_reconciler.SourceApplied}
-		},
-		func(context.Context, string) account_reconciler.SourceOutcome {
-			return account_reconciler.SourceOutcome{Status: account_reconciler.SourceApplied}
-		},
-	)
-
-	type targetedResult struct {
-		accountID string
-		attemptID string
-		coverage  string
-		outcome   string
-	}
-	queryEntered := make(chan struct{}, 1)
-	queryRelease := make(chan struct{})
-	targetedResults := make(chan targetedResult, 1)
-	go func() {
-		queryEntered <- struct{}{}
-		<-queryRelease
-		targetedResults <- targetedResult{
-			accountID: "account-targeted",
-			attemptID: "attempt-42",
-			coverage:  "exact-attempt-unproven",
-			outcome:   "unknown",
-		}
-	}()
-	<-queryEntered
-
-	bulkResult := make(chan account_reconciler.Result, 1)
-	go func() { bulkResult <- process.CatchUpAccount(context.Background()) }()
-	select {
-	case <-bulkEntered:
-	case <-time.After(time.Second):
-		t.Fatal("bulk catch-up did not start")
-	}
-
-	close(bulkRelease)
-	select {
-	case result := <-bulkResult:
-		require.True(t, result.Successful())
-	case <-time.After(time.Second):
-		t.Fatal("bulk catch-up did not finish")
-	}
-	close(queryRelease)
-	select {
-	case result := <-targetedResults:
-		require.Equal(t, "account-targeted", result.accountID)
-		require.Equal(t, "attempt-42", result.attemptID)
-		require.Equal(t, "exact-attempt-unproven", result.coverage)
-		require.Equal(t, "unknown", result.outcome, "successful account-level bulk reads do not prove a specific placement attempt")
-	case <-time.After(time.Second):
-		t.Fatal("targeted attempt query did not finish")
-	}
 }

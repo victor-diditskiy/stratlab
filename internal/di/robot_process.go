@@ -251,7 +251,7 @@ type RobotProcess struct {
 	identityMu      sync.RWMutex
 	accountIdentity account_stream.GenerationIdentity
 	catchUpMu       sync.RWMutex
-	lastCatchUp      account_reconciler.Result
+	lastCatchUp     account_reconciler.Result
 	startMu         sync.Mutex
 	started         bool
 	closed          bool
@@ -522,12 +522,14 @@ func BuildRobotProcessWithDependencies(ctx context.Context, cfg *RobotProcessCon
 			return reconcileSourceOutcome(proc.Book.ReconcileFromOrdersForCatchUp(ctx, accountID))
 		},
 		func(ctx context.Context, accountID string) account_reconciler.SourceOutcome {
-			err := proc.Book.ReconcileFromTradesForCatchUp(ctx, accountID)
+			complete, err := proc.Book.ReconcileFromTradesForCatchUp(ctx, accountID)
 			if err != nil {
 				return reconcileSourceOutcome(err)
 			}
-			// Ограниченный GetTrades reader не доказывает coverage от устойчивой watermark.
-			return account_reconciler.SourceOutcome{Status: account_reconciler.SourceIncomplete, Applied: true}
+			if !complete {
+				return account_reconciler.SourceOutcome{Status: account_reconciler.SourceIncomplete, Applied: true}
+			}
+			return account_reconciler.SourceOutcome{Status: account_reconciler.SourceApplied, Applied: true}
 		},
 	)
 	accountStreamProvider.SetGenerationProvider(func(string) account_stream.GenerationIdentity { return proc.currentAccountIdentity() })
