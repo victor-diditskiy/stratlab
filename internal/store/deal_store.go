@@ -42,14 +42,17 @@ func (s *DealStore) SaveDeals(ctx context.Context, dealList []*Deal) error {
 			mae, mae_single, mae_rel, mae_date,
 			daily_mfe, daily_mae,
 			slippage, slippage_rel, slippage_in, slippage_in_rel, slippage_out, slippage_out_rel,
-			metadata
+			metadata, report_ordinal
 		) VALUES
 	`
 
 	var rows []string
 	var args []any
 	for i, d := range dealList {
-		rows = append(rows, "("+placeholders(29, i*29)+")")
+		if d == nil {
+			return fmt.Errorf("nil deal at index %d", i)
+		}
+		rows = append(rows, "("+placeholders(30, i*30)+")")
 
 		metadata := d.Metadata
 		if len(metadata) == 0 {
@@ -86,6 +89,7 @@ func (s *DealStore) SaveDeals(ctx context.Context, dealList []*Deal) error {
 			d.SlippageOut,
 			d.SlippageOutRel,
 			metadata,
+			d.ReportOrdinal,
 		)
 	}
 
@@ -110,7 +114,7 @@ func (s *DealStore) FindBy(ctx context.Context, filter DealFilter) ([]*Deal, err
 			mae, mae_single, mae_rel, mae_date,
 			daily_mfe, daily_mae,
 			slippage, slippage_rel, slippage_in, slippage_in_rel, slippage_out, slippage_out_rel,
-			metadata,
+			metadata, report_ordinal,
 			created_at
 		FROM deals
 		WHERE 1=1
@@ -134,7 +138,7 @@ func (s *DealStore) FindBy(ctx context.Context, filter DealFilter) ([]*Deal, err
 		args = append(args, filter.DealType)
 	}
 
-	query += " ORDER BY in_date ASC"
+	query += " ORDER BY out_date ASC, report_ordinal ASC NULLS LAST, id ASC"
 
 	if filter.Limit > 0 {
 		query += fmt.Sprintf(" LIMIT %d", filter.Limit)
@@ -149,7 +153,7 @@ func (s *DealStore) FindBy(ctx context.Context, filter DealFilter) ([]*Deal, err
 	var dealList []*Deal
 	for rows.Next() {
 		d := &Deal{}
-		var dailyMFEStr, dailyMAEStr string
+		var dailyMFE, dailyMAE []byte
 		var metadata []byte
 		err := rows.Scan(
 			&d.ID,
@@ -173,8 +177,8 @@ func (s *DealStore) FindBy(ctx context.Context, filter DealFilter) ([]*Deal, err
 			&d.MAESingle,
 			&d.MAERel,
 			&d.MAEDate,
-			&dailyMFEStr,
-			&dailyMAEStr,
+			&dailyMFE,
+			&dailyMAE,
 			&d.Slippage,
 			&d.SlippageRel,
 			&d.SlippageIn,
@@ -182,17 +186,29 @@ func (s *DealStore) FindBy(ctx context.Context, filter DealFilter) ([]*Deal, err
 			&d.SlippageOut,
 			&d.SlippageOutRel,
 			&metadata,
+			&d.ReportOrdinal,
 			&d.CreatedAt,
 		)
 		if err != nil {
 			return nil, errors.Wrap(err, "failed to scan deal")
 		}
 		d.DealType = d.Type // алиас: держим оба поля согласованными
-		_ = json.Unmarshal([]byte(dailyMFEStr), &d.DailyMFE)
-		_ = json.Unmarshal([]byte(dailyMAEStr), &d.DailyMAE)
+		if len(dailyMFE) > 0 {
+			if err := json.Unmarshal(dailyMFE, &d.DailyMFE); err != nil {
+				return nil, errors.Wrap(err, "failed to decode daily MFE")
+			}
+		}
+		if len(dailyMAE) > 0 {
+			if err := json.Unmarshal(dailyMAE, &d.DailyMAE); err != nil {
+				return nil, errors.Wrap(err, "failed to decode daily MAE")
+			}
+		}
 		d.Metadata = append(json.RawMessage(nil), metadata...)
 		dealList = append(dealList, d)
 	}
 
+	if err := rows.Err(); err != nil {
+		return nil, errors.Wrap(err, "failed to iterate deals")
+	}
 	return dealList, nil
 }

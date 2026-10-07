@@ -45,13 +45,14 @@ func TestStore_CreateExecution(t *testing.T) {
 	execs := NewExecutionStore(db)
 	ctx := context.Background()
 
+	profitRel := 0.0
 	exec := &TradingSystemExecution{
 		TSName:         "Momentum",
 		IdempotencyKey: testFixturePrefix(t) + "_001",
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 		TotalDeals:     0,
-		ProfitRel:      0,
+		ProfitRel:      &profitRel,
 	}
 
 	created, err := execs.CreateExecution(ctx, exec)
@@ -108,7 +109,8 @@ func TestStore_UpdateExecution(t *testing.T) {
 
 	// Update execution
 	created.TotalDeals = 10
-	created.ProfitRel = 15.5
+	profitRel := 15.5
+	created.ProfitRel = &profitRel
 
 	err = execs.UpdateExecution(ctx, created)
 	require.NoError(t, err)
@@ -117,7 +119,8 @@ func TestStore_UpdateExecution(t *testing.T) {
 	updated, err := execs.GetExecutionByID(ctx, created.ID)
 	require.NoError(t, err)
 	assert.Equal(t, 10, updated.TotalDeals)
-	assert.Equal(t, 15.5, updated.ProfitRel)
+	require.NotNil(t, updated.ProfitRel)
+	assert.Equal(t, 15.5, *updated.ProfitRel)
 }
 
 func TestStore_GetExecutionByID(t *testing.T) {
