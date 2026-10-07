@@ -6,6 +6,9 @@
 
 ## Оглавление
 
+- [t-70 position-recovery-log-noise](#t-70)
+  - [Фаза 1 — Дедупликация recovery WARN](#t-70-1)
+    - [task-1.1 · Эпизоды WARN и точный fill](#t-70-1-1)
 - [t-74 order-identity-diagnostics](#t-74)
 - [t-58 decimal-filled-quantities](#t-58)
 - [t-71 store-integration-test-isolation](#t-71)
@@ -632,6 +635,22 @@
 
 
 ---
+
+<a id="t-70"></a>
+## [t-70] position-recovery-log-noise
+
+Снизить шум повторных recovery WARN без изменения торгового поведения.
+Спецификация и результаты: [t-70](spec/t-70.%20position-recovery-log-noise/final-verification.md).
+
+<a id="t-70-1"></a>
+### Фаза 1 — Дедупликация recovery WARN
+
+<a id="t-70-1-1"></a>
+#### task-1.1 · Эпизоды WARN и точный fill
+
+- Хранить последнее неоднозначное состояние позиции в `bookSegment`; повторно выдавать WARN при изменении IDs, статусов, точного нормализованного fill или close resolution.
+- Сохранять эпизод при смене run и ошибках recovery; сбрасывать после успешного выхода или подтверждённого отсутствия позиции. `ExecId` остаётся диагностическим значением.
+- Проверить count/поля логов, дробную точность, ошибки persistence, restart и неизменность held/status/close/gate; offline-тесты с race и `go vet` пройдены. DB E2E не запускался по существу (SKIP).
 
 <a id="build-source-packages-20261007"></a>
 ## Сборка: восстановить отсутствующие source packages

@@ -7,7 +7,10 @@ import (
 	"time"
 
 	"github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/orders"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 )
@@ -191,6 +194,106 @@ func TestBook_RecoverOpen_ActiveOpenOrderKeptWarn(t *testing.T) {
 	require.NotNil(t, seg.GetPosition(testSymbol), "held сохраняется")
 }
 
+func TestBook_RecoverOpen_ActiveOpenOrderWarnDeduplicatedByEpisode(t *testing.T) {
+	positions := newPositionsWith("pos-c", store.PositionStatusOpen, "BUY")
+	fo := newFakeOrders()
+	fo.orders = []BrokerOrder{brokerOrderSide("robot-1", "pos-c", "open-new", orders.OrderStatus_ORDER_STATUS_NEW, "BUY", time.Now().UTC())}
+	core := newCountingInfoCore()
+	book := NewPositionBook("account-1", positions, newFakeLocalOrders(), fo, testRisk(), nil, zap.New(core))
+	seg := book.Segment("robot-1")
+
+	require.NoError(t, seg.RestorePositions(context.Background(), "run-1", "acc-1", testSymbol))
+	require.NoError(t, seg.RestorePositions(context.Background(), "run-1", "acc-1", testSymbol))
+	require.NoError(t, seg.RestorePositions(context.Background(), "run-2", "acc-1", testSymbol), "restart robot keeps the segment episode")
+	require.Equal(t, 1, core.count(activeOpenWarnMessage))
+
+	fo.orders[0].Status = orders.OrderStatus_ORDER_STATUS_PARTIALLY_FILLED
+	require.NoError(t, seg.RestorePositions(context.Background(), "run-2", "acc-1", testSymbol))
+	require.Equal(t, 2, core.count(activeOpenWarnMessage), "order status change starts a new warning state")
+	fo.orders[0].ExecID = "open-operation-2"
+	require.NoError(t, seg.RestorePositions(context.Background(), "run-2", "acc-1", testSymbol))
+	require.Equal(t, 2, core.count(activeOpenWarnMessage), "source-scoped ExecID alone does not start a new warning state")
+	fo.orders[0].FilledQuantity = 1
+	require.NoError(t, seg.RestorePositions(context.Background(), "run-2", "acc-1", testSymbol))
+	require.Equal(t, 3, core.count(activeOpenWarnMessage), "fill change starts a new warning state even when status is unchanged")
+
+	fo.orders[0].ID = "open-new-2"
+	require.NoError(t, seg.RestorePositions(context.Background(), "run-2", "acc-1", testSymbol))
+	require.Equal(t, 4, core.count(activeOpenWarnMessage), "order ID change is observable")
+
+	fo.orders[0].Status = orders.OrderStatus_ORDER_STATUS_FILLED
+	require.NoError(t, seg.RestorePositions(context.Background(), "run-2", "acc-1", testSymbol), "confirmed open exits ambiguity")
+	fo.orders[0].Status = orders.OrderStatus_ORDER_STATUS_PARTIALLY_FILLED
+	require.NoError(t, seg.RestorePositions(context.Background(), "run-2", "acc-1", testSymbol))
+	require.Equal(t, 5, core.count(activeOpenWarnMessage), "same state after a confirmed exit is a new episode")
+
+	stored, _ := positions.GetPositionByID(context.Background(), "pos-c")
+	require.Equal(t, store.PositionStatusOpen, stored.Status)
+	require.NotNil(t, seg.GetPosition(testSymbol), "deduplication preserves held membership")
+
+	fo.failGet = errors.New("broker unavailable")
+	require.Error(t, seg.RestorePositions(context.Background(), "run-3", "acc-1", testSymbol))
+	fo.failGet = nil
+	require.NoError(t, seg.RestorePositions(context.Background(), "run-3", "acc-1", testSymbol))
+	require.Equal(t, 5, core.count(activeOpenWarnMessage), "GetOrders error does not clear the active episode")
+
+	newBook := NewPositionBook("account-1", positions, newFakeLocalOrders(), fo, testRisk(), nil, zap.New(core))
+	require.NoError(t, newBook.Segment("robot-1").RestorePositions(context.Background(), "run-1", "acc-1", testSymbol))
+	require.Equal(t, 6, core.count(activeOpenWarnMessage), "new process segment logs its first observation")
+}
+
+func TestBook_RecoverOpen_ActiveOpenOrderWarnResetWhenMissingFromHeldSnapshot(t *testing.T) {
+	positions := newPositionsWith("pos-c", store.PositionStatusOpen, "BUY")
+	fo := newFakeOrders()
+	fo.orders = []BrokerOrder{brokerOrderSide("robot-1", "pos-c", "open-new", orders.OrderStatus_ORDER_STATUS_NEW, "BUY", time.Now().UTC())}
+	core := newCountingInfoCore()
+	book := NewPositionBook("account-1", positions, newFakeLocalOrders(), fo, testRisk(), nil, zap.New(core))
+	seg := book.Segment("robot-1")
+
+	require.NoError(t, seg.RestorePositions(context.Background(), "run-1", "acc-1", testSymbol))
+	delete(positions.pos, "pos-c") // успешный held snapshot подтверждает выход из эпизода
+	require.NoError(t, seg.RestorePositions(context.Background(), "run-1", "acc-1", testSymbol))
+	positions.pos["pos-c"] = &store.FinamPosition{ID: "pos-c", RobotID: "robot-1", Symbol: testSymbol, Status: store.PositionStatusOpen, Side: "BUY"}
+	require.NoError(t, seg.RestorePositions(context.Background(), "run-1", "acc-1", testSymbol))
+
+	require.Equal(t, 2, core.count(activeOpenWarnMessage), "reappearing held position is a new episode")
+}
+
+const activeOpenWarnMessage = "position has active open order without effective close order; kept held"
+
+func TestBook_RecoverOpen_ActiveOpenOrderWarnTracksCloseResolution(t *testing.T) {
+	positions := newPositionsWith("pos-c", store.PositionStatusOpen, "BUY")
+	positions.pos["pos-c"].OpenOrderID = ptrStr("open-stored-1")
+	fo := newFakeOrders()
+	fo.orders = []BrokerOrder{
+		brokerOrderSide("robot-1", "pos-c", "open-new", orders.OrderStatus_ORDER_STATUS_NEW, "BUY", time.Now().UTC()),
+		brokerOrderSide("robot-1", "pos-c", "close-canceled", orders.OrderStatus_ORDER_STATUS_CANCELED, "SELL", time.Now().UTC()),
+	}
+	core := newCountingInfoCore()
+	book := NewPositionBook("account-1", positions, newFakeLocalOrders(), fo, testRisk(), nil, zap.New(core))
+	seg := book.Segment("robot-1")
+
+	require.NoError(t, seg.RestorePositions(context.Background(), "run-1", "acc-1", testSymbol))
+	require.Equal(t, 1, core.count(activeOpenWarnMessage))
+	require.NoError(t, seg.RestorePositions(context.Background(), "run-1", "acc-1", testSymbol))
+	require.Equal(t, 1, core.count(activeOpenWarnMessage), "identical close resolution is suppressed")
+
+	positions.pos["pos-c"].OpenOrderID = ptrStr("open-stored-2")
+	require.NoError(t, seg.RestorePositions(context.Background(), "run-1", "acc-1", testSymbol))
+	require.Equal(t, 2, core.count(activeOpenWarnMessage), "persisted open order ID change is observable")
+
+	fo.orders[1].Status = orders.OrderStatus_ORDER_STATUS_REJECTED
+	require.NoError(t, seg.RestorePositions(context.Background(), "run-1", "acc-1", testSymbol))
+	require.Equal(t, 3, core.count(activeOpenWarnMessage), "close status change is observable")
+	fo.orders[1].ID = "close-rejected-2"
+	require.NoError(t, seg.RestorePositions(context.Background(), "run-1", "acc-1", testSymbol))
+	require.Equal(t, 4, core.count(activeOpenWarnMessage), "close order ID change is observable")
+
+	fo.orders = fo.orders[:1]
+	require.NoError(t, seg.RestorePositions(context.Background(), "run-1", "acc-1", testSymbol))
+	require.Equal(t, 5, core.count(activeOpenWarnMessage), "close resolution change is observable")
+}
+
 // TestBook_RecoverOpen_YesterdayOpenKeptHeld — AC-HAPPY.1/t-31 (регресс бага): open-позиция с OpenOrderID от
 // вчера, дневной срез GetOrders пуст (заявки вчерашние, вне текущего дня) → доверие персист-состоянию:
 // позиция остаётся open (held), MarkFailed НЕ вызывается.
@@ -281,4 +384,108 @@ func TestBook_RecoverOpen_TerminalOpenPhantom(t *testing.T) {
 	stored, _ := positions.GetPositionByID(context.Background(), "pos-c")
 	require.Equal(t, store.PositionStatusFailed, stored.Status, "терминальная открывающая сегодня → phantom failed")
 	require.Nil(t, seg.GetPosition(testSymbol), "убрана из held")
+}
+
+// Точный fill сравнивается после нормализации; изменение только источникового ExecID не повторяет WARN.
+func TestBook_RecoverOpen_ActiveOpenOrderWarnExactFillAndFields(t *testing.T) {
+	positions := newPositionsWith("pos-c", store.PositionStatusOpen, "BUY")
+	positions.pos["pos-c"].OpenOrderID = ptrStr("stored-open")
+	positions.pos["pos-c"].CloseOrderID = ptrStr("stored-close")
+	fo := newFakeOrders()
+	fo.orders = []BrokerOrder{
+		brokerOrderSide("robot-1", "pos-c", "open-1", orders.OrderStatus_ORDER_STATUS_PARTIALLY_FILLED, "BUY", time.Now().UTC()),
+		brokerOrderSide("robot-1", "pos-c", "close-1", orders.OrderStatus_ORDER_STATUS_CANCELED, "SELL", time.Now().UTC()),
+	}
+	fo.orders[0].ExecID = "open-operation"
+	fo.orders[1].ExecID = "close-operation"
+	core, logs := observer.New(zap.WarnLevel)
+	book := NewPositionBook("account-1", positions, newFakeLocalOrders(), fo, testRisk(), nil, zap.New(core))
+	seg := book.Segment("robot-1")
+	for _, gate := range []bool{false, true} {
+		seg.reconciled[testSymbol] = gate
+		for _, tc := range []struct {
+			fill    string
+			integer int64
+			want    int
+		}{
+			{"0.100000000000000001", 0, 1},
+			{"0.1000000000000000010", 0, 1},
+			{"0.100000000000000002", 0, 2},
+			{"0.1", 1, 3},
+			{"1.000", 0, 3},
+		} {
+			fo.orders[0].FilledDecimal = decimal.RequireFromString(tc.fill)
+			fo.orders[0].FilledQuantity = tc.integer
+			require.NoError(t, seg.RestorePositions(context.Background(), "run-1", "acc-1", testSymbol))
+			entries := logs.FilterMessage(activeOpenWarnMessage).All()
+			require.Len(t, entries, tc.want)
+			fields := entries[len(entries)-1].ContextMap()
+			require.Equal(t, "position_restore", fields["event_source"])
+			require.Equal(t, "get_orders", fields["exec_id_source"])
+			require.Equal(t, "open-1", fields["order_id"])
+			require.Equal(t, "open-operation", fields["exec_id"])
+			require.Equal(t, "pos-c", fields["position_id"])
+			require.Equal(t, store.PositionStatusOpen, fields["position_status"])
+			require.Equal(t, orders.OrderStatus_ORDER_STATUS_PARTIALLY_FILLED.String(), fields["open_order_status"])
+			wantFill := "1"
+			if tc.want < 3 {
+				wantFill = decimal.RequireFromString(tc.fill).String()
+			}
+			require.Equal(t, wantFill, fields["filled_quantity"])
+			require.Equal(t, "terminal_not_filled", fields["close_order_resolution"])
+			require.Equal(t, "close-1", fields["close_order_id"])
+			require.Equal(t, "close-operation", fields["close_order_exec_id"])
+			require.Equal(t, "get_orders", fields["close_order_exec_id_source"])
+			require.Equal(t, orders.OrderStatus_ORDER_STATUS_CANCELED.String(), fields["close_order_status"])
+			require.Equal(t, gate, seg.reconciled[testSymbol])
+			require.Equal(t, store.PositionStatusOpen, seg.GetPosition(testSymbol).Status)
+			require.Equal(t, "stored-open", *positions.pos["pos-c"].OpenOrderID)
+			require.Equal(t, "stored-close", *positions.pos["pos-c"].CloseOrderID)
+		}
+		fo.orders[0].ExecID = "next-open-operation"
+		fo.orders[1].ExecID = "next-close-operation"
+		require.NoError(t, seg.RestorePositions(context.Background(), "run-2", "acc-1", testSymbol))
+		require.Equal(t, 3, logs.FilterMessage(activeOpenWarnMessage).Len())
+		logs.TakeAll()
+		fo.orders[0].ExecID = "open-operation"
+		fo.orders[1].ExecID = "close-operation"
+	}
+}
+
+// Ошибка чтения или неуспешная попытка выхода не завершают уже наблюдаемый эпизод.
+func TestBook_RecoverOpen_ActiveOpenOrderWarnPreservedOnPersistenceError(t *testing.T) {
+	for _, failure := range []string{"read", "write"} {
+		t.Run(failure, func(t *testing.T) {
+			positions := newPositionsWith("pos-c", store.PositionStatusClosing, "BUY")
+			positions.pos["pos-c"].CloseOrderID = ptrStr("stored-close")
+			fo := newFakeOrders()
+			fo.orders = []BrokerOrder{brokerOrderSide("robot-1", "pos-c", "open-1", orders.OrderStatus_ORDER_STATUS_NEW, "BUY", time.Now().UTC())}
+			core, logs := observer.New(zap.WarnLevel)
+			book := NewPositionBook("account-1", positions, newFakeLocalOrders(), fo, testRisk(), nil, zap.New(core))
+			seg := book.Segment("robot-1")
+			restore := func() error { return seg.RestorePositions(context.Background(), "run-1", "acc-1", testSymbol) }
+			require.NoError(t, restore())
+			sentinel := errors.New("ошибка хранилища")
+			if failure == "read" {
+				positions.failGetByID = sentinel
+			} else {
+				positions.failRevertClose = sentinel
+				fo.orders[0].Status = orders.OrderStatus_ORDER_STATUS_FILLED
+			}
+			require.ErrorIs(t, restore(), sentinel)
+			require.Equal(t, store.PositionStatusClosing, positions.pos["pos-c"].Status)
+			require.Equal(t, "stored-close", *positions.pos["pos-c"].CloseOrderID)
+			require.NotNil(t, seg.GetPosition(testSymbol))
+			positions.failGetByID = nil
+			positions.failRevertClose = nil
+			fo.orders[0].Status = orders.OrderStatus_ORDER_STATUS_NEW
+			require.NoError(t, restore())
+			require.Equal(t, 1, logs.FilterMessage(activeOpenWarnMessage).Len())
+			// Изменение статуса позиции при том же broker snapshot наблюдаемо отдельно.
+			positions.pos["pos-c"].Status = store.PositionStatusOpen
+			require.NoError(t, restore())
+			require.Equal(t, 2, logs.FilterMessage(activeOpenWarnMessage).Len())
+			require.Equal(t, store.PositionStatusOpen, logs.FilterMessage(activeOpenWarnMessage).All()[1].ContextMap()["position_status"])
+		})
+	}
 }

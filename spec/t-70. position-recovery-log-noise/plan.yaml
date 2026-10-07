@@ -1,0 +1,33 @@
+plan:
+  name: "Снижение шума recovery WARN, COR-001"
+  task_id: t-70
+  revision: 1
+  status: "ГОТОВО К РЕАЛИЗАЦИИ"
+  based_on: "verification.md#SPEC-001"
+  validation:
+    VAL-LOCAL:
+      level: task
+      ac_coverage: [AC-HAPPY-001, AC-EDGE-001, AC-EDGE-002, AC-EDGE-003, AC-ERR-001, AC-INV-001]
+      check: "Целевые unit-тесты recovery WARN: count/fields, точный fill, ошибки, restart, held/status/close/gate; без БД"
+    VAL-REGRESSION:
+      level: phase
+      requires: [task-1.1]
+      check: "Offline unit-тесты position с race, исключая DB-сценарии; сохранение recovery/live/identity поведения"
+    VAL-FINAL:
+      level: final
+      requires: [VAL-LOCAL, VAL-REGRESSION]
+      ac_coverage: [AC-INV-001]
+      check: "Сверка diff с REQ/AC/CON, отсутствие изменений identity/classification/gate/scheduler/metrics; go vet position, gofmt, diff --check"
+  phases:
+    - id: phase-1
+      name: "Episode WARN без изменения торгового поведения"
+      tasks:
+        - id: task-1.1
+          name: "Завершить COR-001 и проверить recovery episode"
+          artifact: [internal/trading_robot/position/book.go, internal/trading_robot/position/book_recovery.go, internal/trading_robot/position/shared.go, internal/trading_robot/position/book_recovery_closing_test.go]
+          depends_on: []
+          skills_to_load: [core/code-style, core/testing, core/logger, domain/trading-position]
+          ac_coverage: [AC-HAPPY-001, AC-EDGE-001, AC-EDGE-002, AC-EDGE-003, AC-ERR-001, AC-INV-001]
+          validation: [VAL-LOCAL]
+      validation: [VAL-REGRESSION]
+  final_validation: [VAL-FINAL]

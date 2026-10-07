@@ -49,6 +49,13 @@
 
 Задачи без присвоенного t-NN:
 
+### Политика напоминаний о длительном неоднозначном recovery
+
+- **Статус:** отложенное продуктовое решение T70-R2, вне завершённого COR-001.
+- **Источник:** [t-70, итоговая проверка](t-70.%20position-recovery-log-noise/final-verification.md).
+- **Текущее поведение:** WARN при первом наблюдении и существенном изменении; неизменное состояние не повторяется.
+- **До реализации:** выбрать необходимость и интервал напоминания либо метрику/alert с конкретным потребителем. Новая политика не входит в текущую дедупликацию.
+
 ### Ограничение очереди сигналов и freshness торгового решения
 
 - **Статус:** UNASSIGNED.
@@ -292,3 +299,4 @@ T-51 пока сохраняется самостоятельной задаче
 | [t-42 — stream/closing/reconcile fixes](archive/t-42.%20bugfix-stream-closing-reconcile/final-verification.md) | DONE | Dual broker IDs, восстановление сегмента по валидной метке, снижение reconcile spam. | Не заменяет account-level t-50 и placement outcome t-58. |
 | [t-43 — closing fixes](archive/t-43.%20bugfix-fix-closing/final-verification.md) | DONE | Исправлены переходы close/recovery и восстановление по локальным order facts. | Реализованный retry после ошибки placement небезопасен при потерянном ответе; системное исправление — P0 t-58. |
 | [t-71 — изоляция store-интеграционных тестов](archive/t-71.%20store-integration-test-isolation/task.md) | DONE | Адресные fixtures и cleanup для shared `*_test` БД, устойчивые assertions, unit seams и opt-in process/barrier/sentinel harness; short-task-flow завершён. | Полный runtime suite имеет известные FAIL по execution-label contract, immutable identity refusal и position-transition expectations; они зафиксированы в task.md и не заявляются как PASS. |
+| [t-70 — снижение шума повторных WARN](t-70.%20position-recovery-log-noise/final-verification.md) | DONE | Дедупликация по эпизоду, точный fill, сохранение ошибок recovery и торгового поведения; COR-001 закрыт. | T70-R2: политика периодических напоминаний отложена. |
