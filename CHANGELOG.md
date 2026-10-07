@@ -696,6 +696,7 @@
 - При отсутствии атрибуции или расхождении объёмов оставлять Trade source incomplete; readiness дополнительно требует live Account apply ack текущей generation identity.
 - В COR-002 исправлены устаревшие требования и evidence, удалён тест, не проверявший production targeted resolver boundary.
 - В COR-003 соблюдён t-74 OrderID/OrderIdentityID-only contract: ExecID не используется для Trade coverage; GetOrders snapshot валидируется целиком до первого применения.
+- Catch-up теперь различает replay и неатрибутируемый Trade: replay остаётся no-op, неразрешённая атрибуция отклоняет источник как apply failure.
 
 <a id="t-74"></a>
 ## [t-74] order-identity-diagnostics
