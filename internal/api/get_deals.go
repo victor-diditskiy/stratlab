@@ -21,23 +21,35 @@ type GetDealsResponse struct {
 
 // DealItem represents a single deal in the response
 type DealItem struct {
-	ID          string  `json:"id"`
-	ExecutionID string  `json:"execution_id"`
-	Ticker      string  `json:"ticker"`
-	DealType    string  `json:"deal_type"`
-	InDate      string  `json:"in_date"`
-	InPrice     float64 `json:"in_price"`
-	OutDate     string  `json:"out_date"`
-	OutPrice    float64 `json:"out_price"`
-	Size        int64   `json:"size"`
-	Commission  float64 `json:"commission"`
-	Profit      float64 `json:"profit"`
-	ProfitRel   float64 `json:"profit_rel"`
-	MFE         float64 `json:"mfe"`
-	MFERel      float64 `json:"mfe_rel"`
-	MAE         float64 `json:"mae"`
-	MAERel      float64 `json:"mae_rel"`
-	Slippage    float64 `json:"slippage"`
+	ID            string  `json:"id"`
+	ExecutionID   string  `json:"execution_id"`
+	ReportOrdinal *int    `json:"report_ordinal"`
+	Ticker        string  `json:"ticker"`
+	DealType      string  `json:"deal_type"`
+	InDate        string  `json:"in_date"`
+	InPrice       float64 `json:"in_price"`
+	OutDate       string  `json:"out_date"`
+	OutPrice      float64 `json:"out_price"`
+	Size          int64   `json:"size"`
+	Commission    float64 `json:"commission"`
+	Profit        float64 `json:"profit"`
+	ProfitRel     float64 `json:"profit_rel"`
+	MFE           float64 `json:"mfe"`
+	MFERel        float64 `json:"mfe_rel"`
+	MAE           float64 `json:"mae"`
+	MAERel        float64 `json:"mae_rel"`
+	Slippage      float64 `json:"slippage"`
+}
+
+func dealItemFromStore(d *store.Deal) DealItem {
+	return DealItem{
+		ID: d.ID, ExecutionID: d.ExecutionID, ReportOrdinal: d.ReportOrdinal,
+		Ticker: d.Ticker, DealType: d.Type.String(),
+		InDate: d.InDate.UTC().Format("2006-01-02T15:04:05Z"), InPrice: d.InPrice,
+		OutDate: d.OutDate.UTC().Format("2006-01-02T15:04:05Z"), OutPrice: d.OutPrice,
+		Size: d.Size, Commission: d.Commission, Profit: d.Profit, ProfitRel: d.ProfitRel,
+		MFE: d.MFE, MFERel: d.MFERel, MAE: d.MAE, MAERel: d.MAERel, Slippage: d.Slippage,
+	}
 }
 
 // handleGetDeals returns filtered deals
@@ -65,25 +77,7 @@ func (s *Server) handleGetDeals(w http.ResponseWriter, r *http.Request) {
 	}
 
 	for _, d := range deals {
-		resp.Deals = append(resp.Deals, DealItem{
-			ID:          d.ID,
-			ExecutionID: d.ExecutionID,
-			Ticker:      d.Ticker,
-			DealType:    d.Type.String(),
-			InDate:      d.InDate.Format("2006-01-02T15:04:05Z"),
-			InPrice:     d.InPrice,
-			OutDate:     d.OutDate.Format("2006-01-02T15:04:05Z"),
-			OutPrice:    d.OutPrice,
-			Size:        d.Size,
-			Commission:  d.Commission,
-			Profit:      d.Profit,
-			ProfitRel:   d.ProfitRel,
-			MFE:         d.MFE,
-			MFERel:      d.MFERel,
-			MAE:         d.MAE,
-			MAERel:      d.MAERel,
-			Slippage:    d.Slippage,
-		})
+		resp.Deals = append(resp.Deals, dealItemFromStore(d))
 	}
 
 	w.Header().Set("Content-Type", "application/json")

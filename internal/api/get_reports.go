@@ -29,18 +29,20 @@ type GetReportsResponse struct {
 
 // ReportItem represents a single report in the response
 type ReportItem struct {
-	ID             string           `json:"id"`
-	ExecutionID    string           `json:"execution_id"`
-	TSName         string           `json:"ts_name"`
-	ReportType     store.ReportType `json:"report_type"`
-	Data           string           `json:"data"`
-	IdempotencyKey string           `json:"idempotency_key"`
-	CreatedAt      string           `json:"created_at"`
+	ID                string                  `json:"id"`
+	ExecutionID       string                  `json:"execution_id"`
+	TSName            string                  `json:"ts_name"`
+	ReportType        store.ReportType        `json:"report_type"`
+	Data              string                  `json:"data"`
+	IdempotencyKey    string                  `json:"idempotency_key"`
+	CreatedAt         string                  `json:"created_at"`
+	MetricsContext    *store.MetricsContext   `json:"metrics_context,omitempty"`
+	MetricsProvenance store.MetricsProvenance `json:"metrics_provenance,omitempty"`
 }
 
 // handleGetReports returns filtered reports
 func (s *Server) handleGetReports(w http.ResponseWriter, r *http.Request) {
-	ctx := context.Background()
+	ctx := r.Context()
 
 	// Parse query parameters
 	filters := store.ReportFilters{}
@@ -102,13 +104,15 @@ func (s *Server) handleGetReports(w http.ResponseWriter, r *http.Request) {
 
 	for _, rpt := range reports {
 		resp.Reports = append(resp.Reports, ReportItem{
-			ID:             rpt.ID,
-			ExecutionID:    rpt.ExecutionID,
-			TSName:         rpt.TSName,
-			ReportType:     rpt.ReportType,
-			Data:           string(rpt.Data), // json.RawMessage is []byte, convert to string
-			IdempotencyKey: rpt.IdempotencyKey,
-			CreatedAt:      rpt.CreatedAt.Format("2006-01-02T15:04:05Z"),
+			ID:                rpt.ID,
+			MetricsContext:    rpt.MetricsContext,
+			MetricsProvenance: rpt.MetricsProvenance,
+			ExecutionID:       rpt.ExecutionID,
+			TSName:            rpt.TSName,
+			ReportType:        rpt.ReportType,
+			Data:              string(rpt.Data), // json.RawMessage is []byte, convert to string
+			IdempotencyKey:    rpt.IdempotencyKey,
+			CreatedAt:         rpt.CreatedAt.Format("2006-01-02T15:04:05Z"),
 		})
 	}
 

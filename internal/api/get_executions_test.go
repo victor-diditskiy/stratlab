@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
-	"github.com/victor-diditskiy/finam-downloader/internal/testdb"
 )
 
 func setupTestDB(t *testing.T) (*sql.DB, func()) {
@@ -21,7 +20,7 @@ func setupTestDB(t *testing.T) (*sql.DB, func()) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	dsn := testdb.URL(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
+	dsn := apiTestDB(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
 
 	db, err := sql.Open("postgres", dsn)
 	require.NoError(t, err, "Failed to connect to test database")
@@ -30,9 +29,9 @@ func setupTestDB(t *testing.T) (*sql.DB, func()) {
 	require.NoError(t, err, "Failed to ping test database")
 
 	cleanup := func() {
-		_, _ = db.Exec("DELETE FROM reports_general")
-		_, _ = db.Exec("DELETE FROM trading_system_executions")
-		db.Close()
+		if err := db.Close(); err != nil {
+			t.Errorf("close temporary API test DB: %v", err)
+		}
 	}
 
 	return db, cleanup
@@ -46,13 +45,14 @@ func TestGetExecutions_Functional(t *testing.T) {
 
 	// Создаём тестовый execution
 	ctx := context.Background()
+	profitRel := 0.15
 	testExec := &store.TradingSystemExecution{
 		TSName:         "Momentum",
 		IdempotencyKey: fmt.Sprintf("test_api_key_%d", time.Now().UnixNano()),
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 		TotalDeals:     10,
-		ProfitRel:      0.15,
+		ProfitRel:      &profitRel,
 	}
 
 	created, err := execStore.CreateExecution(ctx, testExec)

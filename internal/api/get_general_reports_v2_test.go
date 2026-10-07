@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
-	"github.com/victor-diditskiy/finam-downloader/internal/testdb"
 )
 
 // TestGetGeneralReportsV2_Functional тестирует API v2 с фильтрацией по parameters
@@ -21,7 +20,7 @@ func TestGetGeneralReportsV2_Functional(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	dsn := testdb.URL(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
+	dsn := apiTestDB(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
 
 	// Подготовка БД
 	db, err := sql.Open("postgres", dsn)
@@ -64,9 +63,9 @@ func TestGetGeneralReportsV2_Functional(t *testing.T) {
 
 	// Сохраняем отчет
 	reportData := &store.GeneralReportData{
-		TotalProfit: 10000,
-		DealCount:   10,
-		WinCount:    6,
+		TotalProfit: t67ReportPointer[float64](10000),
+		DealCount:   t67ReportPointer[int](10),
+		WinCount:    t67ReportPointer[int](6),
 	}
 	err = st.Reports.SaveGeneralReport(ctx, createdExec.ID, reportData)
 	require.NoError(t, err)
@@ -230,9 +229,6 @@ func TestGetGeneralReportsV2_Functional(t *testing.T) {
 		assert.LessOrEqual(t, len(result.Reports), 1)
 	})
 
-	// Очистка
-	_, _ = db.Exec("DELETE FROM reports_general WHERE execution_id = $1", createdExec.ID)
-	_, _ = db.Exec("DELETE FROM trading_system_executions WHERE id = $1", createdExec.ID)
 }
 
 // TestGetGeneralReportsV2_ParametersFilter тестирует фильтрацию по JSONB parameters
@@ -241,7 +237,7 @@ func TestGetGeneralReportsV2_ParametersFilter(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	dsn := testdb.URL(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
+	dsn := apiTestDB(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
 
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
@@ -294,15 +290,15 @@ func TestGetGeneralReportsV2_ParametersFilter(t *testing.T) {
 
 	// Сохраняем отчеты
 	reportData := &store.GeneralReportData{
-		TotalProfit: 5000,
-		DealCount:   5,
+		TotalProfit: t67ReportPointer[float64](5000),
+		DealCount:   t67ReportPointer[int](5),
 	}
 	err = st.Reports.SaveGeneralReport(ctx, createdExec1.ID, reportData)
 	require.NoError(t, err)
 
 	reportData2 := &store.GeneralReportData{
-		TotalProfit: 8000,
-		DealCount:   8,
+		TotalProfit: t67ReportPointer[float64](8000),
+		DealCount:   t67ReportPointer[int](8),
 	}
 	err = st.Reports.SaveGeneralReport(ctx, createdExec2.ID, reportData2)
 	require.NoError(t, err)
@@ -418,9 +414,6 @@ func TestGetGeneralReportsV2_ParametersFilter(t *testing.T) {
 		assert.GreaterOrEqual(t, result.Total, 2)
 	})
 
-	// Очистка
-	_, _ = db.Exec("DELETE FROM reports_general WHERE execution_id IN ($1, $2)", createdExec1.ID, createdExec2.ID)
-	_, _ = db.Exec("DELETE FROM trading_system_executions WHERE id IN ($1, $2)", createdExec1.ID, createdExec2.ID)
 }
 
 // TestGetGeneralReportsV2_DateFilter тестирует фильтрацию по датам
@@ -429,7 +422,7 @@ func TestGetGeneralReportsV2_DateFilter(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	dsn := testdb.URL(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
+	dsn := apiTestDB(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
 
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
@@ -465,10 +458,9 @@ func TestGetGeneralReportsV2_DateFilter(t *testing.T) {
 	}
 	createdExec, err := execs.CreateExecution(ctx, exec)
 	require.NoError(t, err)
-
 	reportData := &store.GeneralReportData{
-		TotalProfit: 3000,
-		DealCount:   3,
+		TotalProfit: t67ReportPointer[float64](3000),
+		DealCount:   t67ReportPointer[int](3),
 	}
 	err = st.Reports.SaveGeneralReport(ctx, createdExec.ID, reportData)
 	require.NoError(t, err)
@@ -588,9 +580,6 @@ func TestGetGeneralReportsV2_DateFilter(t *testing.T) {
 		assert.Equal(t, 0, result.Total)
 	})
 
-	// Очистка
-	_, _ = db.Exec("DELETE FROM reports_general WHERE execution_id = $1", createdExec.ID)
-	_, _ = db.Exec("DELETE FROM trading_system_executions WHERE id = $1", createdExec.ID)
 }
 
 // TestGetGeneralReportsV2_ResponseFormat тестирует формат ответа
@@ -599,7 +588,7 @@ func TestGetGeneralReportsV2_ResponseFormat(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	dsn := testdb.URL(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
+	dsn := apiTestDB(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
 
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
@@ -634,45 +623,48 @@ func TestGetGeneralReportsV2_ResponseFormat(t *testing.T) {
 	}
 	createdExec, err := execs.CreateExecution(ctx, exec)
 	require.NoError(t, err)
+	_, err = db.Exec(`UPDATE trading_system_executions SET metrics_provenance = $1::jsonb WHERE id = $2`,
+		`{"general.total_profit":{"state":"canonical"},"general.deal_count":{"state":"canonical"},"general.win_count":{"state":"canonical"},"general.lose_count":{"state":"canonical"},"general.sharpe_ratio":{"state":"canonical"},"general.sortino_ratio":{"state":"canonical"}}`, createdExec.ID)
+	require.NoError(t, err)
 
 	reportData := &store.GeneralReportData{
-		TotalProfit:             10000.5,
-		TotalCommission:         100.0,
-		TotalCommissionPercent:  1.0,
-		TotalSlippage:           50.0,
-		TotalSlippagePercent:    0.5,
-		ProfitPercent:           10.0,
-		TotalMFE:                15000.0,
-		TotalMAE:                -5000.0,
-		TotalMFEPercent:         15.0,
-		TotalMAEPercent:         -5.0,
-		AnnualReturn:            120.0,
-		MonthlyReturn:           10.0,
-		DealCount:               10,
-		AvgProfit:               1000.0,
-		AvgProfitPercent:        1.0,
-		WinCount:                6,
-		WinPercent:              60.0,
-		TotalWinProfit:          12000.0,
-		AvgWinProfit:            2000.0,
-		AvgWinPercent:           2.0,
-		MaxConsecutiveWins:      3,
-		LoseCount:               4,
-		LosePercent:             40.0,
-		TotalLoss:               -2000.0,
-		AvgLoss:                 -500.0,
-		AvgLossPercent:          -0.5,
-		MaxConsecutiveLosses:    2,
-		MaxDrawdown:             -3000.0,
-		MaxDrawdownPercent:      -3.0,
-		FixedMaxDrawdown:        -2500.0,
-		FixedMaxDrawdownPercent: -2.5,
-		ProfitFactor:            6.0,
-		RecoveryFactor:          3.33,
-		FixedRecoveryFactor:     4.0,
-		WinRate:                 0.6,
-		SharpeRatio:             1.5,
-		SortinoRatio:            2.0,
+		TotalProfit:             t67ReportPointer[float64](10000.5),
+		TotalCommission:         t67ReportPointer[float64](100.0),
+		TotalCommissionPercent:  t67ReportPointer[float64](1.0),
+		TotalSlippage:           t67ReportPointer[float64](50.0),
+		TotalSlippagePercent:    t67ReportPointer[float64](0.5),
+		ProfitPercent:           t67ReportPointer[float64](10.0),
+		TotalMFE:                t67ReportPointer[float64](15000.0),
+		TotalMAE:                t67ReportPointer[float64](-5000.0),
+		TotalMFEPercent:         t67ReportPointer[float64](15.0),
+		TotalMAEPercent:         t67ReportPointer[float64](-5.0),
+		AnnualReturn:            t67ReportPointer[float64](120.0),
+		MonthlyReturn:           t67ReportPointer[float64](10.0),
+		DealCount:               t67ReportPointer[int](10),
+		AvgProfit:               t67ReportPointer[float64](1000.0),
+		AvgProfitPercent:        t67ReportPointer[float64](1.0),
+		WinCount:                t67ReportPointer[int](6),
+		WinPercent:              t67ReportPointer[float64](60.0),
+		TotalWinProfit:          t67ReportPointer[float64](12000.0),
+		AvgWinProfit:            t67ReportPointer[float64](2000.0),
+		AvgWinPercent:           t67ReportPointer[float64](2.0),
+		MaxConsecutiveWins:      t67ReportPointer[int](3),
+		LoseCount:               t67ReportPointer[int](4),
+		LosePercent:             t67ReportPointer[float64](40.0),
+		TotalLoss:               t67ReportPointer[float64](-2000.0),
+		AvgLoss:                 t67ReportPointer[float64](-500.0),
+		AvgLossPercent:          t67ReportPointer[float64](-0.5),
+		MaxConsecutiveLosses:    t67ReportPointer[int](2),
+		MaxDrawdown:             t67ReportPointer[float64](-3000.0),
+		MaxDrawdownPercent:      t67ReportPointer[float64](-3.0),
+		FixedMaxDrawdown:        t67ReportPointer[float64](-2500.0),
+		FixedMaxDrawdownPercent: t67ReportPointer[float64](-2.5),
+		ProfitFactor:            t67ReportPointer[float64](6.0),
+		RecoveryFactor:          t67ReportPointer[float64](3.33),
+		FixedRecoveryFactor:     t67ReportPointer[float64](4.0),
+		PayoffRatio:             t67ReportPointer[float64](0.6),
+		SharpeRatio:             t67ReportPointer[float64](1.5),
+		SortinoRatio:            t67ReportPointer[float64](2.0),
 	}
 	err = st.Reports.SaveGeneralReport(ctx, createdExec.ID, reportData)
 	require.NoError(t, err)
@@ -731,15 +723,18 @@ func TestGetGeneralReportsV2_ResponseFormat(t *testing.T) {
 		assert.NotEmpty(t, report.CreatedAt)
 
 		// Проверяем метрики
-		assert.Equal(t, 10000.5, report.TotalProfit)
-		assert.Equal(t, 10, report.DealCount)
-		assert.Equal(t, 6, report.WinCount)
-		assert.Equal(t, 4, report.LoseCount)
-		assert.Equal(t, 1.5, report.SharpeRatio)
-		assert.Equal(t, 2.0, report.SortinoRatio)
+		require.NotNil(t, report.TotalProfit)
+		assert.Equal(t, 10000.5, *report.TotalProfit)
+		require.NotNil(t, report.DealCount)
+		assert.Equal(t, 10, *report.DealCount)
+		require.NotNil(t, report.WinCount)
+		assert.Equal(t, 6, *report.WinCount)
+		require.NotNil(t, report.LoseCount)
+		assert.Equal(t, 4, *report.LoseCount)
+		require.NotNil(t, report.SharpeRatio)
+		assert.Equal(t, 1.5, *report.SharpeRatio)
+		require.NotNil(t, report.SortinoRatio)
+		assert.Equal(t, 2.0, *report.SortinoRatio)
 	})
 
-	// Очистка
-	_, _ = db.Exec("DELETE FROM reports_general WHERE execution_id = $1", createdExec.ID)
-	_, _ = db.Exec("DELETE FROM trading_system_executions WHERE id = $1", createdExec.ID)
 }

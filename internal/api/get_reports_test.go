@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
-	"github.com/victor-diditskiy/finam-downloader/internal/testdb"
 )
 
 func TestGetReports_Functional(t *testing.T) {
@@ -20,7 +19,7 @@ func TestGetReports_Functional(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	dsn := testdb.URL(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
+	dsn := apiTestDB(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
 
 	// Подготовка БД
 	db, err := sql.Open("postgres", dsn)
@@ -57,8 +56,8 @@ func TestGetReports_Functional(t *testing.T) {
 
 	// Сохраняем отчет
 	reportData, _ := json.Marshal(store.GeneralReportData{
-		TotalProfit: 10000,
-		DealCount:   10,
+		TotalProfit: t67ReportPointer[float64](10000),
+		DealCount:   t67ReportPointer[int](10),
 	})
 	err = st.Reports.SaveReport(ctx, &store.Report{
 		ExecutionID: createdExec.ID,
@@ -201,13 +200,6 @@ func TestGetReports_Functional(t *testing.T) {
 		assert.Len(t, result.Reports, 0)
 	})
 
-	// Очистка меток
-	_, _ = db.Exec("DELETE FROM execution_label_bindings WHERE execution_id = $1", createdExec.ID)
-	_, _ = db.Exec("DELETE FROM execution_label_values WHERE id = $1", labelValue.ID)
-	_, _ = db.Exec("DELETE FROM execution_labels WHERE id = $1", labelKeepPeriod.ID)
-	// Очистка отчета и execution
-	_, _ = db.Exec("DELETE FROM reports WHERE execution_id = $1", createdExec.ID)
-	_, _ = db.Exec("DELETE FROM trading_system_executions WHERE id = $1", createdExec.ID)
 }
 
 // TestGetReports_ByTSName тестирует фильтрацию отчетов по названию торговой системы
@@ -216,7 +208,7 @@ func TestGetReports_ByTSName(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	dsn := testdb.URL(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
+	dsn := apiTestDB(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
 
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
@@ -243,8 +235,8 @@ func TestGetReports_ByTSName(t *testing.T) {
 	require.NoError(t, err)
 
 	reportData, _ := json.Marshal(store.GeneralReportData{
-		TotalProfit: 10000,
-		DealCount:   10,
+		TotalProfit: t67ReportPointer[float64](10000),
+		DealCount:   t67ReportPointer[int](10),
 	})
 	err = st.Reports.SaveReport(ctx, &store.Report{
 		ExecutionID: createdExec1.ID,
@@ -263,7 +255,7 @@ func TestGetReports_ByTSName(t *testing.T) {
 	createdExec2, err := execs.CreateExecution(ctx, exec2)
 	require.NoError(t, err)
 
-	reportData2, _ := json.Marshal(store.GeneralReportData{TotalProfit: 10000, DealCount: 10})
+	reportData2, _ := json.Marshal(store.GeneralReportData{TotalProfit: t67ReportPointer[float64](10000), DealCount: t67ReportPointer[int](10)})
 	err = st.Reports.SaveReport(ctx, &store.Report{
 		ExecutionID: createdExec2.ID,
 		ReportType:  store.ReportTypeGeneral,
@@ -322,9 +314,6 @@ func TestGetReports_ByTSName(t *testing.T) {
 		assert.Len(t, result.Reports, 0)
 	})
 
-	// Очистка
-	_, _ = db.Exec("DELETE FROM reports WHERE execution_id IN ($1, $2)", createdExec1.ID, createdExec2.ID)
-	_, _ = db.Exec("DELETE FROM trading_system_executions WHERE id IN ($1, $2)", createdExec1.ID, createdExec2.ID)
 }
 
 // TestGetReports_LabelsANDLogic тестирует логику AND для фильтрации по меткам
@@ -333,7 +322,7 @@ func TestGetReports_LabelsANDLogic(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	dsn := testdb.URL(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
+	dsn := apiTestDB(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
 
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
@@ -393,14 +382,14 @@ func TestGetReports_LabelsANDLogic(t *testing.T) {
 	require.NoError(t, err)
 
 	// Сохраняем отчеты
-	rd1, _ := json.Marshal(store.GeneralReportData{TotalProfit: 1000})
+	rd1, _ := json.Marshal(store.GeneralReportData{TotalProfit: t67ReportPointer[float64](1000)})
 	err = st.Reports.SaveReport(ctx, &store.Report{
 		ExecutionID: exec1.ID,
 		ReportType:  store.ReportTypeGeneral,
 		Data:        rd1,
 	})
 	require.NoError(t, err)
-	rd2, _ := json.Marshal(store.GeneralReportData{TotalProfit: 2000})
+	rd2, _ := json.Marshal(store.GeneralReportData{TotalProfit: t67ReportPointer[float64](2000)})
 	err = st.Reports.SaveReport(ctx, &store.Report{
 		ExecutionID: exec2.ID,
 		ReportType:  store.ReportTypeGeneral,
@@ -451,8 +440,6 @@ func TestGetReports_LabelsANDLogic(t *testing.T) {
 		assert.Len(t, result.Reports, 0)
 	})
 
-	// Очистка
-	cleanupTestData(db, []string{exec1.ID, exec2.ID})
 }
 
 // TestGetReports_LabelValuesORLogic тестирует логику OR внутри метки в label_values
@@ -461,7 +448,7 @@ func TestGetReports_LabelValuesORLogic(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	dsn := testdb.URL(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
+	dsn := apiTestDB(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
 
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
@@ -513,14 +500,14 @@ func TestGetReports_LabelValuesORLogic(t *testing.T) {
 	require.NoError(t, err)
 
 	// Сохраняем отчеты
-	rd1, _ := json.Marshal(store.GeneralReportData{TotalProfit: 1000})
+	rd1, _ := json.Marshal(store.GeneralReportData{TotalProfit: t67ReportPointer[float64](1000)})
 	err = st.Reports.SaveReport(ctx, &store.Report{
 		ExecutionID: exec1.ID,
 		ReportType:  store.ReportTypeGeneral,
 		Data:        rd1,
 	})
 	require.NoError(t, err)
-	rd2, _ := json.Marshal(store.GeneralReportData{TotalProfit: 2000})
+	rd2, _ := json.Marshal(store.GeneralReportData{TotalProfit: t67ReportPointer[float64](2000)})
 	err = st.Reports.SaveReport(ctx, &store.Report{
 		ExecutionID: exec2.ID,
 		ReportType:  store.ReportTypeGeneral,
@@ -572,8 +559,6 @@ func TestGetReports_LabelValuesORLogic(t *testing.T) {
 		assert.Len(t, result.Reports, 0)
 	})
 
-	// Очистка
-	cleanupTestData(db, []string{exec1.ID, exec2.ID})
 }
 
 // TestGetReports_CombinedFilters тестирует комбинацию labels и label_values
@@ -582,7 +567,7 @@ func TestGetReports_CombinedFilters(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	dsn := testdb.URL(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
+	dsn := apiTestDB(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
 
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
@@ -645,14 +630,14 @@ func TestGetReports_CombinedFilters(t *testing.T) {
 	require.NoError(t, err)
 
 	// Сохраняем отчеты
-	rd1, _ := json.Marshal(store.GeneralReportData{TotalProfit: 1000})
+	rd1, _ := json.Marshal(store.GeneralReportData{TotalProfit: t67ReportPointer[float64](1000)})
 	err = st.Reports.SaveReport(ctx, &store.Report{
 		ExecutionID: exec1.ID,
 		ReportType:  store.ReportTypeGeneral,
 		Data:        rd1,
 	})
 	require.NoError(t, err)
-	rd2, _ := json.Marshal(store.GeneralReportData{TotalProfit: 2000})
+	rd2, _ := json.Marshal(store.GeneralReportData{TotalProfit: t67ReportPointer[float64](2000)})
 	err = st.Reports.SaveReport(ctx, &store.Report{
 		ExecutionID: exec2.ID,
 		ReportType:  store.ReportTypeGeneral,
@@ -705,8 +690,6 @@ func TestGetReports_CombinedFilters(t *testing.T) {
 		assert.Equal(t, exec1.ID, result.Reports[0].ExecutionID)
 	})
 
-	// Очистка
-	cleanupTestData(db, []string{exec1.ID, exec2.ID})
 }
 
 // TestGetReports_MultipleLabelValuesDifferentLabels тестирует несколько меток в label_values (разные метки)
@@ -715,7 +698,7 @@ func TestGetReports_MultipleLabelValuesDifferentLabels(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	dsn := testdb.URL(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
+	dsn := apiTestDB(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
 
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
@@ -758,7 +741,7 @@ func TestGetReports_MultipleLabelValuesDifferentLabels(t *testing.T) {
 	require.NoError(t, err)
 
 	// Сохраняем отчет
-	rd7, _ := json.Marshal(store.GeneralReportData{TotalProfit: 1000})
+	rd7, _ := json.Marshal(store.GeneralReportData{TotalProfit: t67ReportPointer[float64](1000)})
 	err = st.Reports.SaveReport(ctx, &store.Report{
 		ExecutionID: exec.ID,
 		ReportType:  store.ReportTypeGeneral,
@@ -792,8 +775,6 @@ func TestGetReports_MultipleLabelValuesDifferentLabels(t *testing.T) {
 		assert.Equal(t, exec.ID, result.Reports[0].ExecutionID)
 	})
 
-	// Очистка
-	cleanupTestData(db, []string{exec.ID})
 }
 
 // TestGetReports_NoLabelsAtAll тестирует случай, когда у execution нет меток вообще
@@ -802,7 +783,7 @@ func TestGetReports_NoLabelsAtAll(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	dsn := testdb.URL(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
+	dsn := apiTestDB(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
 
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
@@ -829,7 +810,7 @@ func TestGetReports_NoLabelsAtAll(t *testing.T) {
 	require.NoError(t, err)
 
 	// Сохраняем отчет
-	rd7, _ := json.Marshal(store.GeneralReportData{TotalProfit: 1000})
+	rd7, _ := json.Marshal(store.GeneralReportData{TotalProfit: t67ReportPointer[float64](1000)})
 	err = st.Reports.SaveReport(ctx, &store.Report{
 		ExecutionID: exec.ID,
 		ReportType:  store.ReportTypeGeneral,
@@ -863,19 +844,4 @@ func TestGetReports_NoLabelsAtAll(t *testing.T) {
 		assert.Len(t, result.Reports, 0)
 	})
 
-	// Очистка
-	cleanupTestData(db, []string{exec.ID})
-}
-
-// cleanupTestData удаляет тестовые данные
-func cleanupTestData(db *sql.DB, executionIDs []string) {
-	for _, id := range executionIDs {
-		_, _ = db.Exec("DELETE FROM execution_label_bindings WHERE execution_id = $1", id)
-		_, _ = db.Exec("DELETE FROM reports WHERE execution_id = $1", id)
-		_, _ = db.Exec("DELETE FROM trading_system_executions WHERE id = $1", id)
-	}
-	// Очищаем метки
-	_, _ = db.Exec("DELETE FROM execution_label_bindings")
-	_, _ = db.Exec("DELETE FROM execution_label_values")
-	_, _ = db.Exec("DELETE FROM execution_labels")
 }
