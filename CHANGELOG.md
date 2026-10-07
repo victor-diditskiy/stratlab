@@ -1417,7 +1417,7 @@ staleness по торговому календарю и observability-as-code (�
 
 <a id="t-26-7"></a>
 ### Фаза 7 — HealthRegistry + staleness
-- `internal/monitoring/health_registry.go`: per-процесс хелсчеки, readiness-флаги (TradeStreamOK/TradeLensOK) + тест;
+- `internal/monitoring/health_registry.go`: per-процесс хелсчеки, readiness-флаги, включая nil-safe атомарное обновление SupervisorAlive без затирания соседних флагов + тест;
   `supervisor/health.go`: sessionizer — staleness по расписанию сессий + тесты.
 
 <a id="t-26-8"></a>

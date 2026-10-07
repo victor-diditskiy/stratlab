@@ -82,6 +82,31 @@ func TestHealthRegistry_ProcessReady(t *testing.T) {
 	require.True(t, h.ProcessReady())
 }
 
+func TestHealthRegistry_SetSupervisorAlivePreservesOtherFlags(t *testing.T) {
+	m := NewMetrics(nil, nil, "account-1")
+	h := m.NewHealthRegistry("account-1")
+	h.SetProcess(ProcessHealth{
+		DBUp: true, BrokerOK: true, AsyncAlive: true, BookOK: true, ProviderOK: true,
+		SupervisorAlive: true, TradeStreamOK: true, TradeLensOK: true, AccountStreamOK: true,
+	})
+	h.SetAccountStreamOK(false)
+
+	h.SetSupervisorAlive(false)
+
+	snapshot := h.ProcessSnapshot()
+	require.False(t, snapshot.SupervisorAlive)
+	require.True(t, snapshot.DBUp)
+	require.True(t, snapshot.BrokerOK)
+	require.True(t, snapshot.AsyncAlive)
+	require.True(t, snapshot.BookOK)
+	require.True(t, snapshot.ProviderOK)
+	require.True(t, snapshot.TradeStreamOK)
+	require.True(t, snapshot.TradeLensOK)
+	require.False(t, snapshot.AccountStreamOK, "частичное обновление не затирает деградацию account stream")
+
+	var nilRegistry *HealthRegistry
+	nilRegistry.SetSupervisorAlive(true)
+}
 
 // TestHealthRegistry_RobotsDoNotGateReady (t-37 R8, AC-HAPPY.8): /readyz НЕ гейтится роботами.
 // Флапающий робот (окно ретраев) или припаркованный в error не ухудшает ProcessReady() — в отличие от

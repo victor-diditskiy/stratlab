@@ -168,6 +168,17 @@ func (h *HealthRegistry) ProcessSnapshot() ProcessHealth {
 	return h.process
 }
 
+// SetSupervisorAlive атомарно обновляет liveness supervisor loop, не затирая флаги readiness,
+// которые параллельно публикуют process-wide streams и другие singleton-компоненты.
+func (h *HealthRegistry) SetSupervisorAlive(alive bool) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	h.process.SupervisorAlive = alive
+	h.mu.Unlock()
+}
+
 // SetTradeStreamOK обновляет готовность трейд-ленты по состоянию потока сделок (t-34, task-6.4): false —
 // поток исчерпал реконнекты (trade_stream_exhausted) → /readyz KO; true — восстановлен/в норме.
 func (h *HealthRegistry) SetTradeStreamOK(ok bool) {
