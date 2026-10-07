@@ -57,7 +57,7 @@ approval: "2026-10-07, пользователь: «исправь все най�
 cycle_id: COR-003
 state: ACTIVE
 fixes: [FIX-009]
-scope: "Обновить t-50 на master 8980ccf, разрешить кодовые/документальные конфликты и соблюдать t-74 OrderID/OrderIdentityID-only attribution; без изменения владельцев t-41/t-69 и без переноса unrelated runtime scope."
+scope: "Обновить t-50 на master 8980ccf, затем синхронизировать с актуальным master 08e679c, разрешить кодовые/документальные конфликты и соблюдать t-74 OrderID/OrderIdentityID-only attribution; без изменения владельцев t-41/t-69 и без переноса unrelated runtime scope."
 approval: "2026-10-07, пользователь: «сделай изменения сначала в ворктрее, исправь конфликты и актуализируй задачу»"
 ```
 
