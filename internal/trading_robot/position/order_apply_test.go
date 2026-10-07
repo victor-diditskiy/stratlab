@@ -453,6 +453,30 @@ func TestReconcileFromOrders_MissingOrderIDPreflightDoesNotPartiallyApply(t *tes
 	err := seg.book.ReconcileFromOrders(context.Background(), "account-1")
 	require.ErrorContains(t, err, "without OrderId")
 	require.Equal(t, store.PositionStatusOpening, positions.pos[p.ID].Status, "preflight must run before applying any snapshot row")
+	require.Empty(t, local.known, "preflight must not persist evidence for preceding valid rows")
+	require.Zero(t, positions.countMarkOpen)
+	seg.segMu.Lock()
+	reconciled := seg.reconciled[testSymbol]
+	seg.segMu.Unlock()
+	require.False(t, reconciled)
+}
+
+func TestReconcileFromOrdersForCatchUp_MissingOrderIDPreflightDoesNotPartiallyApply(t *testing.T) {
+	positions, local := newFakePositions(), newFakeLocalOrders()
+	fo := newFakeOrders()
+	seg := newTestBookFull(positions, local, fo)
+	p := createPosition(t, positions, seg, store.PositionStatusOpening)
+	seedHeld(seg, p)
+	seg.resetReconciled()
+	fo.orders = []BrokerOrder{
+		{ID: "valid-O", Comment: seg.robotID + ":" + p.ID + ":BUY", Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: 1},
+		{ExecID: "operation-E", Comment: seg.robotID + ":" + p.ID + ":BUY", Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: 2},
+	}
+
+	err := seg.book.ReconcileFromOrdersForCatchUp(context.Background(), "account-1")
+	require.ErrorContains(t, err, "without OrderId")
+	require.Equal(t, store.PositionStatusOpening, positions.pos[p.ID].Status, "preflight must run before applying any catch-up row")
+	require.Empty(t, local.known, "preflight must not persist evidence for preceding valid rows")
 	require.Zero(t, positions.countMarkOpen)
 	seg.segMu.Lock()
 	reconciled := seg.reconciled[testSymbol]

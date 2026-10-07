@@ -72,10 +72,9 @@ type localOrders interface {
 	// UpdateOrderFilledQuantity — монотонный write-through исполненного объёма заявки; filled —
 	// ДЕСЯТИЧНЫЙ (t-34 §10, дробные лоты).
 	UpdateOrderFilledQuantity(ctx context.Context, orderID, execID string, filled decimal.Decimal) error
-	// GetOrderByID возвращает строку заявки из finam_orders по ОДНОМУ ИЗ двух биржевых id события
-	// (OrderId/ExecId; nil при отсутствии) — фолбэк атрибуции события стрима при пустой comment-метке
-	// (t-42, баг №2: брокер отдаёт id заявки несимметрично, поэтому матч по обоим; executor пишет
-	// robot_id/position_id/side при создании заявки, связь ордер↔позиция восстанавливается из БД).
+	// GetOrderByID — legacy lookup в локальной записи по переданным идентификаторам; ExecID допустим
+	// только в том source scope, где он был получен. Order stream/recovery attribution использует
+	// canonical OrderID/OrderIdentityID и не передаёт сюда source-scoped ExecID.
 	GetOrderByID(ctx context.Context, orderID, execID string) (*store.FinamOrder, error)
 }
 
@@ -317,7 +316,7 @@ type ordersReader interface {
 type BrokerOrder struct {
 	IdentityID     uuid.UUID          // canonical local identity; set on local recovery projections
 	ID             string             // биржевой id ордера
-	ExecID         string             // альтернативный биржевой id (исполнение); связка OrderId/ExecId (t-42, баг №2)
+	ExecID         string             // исходный source-scoped ExecId, только диагностический контекст
 	Comment        string             // метка robotID:positionID:side (формуется Executor'ом, 12g)
 	Status         orders.OrderStatus // статус заявки из OrderState.Status
 	TransactAt     time.Time          // метка времени заявки (26a-iii: opened_at при наличии)

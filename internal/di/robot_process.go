@@ -891,7 +891,7 @@ func (b brokerOrderReader) GetOrders(ctx context.Context, accountID string) ([]p
 		}
 		bo := position.BrokerOrder{
 			ID:         st.OrderId,
-			ExecID:     st.ExecId, // связка OrderId/ExecId одной заявки (t-42, баг №2): атрибуция по любому ключу
+			ExecID:     st.ExecId, // исходный source-scoped контекст; атрибуция использует только OrderId
 			Status:     st.Status,
 			TransactAt: protoTsTime(st.TransactAt),
 			AcceptAt:   protoTsTime(st.AcceptAt),
