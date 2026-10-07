@@ -121,7 +121,7 @@ func TestMetricsFilterV2_ProfitPercent(t *testing.T) {
 				require.NoError(t, err)
 				require.NotNil(t, createdExec)
 				require.NoError(t, store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
-					ProfitPercent: profit,
+					ProfitPercent: t67ReportPointer[float64](profit),
 				}))
 			}
 
@@ -208,7 +208,7 @@ func TestMetricsFilterV2_AnnualReturn(t *testing.T) {
 				require.NoError(t, err)
 				require.NotNil(t, createdExec)
 				require.NoError(t, store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
-					AnnualReturn: val,
+					AnnualReturn: t67ReportPointer[float64](val),
 				}))
 			}
 
@@ -282,7 +282,7 @@ func TestMetricsFilterV2_AvgProfitPercent(t *testing.T) {
 				require.NoError(t, err)
 				require.NotNil(t, createdExec)
 				require.NoError(t, store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
-					AvgProfitPercent: val,
+					AvgProfitPercent: t67ReportPointer[float64](val),
 				}))
 			}
 
@@ -362,7 +362,7 @@ func TestMetricsFilterV2_DealCount(t *testing.T) {
 				require.NoError(t, err)
 				require.NotNil(t, createdExec)
 				require.NoError(t, store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
-					DealCount: val,
+					DealCount: t67ReportPointer[int](val),
 				}))
 			}
 
@@ -448,7 +448,7 @@ func TestMetricsFilterV2_ProfitFactor(t *testing.T) {
 				require.NoError(t, err)
 				require.NotNil(t, createdExec)
 				require.NoError(t, store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
-					ProfitFactor: val,
+					ProfitFactor: t67ReportPointer[float64](val),
 				}))
 			}
 
@@ -534,7 +534,7 @@ func TestMetricsFilterV2_RecoveryFactor(t *testing.T) {
 				require.NoError(t, err)
 				require.NotNil(t, createdExec)
 				require.NoError(t, store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
-					RecoveryFactor: val,
+					RecoveryFactor: t67ReportPointer[float64](val),
 				}))
 			}
 
@@ -608,7 +608,7 @@ func TestMetricsFilterV2_MaxDrawdownPercent(t *testing.T) {
 				require.NoError(t, err)
 				require.NotNil(t, createdExec)
 				require.NoError(t, store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
-					MaxDrawdownPercent: val,
+					MaxDrawdownPercent: t67ReportPointer[float64](val),
 				}))
 			}
 
@@ -682,7 +682,7 @@ func TestMetricsFilterV2_FixedMaxDrawdownPercent(t *testing.T) {
 				require.NoError(t, err)
 				require.NotNil(t, createdExec)
 				require.NoError(t, store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
-					FixedMaxDrawdownPercent: val,
+					FixedMaxDrawdownPercent: t67ReportPointer[float64](val),
 				}))
 			}
 
@@ -756,7 +756,7 @@ func TestMetricsFilterV2_MaxDrawdownPeriodDays(t *testing.T) {
 				require.NoError(t, err)
 				require.NotNil(t, createdExec)
 				require.NoError(t, store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
-					MaxDrawdownPeriodDays: val,
+					MaxDrawdownPeriodDays: t67ReportPointer[int](val),
 				}))
 			}
 
@@ -815,10 +815,10 @@ func TestMetricsFilterV2_CombinedFilters(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, createdExec)
 		require.NoError(t, store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
-			ProfitPercent:      td.profitPercent,
-			AnnualReturn:       td.annualReturn,
-			ProfitFactor:       td.profitFactor,
-			MaxDrawdownPercent: td.maxDrawdownPercent,
+			ProfitPercent:      t67ReportPointer[float64](td.profitPercent),
+			AnnualReturn:       t67ReportPointer[float64](td.annualReturn),
+			ProfitFactor:       t67ReportPointer[float64](td.profitFactor),
+			MaxDrawdownPercent: t67ReportPointer[float64](td.maxDrawdownPercent),
 		}))
 	}
 

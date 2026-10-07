@@ -15,7 +15,7 @@ type GetMetricDistributionRequest struct {
 	ExecutionID string `json:"execution_id"`
 	Parameters  string `json:"parameters"` // JSON string: {"ts": ["futures"]}
 	TSName      string `json:"ts_name"`
-	IDs         string `json:"ids"` // comma-separated or JSON array
+	IDs         string `json:"ids"`       // comma-separated or JSON array
 	FromDate    string `json:"from_date"` // RFC3339
 	ToDate      string `json:"to_date"`   // RFC3339
 	Direction   string `json:"direction"` // ASC or DESC
@@ -29,6 +29,10 @@ func (s *Server) handleGetMetricDistribution(w http.ResponseWriter, r *http.Requ
 	metricName := r.URL.Query().Get("metric_name")
 	if metricName == "" {
 		http.Error(w, "metric_name is required", http.StatusBadRequest)
+		return
+	}
+	if !store.IsSupportedReportMetric(metricName) {
+		http.Error(w, "unsupported metric_name", http.StatusBadRequest)
 		return
 	}
 
