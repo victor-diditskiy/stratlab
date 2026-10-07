@@ -55,6 +55,9 @@ func (b *PositionBook) ReconcileFromOrdersForCatchUp(ctx context.Context, accoun
 	if err != nil {
 		return &ReconciliationError{Stage: ReconciliationRead, Err: err}
 	}
+	if err := validateBrokerOrderSnapshot(resp); err != nil {
+		return &ReconciliationError{Stage: ReconciliationApply, Err: err}
+	}
 	for _, brokerOrder := range resp {
 		applied, applyErr := b.ApplyOrderStateForCatchUp(ctx, brokerOrderToEvent(accountID, brokerOrder))
 		if applyErr != nil {
@@ -71,9 +74,16 @@ func (b *PositionBook) ReconcileFromOrdersForCatchUp(ctx context.Context, accoun
 }
 
 func (b *PositionBook) applyBrokerOrders(ctx context.Context, accountID string, resp []BrokerOrder) error {
+	if err := validateBrokerOrderSnapshot(resp); err != nil {
+		return &ReconciliationError{Stage: ReconciliationApply, Err: err}
+	}
 	for _, bo := range resp {
-		if err := b.ApplyOrderState(ctx, brokerOrderToEvent(accountID, bo)); err != nil {
-			return &ReconciliationError{Stage: ReconciliationApply, Err: err}
+		ev := brokerOrderToEvent(accountID, bo)
+		if err := b.ApplyOrderState(ctx, ev); err != nil {
+			return &ReconciliationError{Stage: ReconciliationApply, Err: errors.Wrapf(err,
+				"event_source=get_orders_recovery account_id=%q order_id=%q exec_id=%q comment=%q broker_status=%q filled_quantity=%d transact_at=%q accept_at=%q",
+				ev.AccountID, ev.OrderID, ev.ExecID, ev.Comment, ev.Status.String(), ev.FilledQuantity,
+				ev.TransactAt.UTC().Format(time.RFC3339Nano), ev.AcceptAt.UTC().Format(time.RFC3339Nano))}
 		}
 	}
 	// t-32, Раздел 3 (AC-EDGE-RESTORE.1): только полностью применённая GetOrders-сверка снимает гейт
@@ -81,6 +91,18 @@ func (b *PositionBook) applyBrokerOrders(ctx context.Context, accountID string, 
 	// по одному лишь успешному чтению snapshot.
 	if err := b.markAllReconciled(ctx); err != nil {
 		return &ReconciliationError{Stage: ReconciliationApply, Err: err}
+	}
+	return nil
+}
+
+// validateBrokerOrderSnapshot checks the whole snapshot before any order fact is applied.
+// A row without the canonical OrderId cannot be attributed safely under t-74, and applying
+// preceding rows before discovering it would leave a partial catch-up side effect.
+func validateBrokerOrderSnapshot(orders []BrokerOrder) error {
+	for _, order := range orders {
+		if order.ID == "" {
+			return errors.Errorf("event_source=get_orders_recovery snapshot contains order without OrderId; refusing to apply partial snapshot and open reconciled gate (exec_id=%q comment=%q)", order.ExecID, order.Comment)
+		}
 	}
 	return nil
 }
@@ -187,7 +209,7 @@ func brokerOrderToEvent(accountID string, bo BrokerOrder) events.OrderStateEvent
 	return events.OrderStateEvent{
 		AccountID:      accountID,
 		OrderID:        bo.ID,
-		ExecID:         bo.ExecID, // связка OrderId/ExecId (t-42, баг №2): единый инпут с live-стримом
+		ExecID:         bo.ExecID, // raw ExecId контекст операции GetOrders; не используется для identity
 		Comment:        bo.Comment,
 		Status:         bo.Status,
 		FilledQuantity: bo.FilledQuantity,
@@ -219,9 +241,9 @@ func (s *bookSegment) upsertHeld(p *store.FinamPosition) {
 	s.syncPositionSizeMetric(p.Symbol)
 }
 
-// ApplyOrderState согласует typed O/E, comment и persisted parent до evidence/ref write.
-// Сегмент создаётся только после принятого evidence. Lookup error и конфликт источников
-// возвращаются без fallback, fill apply или status transition.
+// ApplyOrderState согласует OrderId, comment и сохранённого owner до записи evidence/ref.
+// Operation ExecId не участвует в identity. Сегмент создаётся только после принятого evidence;
+// lookup error и конфликт источников возвращаются без fallback, fill apply или status transition.
 func (b *PositionBook) ApplyOrderState(ctx context.Context, ev events.OrderStateEvent) error {
 	_, err := b.applyOrderState(ctx, ev)
 	return err
@@ -239,7 +261,13 @@ func (b *PositionBook) applyOrderState(ctx context.Context, ev events.OrderState
 	if ev.AccountID != b.accountID {
 		return false, &types.OwnerMismatchError{Entity: "order event"}
 	}
-	att, p, err := b.resolveAttribution(ctx, ev.OrderID, ev.ExecID, ev.Comment, "", "")
+	if ev.OrderID == "" {
+		b.logger.Debug("order state ignored: missing OrderId; attempt attribution is unavailable",
+			zap.String("event_source", "order_stream"), zap.String("account_id", ev.AccountID),
+			zap.String("exec_id", ev.ExecID), zap.String("comment", ev.Comment), zap.String("reason", "missing_order_id"))
+		return false, nil
+	}
+	att, p, err := b.resolveAttribution(ctx, ev.OrderID, ev.Comment, "", "")
 	if err != nil {
 		return false, err
 	}
@@ -251,7 +279,7 @@ func (b *PositionBook) applyOrderState(ctx context.Context, ev events.OrderState
 	}
 	filled := decimal.NewFromInt(ev.FilledQuantity)
 	ref, err := b.localOrders.RecordEvidence(ctx, store.OrderEvidence{AccountID: b.accountID,
-		OrderID: ev.OrderID, ExecID: ev.ExecID, RobotID: &att.robotID, PositionID: p.ID,
+		OrderID: ev.OrderID, RobotID: &att.robotID, PositionID: p.ID,
 		RunID: att.runID, Symbol: p.Symbol, Side: att.side, Filled: &filled})
 	if err != nil {
 		return false, errors.Wrap(err, "record order event identity")
@@ -270,21 +298,38 @@ func (b *PositionBook) applyOrderState(ctx context.Context, ev events.OrderState
 	return true, nil
 }
 
+func stringPointerValue(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}
+
 // resolveAttribution согласует независимые источники до evidence и создания сегмента.
 // Ошибка lookup никогда не означает отсутствие заявки и не разрешает comment fallback.
-func (b *PositionBook) resolveAttribution(ctx context.Context, oid, eid, comment, symbol, side string) (tradeIdentity, *store.FinamPosition, error) {
+func (b *PositionBook) resolveAttribution(ctx context.Context, oid, comment, symbol, side string) (tradeIdentity, *store.FinamPosition, error) {
 	var att tradeIdentity
-	known, err := b.localOrders.LookupKnownOrder(ctx, oid, eid)
+	known, err := b.localOrders.LookupKnownOrder(ctx, oid, "")
 	if err != nil {
 		return att, nil, errors.Wrap(err, "lookup event identity")
 	}
 	robotID, positionID, labelSide, labelOK := parseOrderLabel(comment)
-	merge := func(dst *string, value string) error {
+	merge := func(dst *string, value, field string) error {
 		if value == "" {
 			return nil
 		}
 		if *dst != "" && *dst != value {
-			return &types.IdentityError{Kind: types.ErrIdentityConflict, Reason: "event attribution sources disagree"}
+			identityID, canonicalOrderID := "", ""
+			if known != nil {
+				identityID = known.Ref.IdentityID.String()
+				canonicalOrderID = known.Ref.OrderID
+			}
+			diagnostics := &types.IdentityConflictDiagnostics{
+				AccountID: b.accountID, PositionID: att.positionID, RobotID: att.robotID, RunID: stringPointerValue(att.runID),
+				Symbol: symbol, Side: att.side, IdentityID: identityID, IncomingOrderID: oid, CanonicalOrderID: canonicalOrderID, MismatchField: field,
+				ExpectedValue: *dst, ActualValue: value,
+			}
+			return &types.IdentityError{Kind: types.ErrIdentityConflict, Diagnostics: diagnostics, Reason: "event attribution sources disagree"}
 		}
 		*dst = value
 		return nil
@@ -292,7 +337,7 @@ func (b *PositionBook) resolveAttribution(ctx context.Context, oid, eid, comment
 	att.side = side
 	if labelOK {
 		att.robotID, att.positionID = robotID, positionID
-		if err := merge(&att.side, labelSide); err != nil {
+		if err := merge(&att.side, labelSide, "side"); err != nil {
 			return att, nil, err
 		}
 	}
@@ -300,17 +345,22 @@ func (b *PositionBook) resolveAttribution(ctx context.Context, oid, eid, comment
 		if known.Ref.AccountID != b.accountID {
 			return att, nil, &types.OwnerMismatchError{Entity: "order identity"}
 		}
-		for _, pair := range [][2]string{{oid, known.Ref.OrderID}, {eid, known.Ref.ExecID}} {
+		for _, pair := range [][2]string{{oid, known.Ref.OrderID}} {
 			if pair[0] != "" && pair[1] != "" && pair[0] != pair[1] {
-				return att, nil, types.ErrIdentityConflict
+				return att, nil, &types.IdentityError{Kind: types.ErrIdentityConflict, Diagnostics: &types.IdentityConflictDiagnostics{
+					AccountID: b.accountID, PositionID: att.positionID, RobotID: att.robotID, Symbol: symbol, Side: att.side,
+					IdentityID: known.Ref.IdentityID.String(), IncomingOrderID: oid, CanonicalOrderID: known.Ref.OrderID, MismatchField: "order_id",
+					ExpectedValue: known.Ref.OrderID, ActualValue: oid,
+				}, Reason: "incoming OrderId differs from canonical order identity"}
 			}
 		}
 		for _, item := range []struct {
-			dst *string
-			src *string
-		}{{&att.robotID, known.RobotID}, {&att.positionID, known.PositionID}, {&att.side, known.Side}, {&symbol, known.Symbol}} {
+			dst   *string
+			src   *string
+			field string
+		}{{&att.robotID, known.RobotID, "robot_id"}, {&att.positionID, known.PositionID, "position_id"}, {&att.side, known.Side, "side"}, {&symbol, known.Symbol, "symbol"}} {
 			if item.src != nil {
-				if err := merge(item.dst, *item.src); err != nil {
+				if err := merge(item.dst, *item.src, item.field); err != nil {
 					return att, nil, err
 				}
 			}
@@ -332,10 +382,10 @@ func (b *PositionBook) resolveAttribution(ctx context.Context, oid, eid, comment
 	if p.AccountID != b.accountID {
 		return att, nil, &types.OwnerMismatchError{Entity: "event position"}
 	}
-	if err := merge(&att.robotID, p.RobotID); err != nil {
+	if err := merge(&att.robotID, p.RobotID, "robot_id"); err != nil {
 		return att, nil, err
 	}
-	if err := merge(&symbol, p.Symbol); err != nil {
+	if err := merge(&symbol, p.Symbol, "symbol"); err != nil {
 		return att, nil, err
 	}
 	if att.side != "BUY" && att.side != "SELL" {
@@ -414,7 +464,7 @@ func (s *bookSegment) applyOrderState(ctx context.Context, ev events.OrderStateE
 	// пишет только при росте; десятичный, t-34 §10) — остаток позиции (openFilled − ΣcloseFilled)
 	// вычислим из заявок без потери дроби.
 	if ev.FilledQuantity > 0 {
-		if err := s.book.localOrders.UpdateOrderFilledQuantity(ctx, ev.OrderID, ev.ExecID, decimal.NewFromInt(ev.FilledQuantity)); err != nil {
+		if err := s.book.localOrders.UpdateOrderFilledQuantity(ctx, ev.OrderID, "", decimal.NewFromInt(ev.FilledQuantity)); err != nil {
 			return errors.Wrapf(err, "failed to write filled quantity for order %s", ev.OrderID)
 		}
 	}

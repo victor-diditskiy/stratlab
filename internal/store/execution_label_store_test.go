@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"testing"
 	"time"
 
@@ -24,17 +25,33 @@ func setupExecutionLabelTestDB(t *testing.T) (*sql.DB, func()) {
 
 	err = db.Ping()
 	require.NoError(t, err, "Failed to ping test database")
+	prefix := testFixturePrefix(t)
 
 	cleanup := func() {
-		// Удаляем в порядке зависимостей
-		_, _ = db.Exec("DELETE FROM execution_label_bindings")
-		_, _ = db.Exec("DELETE FROM execution_label_values")
-		_, _ = db.Exec("DELETE FROM execution_labels")
-		_, _ = db.Exec("DELETE FROM trading_system_executions")
-		db.Close()
+		statements := []struct {
+			query string
+			args  []any
+		}{
+			{"DELETE FROM trading_system_executions WHERE idempotency_key LIKE $1", []any{prefix + "%"}},
+			{"DELETE FROM execution_label_values WHERE label_id IN (SELECT id FROM execution_labels WHERE left(name, length($1))=$1 AND substring(name, length($1)+1, 1)='_')", []any{prefix}},
+			{"DELETE FROM execution_labels WHERE left(name, length($1))=$1 AND substring(name, length($1)+1, 1)='_'", []any{prefix}},
+		}
+		for _, statement := range statements {
+			if _, err := db.Exec(statement.query, statement.args...); err != nil {
+				t.Errorf("cleanup execution-label fixtures: %v", err)
+			}
+		}
+		if err := db.Close(); err != nil {
+			t.Errorf("close test database: %v", err)
+		}
 	}
 
 	return db, cleanup
+}
+
+func executionTestLabel(t testing.TB, name string) string {
+	t.Helper()
+	return testFixturePrefix(t) + "_" + name
 }
 
 // Тесты базовых методов работы с метками
@@ -47,13 +64,13 @@ func TestExecutionLabelStore_GetOrCreateLabel(t *testing.T) {
 	ctx := context.Background()
 
 	// Создаем новую метку
-	label, err := store.GetOrCreateLabel(ctx, "keep_period")
+	label, err := store.GetOrCreateLabel(ctx, executionTestLabel(t, "keep_period"))
 	require.NoError(t, err, "Failed to create label")
 	assert.NotEmpty(t, label.ID)
-	assert.Equal(t, "keep_period", label.Name)
+	assert.Equal(t, executionTestLabel(t, "keep_period"), label.Name)
 
 	// Получаем существующую метку
-	label2, err := store.GetOrCreateLabel(ctx, "keep_period")
+	label2, err := store.GetOrCreateLabel(ctx, executionTestLabel(t, "keep_period"))
 	require.NoError(t, err)
 	assert.Equal(t, label.ID, label2.ID, "ID должен совпадать при повторном запросе")
 }
@@ -66,17 +83,17 @@ func TestExecutionLabelStore_GetLabelByName(t *testing.T) {
 	ctx := context.Background()
 
 	// Создаем метку
-	created, err := store.GetOrCreateLabel(ctx, "commission_rate")
+	created, err := store.GetOrCreateLabel(ctx, executionTestLabel(t, "commission_rate"))
 	require.NoError(t, err)
 
 	// Получаем по имени
-	found, err := store.GetLabelByName(ctx, "commission_rate")
+	found, err := store.GetLabelByName(ctx, executionTestLabel(t, "commission_rate"))
 	require.NoError(t, err)
 	assert.NotNil(t, found)
 	assert.Equal(t, created.ID, found.ID)
 
 	// Несуществующая метка
-	notFound, err := store.GetLabelByName(ctx, "non_existent")
+	notFound, err := store.GetLabelByName(ctx, executionTestLabel(t, "non_existent"))
 	require.NoError(t, err)
 	assert.Nil(t, notFound)
 }
@@ -88,18 +105,18 @@ func TestExecutionLabelStore_GetOrCreateLabelsBatch(t *testing.T) {
 	store := NewExecutionLabelStore(db)
 	ctx := context.Background()
 
-	names := []string{"keep_period", "commission_rate", "start_window_time.hour"}
+	names := []string{executionTestLabel(t, "keep_period"), executionTestLabel(t, "commission_rate"), executionTestLabel(t, "start_window_time.hour")}
 
 	// Пакетное создание
 	labels, err := store.GetOrCreateLabelsBatch(ctx, names)
 	require.NoError(t, err)
 	assert.Len(t, labels, 3)
 	assert.NotEmpty(t, labels[0].ID)
-	assert.Equal(t, "keep_period", labels[0].Name)
+	assert.Equal(t, executionTestLabel(t, "keep_period"), labels[0].Name)
 	assert.NotEmpty(t, labels[1].ID)
-	assert.Equal(t, "commission_rate", labels[1].Name)
+	assert.Equal(t, executionTestLabel(t, "commission_rate"), labels[1].Name)
 	assert.NotEmpty(t, labels[2].ID)
-	assert.Equal(t, "start_window_time.hour", labels[2].Name)
+	assert.Equal(t, executionTestLabel(t, "start_window_time.hour"), labels[2].Name)
 
 	// Повторный вызов должен вернуть те же IDs
 	labels2, err := store.GetOrCreateLabelsBatch(ctx, names)
@@ -113,22 +130,22 @@ func TestExecutionLabelStore_GetOrCreateLabelsBatch(t *testing.T) {
 
 	// Тест с дубликатами во входных данных
 	// Порядок должен сохраняться, дубликаты должны получить тот же ID
-	duplicates := []string{"keep_period", "commission_rate", "keep_period", "commission_rate", "start_window_time.hour", "keep_period"}
+	duplicates := []string{executionTestLabel(t, "keep_period"), executionTestLabel(t, "commission_rate"), executionTestLabel(t, "keep_period"), executionTestLabel(t, "commission_rate"), executionTestLabel(t, "start_window_time.hour"), executionTestLabel(t, "keep_period")}
 	labelsDup, err := store.GetOrCreateLabelsBatch(ctx, duplicates)
 	require.NoError(t, err)
 	assert.Len(t, labelsDup, 6)
-	// Все "keep_period" должны указывать на одну метку
+	// Все executionTestLabel(t, "keep_period") должны указывать на одну метку
 	assert.Equal(t, labelsDup[0].ID, labelsDup[2].ID)
 	assert.Equal(t, labelsDup[0].ID, labelsDup[5].ID)
-	// Все "commission_rate" должны указывать на одну метку
+	// Все executionTestLabel(t, "commission_rate") должны указывать на одну метку
 	assert.Equal(t, labelsDup[1].ID, labelsDup[3].ID)
 	// start_window_time.hour - отдельная метка (не дубликат)
 	assert.NotEqual(t, labelsDup[0].ID, labelsDup[4].ID)
 	// Порядок должен соответствовать порядку входных данных
-	assert.Equal(t, "keep_period", labelsDup[0].Name)
-	assert.Equal(t, "commission_rate", labelsDup[1].Name)
-	assert.Equal(t, "keep_period", labelsDup[2].Name)
-	assert.Equal(t, "start_window_time.hour", labelsDup[4].Name)
+	assert.Equal(t, executionTestLabel(t, "keep_period"), labelsDup[0].Name)
+	assert.Equal(t, executionTestLabel(t, "commission_rate"), labelsDup[1].Name)
+	assert.Equal(t, executionTestLabel(t, "keep_period"), labelsDup[2].Name)
+	assert.Equal(t, executionTestLabel(t, "start_window_time.hour"), labelsDup[4].Name)
 }
 
 // Тесты работы со значениями меток
@@ -141,7 +158,7 @@ func TestExecutionLabelStore_GetOrCreateLabelValue(t *testing.T) {
 	ctx := context.Background()
 
 	// Создаем метку
-	label, err := store.GetOrCreateLabel(ctx, "keep_period")
+	label, err := store.GetOrCreateLabel(ctx, executionTestLabel(t, "keep_period"))
 	require.NoError(t, err)
 
 	// Создаем значение
@@ -170,7 +187,7 @@ func TestExecutionLabelStore_GetLabelValuesByLabelID(t *testing.T) {
 	ctx := context.Background()
 
 	// Создаем метку и значения
-	label, _ := store.GetOrCreateLabel(ctx, "commission_rate")
+	label, _ := store.GetOrCreateLabel(ctx, executionTestLabel(t, "commission_rate"))
 	store.GetOrCreateLabelValue(ctx, label.ID, "0.00049")
 	store.GetOrCreateLabelValue(ctx, label.ID, "0.001")
 
@@ -188,7 +205,7 @@ func TestExecutionLabelStore_GetOrCreateLabelValuesBatch(t *testing.T) {
 	ctx := context.Background()
 
 	// Создаем метки
-	labels, err := store.GetOrCreateLabelsBatch(ctx, []string{"keep_period", "commission_rate"})
+	labels, err := store.GetOrCreateLabelsBatch(ctx, []string{executionTestLabel(t, "keep_period"), executionTestLabel(t, "commission_rate")})
 	require.NoError(t, err)
 
 	// Создаем значения (slice в том же порядке)
@@ -245,13 +262,13 @@ func TestExecutionLabelStore_BindLabelValue(t *testing.T) {
 	// Создаем прогон
 	exec := &TradingSystemExecution{
 		TSName:         "Momentum",
-		IdempotencyKey: "test_label_bind_001",
+		IdempotencyKey: testFixturePrefix(t) + "_test_label_bind_001",
 	}
 	createdExec, err := execStore.CreateExecution(ctx, exec)
 	require.NoError(t, err)
 
 	// Создаем метку и значение
-	label, _ := labelStore.GetOrCreateLabel(ctx, "keep_period")
+	label, _ := labelStore.GetOrCreateLabel(ctx, executionTestLabel(t, "keep_period"))
 	labelValue, _ := labelStore.GetOrCreateLabelValue(ctx, label.ID, "3")
 
 	// Связываем
@@ -259,7 +276,7 @@ func TestExecutionLabelStore_BindLabelValue(t *testing.T) {
 	require.NoError(t, err)
 
 	// Проверяем, что связь создана
-	executions, err := labelStore.GetExecutionsByLabel(ctx, "keep_period")
+	executions, err := labelStore.GetExecutionsByLabel(ctx, executionTestLabel(t, "keep_period"))
 	require.NoError(t, err)
 	assert.Contains(t, executions, createdExec.ID)
 }
@@ -275,13 +292,13 @@ func TestExecutionLabelStore_BindLabelValuesBatch(t *testing.T) {
 	// Создаем прогон
 	exec := &TradingSystemExecution{
 		TSName:         "Momentum",
-		IdempotencyKey: "test_label_bind_batch_001",
+		IdempotencyKey: testFixturePrefix(t) + "_test_label_bind_batch_001",
 	}
 	createdExec, err := execStore.CreateExecution(ctx, exec)
 	require.NoError(t, err)
 
 	// Создаем метки и значения
-	labels, _ := labelStore.GetOrCreateLabelsBatch(ctx, []string{"keep_period", "commission_rate"})
+	labels, _ := labelStore.GetOrCreateLabelsBatch(ctx, []string{executionTestLabel(t, "keep_period"), executionTestLabel(t, "commission_rate")})
 	inputs := []LabelValueInput{
 		{LabelID: labels[0].ID, Value: "3"},
 		{LabelID: labels[1].ID, Value: "0.00049"},
@@ -297,11 +314,11 @@ func TestExecutionLabelStore_BindLabelValuesBatch(t *testing.T) {
 	require.NoError(t, err)
 
 	// Проверяем
-	executions, err := labelStore.GetExecutionsByLabel(ctx, "keep_period")
+	executions, err := labelStore.GetExecutionsByLabel(ctx, executionTestLabel(t, "keep_period"))
 	require.NoError(t, err)
 	assert.Contains(t, executions, createdExec.ID)
 
-	executions2, err := labelStore.GetExecutionsByLabel(ctx, "commission_rate")
+	executions2, err := labelStore.GetExecutionsByLabel(ctx, executionTestLabel(t, "commission_rate"))
 	require.NoError(t, err)
 	assert.Contains(t, executions2, createdExec.ID)
 }
@@ -317,18 +334,18 @@ func TestExecutionLabelStore_GetExecutionsByLabel(t *testing.T) {
 	ctx := context.Background()
 
 	// Создаем прогон с меткой
-	label, _ := labelStore.GetOrCreateLabel(ctx, "keep_period")
+	label, _ := labelStore.GetOrCreateLabel(ctx, executionTestLabel(t, "keep_period"))
 	labelValue, _ := labelStore.GetOrCreateLabelValue(ctx, label.ID, "3")
 
 	exec := &TradingSystemExecution{
 		TSName:         "Momentum",
-		IdempotencyKey: "test_search_by_label_001",
+		IdempotencyKey: testFixturePrefix(t) + "_test_search_by_label_001",
 	}
 	createdExec, _ := execStore.CreateExecution(ctx, exec)
 	_ = labelStore.BindLabelValue(ctx, createdExec.ID, labelValue.ID)
 
 	// Поиск по метке (любое значение)
-	executions, err := labelStore.GetExecutionsByLabel(ctx, "keep_period")
+	executions, err := labelStore.GetExecutionsByLabel(ctx, executionTestLabel(t, "keep_period"))
 	require.NoError(t, err)
 	assert.Contains(t, executions, createdExec.ID)
 
@@ -347,17 +364,17 @@ func TestExecutionLabelStore_GetExecutionsByLabelWithValue(t *testing.T) {
 	ctx := context.Background()
 
 	// Создаем метку с разными значениями
-	label, _ := labelStore.GetOrCreateLabel(ctx, "keep_period")
+	label, _ := labelStore.GetOrCreateLabel(ctx, executionTestLabel(t, "keep_period"))
 	labelValue1, _ := labelStore.GetOrCreateLabelValue(ctx, label.ID, "3")
 	labelValue2, _ := labelStore.GetOrCreateLabelValue(ctx, label.ID, "5")
 
 	exec1 := &TradingSystemExecution{
 		TSName:         "Momentum",
-		IdempotencyKey: "test_search_value_001",
+		IdempotencyKey: testFixturePrefix(t) + "_test_search_value_001",
 	}
 	exec2 := &TradingSystemExecution{
 		TSName:         "Momentum",
-		IdempotencyKey: "test_search_value_002",
+		IdempotencyKey: testFixturePrefix(t) + "_test_search_value_002",
 	}
 
 	createdExec1, _ := execStore.CreateExecution(ctx, exec1)
@@ -367,13 +384,13 @@ func TestExecutionLabelStore_GetExecutionsByLabelWithValue(t *testing.T) {
 	_ = labelStore.BindLabelValue(ctx, createdExec2.ID, labelValue2.ID)
 
 	// Поиск по метке со значением "3"
-	executions, err := labelStore.GetExecutionsByLabelWithValue(ctx, "keep_period", "3")
+	executions, err := labelStore.GetExecutionsByLabelWithValue(ctx, executionTestLabel(t, "keep_period"), "3")
 	require.NoError(t, err)
 	assert.Contains(t, executions, createdExec1.ID)
 	assert.NotContains(t, executions, createdExec2.ID)
 
 	// Несуществующее значение
-	empty, err := labelStore.GetExecutionsByLabelWithValue(ctx, "keep_period", "999")
+	empty, err := labelStore.GetExecutionsByLabelWithValue(ctx, executionTestLabel(t, "keep_period"), "999")
 	require.NoError(t, err)
 	assert.Empty(t, empty)
 }
@@ -387,7 +404,7 @@ func TestExecutionLabelStore_GetExecutionsByLabels(t *testing.T) {
 	ctx := context.Background()
 
 	// Создаем метки
-	labels, _ := labelStore.GetOrCreateLabelsBatch(ctx, []string{"keep_period", "commission_rate"})
+	labels, _ := labelStore.GetOrCreateLabelsBatch(ctx, []string{executionTestLabel(t, "keep_period"), executionTestLabel(t, "commission_rate")})
 	inputs := []LabelValueInput{
 		{LabelID: labels[0].ID, Value: "3"},
 		{LabelID: labels[1].ID, Value: "0.00049"},
@@ -397,7 +414,7 @@ func TestExecutionLabelStore_GetExecutionsByLabels(t *testing.T) {
 	// Прогон с нужными метками
 	exec := &TradingSystemExecution{
 		TSName:         "Momentum",
-		IdempotencyKey: "test_search_multi_001",
+		IdempotencyKey: testFixturePrefix(t) + "_test_search_multi_001",
 	}
 	createdExec, _ := execStore.CreateExecution(ctx, exec)
 
@@ -407,8 +424,8 @@ func TestExecutionLabelStore_GetExecutionsByLabels(t *testing.T) {
 
 	// Поиск по комбинации меток
 	labelsMap := map[string]string{
-		"keep_period":     "3",
-		"commission_rate": "0.00049",
+		executionTestLabel(t, "keep_period"):     "3",
+		executionTestLabel(t, "commission_rate"): "0.00049",
 	}
 	executions, err := labelStore.GetExecutionsByLabels(ctx, labelsMap)
 	require.NoError(t, err)
@@ -416,8 +433,8 @@ func TestExecutionLabelStore_GetExecutionsByLabels(t *testing.T) {
 
 	// Несуществующая комбинация
 	wrongLabels := map[string]string{
-		"keep_period":     "3",
-		"commission_rate": "0.999", // неверное значение
+		executionTestLabel(t, "keep_period"):     "3",
+		executionTestLabel(t, "commission_rate"): "0.999", // неверное значение
 	}
 	empty, err := labelStore.GetExecutionsByLabels(ctx, wrongLabels)
 	require.NoError(t, err)
@@ -509,10 +526,12 @@ func TestExecutionStore_CreateExecutionWithLabels(t *testing.T) {
 
 	// Создаем прогон с метками в idempotencyKey
 	exec := &TradingSystemExecution{
-		TSName:         "Momentum",
-		IdempotencyKey: "keep_period=3;commission_rate=0.00049;start_window_time.hour=10",
-		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
-		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
+		TSName: "Momentum",
+		IdempotencyKey: fmt.Sprintf("%s=1;%s=3;%s=0.00049;%s=10",
+			executionTestLabel(t, "scope"), executionTestLabel(t, "keep_period"),
+			executionTestLabel(t, "commission_rate"), executionTestLabel(t, "start_window_time.hour")),
+		FromDate: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
+		ToDate:   time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 	}
 
 	created, err := execStore.CreateExecution(ctx, exec)
@@ -520,28 +539,28 @@ func TestExecutionStore_CreateExecutionWithLabels(t *testing.T) {
 	assert.NotEmpty(t, created.ID)
 
 	// Проверяем, что метки созданы
-	executions, err := labelStore.GetExecutionsByLabel(ctx, "keep_period")
+	executions, err := labelStore.GetExecutionsByLabel(ctx, executionTestLabel(t, "keep_period"))
 	require.NoError(t, err)
 	assert.Contains(t, executions, created.ID)
 
-	executions, err = labelStore.GetExecutionsByLabel(ctx, "commission_rate")
+	executions, err = labelStore.GetExecutionsByLabel(ctx, executionTestLabel(t, "commission_rate"))
 	require.NoError(t, err)
 	assert.Contains(t, executions, created.ID)
 
-	executions, err = labelStore.GetExecutionsByLabel(ctx, "start_window_time.hour")
+	executions, err = labelStore.GetExecutionsByLabel(ctx, executionTestLabel(t, "start_window_time.hour"))
 	require.NoError(t, err)
 	assert.Contains(t, executions, created.ID)
 
 	// Проверяем поиск по значению
-	executions, err = labelStore.GetExecutionsByLabelWithValue(ctx, "keep_period", "3")
+	executions, err = labelStore.GetExecutionsByLabelWithValue(ctx, executionTestLabel(t, "keep_period"), "3")
 	require.NoError(t, err)
 	assert.Contains(t, executions, created.ID)
 
 	// Проверяем поиск по комбинации
 	labelsMap := map[string]string{
-		"keep_period":            "3",
-		"commission_rate":        "0.00049",
-		"start_window_time.hour": "10",
+		executionTestLabel(t, "keep_period"):            "3",
+		executionTestLabel(t, "commission_rate"):        "0.00049",
+		executionTestLabel(t, "start_window_time.hour"): "10",
 	}
 	executions, err = labelStore.GetExecutionsByLabels(ctx, labelsMap)
 	require.NoError(t, err)
@@ -559,7 +578,7 @@ func TestExecutionStore_CreateExecutionWithoutLabels(t *testing.T) {
 	// Создаем прогон без меток
 	exec := &TradingSystemExecution{
 		TSName:         "Momentum",
-		IdempotencyKey: "",
+		IdempotencyKey: testFixturePrefix(t) + "_without_labels",
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 	}

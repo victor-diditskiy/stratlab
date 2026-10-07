@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -26,12 +27,12 @@ func TestAcquireRun_TakeoverAndErrLeaseHeld(t *testing.T) {
 	robot := insertRobot(t, ctx, stores, "lease-acq")
 
 	// Захват свободного run'а первым владельцем (AC-HAPPY.1).
-	run, err := stores.Runs.AcquireRun(ctx, t63TestAccountID, robot.ID, "inst-1", testLeaseTTL, time.Now().UTC())
+	run, err := stores.Runs.AcquireRun(ctx, testAccountID(t), robot.ID, "inst-1", testLeaseTTL, time.Now().UTC())
 	require.NoError(t, err)
 	require.NotEmpty(t, run.ID)
 	assert.Equal(t, RobotRunStarted, run.Status)
 
-	got, err := stores.Runs.GetRunByID(ctx, t63TestAccountID, run.ID)
+	got, err := stores.Runs.GetRunByID(ctx, testAccountID(t), run.ID)
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	require.NotNil(t, got.OwnerInstance)
@@ -40,7 +41,7 @@ func TestAcquireRun_TakeoverAndErrLeaseHeld(t *testing.T) {
 	assert.True(t, got.LeaseUntil.After(time.Now().UTC()), "lease должен быть в будущем")
 
 	// Второй владелец на живом run'е → ErrLeaseHeld (AC-HAPPY.2, req 1/8).
-	_, err = stores.Runs.AcquireRun(ctx, t63TestAccountID, robot.ID, "inst-2", testLeaseTTL, time.Now().UTC())
+	_, err = stores.Runs.AcquireRun(ctx, testAccountID(t), robot.ID, "inst-2", testLeaseTTL, time.Now().UTC())
 	require.ErrorIs(t, err, ErrLeaseHeld)
 }
 
@@ -55,19 +56,19 @@ func TestAcquireRun_TakeoverExpired(t *testing.T) {
 	robot := insertRobot(t, ctx, stores, "lease-takeover")
 
 	// Старый run: захватываем, затем вручную ставим истёкший lease (имитация смерти владельца).
-	old, err := stores.Runs.AcquireRun(ctx, t63TestAccountID, robot.ID, "inst-old", testLeaseTTL, time.Now().UTC())
+	old, err := stores.Runs.AcquireRun(ctx, testAccountID(t), robot.ID, "inst-old", testLeaseTTL, time.Now().UTC())
 	require.NoError(t, err)
 	_, err = db.Exec(`UPDATE robot_runs SET lease_until = now() - interval '10 seconds' WHERE id = $1`, old.ID)
 	require.NoError(t, err)
 
 	// Новый владелец делает take-over.
-	newRun, err := stores.Runs.AcquireRun(ctx, t63TestAccountID, robot.ID, "inst-new", testLeaseTTL, time.Now().UTC())
+	newRun, err := stores.Runs.AcquireRun(ctx, testAccountID(t), robot.ID, "inst-new", testLeaseTTL, time.Now().UTC())
 	require.NoError(t, err)
 	require.NotEmpty(t, newRun.ID)
 	assert.NotEqual(t, old.ID, newRun.ID, "должен быть создан новый run")
 
 	// Старый run зачищен (crashed, lease_expired).
-	oldFinal, err := stores.Runs.GetRunByID(ctx, t63TestAccountID, old.ID)
+	oldFinal, err := stores.Runs.GetRunByID(ctx, testAccountID(t), old.ID)
 	require.NoError(t, err)
 	require.NotNil(t, oldFinal)
 	assert.Equal(t, RobotRunCrashed, oldFinal.Status)
@@ -96,11 +97,11 @@ func TestAcquireRun_LegacyNullLease(t *testing.T) {
 	require.NoError(t, row.Scan(&legacy.ID))
 
 	// Новый владелец зачищает NULL-lease run и захватывает (AC-EDGE.2).
-	newRun, err := stores.Runs.AcquireRun(ctx, t63TestAccountID, robot.ID, "inst-new", testLeaseTTL, time.Now().UTC())
+	newRun, err := stores.Runs.AcquireRun(ctx, testAccountID(t), robot.ID, "inst-new", testLeaseTTL, time.Now().UTC())
 	require.NoError(t, err)
 	require.NotNil(t, newRun)
 
-	legacyFinal, err := stores.Runs.GetRunByID(ctx, t63TestAccountID, legacy.ID)
+	legacyFinal, err := stores.Runs.GetRunByID(ctx, testAccountID(t), legacy.ID)
 	require.NoError(t, err)
 	assert.Equal(t, RobotRunCrashed, legacyFinal.Status)
 }
@@ -115,11 +116,11 @@ func TestAcquireRun_LeaseOff(t *testing.T) {
 	ctx := context.Background()
 	robot := insertRobot(t, ctx, stores, "lease-off")
 
-	run, err := stores.Runs.AcquireRun(ctx, t63TestAccountID, robot.ID, "", 0, time.Now().UTC())
+	run, err := stores.Runs.AcquireRun(ctx, testAccountID(t), robot.ID, "", 0, time.Now().UTC())
 	require.NoError(t, err)
 	require.NotEmpty(t, run.ID)
 
-	got, err := stores.Runs.GetRunByID(ctx, t63TestAccountID, run.ID)
+	got, err := stores.Runs.GetRunByID(ctx, testAccountID(t), run.ID)
 	require.NoError(t, err)
 	assert.Nil(t, got.OwnerInstance, "lease-off: owner_instance = NULL")
 	assert.Nil(t, got.LeaseUntil, "lease-off: lease_until = NULL")
@@ -142,7 +143,7 @@ func TestAcquireRun_ConcurrentRace(t *testing.T) {
 		wg.Add(1)
 		go func(id string) {
 			defer wg.Done()
-			_, err := stores.Runs.AcquireRun(ctx, t63TestAccountID, robot.ID, id, testLeaseTTL, time.Now().UTC())
+			_, err := stores.Runs.AcquireRun(ctx, testAccountID(t), robot.ID, id, testLeaseTTL, time.Now().UTC())
 			mu.Lock()
 			defer mu.Unlock()
 			if err == nil {
@@ -169,6 +170,7 @@ func TestAcquireRun_ExtremeLeaseUntil(t *testing.T) {
 	stores := NewStore(db)
 	ctx := context.Background()
 	robot := insertRobot(t, ctx, stores, "lease-extreme")
+	robotFuture := insertRobot(t, ctx, stores, "lease-extreme-future")
 
 	// Истёкший run (2000) — зачищается sweep'ом (AC-EDGE.6).
 	exp := &RobotRun{RobotID: robot.ID, Status: RobotRunStarted, StartedAt: time.Now().UTC()}
@@ -182,13 +184,13 @@ func TestAcquireRun_ExtremeLeaseUntil(t *testing.T) {
 	require.NoError(t, db.QueryRowContext(ctx, `
 		INSERT INTO robot_runs (robot_id, status, started_at, owner_instance, lease_until)
 		VALUES ($1,$2,$3,'i','2099-01-01T00:00:00Z') RETURNING id`,
-		robot.ID, string(RobotRunStarted), fut.StartedAt).Scan(&fut.ID))
+		robotFuture.ID, string(RobotRunStarted), fut.StartedAt).Scan(&fut.ID))
 
-	n, err := stores.Runs.SweepExpiredLeases(ctx, t63TestAccountID)
+	n, err := stores.Runs.SweepExpiredLeases(ctx, testAccountID(t))
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), n, "зачищен только истёкший run 2000")
 
-	run, err := stores.Runs.GetRunByID(ctx, t63TestAccountID, fut.ID)
+	run, err := stores.Runs.GetRunByID(ctx, testAccountID(t), fut.ID)
 	require.NoError(t, err)
 	require.NotNil(t, run)
 	assert.Equal(t, RobotRunStarted, run.Status, "future run (2099) жив")
@@ -207,22 +209,22 @@ func TestRenewLeases_ExtendAndPartial(t *testing.T) {
 	// поэтому истёкший к продвижению run создаём на втором, не затрагивая живой runA.
 	robotB := insertRobot(t, ctx, stores, "lease-renew-b")
 
-	runA, err := stores.Runs.AcquireRun(ctx, t63TestAccountID, robot.ID, "inst-1", testLeaseTTL, time.Now().UTC())
+	runA, err := stores.Runs.AcquireRun(ctx, testAccountID(t), robot.ID, "inst-1", testLeaseTTL, time.Now().UTC())
 	require.NoError(t, err)
-	runB, err := stores.Runs.AcquireRun(ctx, t63TestAccountID, robotB.ID, "inst-1", -time.Second, time.Now().UTC())
+	runB, err := stores.Runs.AcquireRun(ctx, testAccountID(t), robotB.ID, "inst-1", -time.Second, time.Now().UTC())
 	require.NoError(t, err)
 
 	// Непродлённый (истёкший) id не должен попасть в результат.
 	require.NoError(t, db.QueryRowContext(ctx, `
 		UPDATE robot_runs SET lease_until = now() - interval '5 seconds' WHERE id = $1`, runB.ID).Err())
 
-	renewed, err := stores.Runs.RenewLeases(ctx, t63TestAccountID, []string{runA.ID, runB.ID, "no-such-id"}, "inst-1", testLeaseTTL)
+	renewed, err := stores.Runs.RenewLeases(ctx, testAccountID(t), []string{runA.ID, runB.ID, uuid.NewString()}, "inst-1", testLeaseTTL)
 	require.NoError(t, err)
 	require.Len(t, renewed, 1, "продлён только живой runA")
 	assert.Equal(t, runA.ID, renewed[0])
 
 	// Чужой владелец не может продлить runA.
-	renewedForeign, err := stores.Runs.RenewLeases(ctx, t63TestAccountID, []string{runA.ID}, "inst-2", testLeaseTTL)
+	renewedForeign, err := stores.Runs.RenewLeases(ctx, testAccountID(t), []string{runA.ID}, "inst-2", testLeaseTTL)
 	require.NoError(t, err)
 	assert.Empty(t, renewedForeign, "чужой владелец не продлевает")
 }
@@ -241,9 +243,9 @@ func TestSweepExpiredLeases(t *testing.T) {
 
 	// Истёкший lease у A, живой у B, NULL-lease (lease-off) у C (три РАЗНЫХ робота — иначе один
 	// живой run на робота (robot_runs_one_live_per_robot) заблокирует INSERT второго для того же робота).
-	expired, err := stores.Runs.AcquireRun(ctx, t63TestAccountID, robotA.ID, "i", -time.Second, time.Now().UTC())
+	expired, err := stores.Runs.AcquireRun(ctx, testAccountID(t), robotA.ID, "i", -time.Second, time.Now().UTC())
 	require.NoError(t, err)
-	alive, err := stores.Runs.AcquireRun(ctx, t63TestAccountID, robotB.ID, "i", testLeaseTTL, time.Now().UTC())
+	alive, err := stores.Runs.AcquireRun(ctx, testAccountID(t), robotB.ID, "i", testLeaseTTL, time.Now().UTC())
 	require.NoError(t, err)
 
 	// Помечаем истёкшим.
@@ -256,21 +258,21 @@ func TestSweepExpiredLeases(t *testing.T) {
 		INSERT INTO robot_runs (robot_id, status, started_at) VALUES ($1,$2,$3) RETURNING id`,
 		robotC.ID, string(RobotRunRunning), off.StartedAt).Scan(&off.ID))
 
-	n, err := stores.Runs.SweepExpiredLeases(ctx, t63TestAccountID)
+	n, err := stores.Runs.SweepExpiredLeases(ctx, testAccountID(t))
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), n, "зачищен только истёкший; NULL-lease и живой нет")
 
-	expFinal, err := stores.Runs.GetRunByID(ctx, t63TestAccountID, expired.ID)
+	expFinal, err := stores.Runs.GetRunByID(ctx, testAccountID(t), expired.ID)
 	require.NoError(t, err)
 	assert.Equal(t, RobotRunCrashed, expFinal.Status)
 	require.NotNil(t, expFinal.ExitReason)
 	assert.Equal(t, "lease_expired", *expFinal.ExitReason)
 
-	aliveFinal, err := stores.Runs.GetRunByID(ctx, t63TestAccountID, alive.ID)
+	aliveFinal, err := stores.Runs.GetRunByID(ctx, testAccountID(t), alive.ID)
 	require.NoError(t, err)
 	assert.Equal(t, RobotRunStarted, aliveFinal.Status)
 
-	offFinal, err := stores.Runs.GetRunByID(ctx, t63TestAccountID, off.ID)
+	offFinal, err := stores.Runs.GetRunByID(ctx, testAccountID(t), off.ID)
 	require.NoError(t, err)
 	assert.Equal(t, RobotRunRunning, offFinal.Status, "NULL-lease run не тронут глобальным sweep")
 }
@@ -285,16 +287,16 @@ func TestMarkRunRunningGuarded(t *testing.T) {
 	ctx := context.Background()
 	robot := insertRobot(t, ctx, stores, "lease-guard")
 
-	run, err := stores.Runs.AcquireRun(ctx, t63TestAccountID, robot.ID, "inst-1", testLeaseTTL, time.Now().UTC())
+	run, err := stores.Runs.AcquireRun(ctx, testAccountID(t), robot.ID, "inst-1", testLeaseTTL, time.Now().UTC())
 	require.NoError(t, err)
 
 	// Верный владелец → running.
-	ok, err := stores.Runs.MarkRunRunningGuarded(ctx, t63TestAccountID, run.ID, "inst-1")
+	ok, err := stores.Runs.MarkRunRunningGuarded(ctx, testAccountID(t), run.ID, "inst-1")
 	require.NoError(t, err)
 	assert.True(t, ok)
 
 	// Чужой владелец → false, не ошибка (AC-EDGE.7).
-	ok, err = stores.Runs.MarkRunRunningGuarded(ctx, t63TestAccountID, run.ID, "inst-2")
+	ok, err = stores.Runs.MarkRunRunningGuarded(ctx, testAccountID(t), run.ID, "inst-2")
 	require.NoError(t, err)
 	assert.False(t, ok)
 }
@@ -309,24 +311,24 @@ func TestAmIOwner(t *testing.T) {
 	robot := insertRobot(t, ctx, stores, "lease-owner")
 
 	// Владелец живого run'а (started, валидный lease) → true (AC-HAPPY.3).
-	run, err := stores.Runs.AcquireRun(ctx, t63TestAccountID, robot.ID, "inst-1", testLeaseTTL, time.Now().UTC())
+	run, err := stores.Runs.AcquireRun(ctx, testAccountID(t), robot.ID, "inst-1", testLeaseTTL, time.Now().UTC())
 	require.NoError(t, err)
 	require.NotNil(t, run)
 
-	owner, err := stores.Runs.AmIOwner(ctx, t63TestAccountID, run.ID, "inst-1")
+	owner, err := stores.Runs.AmIOwner(ctx, testAccountID(t), run.ID, "inst-1")
 	require.NoError(t, err)
 	assert.True(t, owner, "владелец живого run'а должен быть подтверждён")
 
 	// Чужой владелец → false (AC-EDGE.3: смена владельца при живом статусе).
-	owner, err = stores.Runs.AmIOwner(ctx, t63TestAccountID, run.ID, "inst-2")
+	owner, err = stores.Runs.AmIOwner(ctx, testAccountID(t), run.ID, "inst-2")
 	require.NoError(t, err)
 	assert.False(t, owner, "чужой owner_instance не должен быть владельцем")
 
 	// Валидный lease + статус running → тоже true.
-	ok, err := stores.Runs.MarkRunRunningGuarded(ctx, t63TestAccountID, run.ID, "inst-1")
+	ok, err := stores.Runs.MarkRunRunningGuarded(ctx, testAccountID(t), run.ID, "inst-1")
 	require.NoError(t, err)
 	assert.True(t, ok)
-	owner, err = stores.Runs.AmIOwner(ctx, t63TestAccountID, run.ID, "inst-1")
+	owner, err = stores.Runs.AmIOwner(ctx, testAccountID(t), run.ID, "inst-1")
 	require.NoError(t, err)
 	assert.True(t, owner, "владелец running-run'а должен быть подтверждён")
 
@@ -335,25 +337,25 @@ func TestAmIOwner(t *testing.T) {
 	// (полный эквивалент проверки, как инвалидация lease в бытовом сроке).
 	require.NoError(t, db.QueryRowContext(ctx, `
 		UPDATE robot_runs SET lease_until = now() - interval '2 seconds' WHERE id = $1`, run.ID).Err())
-	owner, err = stores.Runs.AmIOwner(ctx, t63TestAccountID, run.ID, "inst-1")
+	owner, err = stores.Runs.AmIOwner(ctx, testAccountID(t), run.ID, "inst-1")
 	require.NoError(t, err)
 	assert.False(t, owner, "run с истёкшим lease не принадлежит владельцу")
 
 	// После TakeRun-перехвата (смена владельца) старый владелец → false (AC-EDGE.3): AcquireRun зачищает
 	// живой run с истёкшим lease (run.ID) и создаёт новый для inst-2.
-	taken, err := stores.Runs.AcquireRun(ctx, t63TestAccountID, robot.ID, "inst-2", testLeaseTTL, time.Now().UTC())
+	taken, err := stores.Runs.AcquireRun(ctx, testAccountID(t), robot.ID, "inst-2", testLeaseTTL, time.Now().UTC())
 	require.NoError(t, err)
-	owner, err = stores.Runs.AmIOwner(ctx, t63TestAccountID, taken.ID, "inst-1")
+	owner, err = stores.Runs.AmIOwner(ctx, testAccountID(t), taken.ID, "inst-1")
 	require.NoError(t, err)
 	assert.False(t, owner, "перехваченный run не принадлежит старому владельцу")
-	owner, err = stores.Runs.AmIOwner(ctx, t63TestAccountID, taken.ID, "inst-2")
+	owner, err = stores.Runs.AmIOwner(ctx, testAccountID(t), taken.ID, "inst-2")
 	require.NoError(t, err)
 	assert.True(t, owner, "новый владелец после перехвата подтверждён")
 
 	// Финализация снимает владение даже у настоящего владельца (run не live).
-	err = stores.Runs.FinishRun(ctx, t63TestAccountID, taken.ID, RobotRunStopped, nil, nil, time.Now().UTC())
+	err = stores.Runs.FinishRun(ctx, testAccountID(t), taken.ID, RobotRunStopped, nil, nil, time.Now().UTC())
 	require.NoError(t, err)
-	owner, err = stores.Runs.AmIOwner(ctx, t63TestAccountID, taken.ID, "inst-2")
+	owner, err = stores.Runs.AmIOwner(ctx, testAccountID(t), taken.ID, "inst-2")
 	require.NoError(t, err)
 	assert.False(t, owner, "после финализации run не live — владение не подтверждается")
 }
@@ -368,11 +370,11 @@ func TestFinishRun_ResetsLeaseKeepsOwner(t *testing.T) {
 	ctx := context.Background()
 	robot := insertRobot(t, ctx, stores, "lease-finish")
 
-	run, err := stores.Runs.AcquireRun(ctx, t63TestAccountID, robot.ID, "inst-1", testLeaseTTL, time.Now().UTC())
+	run, err := stores.Runs.AcquireRun(ctx, testAccountID(t), robot.ID, "inst-1", testLeaseTTL, time.Now().UTC())
 	require.NoError(t, err)
-	require.NoError(t, stores.Runs.FinishRun(ctx, t63TestAccountID, run.ID, RobotRunStopped, strPtr("stop"), nil, time.Now().UTC()))
+	require.NoError(t, stores.Runs.FinishRun(ctx, testAccountID(t), run.ID, RobotRunStopped, strPtr("stop"), nil, time.Now().UTC()))
 
-	got, err := stores.Runs.GetRunByID(ctx, t63TestAccountID, run.ID)
+	got, err := stores.Runs.GetRunByID(ctx, testAccountID(t), run.ID)
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	assert.Equal(t, RobotRunStopped, got.Status)

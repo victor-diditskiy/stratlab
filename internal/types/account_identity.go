@@ -53,8 +53,27 @@ func (e *OwnerMismatchError) Unwrap() error {
 
 // IdentityError сохраняет различимый класс ошибки identity после wrapping.
 type IdentityError struct {
-	Kind   error
-	Reason string
+	Kind        error
+	Reason      string
+	Diagnostics *IdentityConflictDiagnostics
+}
+
+// IdentityConflictDiagnostics содержит безопасные для логирования данные о конфликте aliases.
+type IdentityConflictDiagnostics struct {
+	AccountID        string
+	PositionID       string
+	RobotID          string
+	RunID            string
+	Symbol           string
+	Side             string
+	IdentityID       string
+	IncomingOrderID  string
+	IncomingExecID   string
+	CanonicalOrderID string
+	CanonicalExecID  string
+	MismatchField    string
+	ExpectedValue    string
+	ActualValue      string
 }
 
 func (e *IdentityError) Error() string {
@@ -70,7 +89,15 @@ func (e *IdentityError) Unwrap() error {
 
 // ContentConflictError отделяет несовместимое содержимое от identity conflict.
 type ContentConflictError struct {
-	Entity string
+	Entity     string
+	Mismatches []ContentConflictDetail
+}
+
+// ContentConflictDetail описывает одно несовпадение сохранённого и повторно полученного факта.
+type ContentConflictDetail struct {
+	Field         string `json:"field"`
+	StoredValue   string `json:"stored_value"`
+	IncomingValue string `json:"incoming_value"`
 }
 
 func (e *ContentConflictError) Error() string {

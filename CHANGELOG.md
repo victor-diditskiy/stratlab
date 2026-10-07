@@ -6,6 +6,9 @@
 
 ## Оглавление
 
+- [t-74 order-identity-diagnostics](#t-74)
+- [t-58 decimal-filled-quantities](#t-58)
+- [t-71 store-integration-test-isolation](#t-71)
 - [Сборка: восстановить отсутствующие source packages](#build-source-packages-20261007)
 - [t-69 durable-placement-attempts — требования](#t-69)
 - [t-41 price-stream-staleness-closing — runtime contract](#t-41-runtime-contract)
@@ -15,6 +18,7 @@
     - [task-1.2 · Catch-up coordinator](#t-50-1-2)
   - [Фаза 2 — Source/application wiring](#t-50-2)
     - [task-2.1 · Интеграция catch-up](#t-50-2-1)
+    - [task-2.2 · Trade coverage по заявкам](#t-50-2-2)
 - [t-63 account-identity-scoping](#t-63)
   - [Фазы 1–2 — Account scope и bootstrap](#t-63-1)
     - [task-1.1 · Account validators и OrderRef](#t-63-1-1)
@@ -666,6 +670,32 @@
 <a id="t-50-2-1"></a>
 #### task-2.1 · Интеграция catch-up
 - Направлять recovered Order/Trade facts через существующие application paths; описать интеграционные границы для t-41 и t-69 в их spec artifacts.
+
+<a id="t-50-2-2"></a>
+#### task-2.2 · Trade coverage по заявкам
+- Проверять сумму Trade.size отдельно по каждой известной заявке удерживаемых позиций относительно фактического filled quantity с допуском t-34; planned position.size не заменяет фактический fill.
+- При отсутствии атрибуции или расхождении объёмов оставлять Trade source incomplete; readiness дополнительно требует live Account apply ack текущей generation identity.
+- В COR-002 исправлены устаревшие требования и evidence, удалён тест, не проверявший production targeted resolver boundary.
+- В COR-003 соблюдён t-74 OrderID/OrderIdentityID-only contract: ExecID не используется для Trade coverage; GetOrders snapshot валидируется целиком до первого применения.
+
+<a id="t-74"></a>
+## [t-74] order-identity-diagnostics
+
+В order-state и recovery `OrderId` используется как ключ заявки; source-scoped `ExecId` остаётся диагностическим контекстом. Добавлена диагностика identity-конфликтов и trade replay, а snapshot без `OrderId` не открывает reconcile gate. Watermark fallback без `OrderId` остаётся fail-closed и ведётся в T-75. Спецификация: `spec/t-74. order-identity-diagnostics/`.
+
+<a id="t-58"></a>
+## [t-58] decimal-filled-quantities
+
+Подготовлена отдельная спецификация точного cumulative filled quantity заявки для Place, live stream,
+GetOrders, persistence и recovery. Этапы 00–02 завершены; независимая проверка спецификации ожидает reviewer context.
+
+<a id="t-71"></a>
+## [t-71] store-integration-test-isolation
+
+Изолированы runtime integration tests `internal/store` для повторного и конкурентного запуска на общей
+подготовленной `*_test` БД. Уникализированы fixture keys и адресный cleanup, добавлены empty-state seam,
+cleanup-failure oracle и opt-in двухпроцессный harness с независимой проверкой sentinel. Подробности и
+границы проверок: `spec/t-71. store-integration-test-isolation/`.
 
 <a id="t-63"></a>
 ## [t-63] account-identity-scoping

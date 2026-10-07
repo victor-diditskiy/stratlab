@@ -19,6 +19,22 @@ type TradingDateStore struct {
 	db *sql.DB
 }
 
+type tradingDateRow struct {
+	date time.Time
+}
+
+func buildTradingDates(rows []tradingDateRow) *TradingDates {
+	result := &TradingDates{DatesMap: make(map[string]struct{}, len(rows))}
+	for _, row := range rows {
+		result.DatesList = append(result.DatesList, row.date)
+		result.DatesMap[row.date.Format("2006-01-02")] = struct{}{}
+	}
+	sort.Slice(result.DatesList, func(i, j int) bool {
+		return result.DatesList[i].Before(result.DatesList[j])
+	})
+	return result
+}
+
 func NewTradingDateStore(db *sql.DB) *TradingDateStore {
 	return &TradingDateStore{
 		db: db,
@@ -91,9 +107,7 @@ func (s *TradingDateStore) GetTradingDatesFiltered(ctx context.Context, filter T
 	}
 	defer rows.Close()
 
-	result := &TradingDates{
-		DatesMap: make(map[string]struct{}),
-	}
+	dateRows := make([]tradingDateRow, 0)
 
 	for rows.Next() {
 		var date time.Time
@@ -104,19 +118,14 @@ func (s *TradingDateStore) GetTradingDatesFiltered(ctx context.Context, filter T
 			return nil, errors.Wrap(err, "failed to scan trading date")
 		}
 
-		result.DatesList = append(result.DatesList, date)
-		result.DatesMap[date.Format("2006-01-02")] = struct{}{}
+		dateRows = append(dateRows, tradingDateRow{date: date})
 	}
 
 	if err = rows.Err(); err != nil {
 		return nil, errors.Wrap(err, "failed to iterate filtered trading dates")
 	}
 
-	sort.Slice(result.DatesList, func(i, j int) bool {
-		return result.DatesList[i].Before(result.DatesList[j])
-	})
-
-	return result, nil
+	return buildTradingDates(dateRows), nil
 }
 
 //go:generate mockgen -destination=mocks/trading_date_store_mock.go -package=mocks -source=$GOFILE
@@ -135,9 +144,7 @@ func (s *TradingDateStore) GetTradingDates(ctx context.Context) (*TradingDates, 
 	}
 	defer rows.Close()
 
-	result := &TradingDates{
-		DatesMap: make(map[string]struct{}),
-	}
+	dateRows := make([]tradingDateRow, 0)
 
 	for rows.Next() {
 		var date time.Time
@@ -148,17 +155,12 @@ func (s *TradingDateStore) GetTradingDates(ctx context.Context) (*TradingDates, 
 			return nil, errors.Wrap(err, "failed to scan trading date")
 		}
 
-		result.DatesList = append(result.DatesList, date)
-		result.DatesMap[date.Format("2006-01-02")] = struct{}{}
+		dateRows = append(dateRows, tradingDateRow{date: date})
 	}
 
 	if err = rows.Err(); err != nil {
 		return nil, errors.Wrap(err, "failed to iterate trading dates")
 	}
 
-	sort.Slice(result.DatesList, func(i, j int) bool {
-		return result.DatesList[i].Before(result.DatesList[j])
-	})
-
-	return result, nil
+	return buildTradingDates(dateRows), nil
 }

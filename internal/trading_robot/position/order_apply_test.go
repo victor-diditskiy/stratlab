@@ -250,10 +250,9 @@ func TestReconcileFromOrdersFallback(t *testing.T) {
 	require.Equal(t, store.PositionStatusOpen, stored.Status, "fallback GetOrders подтверждает open")
 }
 
-// TestBrokerOrderToEvent_CarriesBothIDs — t-42 (баг №2, task-1.3): GetOrders-путь (brokerOrderToEvent)
-// приводит брокерскую заявку к событию с обоими id (OrderID=bo.ID, ExecID=bo.ExecID) — единый инпут
-// с live-стримом, dual-key-матч в fallback ApplyOrderState (AC-HAPPY.1).
-func TestBrokerOrderToEvent_CarriesBothIDs(t *testing.T) {
+// TestBrokerOrderToEvent_CarriesOrderIDAndRawExecID сохраняет OrderId для order identity и raw ExecId
+// операции GetOrders только как диагностический контекст.
+func TestBrokerOrderToEvent_CarriesOrderIDAndRawExecID(t *testing.T) {
 	ev := brokerOrderToEvent("acc-1", BrokerOrder{
 		ID:     "bo-id-1",
 		ExecID: "bo-exec-1",
@@ -334,6 +333,7 @@ func TestApplyOrderState_UnknownRobotIgnoredForForeignRobot(t *testing.T) {
 		Status: store.PositionStatusOpening, Exchange: "finam",
 	}
 	require.NoError(t, positions.CreatePosition(ctx, p))
+	lo.addAttrOrder(p.ID, "o-1", "BUY", p.RobotID, 0)
 
 	ev := events.OrderStateEvent{AccountID: "account-1",
 		Comment:        "robot-1:" + p.ID + ":BUY", // метка от другого робота
@@ -341,7 +341,20 @@ func TestApplyOrderState_UnknownRobotIgnoredForForeignRobot(t *testing.T) {
 		Status:         orders.OrderStatus_ORDER_STATUS_FILLED,
 		FilledQuantity: 2,
 	}
-	require.ErrorIs(t, book.ApplyOrderState(ctx, ev), types.ErrIdentityConflict)
+	err := book.ApplyOrderState(ctx, ev)
+	require.ErrorIs(t, err, types.ErrIdentityConflict)
+	var identityErr *types.IdentityError
+	require.ErrorAs(t, err, &identityErr)
+	require.NotNil(t, identityErr.Diagnostics)
+	require.Equal(t, "account-1", identityErr.Diagnostics.AccountID)
+	require.Equal(t, p.ID, identityErr.Diagnostics.PositionID)
+	require.Equal(t, "o-1", identityErr.Diagnostics.IncomingOrderID)
+	require.Equal(t, "o-1", identityErr.Diagnostics.CanonicalOrderID)
+	require.NotEmpty(t, identityErr.Diagnostics.IdentityID)
+	require.Equal(t, "robot-1", identityErr.Diagnostics.RobotID)
+	require.Equal(t, "robot_id", identityErr.Diagnostics.MismatchField)
+	require.Equal(t, "robot-1", identityErr.Diagnostics.ExpectedValue)
+	require.Equal(t, "robot-OTHER", identityErr.Diagnostics.ActualValue)
 
 	require.False(t, book.hasRobot("robot-1"), "чужому роботу сегмент не создаётся")
 	require.Equal(t, 0, positions.countMarkOpen)
@@ -393,4 +406,56 @@ func TestApplyOrderState_UnknownRobotGetByIDFailure(t *testing.T) {
 	positions.failGetByID = errors.New("boom")
 	ev := events.OrderStateEvent{AccountID: "account-1", Comment: "robot-1:pos-1:BUY", OrderID: "o-1", Status: orders.OrderStatus_ORDER_STATUS_FILLED}
 	require.Error(t, book.ApplyOrderState(ctx, ev), "сбой чтения позиции возвращается ошибкой (AC-ERR.1)")
+}
+
+func TestApplyOrderState_IgnoresExecIDAndUsesOrderIDForFill(t *testing.T) {
+	positions, local := newFakePositions(), newFakeLocalOrders()
+	seg := newTestBookFull(positions, local, newFakeOrders())
+	p := &store.FinamPosition{RobotID: seg.robotID, Symbol: testSymbol, Side: "BUY", Status: store.PositionStatusOpening, Exchange: "finam"}
+	require.NoError(t, positions.CreatePosition(context.Background(), p))
+	seedHeld(seg, p)
+	local.addAttrOrder(p.ID, "canonical-O", "BUY", p.RobotID, 0)
+	local.orders[p.ID][0].ExecID = "placement-operation-E"
+
+	ev := events.OrderStateEvent{AccountID: "account-1", OrderID: "canonical-O", ExecID: "order-stream-operation-E",
+		Comment: p.RobotID + ":" + p.ID + ":BUY", Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: 2}
+	require.NoError(t, seg.book.ApplyOrderState(context.Background(), ev))
+	require.Equal(t, store.PositionStatusOpen, positions.pos[p.ID].Status)
+	require.True(t, local.orders[p.ID][0].FilledQuantity.Equal(decimal.NewFromInt(2)))
+	require.Equal(t, "placement-operation-E", local.orders[p.ID][0].ExecID, "source ExecId must not become an alias")
+}
+
+func TestApplyOrderState_MissingOrderIDIsIgnored(t *testing.T) {
+	positions, local := newFakePositions(), newFakeLocalOrders()
+	seg := newTestBookFull(positions, local, newFakeOrders())
+	p := &store.FinamPosition{RobotID: seg.robotID, Symbol: testSymbol, Side: "BUY", Status: store.PositionStatusOpening, Exchange: "finam"}
+	require.NoError(t, positions.CreatePosition(context.Background(), p))
+	seedHeld(seg, p)
+	local.addAttrOrder(p.ID, "canonical-O", "BUY", p.RobotID, 0)
+	ev := events.OrderStateEvent{AccountID: "account-1", ExecID: "operation-E", Comment: p.RobotID + ":" + p.ID + ":BUY",
+		Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: 2}
+	require.NoError(t, seg.book.ApplyOrderState(context.Background(), ev))
+	require.Equal(t, store.PositionStatusOpening, positions.pos[p.ID].Status)
+	require.True(t, local.orders[p.ID][0].FilledQuantity.IsZero())
+}
+
+func TestReconcileFromOrders_MissingOrderIDPreflightDoesNotPartiallyApply(t *testing.T) {
+	positions, local := newFakePositions(), newFakeLocalOrders()
+	fo := newFakeOrders()
+	seg := newTestBookFull(positions, local, fo)
+	p := createPosition(t, positions, seg, store.PositionStatusOpening)
+	seedHeld(seg, p)
+	seg.resetReconciled()
+	fo.orders = []BrokerOrder{
+		{ID: "valid-O", Comment: seg.robotID + ":" + p.ID + ":BUY", Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: 1},
+		{ExecID: "operation-E", Comment: seg.robotID + ":" + p.ID + ":BUY", Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: 2},
+	}
+	err := seg.book.ReconcileFromOrders(context.Background(), "account-1")
+	require.ErrorContains(t, err, "without OrderId")
+	require.Equal(t, store.PositionStatusOpening, positions.pos[p.ID].Status, "preflight must run before applying any snapshot row")
+	require.Zero(t, positions.countMarkOpen)
+	seg.segMu.Lock()
+	reconciled := seg.reconciled[testSymbol]
+	seg.segMu.Unlock()
+	require.False(t, reconciled)
 }

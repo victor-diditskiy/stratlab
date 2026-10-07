@@ -9,8 +9,53 @@ import (
 
 	_ "github.com/lib/pq"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/victor-diditskiy/finam-downloader/internal/testdb"
 )
+
+func openMetricsTestDB(t *testing.T) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("postgres", testdb.URL(t))
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close metrics test database: %v", err)
+		}
+	})
+	require.NoError(t, db.Ping())
+	return db
+}
+
+func cleanupMetricsTestExecutions(t *testing.T, db *sql.DB, tsName string) {
+	t.Helper()
+	t.Cleanup(func() {
+		for _, query := range []string{
+			`DELETE FROM deals WHERE execution_id IN (SELECT id FROM trading_system_executions WHERE ts_name=$1)`,
+			`DELETE FROM reports WHERE execution_id IN (SELECT id FROM trading_system_executions WHERE ts_name=$1)`,
+			`DELETE FROM reports_general WHERE execution_id IN (SELECT id FROM trading_system_executions WHERE ts_name=$1)`,
+			`DELETE FROM trading_system_executions WHERE ts_name=$1`,
+		} {
+			runFixtureCleanup(func() error {
+				_, err := db.Exec(query, tsName)
+				return err
+			}, func(err error) {
+				t.Errorf("cleanup metrics fixtures for %q: %v", tsName, err)
+			})
+		}
+	})
+}
+
+func runFixtureCleanup(cleanup func() error, report func(error)) {
+	if err := cleanup(); err != nil {
+		report(err)
+	}
+}
+
+func TestRunFixtureCleanupReportsFailure(t *testing.T) {
+	var reported error
+	runFixtureCleanup(func() error { return sql.ErrNoRows }, func(err error) { reported = err })
+	require.ErrorIs(t, reported, sql.ErrNoRows)
+}
 
 // TestMetricsFilterV2_ProfitPercent tests filtering by ProfitPercent
 func TestMetricsFilterV2_ProfitPercent(t *testing.T) {
@@ -54,35 +99,30 @@ func TestMetricsFilterV2_ProfitPercent(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			db, err := sql.Open("postgres", testdb.URL(t))
-			if err != nil {
-				t.Skip("TEST_DATABASE_URL not set")
-			}
-			if err := db.Ping(); err != nil {
-				t.Skip("database not available")
-			}
-			defer db.Close()
+			db := openMetricsTestDB(t)
 
 			store := NewStore(db)
 			execs := NewExecutionStore(db)
 			ctx := context.Background()
 
-			uniqueSuffix := time.Now().UnixNano()
-			tsName := fmt.Sprintf("ProfitPercent_%d", uniqueSuffix)
+			tsName := "Metrics_" + testFixtureInvocationPrefix(t)
+			cleanupMetricsTestExecutions(t, db, tsName)
 
 			// Создаём тестовые данные
 			testData := []float64{15.0, 8.0, 2.0, -5.0, 25.0}
 			for i, profit := range testData {
 				exec := &TradingSystemExecution{
 					TSName:         tsName,
-					IdempotencyKey: fmt.Sprintf("test_%d_%d", uniqueSuffix, i),
+					IdempotencyKey: fmt.Sprintf("%s_test_%d", testFixtureInvocationPrefix(t), i),
 					FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 					ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 				}
-				createdExec, _ := execs.CreateExecution(ctx, exec)
-				store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
+				createdExec, err := execs.CreateExecution(ctx, exec)
+				require.NoError(t, err)
+				require.NotNil(t, createdExec)
+				require.NoError(t, store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
 					ProfitPercent: profit,
-				})
+				}))
 			}
 
 			var reports []*GeneralReport
@@ -146,35 +186,30 @@ func TestMetricsFilterV2_AnnualReturn(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			db, err := sql.Open("postgres", testdb.URL(t))
-			if err != nil {
-				t.Skip("TEST_DATABASE_URL not set")
-			}
-			if err := db.Ping(); err != nil {
-				t.Skip("database not available")
-			}
-			defer db.Close()
+			db := openMetricsTestDB(t)
 
 			store := NewStore(db)
 			execs := NewExecutionStore(db)
 			ctx := context.Background()
 
-			uniqueSuffix := time.Now().UnixNano()
-			tsName := fmt.Sprintf("AnnualReturn_%d", uniqueSuffix)
+			tsName := "Metrics_" + testFixtureInvocationPrefix(t)
+			cleanupMetricsTestExecutions(t, db, tsName)
 
 			// annualReturn: 18.5, 10.0, 2.5, -6.0, 30.0
 			testData := []float64{18.5, 10.0, 2.5, -6.0, 30.0}
 			for i, val := range testData {
 				exec := &TradingSystemExecution{
 					TSName:         tsName,
-					IdempotencyKey: fmt.Sprintf("test_%d_%d", uniqueSuffix, i),
+					IdempotencyKey: fmt.Sprintf("%s_test_%d", testFixtureInvocationPrefix(t), i),
 					FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 					ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 				}
-				createdExec, _ := execs.CreateExecution(ctx, exec)
-				store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
+				createdExec, err := execs.CreateExecution(ctx, exec)
+				require.NoError(t, err)
+				require.NotNil(t, createdExec)
+				require.NoError(t, store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
 					AnnualReturn: val,
-				})
+				}))
 			}
 
 			reports, _, _ := store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
@@ -225,35 +260,30 @@ func TestMetricsFilterV2_AvgProfitPercent(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			db, err := sql.Open("postgres", testdb.URL(t))
-			if err != nil {
-				t.Skip("TEST_DATABASE_URL not set")
-			}
-			if err := db.Ping(); err != nil {
-				t.Skip("database not available")
-			}
-			defer db.Close()
+			db := openMetricsTestDB(t)
 
 			store := NewStore(db)
 			execs := NewExecutionStore(db)
 			ctx := context.Background()
 
-			uniqueSuffix := time.Now().UnixNano()
-			tsName := fmt.Sprintf("AvgProfitPercent_%d", uniqueSuffix)
+			tsName := "Metrics_" + testFixtureInvocationPrefix(t)
+			cleanupMetricsTestExecutions(t, db, tsName)
 
 			// avgProfitPercent: 0.8, 0.4, 0.1, -0.2, 1.5
 			testData := []float64{0.8, 0.4, 0.1, -0.2, 1.5}
 			for i, val := range testData {
 				exec := &TradingSystemExecution{
 					TSName:         tsName,
-					IdempotencyKey: fmt.Sprintf("test_%d_%d", uniqueSuffix, i),
+					IdempotencyKey: fmt.Sprintf("%s_test_%d", testFixtureInvocationPrefix(t), i),
 					FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 					ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 				}
-				createdExec, _ := execs.CreateExecution(ctx, exec)
-				store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
+				createdExec, err := execs.CreateExecution(ctx, exec)
+				require.NoError(t, err)
+				require.NotNil(t, createdExec)
+				require.NoError(t, store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
 					AvgProfitPercent: val,
-				})
+				}))
 			}
 
 			reports, _, _ := store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
@@ -310,35 +340,30 @@ func TestMetricsFilterV2_DealCount(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			db, err := sql.Open("postgres", testdb.URL(t))
-			if err != nil {
-				t.Skip("TEST_DATABASE_URL not set")
-			}
-			if err := db.Ping(); err != nil {
-				t.Skip("database not available")
-			}
-			defer db.Close()
+			db := openMetricsTestDB(t)
 
 			store := NewStore(db)
 			execs := NewExecutionStore(db)
 			ctx := context.Background()
 
-			uniqueSuffix := time.Now().UnixNano()
-			tsName := fmt.Sprintf("DealCount_%d", uniqueSuffix)
+			tsName := "Metrics_" + testFixtureInvocationPrefix(t)
+			cleanupMetricsTestExecutions(t, db, tsName)
 
 			// dealCount: 96, 50, 30, 20, 150
 			testData := []int{96, 50, 30, 20, 150}
 			for i, val := range testData {
 				exec := &TradingSystemExecution{
 					TSName:         tsName,
-					IdempotencyKey: fmt.Sprintf("test_%d_%d", uniqueSuffix, i),
+					IdempotencyKey: fmt.Sprintf("%s_test_%d", testFixtureInvocationPrefix(t), i),
 					FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 					ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 				}
-				createdExec, _ := execs.CreateExecution(ctx, exec)
-				store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
+				createdExec, err := execs.CreateExecution(ctx, exec)
+				require.NoError(t, err)
+				require.NotNil(t, createdExec)
+				require.NoError(t, store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
 					DealCount: val,
-				})
+				}))
 			}
 
 			var reports []*GeneralReport
@@ -401,35 +426,30 @@ func TestMetricsFilterV2_ProfitFactor(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			db, err := sql.Open("postgres", testdb.URL(t))
-			if err != nil {
-				t.Skip("TEST_DATABASE_URL not set")
-			}
-			if err := db.Ping(); err != nil {
-				t.Skip("database not available")
-			}
-			defer db.Close()
+			db := openMetricsTestDB(t)
 
 			store := NewStore(db)
 			execs := NewExecutionStore(db)
 			ctx := context.Background()
 
-			uniqueSuffix := time.Now().UnixNano()
-			tsName := fmt.Sprintf("ProfitFactor_%d", uniqueSuffix)
+			tsName := "Metrics_" + testFixtureInvocationPrefix(t)
+			cleanupMetricsTestExecutions(t, db, tsName)
 
 			// profitFactor: 1.03, 1.5, 0.8, 0.6, 2.5
 			testData := []float64{1.03, 1.5, 0.8, 0.6, 2.5}
 			for i, val := range testData {
 				exec := &TradingSystemExecution{
 					TSName:         tsName,
-					IdempotencyKey: fmt.Sprintf("test_%d_%d", uniqueSuffix, i),
+					IdempotencyKey: fmt.Sprintf("%s_test_%d", testFixtureInvocationPrefix(t), i),
 					FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 					ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 				}
-				createdExec, _ := execs.CreateExecution(ctx, exec)
-				store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
+				createdExec, err := execs.CreateExecution(ctx, exec)
+				require.NoError(t, err)
+				require.NotNil(t, createdExec)
+				require.NoError(t, store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
 					ProfitFactor: val,
-				})
+				}))
 			}
 
 			var reports []*GeneralReport
@@ -492,35 +512,30 @@ func TestMetricsFilterV2_RecoveryFactor(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			db, err := sql.Open("postgres", testdb.URL(t))
-			if err != nil {
-				t.Skip("TEST_DATABASE_URL not set")
-			}
-			if err := db.Ping(); err != nil {
-				t.Skip("database not available")
-			}
-			defer db.Close()
+			db := openMetricsTestDB(t)
 
 			store := NewStore(db)
 			execs := NewExecutionStore(db)
 			ctx := context.Background()
 
-			uniqueSuffix := time.Now().UnixNano()
-			tsName := fmt.Sprintf("RecoveryFactor_%d", uniqueSuffix)
+			tsName := "Metrics_" + testFixtureInvocationPrefix(t)
+			cleanupMetricsTestExecutions(t, db, tsName)
 
 			// recoveryFactor: 0.15, 1.2, 0.5, -0.8, 3.0
 			testData := []float64{0.15, 1.2, 0.5, -0.8, 3.0}
 			for i, val := range testData {
 				exec := &TradingSystemExecution{
 					TSName:         tsName,
-					IdempotencyKey: fmt.Sprintf("test_%d_%d", uniqueSuffix, i),
+					IdempotencyKey: fmt.Sprintf("%s_test_%d", testFixtureInvocationPrefix(t), i),
 					FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 					ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 				}
-				createdExec, _ := execs.CreateExecution(ctx, exec)
-				store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
+				createdExec, err := execs.CreateExecution(ctx, exec)
+				require.NoError(t, err)
+				require.NotNil(t, createdExec)
+				require.NoError(t, store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
 					RecoveryFactor: val,
-				})
+				}))
 			}
 
 			reports, _, _ := store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
@@ -571,35 +586,30 @@ func TestMetricsFilterV2_MaxDrawdownPercent(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			db, err := sql.Open("postgres", testdb.URL(t))
-			if err != nil {
-				t.Skip("TEST_DATABASE_URL not set")
-			}
-			if err := db.Ping(); err != nil {
-				t.Skip("database not available")
-			}
-			defer db.Close()
+			db := openMetricsTestDB(t)
 
 			store := NewStore(db)
 			execs := NewExecutionStore(db)
 			ctx := context.Background()
 
-			uniqueSuffix := time.Now().UnixNano()
-			tsName := fmt.Sprintf("MaxDrawdownPercent_%d", uniqueSuffix)
+			tsName := "Metrics_" + testFixtureInvocationPrefix(t)
+			cleanupMetricsTestExecutions(t, db, tsName)
 
 			// maxDrawdownPercent: 5.25, 3.5, 8.0, 12.0, 4.0
 			testData := []float64{5.25, 3.5, 8.0, 12.0, 4.0}
 			for i, val := range testData {
 				exec := &TradingSystemExecution{
 					TSName:         tsName,
-					IdempotencyKey: fmt.Sprintf("test_%d_%d", uniqueSuffix, i),
+					IdempotencyKey: fmt.Sprintf("%s_test_%d", testFixtureInvocationPrefix(t), i),
 					FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 					ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 				}
-				createdExec, _ := execs.CreateExecution(ctx, exec)
-				store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
+				createdExec, err := execs.CreateExecution(ctx, exec)
+				require.NoError(t, err)
+				require.NotNil(t, createdExec)
+				require.NoError(t, store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
 					MaxDrawdownPercent: val,
-				})
+				}))
 			}
 
 			reports, _, _ := store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
@@ -650,35 +660,30 @@ func TestMetricsFilterV2_FixedMaxDrawdownPercent(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			db, err := sql.Open("postgres", testdb.URL(t))
-			if err != nil {
-				t.Skip("TEST_DATABASE_URL not set")
-			}
-			if err := db.Ping(); err != nil {
-				t.Skip("database not available")
-			}
-			defer db.Close()
+			db := openMetricsTestDB(t)
 
 			store := NewStore(db)
 			execs := NewExecutionStore(db)
 			ctx := context.Background()
 
-			uniqueSuffix := time.Now().UnixNano()
-			tsName := fmt.Sprintf("FixedMaxDrawdown_%d", uniqueSuffix)
+			tsName := "Metrics_" + testFixtureInvocationPrefix(t)
+			cleanupMetricsTestExecutions(t, db, tsName)
 
 			// fixedMaxDrawdownPercent: 1.83, 1.0, 2.5, 4.0, 0.8
 			testData := []float64{1.83, 1.0, 2.5, 4.0, 0.8}
 			for i, val := range testData {
 				exec := &TradingSystemExecution{
 					TSName:         tsName,
-					IdempotencyKey: fmt.Sprintf("test_%d_%d", uniqueSuffix, i),
+					IdempotencyKey: fmt.Sprintf("%s_test_%d", testFixtureInvocationPrefix(t), i),
 					FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 					ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 				}
-				createdExec, _ := execs.CreateExecution(ctx, exec)
-				store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
+				createdExec, err := execs.CreateExecution(ctx, exec)
+				require.NoError(t, err)
+				require.NotNil(t, createdExec)
+				require.NoError(t, store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
 					FixedMaxDrawdownPercent: val,
-				})
+				}))
 			}
 
 			reports, _, _ := store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
@@ -729,35 +734,30 @@ func TestMetricsFilterV2_MaxDrawdownPeriodDays(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			db, err := sql.Open("postgres", testdb.URL(t))
-			if err != nil {
-				t.Skip("TEST_DATABASE_URL not set")
-			}
-			if err := db.Ping(); err != nil {
-				t.Skip("database not available")
-			}
-			defer db.Close()
+			db := openMetricsTestDB(t)
 
 			store := NewStore(db)
 			execs := NewExecutionStore(db)
 			ctx := context.Background()
 
-			uniqueSuffix := time.Now().UnixNano()
-			tsName := fmt.Sprintf("MaxDrawdownPeriod_%d", uniqueSuffix)
+			tsName := "Metrics_" + testFixtureInvocationPrefix(t)
+			cleanupMetricsTestExecutions(t, db, tsName)
 
 			// maxDrawdownPeriodDays: 111, 50, 200, 300, 40
 			testData := []int{111, 50, 200, 300, 40}
 			for i, val := range testData {
 				exec := &TradingSystemExecution{
 					TSName:         tsName,
-					IdempotencyKey: fmt.Sprintf("test_%d_%d", uniqueSuffix, i),
+					IdempotencyKey: fmt.Sprintf("%s_test_%d", testFixtureInvocationPrefix(t), i),
 					FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 					ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 				}
-				createdExec, _ := execs.CreateExecution(ctx, exec)
-				store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
+				createdExec, err := execs.CreateExecution(ctx, exec)
+				require.NoError(t, err)
+				require.NotNil(t, createdExec)
+				require.NoError(t, store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
 					MaxDrawdownPeriodDays: val,
-				})
+				}))
 			}
 
 			reports, _, _ := store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
@@ -774,21 +774,14 @@ func TestMetricsFilterV2_MaxDrawdownPeriodDays(t *testing.T) {
 
 // TestMetricsFilterV2_CombinedFilters tests combined metric filters
 func TestMetricsFilterV2_CombinedFilters(t *testing.T) {
-	db, err := sql.Open("postgres", testdb.URL(t))
-	if err != nil {
-		t.Skip("TEST_DATABASE_URL not set")
-	}
-	if err := db.Ping(); err != nil {
-		t.Skip("database not available")
-	}
-	defer db.Close()
+	db := openMetricsTestDB(t)
 
 	store := NewStore(db)
 	execs := NewExecutionStore(db)
 	ctx := context.Background()
 
-	uniqueSuffix := time.Now().UnixNano()
-	tsName := fmt.Sprintf("Combined_%d", uniqueSuffix)
+	tsName := "Metrics_" + testFixtureInvocationPrefix(t)
+	cleanupMetricsTestExecutions(t, db, tsName)
 
 	// Создаём 5 отчётов с разными метриками:
 	// profitPercent, annualReturn, profitFactor, maxDrawdownPercent
@@ -814,17 +807,19 @@ func TestMetricsFilterV2_CombinedFilters(t *testing.T) {
 	for i, td := range testData {
 		exec := &TradingSystemExecution{
 			TSName:         tsName,
-			IdempotencyKey: fmt.Sprintf("test_%d_%d", uniqueSuffix, i),
+			IdempotencyKey: fmt.Sprintf("%s_test_%d", testFixtureInvocationPrefix(t), i),
 			FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 			ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 		}
-		createdExec, _ := execs.CreateExecution(ctx, exec)
-		store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
+		createdExec, err := execs.CreateExecution(ctx, exec)
+		require.NoError(t, err)
+		require.NotNil(t, createdExec)
+		require.NoError(t, store.Reports.SaveGeneralReport(ctx, createdExec.ID, &GeneralReportData{
 			ProfitPercent:      td.profitPercent,
 			AnnualReturn:       td.annualReturn,
 			ProfitFactor:       td.profitFactor,
 			MaxDrawdownPercent: td.maxDrawdownPercent,
-		})
+		}))
 	}
 
 	// Тест 1: ProfitFactor >= 1.0 AND RecoveryFactor >= 1.0

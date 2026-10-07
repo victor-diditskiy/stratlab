@@ -24,13 +24,15 @@ func setupExecutionTestDB(t *testing.T) (*sql.DB, func()) {
 
 	err = db.Ping()
 	require.NoError(t, err, "Failed to ping test database")
+	prefix := testFixturePrefix(t)
 
 	cleanup := func() {
-		_, err := db.Exec("DELETE FROM trading_system_executions")
-		if err != nil {
-			t.Logf("Warning: Failed to delete executions: %v", err)
+		if _, err := db.Exec("DELETE FROM trading_system_executions WHERE idempotency_key LIKE $1", prefix+"%"); err != nil {
+			t.Errorf("cleanup test executions: %v", err)
 		}
-		db.Close()
+		if err := db.Close(); err != nil {
+			t.Errorf("close test database: %v", err)
+		}
 	}
 
 	return db, cleanup
@@ -45,7 +47,7 @@ func TestStore_CreateExecution(t *testing.T) {
 
 	exec := &TradingSystemExecution{
 		TSName:         "Momentum",
-		IdempotencyKey: "test_key_001",
+		IdempotencyKey: testFixturePrefix(t) + "_001",
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 		TotalDeals:     0,
@@ -68,7 +70,7 @@ func TestStore_GetExecutionByIdempotencyKey(t *testing.T) {
 	// Create execution first
 	exec := &TradingSystemExecution{
 		TSName:         "Momentum",
-		IdempotencyKey: "test_key_002",
+		IdempotencyKey: testFixturePrefix(t) + "_002",
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 	}
@@ -76,7 +78,7 @@ func TestStore_GetExecutionByIdempotencyKey(t *testing.T) {
 	require.NoError(t, err)
 
 	// Get by key
-	found, err := execs.GetExecutionByIdempotencyKey(ctx, exec.TSName, "test_key_002")
+	found, err := execs.GetExecutionByIdempotencyKey(ctx, exec.TSName, exec.IdempotencyKey)
 	require.NoError(t, err)
 	assert.NotNil(t, found)
 	assert.Equal(t, "Momentum", found.TSName)
@@ -97,7 +99,7 @@ func TestStore_UpdateExecution(t *testing.T) {
 	// Create execution
 	exec := &TradingSystemExecution{
 		TSName:         "Momentum",
-		IdempotencyKey: "test_key_003",
+		IdempotencyKey: testFixturePrefix(t) + "_003",
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 	}
@@ -128,7 +130,7 @@ func TestStore_GetExecutionByID(t *testing.T) {
 	// Create execution
 	exec := &TradingSystemExecution{
 		TSName:         "DivFarming",
-		IdempotencyKey: "test_key_004",
+		IdempotencyKey: testFixturePrefix(t) + "_004",
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
 	}

@@ -12,7 +12,41 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/testdb"
 )
 
+func TestBuildTradingDates_Empty(t *testing.T) {
+	result := buildTradingDates(nil)
+	require.Empty(t, result.DatesList)
+	require.NotNil(t, result.DatesMap)
+	require.Empty(t, result.DatesMap)
+}
+
+func requireTradingDatesPresent(t *testing.T, got *TradingDates, expected []time.Time) {
+	t.Helper()
+	for _, date := range expected {
+		key := date.Format("2006-01-02")
+		_, ok := got.DatesMap[key]
+		require.True(t, ok, "missing test date %s", key)
+	}
+}
+
+func filterTradingDateValues(dates []time.Time, from, to *time.Time) []time.Time {
+	filtered := make([]time.Time, 0, len(dates))
+	for _, date := range dates {
+		if from != nil && date.Before(*from) {
+			continue
+		}
+		if to != nil && date.After(*to) {
+			continue
+		}
+		filtered = append(filtered, date)
+	}
+	return filtered
+}
+
 func setupTradingDatesTestDB(t *testing.T) *sql.DB {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("skipping integration test in short mode")
+	}
 	dsn := testdb.URL(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
 
 	db, err := sql.Open("postgres", dsn)
@@ -20,22 +54,18 @@ func setupTradingDatesTestDB(t *testing.T) *sql.DB {
 
 	err = db.Ping()
 	require.NoError(t, err, "Failed to ping test database")
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close test database: %v", err)
+		}
+	})
 
 	return db
 }
 
 func TestGetTradingDates_Integration(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Пропуск интеграционного теста в коротком режиме")
-	}
-
 	ctx := context.Background()
 	db := setupTradingDatesTestDB(t)
-	defer db.Close()
-
-	// Очистка таблицы перед тестом
-	_, err := db.ExecContext(ctx, "TRUNCATE TABLE trading_dates CASCADE")
-	require.NoError(t, err, "failed to truncate table")
 
 	storeInstance := NewTradingDateStore(db)
 
@@ -49,18 +79,14 @@ func TestGetTradingDates_Integration(t *testing.T) {
 			now.AddDate(0, 0, -2),
 		}
 
-		for _, d := range testDates {
-			_, err := db.ExecContext(ctx,
-				"INSERT INTO trading_dates (date, string_date) VALUES ($1, $2)",
-				d, d.Format("2006-01-02"))
-			require.NoError(t, err, "failed to insert date")
-		}
+		err := storeInstance.AddTradingDates(ctx, testDates)
+		require.NoError(t, err, "failed to insert date fixtures")
 
 		result, err := storeInstance.GetTradingDates(ctx)
 		require.NoError(t, err, "GetTradingDates failed")
 
 		// Проверяем, что список отсортирован
-		require.Equal(t, 3, len(result.DatesList), "expected 3 dates")
+		requireTradingDatesPresent(t, result, testDates)
 
 		for i := 1; i < len(result.DatesList); i++ {
 			if result.DatesList[i-1].After(result.DatesList[i]) {
@@ -77,40 +103,20 @@ func TestGetTradingDates_Integration(t *testing.T) {
 		}
 	})
 
-	// AC-EDGE.2: Пустая таблица trading_dates (первый запуск)
-	t.Run("AC-EDGE.2 empty table returns empty result", func(t *testing.T) {
-		_, err := db.ExecContext(ctx, "TRUNCATE TABLE trading_dates CASCADE")
-		require.NoError(t, err, "failed to truncate table")
-
-		result, err := storeInstance.GetTradingDates(ctx)
-		require.NoError(t, err, "GetTradingDates failed")
-
-		require.Equal(t, 0, len(result.DatesList), "expected empty list")
-		require.Equal(t, 0, len(result.DatesMap), "expected empty map")
-	})
 }
 
 func TestAddTradingDates_Integration(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Пропуск интеграционного теста в коротком режиме")
-	}
-
 	ctx := context.Background()
 	db := setupTradingDatesTestDB(t)
-	defer db.Close()
-
-	// Очистка таблицы перед тестом
-	_, err := db.ExecContext(ctx, "TRUNCATE TABLE trading_dates CASCADE")
-	require.NoError(t, err, "failed to truncate table")
 
 	storeInstance := NewTradingDateStore(db)
 
 	// AC-HAPPY.1: Добавление торговых дат из price_candles (тестируем через интерфейс)
 	t.Run("AC-HAPPY.1 adds trading dates", func(t *testing.T) {
 		testDates := []time.Time{
-			time.Date(2024, 1, 15, 0, 0, 0, 0, time.UTC),
-			time.Date(2024, 1, 16, 0, 0, 0, 0, time.UTC),
-			time.Date(2024, 1, 17, 0, 0, 0, 0, time.UTC),
+			time.Date(2098, 1, 15, 0, 0, 0, 0, time.UTC),
+			time.Date(2098, 1, 16, 0, 0, 0, 0, time.UTC),
+			time.Date(2098, 1, 17, 0, 0, 0, 0, time.UTC),
 		}
 
 		err := storeInstance.AddTradingDates(ctx, testDates)
@@ -120,22 +126,18 @@ func TestAddTradingDates_Integration(t *testing.T) {
 		result, err := storeInstance.GetTradingDates(ctx)
 		require.NoError(t, err, "GetTradingDates failed")
 
-		require.Equal(t, 3, len(result.DatesList), "expected 3 dates")
+		requireTradingDatesPresent(t, result, testDates)
 	})
 
 	// AC-HAPPY.3: Idempotency - повторный вызов не создаёт дубликаты
 	t.Run("AC-HAPPY.3 no duplicates on repeated call", func(t *testing.T) {
-		// Очистка перед тестом
-		_, err := db.ExecContext(ctx, "TRUNCATE TABLE trading_dates CASCADE")
-		require.NoError(t, err, "failed to truncate table")
-
 		testDates := []time.Time{
-			time.Date(2024, 2, 1, 0, 0, 0, 0, time.UTC),
-			time.Date(2024, 2, 2, 0, 0, 0, 0, time.UTC),
+			time.Date(2098, 2, 1, 0, 0, 0, 0, time.UTC),
+			time.Date(2098, 2, 2, 0, 0, 0, 0, time.UTC),
 		}
 
 		// Первый вызов
-		err = storeInstance.AddTradingDates(ctx, testDates)
+		err := storeInstance.AddTradingDates(ctx, testDates)
 		require.NoError(t, err, "first AddTradingDates failed")
 
 		// Повторный вызов с теми же датами
@@ -143,7 +145,8 @@ func TestAddTradingDates_Integration(t *testing.T) {
 		require.NoError(t, err, "second AddTradingDates failed")
 
 		// Проверяем, что дубликатов нет
-		result, err := storeInstance.GetTradingDates(ctx)
+		from, to := testDates[0], testDates[1]
+		result, err := storeInstance.GetTradingDatesFiltered(ctx, TradingDatesFilter{From: &from, To: &to})
 		require.NoError(t, err, "GetTradingDates failed")
 
 		require.Equal(t, 2, len(result.DatesList), "expected 2 dates, no duplicates")
@@ -151,7 +154,7 @@ func TestAddTradingDates_Integration(t *testing.T) {
 
 	// AC-HAPPY.4: Сохранение даты в двух форматах
 	t.Run("AC-HAPPY.4 saves in both date and string_date formats", func(t *testing.T) {
-		testDate := time.Date(2024, 3, 1, 0, 0, 0, 0, time.UTC)
+		testDate := time.Date(2098, 3, 1, 0, 0, 0, 0, time.UTC)
 
 		err := storeInstance.AddTradingDates(ctx, []time.Time{testDate})
 		require.NoError(t, err, "AddTradingDates failed")
@@ -163,7 +166,7 @@ func TestAddTradingDates_Integration(t *testing.T) {
 			Scan(&stringDate)
 		require.NoError(t, err, "failed to get string_date")
 
-		require.Equal(t, "2024-03-01", stringDate, "string_date should be yyyy-mm-dd format")
+		require.Equal(t, "2098-03-01", stringDate, "string_date should be yyyy-mm-dd format")
 	})
 
 	// AC-EDGE.1: Пустой слайс дат
@@ -174,71 +177,64 @@ func TestAddTradingDates_Integration(t *testing.T) {
 }
 
 func TestGetTradingDatesFiltered_Integration(t *testing.T) {
-	if testing.Short() {
-		t.Skip("Пропуск интеграционного теста в коротком режиме")
-	}
-
 	ctx := context.Background()
 	db := setupTradingDatesTestDB(t)
-	defer db.Close()
-
-	// Очистка таблицы перед тестом
-	_, err := db.ExecContext(ctx, "TRUNCATE TABLE trading_dates CASCADE")
-	require.NoError(t, err, "failed to truncate table")
 
 	storeInstance := NewTradingDateStore(db)
 
-	// Добавляем тестовые даты: Jan 1-10, 2024
+	// Даты лежат в отдельном будущем диапазоне и сохраняются в общей test DB.
 	dates := make([]time.Time, 0, 10)
 	for i := 1; i <= 10; i++ {
-		dates = append(dates, time.Date(2024, 1, i, 0, 0, 0, 0, time.UTC))
+		dates = append(dates, time.Date(2099, 1, i, 0, 0, 0, 0, time.UTC))
 	}
 
-	err = storeInstance.AddTradingDates(ctx, dates)
+	err := storeInstance.AddTradingDates(ctx, dates)
 	require.NoError(t, err, "AddTradingDates failed")
+
+	allDates, err := storeInstance.GetTradingDatesFiltered(ctx, TradingDatesFilter{})
+	require.NoError(t, err, "GetTradingDatesFiltered without filter failed")
 
 	t.Run("no filter returns all dates", func(t *testing.T) {
 		result, err := storeInstance.GetTradingDatesFiltered(ctx, TradingDatesFilter{})
 		require.NoError(t, err, "GetTradingDatesFiltered failed")
 
-		require.Equal(t, 10, len(result.DatesList), "expected 10 dates")
-		require.Equal(t, 10, len(result.DatesMap), "expected 10 dates in map")
+		requireTradingDatesPresent(t, result, dates)
 	})
 
 	t.Run("filter from date", func(t *testing.T) {
-		from := time.Date(2024, 1, 5, 0, 0, 0, 0, time.UTC)
+		from := time.Date(2099, 1, 5, 0, 0, 0, 0, time.UTC)
 		result, err := storeInstance.GetTradingDatesFiltered(ctx, TradingDatesFilter{From: &from})
 		require.NoError(t, err, "GetTradingDatesFiltered failed")
 
-		require.Equal(t, 6, len(result.DatesList), "expected 6 dates (Jan 5-10)")
+		require.Equal(t, filterTradingDateValues(allDates.DatesList, &from, nil), result.DatesList)
 
-		expectedFirst := time.Date(2024, 1, 5, 0, 0, 0, 0, time.UTC)
+		expectedFirst := time.Date(2099, 1, 5, 0, 0, 0, 0, time.UTC)
 		require.True(t, result.DatesList[0].Equal(expectedFirst),
 			"first date = %v, want %v", result.DatesList[0], expectedFirst)
 	})
 
 	t.Run("filter to date", func(t *testing.T) {
-		to := time.Date(2024, 1, 5, 0, 0, 0, 0, time.UTC)
+		to := time.Date(2099, 1, 5, 0, 0, 0, 0, time.UTC)
 		result, err := storeInstance.GetTradingDatesFiltered(ctx, TradingDatesFilter{To: &to})
 		require.NoError(t, err, "GetTradingDatesFiltered failed")
 
-		require.Equal(t, 5, len(result.DatesList), "expected 5 dates (Jan 1-5)")
+		require.Equal(t, filterTradingDateValues(allDates.DatesList, nil, &to), result.DatesList)
 
-		expectedLast := time.Date(2024, 1, 5, 0, 0, 0, 0, time.UTC)
+		expectedLast := time.Date(2099, 1, 5, 0, 0, 0, 0, time.UTC)
 		require.True(t, result.DatesList[len(result.DatesList)-1].Equal(expectedLast),
 			"last date = %v, want %v", result.DatesList[len(result.DatesList)-1], expectedLast)
 	})
 
 	t.Run("filter from and to together", func(t *testing.T) {
-		from := time.Date(2024, 1, 3, 0, 0, 0, 0, time.UTC)
-		to := time.Date(2024, 1, 7, 0, 0, 0, 0, time.UTC)
+		from := time.Date(2099, 1, 3, 0, 0, 0, 0, time.UTC)
+		to := time.Date(2099, 1, 7, 0, 0, 0, 0, time.UTC)
 		result, err := storeInstance.GetTradingDatesFiltered(ctx, TradingDatesFilter{From: &from, To: &to})
 		require.NoError(t, err, "GetTradingDatesFiltered failed")
 
-		require.Equal(t, 5, len(result.DatesList), "expected 5 dates (Jan 3-7)")
+		require.Equal(t, filterTradingDateValues(allDates.DatesList, &from, &to), result.DatesList)
 
-		expectedFirst := time.Date(2024, 1, 3, 0, 0, 0, 0, time.UTC)
-		expectedLast := time.Date(2024, 1, 7, 0, 0, 0, 0, time.UTC)
+		expectedFirst := time.Date(2099, 1, 3, 0, 0, 0, 0, time.UTC)
+		expectedLast := time.Date(2099, 1, 7, 0, 0, 0, 0, time.UTC)
 		require.True(t, result.DatesList[0].Equal(expectedFirst),
 			"first date = %v, want %v", result.DatesList[0], expectedFirst)
 		require.True(t, result.DatesList[len(result.DatesList)-1].Equal(expectedLast),
@@ -246,7 +242,7 @@ func TestGetTradingDatesFiltered_Integration(t *testing.T) {
 	})
 
 	t.Run("empty result for out-of-range from", func(t *testing.T) {
-		from := time.Date(2024, 2, 1, 0, 0, 0, 0, time.UTC)
+		from := time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)
 		result, err := storeInstance.GetTradingDatesFiltered(ctx, TradingDatesFilter{From: &from})
 		require.NoError(t, err, "GetTradingDatesFiltered failed")
 

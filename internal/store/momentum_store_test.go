@@ -12,20 +12,21 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/testdb"
 )
 
-// Test fixtures for momentum tests
-var (
-	testMomentumSecurities = []struct {
-		id        int64
-		tradeCode string
-		isin      string
-		fullName  string
-	}{
-		{id: 201, tradeCode: "AAPL", isin: US0378331005, fullName: "Apple Inc."},
-		{id: 202, tradeCode: "MSFT", isin: US5949181045, fullName: "Microsoft Corp."},
-		{id: 203, tradeCode: "GOOGL", isin: US02079K3059, fullName: "Alphabet Inc."},
-		{id: 204, tradeCode: "TSLA", isin: US88160R1014, fullName: "Tesla Inc."},
+type momentumSecurityFixture struct {
+	tradeCode string
+	isin      string
+	fullName  string
+}
+
+func momentumFixtures(t testing.TB) []momentumSecurityFixture {
+	t.Helper()
+	return []momentumSecurityFixture{
+		{tradeCode: testFixtureTicker(t, "A"), isin: US0378331005, fullName: "Fixture Apple"},
+		{tradeCode: testFixtureTicker(t, "M"), isin: US5949181045, fullName: "Fixture Microsoft"},
+		{tradeCode: testFixtureTicker(t, "G"), isin: US02079K3059, fullName: "Fixture Alphabet"},
+		{tradeCode: testFixtureTicker(t, "T"), isin: US88160R1014, fullName: "Fixture Tesla"},
 	}
-)
+}
 
 // For securities that don't exist in the main test fixtures
 const (
@@ -51,21 +52,31 @@ func setupMomentumTestDB(t *testing.T) (*sql.DB, func()) {
 	err = db.Ping()
 	require.NoError(t, err, "Failed to ping test database")
 
-	// Insert test securities
-	for _, sec := range testMomentumSecurities {
+	fixtures := momentumFixtures(t)
+	for _, sec := range fixtures {
 		_, err := db.Exec(`
             INSERT INTO securities (id, trade_code, isin, emitent_full_name, list_section, npp, supertype, instrument_type, instrument_category, registry_number, nominal, currency, issue_amount)
-            VALUES ($1, $2, $3, $4, 'q', 1, 'stock', 'share', 'common', '1-00000000-A', 1, 'RUB', 1000000)
-            ON CONFLICT (id) DO NOTHING
-        `, sec.id, sec.tradeCode, sec.isin, sec.fullName)
+            VALUES (nextval('securities_id_seq'), $1, $2, $3, 'q', 1, 'stock', 'share', 'common', '1-00000000-A', 1, 'RUB', 1000000)
+        `, sec.tradeCode, sec.isin, sec.fullName)
 		require.NoError(t, err, "Failed to insert test security")
 	}
 
 	// Cleanup function
 	cleanup := func() {
-		_, _ = db.Exec("DELETE FROM public.momentums WHERE ticker IN ('AAPL', 'MSFT', 'GOOGL', 'TSLA')")
-		_, _ = db.Exec("DELETE FROM public.sma WHERE ticker IN ('AAPL', 'MSFT', 'GOOGL', 'TSLA')")
-		db.Close()
+		for _, fixture := range fixtures {
+			if _, err := db.Exec("DELETE FROM public.momentums WHERE ticker = $1", fixture.tradeCode); err != nil {
+				t.Errorf("cleanup momentum fixture %q: %v", fixture.tradeCode, err)
+			}
+			if _, err := db.Exec("DELETE FROM public.sma WHERE ticker = $1", fixture.tradeCode); err != nil {
+				t.Errorf("cleanup SMA fixture %q: %v", fixture.tradeCode, err)
+			}
+			if _, err := db.Exec("DELETE FROM public.securities WHERE trade_code = $1", fixture.tradeCode); err != nil {
+				t.Errorf("cleanup security fixture %q: %v", fixture.tradeCode, err)
+			}
+		}
+		if err := db.Close(); err != nil {
+			t.Errorf("close test database: %v", err)
+		}
 	}
 
 	return db, cleanup
@@ -82,14 +93,14 @@ func TestMomentumStore_SaveMomentumBatch(t *testing.T) {
 	// Данные для сохранения
 	data := []Momentum{
 		{
-			Ticker:   "AAPL",
+			Ticker:   testFixtureTicker(t, "A"),
 			Datetime: time.Date(2024, 1, 15, 0, 0, 0, 0, time.UTC),
 			Date:     "2024-01-15",
 			Ratio:    MomentumRatio5_50,
 			Value:    1.234,
 		},
 		{
-			Ticker:   "AAPL",
+			Ticker:   testFixtureTicker(t, "A"),
 			Datetime: time.Date(2024, 1, 16, 0, 0, 0, 0, time.UTC),
 			Date:     "2024-01-16",
 			Ratio:    MomentumRatio5_50,
@@ -101,7 +112,7 @@ func TestMomentumStore_SaveMomentumBatch(t *testing.T) {
 	require.NoError(t, err)
 
 	// Проверяем, что данные сохранились
-	keys, err := store.GetExistingKeys(ctx, "AAPL")
+	keys, err := store.GetExistingKeys(ctx, testFixtureTicker(t, "A"))
 	require.NoError(t, err)
 	assert.True(t, len(keys) >= 2)
 	assert.True(t, keys["2024-01-15|5/50"])
@@ -118,7 +129,7 @@ func TestMomentumStore_Idempotency(t *testing.T) {
 
 	data := []Momentum{
 		{
-			Ticker:   "MSFT",
+			Ticker:   testFixtureTicker(t, "M"),
 			Datetime: time.Date(2024, 2, 1, 0, 0, 0, 0, time.UTC),
 			Date:     "2024-02-01",
 			Ratio:    MomentumRatio10_100,
@@ -135,7 +146,7 @@ func TestMomentumStore_Idempotency(t *testing.T) {
 	require.NoError(t, err)
 
 	// Проверяем, что запись только одна
-	keys, err := store.GetExistingKeys(ctx, "MSFT")
+	keys, err := store.GetExistingKeys(ctx, testFixtureTicker(t, "M"))
 	require.NoError(t, err)
 	assert.Equal(t, 1, len(keys))
 	assert.True(t, keys["2024-02-01|10/100"])
@@ -152,21 +163,21 @@ func TestMomentumStore_GetExistingKeys(t *testing.T) {
 	// Сохраняем тестовые данные
 	data := []Momentum{
 		{
-			Ticker:   "GOOGL",
+			Ticker:   testFixtureTicker(t, "G"),
 			Datetime: time.Date(2024, 3, 1, 0, 0, 0, 0, time.UTC),
 			Date:     "2024-03-01",
 			Ratio:    MomentumRatio20_200,
 			Value:    0.999,
 		},
 		{
-			Ticker:   "GOOGL",
+			Ticker:   testFixtureTicker(t, "G"),
 			Datetime: time.Date(2024, 3, 2, 0, 0, 0, 0, time.UTC),
 			Date:     "2024-03-02",
 			Ratio:    MomentumRatio20_200,
 			Value:    1.001,
 		},
 		{
-			Ticker:   "GOOGL",
+			Ticker:   testFixtureTicker(t, "G"),
 			Datetime: time.Date(2024, 3, 1, 0, 0, 0, 0, time.UTC),
 			Date:     "2024-03-01",
 			Ratio:    MomentumRatio10_100,
@@ -178,7 +189,7 @@ func TestMomentumStore_GetExistingKeys(t *testing.T) {
 	require.NoError(t, err)
 
 	// Получаем ключи
-	keys, err := store.GetExistingKeys(ctx, "GOOGL")
+	keys, err := store.GetExistingKeys(ctx, testFixtureTicker(t, "G"))
 	require.NoError(t, err)
 
 	// Проверяем ключи
@@ -201,7 +212,7 @@ func TestMomentumStore_EmptyData(t *testing.T) {
 	require.NoError(t, err)
 
 	// Пустой результат для несуществующего тикера
-	keys, err := store.GetExistingKeys(ctx, "NONEXISTENT")
+	keys, err := store.GetExistingKeys(ctx, testFixtureTicker(t, "N"))
 	require.NoError(t, err)
 	assert.Equal(t, 0, len(keys))
 }
@@ -216,32 +227,35 @@ func TestMomentumStore_GetBy_FullFlow(t *testing.T) {
 
 	// Подготовка данных
 	testData := []Momentum{
-		{Ticker: "AAPL", Datetime: time.Date(2024, 1, 15, 0, 0, 0, 0, time.UTC), Date: "2024-01-15", Ratio: MomentumRatio5_50, Value: 1.10},
-		{Ticker: "AAPL", Datetime: time.Date(2024, 1, 16, 0, 0, 0, 0, time.UTC), Date: "2024-01-16", Ratio: MomentumRatio5_50, Value: 1.15},
-		{Ticker: "AAPL", Datetime: time.Date(2024, 1, 15, 0, 0, 0, 0, time.UTC), Date: "2024-01-15", Ratio: MomentumRatio10_100, Value: 1.05},
-		{Ticker: "MSFT", Datetime: time.Date(2024, 1, 15, 0, 0, 0, 0, time.UTC), Date: "2024-01-15", Ratio: MomentumRatio5_50, Value: 1.20},
-		{Ticker: "MSFT", Datetime: time.Date(2024, 1, 16, 0, 0, 0, 0, time.UTC), Date: "2024-01-16", Ratio: MomentumRatio5_50, Value: 1.25},
-		{Ticker: "GOOGL", Datetime: time.Date(2024, 1, 15, 0, 0, 0, 0, time.UTC), Date: "2024-01-15", Ratio: MomentumRatio10_100, Value: 1.30},
+		{Ticker: testFixtureTicker(t, "A"), Datetime: time.Date(2024, 1, 15, 0, 0, 0, 0, time.UTC), Date: "2024-01-15", Ratio: MomentumRatio5_50, Value: 1.10},
+		{Ticker: testFixtureTicker(t, "A"), Datetime: time.Date(2024, 1, 16, 0, 0, 0, 0, time.UTC), Date: "2024-01-16", Ratio: MomentumRatio5_50, Value: 1.15},
+		{Ticker: testFixtureTicker(t, "A"), Datetime: time.Date(2024, 1, 15, 0, 0, 0, 0, time.UTC), Date: "2024-01-15", Ratio: MomentumRatio10_100, Value: 1.05},
+		{Ticker: testFixtureTicker(t, "M"), Datetime: time.Date(2024, 1, 15, 0, 0, 0, 0, time.UTC), Date: "2024-01-15", Ratio: MomentumRatio5_50, Value: 1.20},
+		{Ticker: testFixtureTicker(t, "M"), Datetime: time.Date(2024, 1, 16, 0, 0, 0, 0, time.UTC), Date: "2024-01-16", Ratio: MomentumRatio5_50, Value: 1.25},
+		{Ticker: testFixtureTicker(t, "G"), Datetime: time.Date(2024, 1, 15, 0, 0, 0, 0, time.UTC), Date: "2024-01-15", Ratio: MomentumRatio10_100, Value: 1.30},
 	}
 
 	err := store.SaveMomentumBatch(ctx, testData)
 	require.NoError(t, err)
 
 	// Тест 1: Получить все данные без фильтра
-	allData, err := store.GetBy(ctx, NewMomentumFilter())
+	allData, err := store.GetBy(ctx, NewMomentumFilter().WithTickers([]string{
+		testFixtureTicker(t, "A"), testFixtureTicker(t, "M"), testFixtureTicker(t, "G"),
+	}))
 	require.NoError(t, err)
-	assert.GreaterOrEqual(t, len(allData), 6, "Should get at least 6 records")
+	assert.Len(t, allData, 6, "query is scoped to this test's tickers")
 
 	// Тест 2: Фильтр по тикерам
-	byTickers, err := store.GetBy(ctx, NewMomentumFilter().WithTickers([]string{"AAPL"}))
+	byTickers, err := store.GetBy(ctx, NewMomentumFilter().WithTickers([]string{testFixtureTicker(t, "A")}))
 	require.NoError(t, err)
 	assert.Equal(t, 3, len(byTickers), "AAPL should have 3 records")
 	for _, m := range byTickers {
-		assert.Equal(t, "AAPL", m.Ticker)
+		assert.Equal(t, testFixtureTicker(t, "A"), m.Ticker)
 	}
 
 	// Тест 3: Фильтр по датам
 	byDate, err := store.GetBy(ctx, NewMomentumFilter().
+		WithTickers([]string{testFixtureTicker(t, "A"), testFixtureTicker(t, "M"), testFixtureTicker(t, "G")}).
 		WithDateRange(
 			time.Date(2024, 1, 15, 0, 0, 0, 0, time.UTC),
 			time.Date(2024, 1, 15, 23, 59, 59, 0, time.UTC),
@@ -251,6 +265,7 @@ func TestMomentumStore_GetBy_FullFlow(t *testing.T) {
 
 	// Тест 4: Фильтр по ratio
 	byRatio, err := store.GetBy(ctx, NewMomentumFilter().
+		WithTickers([]string{testFixtureTicker(t, "A"), testFixtureTicker(t, "M"), testFixtureTicker(t, "G")}).
 		WithRatios([]MomentumRatio{MomentumRatio5_50}))
 	require.NoError(t, err)
 	assert.Equal(t, 4, len(byRatio), "Should have 4 records with 5/50 ratio")
@@ -260,13 +275,14 @@ func TestMomentumStore_GetBy_FullFlow(t *testing.T) {
 
 	// Тест 5: Комбинированный фильтр (тикер + ratio)
 	combo, err := store.GetBy(ctx, NewMomentumFilter().
-		WithTickers([]string{"AAPL"}).
+		WithTickers([]string{testFixtureTicker(t, "A")}).
 		WithRatios([]MomentumRatio{MomentumRatio5_50}))
 	require.NoError(t, err)
 	assert.Equal(t, 2, len(combo), "AAPL with 5/50 should have 2 records")
 
 	// Тест 6: Limit и Offset
 	limited, err := store.GetBy(ctx, NewMomentumFilter().
+		WithTickers([]string{testFixtureTicker(t, "A"), testFixtureTicker(t, "M"), testFixtureTicker(t, "G")}).
 		WithRatios([]MomentumRatio{MomentumRatio5_50}).
 		WithLimit(2).
 		WithOffset(1))
@@ -275,7 +291,7 @@ func TestMomentumStore_GetBy_FullFlow(t *testing.T) {
 
 	// Тест 7: Пустой результат
 	empty, err := store.GetBy(ctx, NewMomentumFilter().
-		WithTickers([]string{"NONEXISTENT"}))
+		WithTickers([]string{testFixtureTicker(t, "N")}))
 	require.NoError(t, err)
 	assert.Equal(t, 0, len(empty), "Should return empty for nonexistent ticker")
 }

@@ -9,33 +9,13 @@ import (
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/victor-diditskiy/finam-downloader/internal/testdb"
 )
 
 // Интеграционные тесты трейд-ленты (t-34, task-1.2): вставка/идемпотентность по trade_id (DO NOTHING),
 // выборка по position_id/order_id. Запуск: TEST_DATABASE_URL (только тестовая БД, testdb.URL fail-fast).
 
-// setupTradeTestDB открывает тестовую БД (testdb.URL — fail-fast против shares_analyzer) и очищает
-// finam_trades по роботу в cleanup. Своя установка (не setupRobotInfraTestDB): не сносит robots каскадом.
 func setupTradeTestDB(t *testing.T) (*sql.DB, func()) {
-	t.Helper()
-	if testing.Short() {
-		t.Skip("skipping integration test in short mode")
-	}
-	dsn := testdb.URL(t)
-	db, err := sql.Open("postgres", dsn)
-	require.NoError(t, err, "Failed to connect to test database")
-	require.NoError(t, db.Ping(), "Failed to ping test database")
-
-	// cleanTradeRows удаляет ВСЕ трейды теста. trade_id — глобальный UNIQUE: следы прошлых запусков
-	// (иные robot_id) иначе вызвали бы ложный конфликт DO NOTHING. finam_trades — append-only лента,
-	// на которой строятся эти тесты; иных писателей трейдов в БД нет.
-	cleanup := func() {
-		_, _ = db.Exec(`DELETE FROM finam_trades`)
-		db.Close()
-	}
-	return db, cleanup
+	return setupRobotInfraTestDB(t)
 }
 
 func createTradeParents(t *testing.T, db *sql.DB, ctx context.Context, name string) (*Robot, *FinamPosition) {
@@ -46,7 +26,7 @@ func createTradeParents(t *testing.T, db *sql.DB, ctx context.Context, name stri
 		RobotID: robot.ID, Symbol: "CRU6@RTSX", Side: "BUY", Status: PositionStatusOpen,
 		OpenedAt: time.Now().UTC(), Exchange: "finam",
 	}
-	require.NoError(t, NewPositionStore(db).CreatePosition(ctx, t63TestAccountID, position))
+	require.NoError(t, NewPositionStore(db).CreatePosition(ctx, testAccountID(t), position))
 	return robot, position
 }
 
@@ -67,11 +47,11 @@ func TestTradeStore_Insert_And_FindByPositionID(t *testing.T) {
 		Symbol: "CRU6@RTSX", Side: "BUY", Price: 123.45,
 		Size: decimal.NewFromFloat(2.5), TransactAt: at,
 	}
-	inserted, err := stores.Insert(ctx, t63TestAccountID, tk)
+	inserted, err := stores.Insert(ctx, testAccountID(t), tk)
 	require.NoError(t, err)
 	assert.True(t, inserted, "первая вставка трейда должна пройти")
 
-	got, err := stores.FindByPositionID(ctx, t63TestAccountID, position.ID)
+	got, err := stores.FindByPositionID(ctx, testAccountID(t), position.ID)
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	assert.Equal(t, "tr-1", got[0].TradeID)
@@ -130,14 +110,14 @@ func TestTradeStore_DuplicateTradeID_NoDuplicate(t *testing.T) {
 			Price: 100, Size: decimal.NewFromInt(1), TransactAt: transactAt,
 		}
 	}
-	inserted, err := stores.Insert(ctx, t63TestAccountID, mk())
+	inserted, err := stores.Insert(ctx, testAccountID(t), mk())
 	require.NoError(t, err)
 	assert.True(t, inserted)
-	inserted, err = stores.Insert(ctx, t63TestAccountID, mk())
+	inserted, err = stores.Insert(ctx, testAccountID(t), mk())
 	require.NoError(t, err)
 	assert.False(t, inserted, "повторный trade_id не создаёт дубль (DO NOTHING)")
 
-	got, err := stores.FindByPositionID(ctx, t63TestAccountID, position.ID)
+	got, err := stores.FindByPositionID(ctx, testAccountID(t), position.ID)
 	require.NoError(t, err)
 	assert.Len(t, got, 1, "в позиции одна строка, несмотря на две вставки")
 }

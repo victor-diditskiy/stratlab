@@ -97,7 +97,7 @@ func validateAndConvertOrderState(accID string, st *orders_service.OrderState) (
 	ev := &events.OrderStateEvent{
 		AccountID: accID,
 		OrderID:   st.GetOrderId(),
-		ExecID:    st.GetExecId(), // связка OrderId/ExecId одной заявки (t-42, баг №2): атрибуция по любому ключу
+		ExecID:    st.GetExecId(), // raw operation ID from OrderStream; diagnostics only, not order identity
 		Status:    st.GetStatus(),
 	}
 	if st.GetOrder() != nil {

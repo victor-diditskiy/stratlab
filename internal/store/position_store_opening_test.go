@@ -28,25 +28,25 @@ func TestPositionStore_MarkOpeningIdempotentAndInvalid(t *testing.T) {
 	robot := insertRobot(t, ctx, stores, "pos-opening-idem")
 
 	pos := &FinamPosition{RobotID: robot.ID, Symbol: "CRU6@RTSX", Side: "BUY", Status: PositionStatusDraft, Exchange: "finam"}
-	require.NoError(t, positions.CreatePosition(ctx, t63TestAccountID, pos))
+	require.NoError(t, positions.CreatePosition(ctx, testAccountID(t), pos))
 
-	require.NoError(t, positions.MarkOpeningRef(ctx, t63TestAccountID, pos.ID, t63RefPtr(t63PositionRef(t, db, positions, t63TestAccountID, pos.ID, "o1"))))
-	require.NoError(t, positions.MarkOpeningRef(ctx, t63TestAccountID, pos.ID, t63RefPtr(t63PositionRef(t, db, positions, t63TestAccountID, pos.ID, "o1"))), "повторный MarkOpening — идемпотентен (AC-EDGE.10)")
+	require.NoError(t, positions.MarkOpeningRef(ctx, testAccountID(t), pos.ID, t63RefPtr(t63PositionRef(t, db, positions, testAccountID(t), pos.ID, "o1"))))
+	require.NoError(t, positions.MarkOpeningRef(ctx, testAccountID(t), pos.ID, t63RefPtr(t63PositionRef(t, db, positions, testAccountID(t), pos.ID, "o1"))), "повторный MarkOpening — идемпотентен (AC-EDGE.10)")
 
-	op, err := positions.GetPositionByID(ctx, t63TestAccountID, pos.ID)
+	op, err := positions.GetPositionByID(ctx, testAccountID(t), pos.ID)
 	require.NoError(t, err)
 	require.NotNil(t, op)
 	assert.Equal(t, PositionStatusOpening, op.Status)
 	require.NotNil(t, op.OpenOrderID)
 	assert.Equal(t, "o1", *op.OpenOrderID)
 
-	events, err := positions.GetPositionEventsByPositionID(ctx, t63TestAccountID, pos.ID)
+	events, err := positions.GetPositionEventsByPositionID(ctx, testAccountID(t), pos.ID)
 	require.NoError(t, err)
 	require.Len(t, events, 2, "создание + opening; повторный no-op не пишет аудит")
 
 	// Из non-draft (open) MarkOpening — недопустим.
-	require.NoError(t, positions.MarkOpenRef(ctx, t63TestAccountID, pos.ID, t63PositionRef(t, db, positions, t63TestAccountID, pos.ID, "o2"), time.Now().UTC()))
-	err = positions.MarkOpeningRef(ctx, t63TestAccountID, pos.ID, t63RefPtr(t63PositionRef(t, db, positions, t63TestAccountID, pos.ID, "o3")))
+	require.NoError(t, positions.MarkOpenRef(ctx, testAccountID(t), pos.ID, t63PositionRef(t, db, positions, testAccountID(t), pos.ID, "o2"), time.Now().UTC()))
+	err = positions.MarkOpeningRef(ctx, testAccountID(t), pos.ID, t63RefPtr(t63PositionRef(t, db, positions, testAccountID(t), pos.ID, "o3")))
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrPositionInvalidTransition, "MarkOpening только из draft")
 }
@@ -63,12 +63,12 @@ func TestPositionStore_MarkOpenFromOpening(t *testing.T) {
 	robot := insertRobot(t, ctx, stores, "pos-opening-open")
 
 	pos := &FinamPosition{RobotID: robot.ID, Symbol: "CRU6@RTSX", Side: "BUY", Status: PositionStatusDraft, Exchange: "finam"}
-	require.NoError(t, positions.CreatePosition(ctx, t63TestAccountID, pos))
-	require.NoError(t, positions.MarkOpeningRef(ctx, t63TestAccountID, pos.ID, nil))
+	require.NoError(t, positions.CreatePosition(ctx, testAccountID(t), pos))
+	require.NoError(t, positions.MarkOpeningRef(ctx, testAccountID(t), pos.ID, nil))
 
-	require.NoError(t, positions.MarkOpenRef(ctx, t63TestAccountID, pos.ID, t63PositionRef(t, db, positions, t63TestAccountID, pos.ID, "o1"), time.Now().UTC()))
+	require.NoError(t, positions.MarkOpenRef(ctx, testAccountID(t), pos.ID, t63PositionRef(t, db, positions, testAccountID(t), pos.ID, "o1"), time.Now().UTC()))
 
-	op, err := positions.GetPositionByID(ctx, t63TestAccountID, pos.ID)
+	op, err := positions.GetPositionByID(ctx, testAccountID(t), pos.ID)
 	require.NoError(t, err)
 	assert.Equal(t, PositionStatusOpen, op.Status)
 }
@@ -85,12 +85,12 @@ func TestPositionStore_MarkFailedFromOpening(t *testing.T) {
 	robot := insertRobot(t, ctx, stores, "pos-opening-fail")
 
 	pos := &FinamPosition{RobotID: robot.ID, Symbol: "CRU6@RTSX", Side: "BUY", Status: PositionStatusDraft, Exchange: "finam"}
-	require.NoError(t, positions.CreatePosition(ctx, t63TestAccountID, pos))
-	require.NoError(t, positions.MarkOpeningRef(ctx, t63TestAccountID, pos.ID, t63RefPtr(t63PositionRef(t, db, positions, t63TestAccountID, pos.ID, "o1"))))
+	require.NoError(t, positions.CreatePosition(ctx, testAccountID(t), pos))
+	require.NoError(t, positions.MarkOpeningRef(ctx, testAccountID(t), pos.ID, t63RefPtr(t63PositionRef(t, db, positions, testAccountID(t), pos.ID, "o1"))))
 
-	require.NoError(t, positions.MarkFailed(ctx, t63TestAccountID, pos.ID, "order-rejected"))
+	require.NoError(t, positions.MarkFailed(ctx, testAccountID(t), pos.ID, "order-rejected"))
 
-	op, err := positions.GetPositionByID(ctx, t63TestAccountID, pos.ID)
+	op, err := positions.GetPositionByID(ctx, testAccountID(t), pos.ID)
 	require.NoError(t, err)
 	assert.Equal(t, PositionStatusFailed, op.Status)
 }
@@ -107,10 +107,10 @@ func TestPositionStore_ClosePositionFromOpeningError(t *testing.T) {
 	robot := insertRobot(t, ctx, stores, "pos-opening-close")
 
 	pos := &FinamPosition{RobotID: robot.ID, Symbol: "CRU6@RTSX", Side: "BUY", Status: PositionStatusDraft, Exchange: "finam"}
-	require.NoError(t, positions.CreatePosition(ctx, t63TestAccountID, pos))
-	require.NoError(t, positions.MarkOpeningRef(ctx, t63TestAccountID, pos.ID, t63RefPtr(t63PositionRef(t, db, positions, t63TestAccountID, pos.ID, "o1"))))
+	require.NoError(t, positions.CreatePosition(ctx, testAccountID(t), pos))
+	require.NoError(t, positions.MarkOpeningRef(ctx, testAccountID(t), pos.ID, t63RefPtr(t63PositionRef(t, db, positions, testAccountID(t), pos.ID, "o1"))))
 
-	err := positions.ClosePositionRef(ctx, t63TestAccountID, pos.ID, t63PositionRef(t, db, positions, t63TestAccountID, pos.ID, "c1"), time.Now().UTC())
+	err := positions.ClosePositionRef(ctx, testAccountID(t), pos.ID, t63PositionRef(t, db, positions, testAccountID(t), pos.ID, "c1"), time.Now().UTC())
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrPositionInvalidTransition, "ClosePosition из opening недопустима (AC-EDGE-OPEN.3)")
 }

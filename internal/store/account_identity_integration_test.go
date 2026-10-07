@@ -36,15 +36,25 @@ func t63Account(t *testing.T, suffix string) string {
 func t63CleanupAccount(t *testing.T, db *sql.DB, accountID string) {
 	t.Helper()
 	t.Cleanup(func() {
-		_, _ = db.Exec(`UPDATE finam_positions SET open_order_identity_id=NULL,close_order_identity_id=NULL WHERE account_id=$1`, accountID)
-		_, _ = db.Exec(`UPDATE finam_order_identities SET primary_order_row_id=NULL WHERE account_id=$1`, accountID)
-		_, _ = db.Exec(`DELETE FROM finam_trades WHERE account_id = $1`, accountID)
-		_, _ = db.Exec(`DELETE FROM finam_orders WHERE account_id = $1`, accountID)
-		_, _ = db.Exec(`DELETE FROM finam_order_identities WHERE account_id = $1`, accountID)
-		_, _ = db.Exec(`DELETE FROM position_events WHERE position_id IN (SELECT id::text FROM finam_positions WHERE account_id = $1)`, accountID)
-		_, _ = db.Exec(`DELETE FROM finam_positions WHERE account_id = $1`, accountID)
-		_, _ = db.Exec(`DELETE FROM robot_runs WHERE robot_id IN (SELECT id FROM robots WHERE account_id = $1)`, accountID)
-		_, _ = db.Exec(`DELETE FROM robots WHERE account_id = $1`, accountID)
+		statements := []struct {
+			query string
+			args  []any
+		}{
+			{`UPDATE finam_positions SET open_order_identity_id=NULL,close_order_identity_id=NULL WHERE account_id=$1`, []any{accountID}},
+			{`UPDATE finam_order_identities SET primary_order_row_id=NULL WHERE account_id=$1`, []any{accountID}},
+			{`DELETE FROM finam_trades WHERE account_id = $1`, []any{accountID}},
+			{`DELETE FROM finam_orders WHERE account_id = $1`, []any{accountID}},
+			{`DELETE FROM finam_order_identities WHERE account_id = $1`, []any{accountID}},
+			{`DELETE FROM position_events WHERE position_id IN (SELECT id::text FROM finam_positions WHERE account_id = $1)`, []any{accountID}},
+			{`DELETE FROM finam_positions WHERE account_id = $1`, []any{accountID}},
+			{`DELETE FROM robot_runs WHERE robot_id IN (SELECT id FROM robots WHERE account_id = $1)`, []any{accountID}},
+			{`DELETE FROM robots WHERE account_id = $1`, []any{accountID}},
+		}
+		for _, statement := range statements {
+			if _, err := db.Exec(statement.query, statement.args...); err != nil {
+				t.Errorf("cleanup account %q with %q: %v", accountID, statement.query, err)
+			}
+		}
 	})
 }
 

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"sort"
 
 	"github.com/google/uuid"
@@ -234,6 +235,29 @@ func identityParents(e OrderEvidence) writeParents {
 	return parents
 }
 
+func provedPairConflict(e OrderEvidence, ref types.OrderRef, field, expected, actual string) error {
+	diagnostics := &types.IdentityConflictDiagnostics{
+		AccountID: e.AccountID, PositionID: e.PositionID, RobotID: stringValue(e.RobotID), RunID: stringValue(e.RunID),
+		Symbol: e.Symbol, Side: e.Side, IdentityID: ref.IdentityID.String(),
+		IncomingOrderID: e.OrderID, IncomingExecID: e.ExecID,
+		CanonicalOrderID: ref.OrderID, CanonicalExecID: ref.ExecID,
+		MismatchField: field, ExpectedValue: expected, ActualValue: actual,
+	}
+	return &types.IdentityError{Kind: types.ErrIdentityConflict, Diagnostics: diagnostics, Reason: fmt.Sprintf(
+		"typed alias conflicts with proved pair: account_id=%q position_id=%q robot_id=%q run_id=%q symbol=%q side=%q identity_id=%q incoming_order_id=%q incoming_exec_id=%q canonical_order_id=%q canonical_exec_id=%q mismatch_field=%q expected=%q actual=%q",
+		diagnostics.AccountID, diagnostics.PositionID, diagnostics.RobotID, diagnostics.RunID, diagnostics.Symbol, diagnostics.Side,
+		diagnostics.IdentityID, diagnostics.IncomingOrderID, diagnostics.IncomingExecID,
+		diagnostics.CanonicalOrderID, diagnostics.CanonicalExecID, diagnostics.MismatchField,
+		diagnostics.ExpectedValue, diagnostics.ActualValue)}
+}
+
+func stringValue(value *string) string {
+	if value == nil {
+		return ""
+	}
+	return *value
+}
+
 func readIdentityCandidates(ctx context.Context, db dbQuerier, e OrderEvidence) ([]types.OrderRef, error) {
 	rows, err := db.QueryContext(ctx, `SELECT account_id,id,order_id,exec_id FROM finam_order_identities
 		WHERE account_id=$1 AND (($2<>'' AND order_id=$2) OR ($3<>'' AND exec_id=$3))`, e.AccountID, e.OrderID, e.ExecID)
@@ -329,9 +353,11 @@ func (s *OrderIdentityStore) recordEvidenceLockedDB(ctx context.Context, db dbQu
 	if err := s.CheckLegacyPosition(ctx, e.AccountID, positionID.String); err != nil {
 		return types.OrderRef{}, err
 	}
-	if (e.OrderID != "" && ref.OrderID != "" && e.OrderID != ref.OrderID) ||
-		(e.ExecID != "" && ref.ExecID != "" && e.ExecID != ref.ExecID) {
-		return types.OrderRef{}, &types.IdentityError{Kind: types.ErrIdentityConflict, Reason: "typed alias conflicts with proved pair"}
+	if e.OrderID != "" && ref.OrderID != "" && e.OrderID != ref.OrderID {
+		return types.OrderRef{}, provedPairConflict(e, ref, "order_id", ref.OrderID, e.OrderID)
+	}
+	if e.ExecID != "" && ref.ExecID != "" && e.ExecID != ref.ExecID {
+		return types.OrderRef{}, provedPairConflict(e, ref, "exec_id", ref.ExecID, e.ExecID)
 	}
 	row := db.QueryRowContext(ctx, `UPDATE finam_order_identities SET
 		order_id=COALESCE(order_id,$3), exec_id=COALESCE(exec_id,$4),

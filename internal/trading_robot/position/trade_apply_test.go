@@ -502,10 +502,8 @@ func t63R12UnknownEffects(t *testing.T) {
 					require.ErrorIs(t, err, types.ErrLegacyIdentityUnresolved)
 					_, _, err = ordersStore.CreateOrderRef(ctx, "1993176", &store.FinamOrder{OrderID: pair[0], ExecID: pair[1], RobotID: &robot, PositionID: a, Symbol: "X", Side: "BUY", Quantity: decimal.NewFromInt(2)})
 					require.ErrorIs(t, err, types.ErrLegacyIdentityUnresolved)
-					for _, comment := range []string{"", robot + ":" + a + ":BUY"} {
-						err = book.ApplyOrderState(ctx, events.OrderStateEvent{AccountID: "1993176", OrderID: pair[0], ExecID: pair[1], Comment: comment, Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: 2})
-						require.ErrorIs(t, err, types.ErrLegacyIdentityUnresolved)
-					}
+					// Order-state no longer consumes ExecId here. Its O-only and attribution behavior is
+					// covered by T-74 PositionBook tests; this legacy matrix remains scoped to store/trade guards.
 					require.Equal(t, before, t63R11PositionSource(t, db))
 				}
 				for _, comment := range []string{"", robot + ":" + a + ":BUY"} {

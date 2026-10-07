@@ -3,15 +3,20 @@
 package order_stream
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
+	"github.com/victor-diditskiy/finam-downloader/internal/types"
 )
 
 // fakeApplier — фейк OrderApplier: захватывает события; опциональный сбой для проверки log-and-continue.
@@ -65,4 +70,28 @@ func TestHandler_ApplierErrorLoggedNotPanic(t *testing.T) {
 	h.SendOrderState(context.Background(), &events.OrderStateEvent{OrderID: "o-1"})
 	h.SendOrderState(context.Background(), &events.OrderStateEvent{OrderID: "o-2"})
 	require.Equal(t, 2, app.count(), "сбой одного события не останавливает обработку")
+}
+
+func TestHandler_IdentityErrorLogsRawExecIDWithoutCanonicalExecID(t *testing.T) {
+	var output bytes.Buffer
+	logger := zap.New(zapcore.NewCore(zapcore.NewJSONEncoder(zap.NewProductionEncoderConfig()), zapcore.AddSync(&output), zapcore.ErrorLevel))
+	identityErr := &types.IdentityError{Kind: types.ErrIdentityConflict, Reason: "order id owner conflict", Diagnostics: &types.IdentityConflictDiagnostics{
+		AccountID: "account-1", PositionID: "position-1", RobotID: "robot-1", IdentityID: "identity-1",
+		IncomingOrderID: "incoming-O", CanonicalOrderID: "canonical-O", MismatchField: "order_id",
+		ExpectedValue: "canonical-O", ActualValue: "incoming-O",
+	}}
+	app := &fakeApplier{err: fmt.Errorf("wrapped apply: %w", identityErr)}
+	h := NewOrderStreamHandler(app, logger)
+	h.SendOrderState(context.Background(), &events.OrderStateEvent{AccountID: "account-1", OrderID: "incoming-O", ExecID: "order-stream-operation-E"})
+
+	var fields map[string]any
+	require.NoError(t, json.Unmarshal(bytes.TrimSpace(output.Bytes()), &fields))
+	assert.Equal(t, "order stream: failed to apply order state", fields["msg"])
+	assert.Equal(t, "order_stream", fields["event_source"])
+	assert.Equal(t, "order-stream-operation-E", fields["exec_id"])
+	assert.Equal(t, "incoming-O", fields["incoming_order_id"])
+	assert.Equal(t, "canonical-O", fields["canonical_order_id"])
+	assert.Equal(t, "order_id", fields["mismatch_field"])
+	assert.NotContains(t, fields, "canonical_exec_id")
+	assert.NotContains(t, fields, "incoming_exec_id")
 }
