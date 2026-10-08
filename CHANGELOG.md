@@ -6,6 +6,19 @@
 
 ## Оглавление
 
+- [t-65 close-order-stream-race](#t-65)
+  - [Фаза 1 — Persistence и transaction boundary](#t-65-1)
+    - [task-1.1 · Сериализованный store core](#t-65-1-1)
+    - [task-1.2 · Runtime committed API и guards](#t-65-1-2)
+  - [Фаза 2 — Ordering result/order/trade/recovery](#t-65-2)
+    - [task-2.1 · Result и order stream](#t-65-2-1)
+    - [task-2.2 · Trade retry без position lock](#t-65-2-2)
+    - [task-2.3 · Recovery revalidation](#t-65-2-3)
+  - [Фаза 3 — Совместимость и документация](#t-65-3)
+    - [task-3.1 · Compatibility и telemetry contracts](#t-65-3-1)
+    - [task-3.2 · Position ordering docs](#t-65-3-2)
+  - [Итоговая проверка](#t-65-final)
+
 - [t-67 report-metrics-correctness](#t-67)
   - [Фаза 1 — Context, configs и schema](#t-67-1)
     - [task-1.1 · Nullable context и provenance](#t-67-1-1)
@@ -667,6 +680,45 @@
 
 
 ---
+
+<a id="t-65"></a>
+## [t-65] close-order-stream-race
+
+Линеаризовать persistent и in-memory эффекты позиции при гонках execution result, broker order/trade stream и recovery.
+Итоговая сверка: [spec/t-65. close-order-stream-race](spec/t-65.%20close-order-stream-race/); 58/58 AC PASS.
+
+<a id="t-65-1"></a>
+### Фаза 1 — Persistence и transaction boundary
+<a id="t-65-1-1"></a>
+#### task-1.1 · Сериализованный store core
+- Добавить scoped row locks, evidence-aware committed transition и borrowed transaction contracts (AC-DATA, AC-CONC).
+<a id="t-65-1-2"></a>
+#### task-1.2 · Runtime committed API и guards
+- Сделать committed transition обязательным в runtime и отвергать ambient transactions до side effects (AC-COMP, AC-DATA).
+
+<a id="t-65-2"></a>
+### Фаза 2 — Ordering result/order/trade/recovery
+<a id="t-65-2-1"></a>
+#### task-2.1 · Result и order stream
+- Сериализовать применение result/order evidence по position и сохранять terminal outcome (AC-CONC, AC-ERR).
+<a id="t-65-2-2"></a>
+#### task-2.2 · Trade retry без position lock
+- Освобождать lock на cancellable backoff и перечитывать позицию перед следующей trade attempt (AC-CONC, AC-COMP).
+<a id="t-65-2-3"></a>
+#### task-2.3 · Recovery revalidation
+- Повторно валидировать recovery snapshots под общей сериализацией; ограничить pending cleanup точным owner (AC-REC, AC-LIFE).
+
+<a id="t-65-3"></a>
+### Фаза 3 — Совместимость и документация
+<a id="t-65-3-1"></a>
+#### task-3.1 · Compatibility и telemetry contracts
+- Зафиксировать baseline/scoped identity и ограниченные labels метрик (AC-COMP, AC-OBS).
+<a id="t-65-3-2"></a>
+#### task-3.2 · Position ordering docs
+- Описать state/evidence, transaction ownership, lock boundaries и residual owners.
+<a id="t-65-final"></a>
+### Итоговая проверка
+- Финальная проверка 06 подтверждает все 58 AC; findings и обязательные SKIP отсутствуют.
 
 <a id="t-67"></a>
 ## [t-67] report-metrics-correctness

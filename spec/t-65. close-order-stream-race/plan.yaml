@@ -1,0 +1,3398 @@
+plan:
+  name: Устранение close result / order stream status race
+  task_id: t-65
+  service: finam-downloader
+  spec_dir: spec/t-65. close-order-stream-race
+  status: COMPLETE
+  revision: 13
+  based_on: verification.md#SPEC-006
+  revision_changes: '2026-10-08: r13 закрывает plan после финальной проверки 06: 7/7 tasks, 3/3 phases, 58/58 AC PASS; интеграция коммитов t-65 в основной checkout. 2026-10-08: r10 после SPEC-006 и approval planning назначил единственное владение validations,
+    удалил повторные suites без новых входов и добавил final-level AC evidence reconciliation. 2026-10-08: r11
+    переносит task-level verification AC-CONC-004 с task-2.1 на зависимую task-2.2/VAL-2.2-ordering, поскольку
+    критерий включает trade apply и его position-lock ownership реализуется в task-2.2; scope и oracle не меняются.
+    Acceptance test names/artifact paths синхронизированы с реализацией. Approval полного scope r10 сохраняется.
+    2026-10-08: r12 заменяет migration-backed replay suite на prepared-schema validation без CREATE/DROP DATABASE и миграций;
+    добавлен canonical orphan replay fixture в task-2.2. AC-COMP-007 oracle сохраняется; acceptance links синхронизированы
+    с фактическими TestT65 result/order/trade schedules и retry/error cases.'
+  consumed_revisions:
+    t-63:
+      requirements: 3
+      acceptance_criteria: 3
+      constraints: 10
+    t-41:
+      requirements: 2
+      acceptance_criteria: 2
+      constraints: 2
+  profile: scoped
+  source_checkout:
+    path: /Users/vdiditskiy/.o3-cli/o3_plugin_agent/codex/worktrees/d296/finam-downloader
+    head: cc8453481ba51f9c663ca100d12c60127f89f4d3
+    state: Нормативные документы остаются в main checkout; кодовая реализация принадлежит d296. На момент plan r5
+      tasks ещё не реализованы.
+  approval:
+    verification: 'Пользователь: «продолжай» после verification revision 3.'
+    independence_exception: Verification выполнена в той же сессии по явному указанию пользователя; исключение отражено
+      в verification и не отменяет approval/ownership gates.
+    planning_permission: 'Пользователь: «продолжай по task-flow» после SPEC-006; трактуется как approval перейти
+      к planning, не как approval полного execution.'
+    full_execution: 'Пользователь: «исправь и продолжай» в ответ на запрос approval полного execution plan r10;
+      2026-10-08. Разрешает задачи и validations полного plan r10.'
+  execution_policy:
+    max_phases: 5
+    max_tasks_per_phase: 7
+    phase_checkpoint_required: true
+    sequential_tasks: true
+    start_gate: SPEC-006 и post-review plan r9 delta PASS; пользователь разрешил planning. Начать полное execution
+      только после отдельного approval этого plan r10.
+    baseline: Сохранить пересекающийся WIP до edits; status хранит фактический текущий baseline и результаты. Импортированный
+      исторический execution progress не доказательство реализации.
+    dirty_ownership: Не reset/checkout/stash чужой WIP; t-65 delta сравнивать с execution baseline, а не со всем
+      HEAD diff.
+    validation: 'Новые именованные tests обязательны: no tests to run, missing case и SKIP обязательного AC не PASS.
+      Compile не доказывает behavior. Прежние tests не оставлять намеренно падающими.'
+    safety: Заранее подготовленная разрешённая PostgreSQL БД *_test со scoped schema t-63. Каждый test/helper вызывает
+      internal/testdb.URL(t) до подключения; TEST_DATABASE_URL предоставлен безопасной средой и не печатается. Отсутствующая
+      переменная/SKIP блокирует эту обязательную validation. Только synthetic rows и адресный cleanup; production/data
+      DB запрещены. Unit/contract — только fakes. Не запускать live robot, broker, migrations, generation или deployment;
+      не читать sensitive paths.
+    intermediate_contract: task-1.1 additive concrete API; task-1.2 атомарно меняет обязательный interface и все
+      implementers. Runtime перевод task-2.1/2.3 выполняется последовательно; error-only intermediate calls только
+      без ambient tx, не raw fallback и не готовый rollout.
+    ownership: Artifacts — ориентиры; необходимые consumers/fixtures уточняются по task_flow §5. Чужой WIP сохраняется;
+      неизвестный path сам по себе не требует отдельного approval.
+    commits: Автоматический commit/push не входит в план; при отдельном разрешении действуют AGENTS.md и git-commit/changelog
+      skills.
+    agents: Последовательное исполнение без делегирования.
+    high_context: Высокий контекст не требует новой сессии автоматически; handoff только при фактической необходимости.
+      Независимый 03 выполняется в отдельном reviewer context.
+    phase_approval: После полного approval плана успешные checkpoints автоматически APPROVED; остановки между фазами
+      не требуются, task_flow §4.
+    go_modules: В текущем checkout default vendor неполон. Использовать go test/build/vet -mod=readonly; отсутствие
+      dependency — отдельная ошибка среды, не менять go.mod/go.sum для обхода. Для offline анализа допустимы GOPROXY=off
+      GOSUMDB=off.
+    validation_reuse: Одинаковую команду из task/checkpoint не запускать повторно без изменившихся входов; checkpoint
+      ссылается на актуальное evidence. Новые/изменённые компоненты требуют назначенных им проверок. Все обязательные
+      oracle сохраняются.
+  phases:
+  - id: phase-1
+    name: Persistence и явная transaction boundary
+    objective: Store сериализует transitions; обязательный API и полный runtime guard inventory введены совместимо.
+    depends_on_phases: []
+    tasks:
+    - id: task-1.1
+      name: Сериализованный store core и committed outcome
+      objective: Все persistent status transitions и audit сериализованы; owned/borrowed commit contracts различимы.
+      description: 'Реализовать SCR-65-007 из CON-DATA-005: `FOR SHARE` на robot/run parents, scoped `FOR UPDATE`
+        на целевой position, повторная owner/account/run validation под locks и сохранение текущего caller lock
+        order. Изменить общий helper и regression всех его consumers (PositionStore, OrderStore, OrderIdentityStore,
+        TradeStore, RobotRunStore). AC-CONC-007 включает двухсоединительную SQL-проверку: B для другой позиции того
+        же robot/run/account завершается, пока A удерживает transition locks. Затем в position_store.go реализовать
+        общий transition core: private scoped FOR UPDATE reader, единый evidence-aware transition core, command/result
+        types и additive ApplyPositionCommitted. Существующие error-only store methods сохраняют signatures и borrowed
+        WithTx без commit/rollback чужой tx. Evidence setters используют тот же row-lock/preconditions без фиктивного
+        status audit. Committed API отклоняет ambient tx до SQL; собственные mutation/no-op outcomes выдаются после
+        commit. Этот шаг добавляет concrete API без изменения consumer interface; runtime-перевод выполняется следующими
+        задачами. Совместимые legacy direct-store операции не становятся raw fallback у scoped runtime.'
+      artifact:
+      - path: internal/store/position_store.go
+        action: modify
+        responsibility: Общий core, scoped row locking, operation-specific evidence, committed API/types/sentinel,
+          прямые borrowed wrappers и ordinary public read.
+      - path: internal/store/position_store_closing_test.go
+        action: modify
+        responsibility: Новые TestT65_Store happy/replay/same-target/conflict/audit; адаптация прежних closing tests
+          к текущему evidence contract.
+      - path: internal/store/position_store_transition_concurrency_test.go
+        action: create
+        responsibility: 'Два соединения и barriers: transition families, close race, ordinary read и account isolation.'
+      - path: internal/store/position_store_transaction_test.go
+        action: create
+        responsibility: Owned commit/no-op/commit-error и direct borrowed commit/rollback; отсутствие usable committed
+          outcome до commit.
+      - path: internal/store/robot_infra_store_test.go
+        action: modify
+        responsibility: Общий store integration setup удаляет только допустимые fixture data в FK-safe порядке и
+          не подавляет cleanup failures.
+      - path: internal/store/account_scope.go
+        action: modify_if_required
+        responsibility: Реализовать выбранный CON-DATA-005 shared parent-lock protocol с сохранением T-63 owner/reparent
+          guards; regression всех consumers до признания task готовой.
+      depends_on: []
+      skills_to_load:
+      - core/code-style
+      - core/testing
+      - domain/store
+      context_budget: high
+      context_budget_reason: Сериализация, persistence или атомарный cross-layer interface; требуется проверка всех
+        отказных и конкурентных ветвей в одной единице.
+      requirement_coverage:
+      - REQ-INV-003
+      - REQ-FUNC-001
+      - REQ-FUNC-006
+      - REQ-INV-006
+      - REQ-DATA-001
+      - REQ-DATA-002
+      - REQ-INV-005
+      - REQ-DATA-003
+      - REQ-CONC-006
+      - REQ-DATA-004
+      - REQ-COMP-002
+      - REQ-REC-003
+      - REQ-DATA-005
+      - REQ-OBS-002
+      ac_coverage:
+      - AC-HAPPY-001
+      - AC-DATA-001
+      - AC-DATA-002
+      - AC-DATA-003
+      - AC-DATA-004
+      - AC-DATA-005
+      - AC-CONC-008
+      - AC-REC-003
+      - AC-SEC-001
+      - AC-CONC-007
+      constraint_coverage:
+      - CON-ARCH-001
+      - CON-DATA-002
+      - CON-DATA-003
+      - CON-DATA-005
+      - CON-ERR-001
+      - CON-SEC-001
+      - CON-TEST-002
+      risks:
+      - Заблокировать одну scoped row, а не весь account; no-op/conflict не пишет audit/updated_at.
+      - Commit error не классифицируется повторным read как success; прямой borrowed nil не публикуется в book.
+      - lockWriteParents уже блокирует robot/run/position; второй private row lock без пересмотра протокола не доказывает
+        AC-CONC-007. Нельзя получить PASS разными robots в fixture.
+      validation:
+      - id: VAL-1.1-db
+        type: store-integration
+        command: go test -mod=readonly ./internal/store -run '^(TestT65_Store_|TestPositionStore_)' -count=1 -v
+        preconditions: Изолированная заранее подготовленная PostgreSQL БД *_test со scoped schema t-63. Каждый test/helper
+          вызывает internal/testdb.URL(t) до подключения; TEST_DATABASE_URL предоставлен безопасной средой и не
+          печатается. Отсутствующая переменная/SKIP блокирует эту обязательную validation. Только synthetic rows
+          и адресный cleanup; production/data DB запрещены.
+        proves:
+        - AC-HAPPY-001
+        - AC-DATA-001
+        - AC-DATA-002
+        - AC-DATA-003
+        - AC-DATA-004
+        - AC-DATA-005
+        - AC-CONC-008
+        - AC-REC-003
+        - AC-SEC-001
+        - AC-CONC-007
+        expected: 'Для всех TestT65_Store_* из acceptance_tests получен PASS без SKIP: только допустимые status/audit
+          traces; два соединения не дают closed→closing; same evidence не добавляет audit, другой account/evidence
+          не меняется; обычный reader видит committed row; borrowed rollback убирает mutation+audit, caller commit
+          публикует их вместе. AC-HAPPY-001/REC-003/SEC-001 здесь доказываются в persistent части, memory/component
+          часть — зависимыми задачами. Существующие TestPositionStore_* не регрессируют. Две позиции одного robot/run
+          проходят реальный SQL oracle AC-CONC-007; scope/reparent guards не ослаблены.'
+        level: task
+      - id: VAL-1.1-compile
+        type: build
+        command: env -u TEST_DATABASE_URL go test -mod=readonly -run '^$' ./internal/trading_robot/... ./internal/store/...
+          ./internal/di/...
+        preconditions: Сборка test packages без запуска тестов/benchmark; без БД и live side effects.
+        proves:
+        - CON-ARCH-001
+        expected: Все consumers старых concrete signatures компилируются, import cycle нет; unused пока concrete
+          API не требует consumer fallback.
+        level: task
+      - id: VAL-1.1-writers
+        type: static
+        procedure: 'Проследить MarkOpening/MarkOpen/MarkClosing/ClosePosition/RevertClosing/MarkFailed и evidence
+          setters: один private row-lock/core, ordinary GetPositionByID без FOR UPDATE; проверить все error-return/commit
+          paths.'
+        preconditions: Read-only targeted inspection; не расширять scope и не читать sensitive paths.
+        proves:
+        - CON-DATA-002
+        - CON-DATA-003
+        - CON-DATA-005
+        expected: Нет обходного status writer, commit чужой tx, status-only no-op или фиктивного audit.
+        level: task
+      - id: VAL-1.1-format
+        type: static
+        procedure: 'Для Go artifacts этой задачи выполнить gofmt -l с явным списком путей: вывод пуст. Выполнить
+          git diff --check -- с точным списком tracked artifacts; каждый новый/untracked artifact отдельно проверить
+          git diff --no-index --check /dev/null <точный путь из artifact>. Не включать чужие файлы. Для Markdown
+          проверить ссылки, diagram syntax и отсутствие whitespace errors.'
+        preconditions: Только task artifacts; учитывать исходный dirty WIP отдельно. Проверка untracked файла не
+          заменяется обычным git diff.
+        proves:
+        - CON-TEST-002
+        expected: Нет форматных/whitespace ошибок в t-65 delta; исходные чужие изменения сохранены.
+        level: task
+      done_when:
+      - Все store acceptance_tests и прежние position store tests PASS без SKIP на *_test.
+      - Concrete committed API добавлен совместимо; runtime callers не ломаются; task compile/inspection PASS.
+      - Все task validations PASS; обязательный SKIP/no-tests не считается доказательством. Execution status содержит
+        команды, результаты и AC evidence.
+      acceptance_tests:
+      - ac: AC-HAPPY-001
+        test: TestT65_Store_AC_HAPPY_001
+        artifact: internal/store/position_store_closing_test.go
+        oracle_source: acceptance_criteria.md#AC-HAPPY-001
+      - ac: AC-DATA-001
+        test: TestT65_Store_AC_DATA_001
+        artifact: internal/store/position_store_closing_test.go
+        oracle_source: acceptance_criteria.md#AC-DATA-001
+      - ac: AC-DATA-002
+        test: TestT65_Store_AC_DATA_002
+        artifact: internal/store/position_store_closing_test.go
+        oracle_source: acceptance_criteria.md#AC-DATA-002
+      - ac: AC-DATA-003
+        test: TestT65_Store_AC_DATA_003
+        artifact: internal/store/position_store_transition_concurrency_test.go
+        oracle_source: acceptance_criteria.md#AC-DATA-003
+      - ac: AC-DATA-004
+        test: TestT65_Store_AC_DATA_004
+        artifact: internal/store/position_store_transition_concurrency_test.go
+        oracle_source: acceptance_criteria.md#AC-DATA-004
+      - ac: AC-DATA-005
+        test: TestT65_Store_AC_DATA_005
+        artifact: internal/store/position_store_transaction_test.go
+        oracle_source: acceptance_criteria.md#AC-DATA-005
+      - ac: AC-CONC-008
+        test: TestT65_Store_AC_CONC_008
+        artifact: internal/store/position_store_transition_concurrency_test.go
+        oracle_source: acceptance_criteria.md#AC-CONC-008
+      - ac: AC-REC-003
+        test: TestT65_Store_AC_REC_003
+        artifact: internal/store/position_store_closing_test.go
+        oracle_source: acceptance_criteria.md#AC-REC-003
+      - ac: AC-SEC-001
+        test: TestT65_Store_AC_SEC_001
+        artifact: internal/store/position_store_transition_concurrency_test.go
+        oracle_source: acceptance_criteria.md#AC-SEC-001
+      - ac: AC-CONC-007
+        test: TestT65_Store_IndependentPositionsSharedParents
+        artifact: internal/store/position_store_transition_concurrency_test.go
+        oracle_source: acceptance_criteria.md#AC-CONC-007
+    - id: task-1.2
+      name: Обязательный runtime interface и полный transaction-guard inventory
+      objective: Все реализации consumer API совместимы, runtime WithTx отвергается до любых book effects.
+      description: Добавить обязательный ApplyPositionCommitted в positionStore/scopedPositionStore и bound adapter,
+        одновременно адаптировать fakePositions и отдельный benchPositionStore. Внести все применимые guards CON-DATA-005,
+        включая ReconcileFromOrders до GetOrders/gate, ReconcileSymbol до segment lookup и ReconcileFromTrades до
+        reader/once early returns. Guard не изменяет facade duration/error callbacks и не коммитит borrowed tx.
+        До фазового consumer-перевода старые error-only calls работают только с checked context без ambient tx и
+        сохраняют существующее поведение; это compile-compatible промежуточное состояние, не optional fallback и
+        не готовый rollout t-65. Для integration baseline дополнительно ReconcileFromOrdersForCatchUp, ApplyOrderStateForCatchUp,
+        ReconcileFromTradesForCatchUp и общий applyTradeOutcome. Сохранять typed ReconciliationError и отсутствие
+        SourceApplied на отказе; три T-50 catch-up entrypoint присутствуют в текущем d296 baseline и должны пройти
+        caller/guard review и поведенческие validations по плану без переноса кода из main checkout.
+      artifact:
+      - path: internal/trading_robot/position/shared.go
+        action: modify
+        responsibility: Mandatory committed method в consumer/scoped interfaces и bound adapter; constructor signature
+          и направление imports прежние.
+      - path: internal/trading_robot/position/helpers_test.go
+        action: modify
+        responsibility: Faithful thread-safe fake committed outcomes, копии snapshots, scoped evidence и программируемые
+          errors/barriers; прежние fake методы/fixtures остаются совместимыми.
+      - path: internal/trading_robot/bench/tradepath_bench_test.go
+        action: modify
+        responsibility: Независимый benchPositionStore реализует committed API с состоянием/evidence, не nil stub.
+      - path: internal/trading_robot/position/book.go
+        action: modify
+        responsibility: Только entry guards HandleStrategySignal/HandleExecutionResult до side effects; не менять
+          ordering в этой задаче.
+      - path: internal/trading_robot/position/order_apply.go
+        action: modify
+        responsibility: Только guards ApplyOrderState/ReconcileFromOrders/ReconcileSymbol до RPC/early return/reconciled
+          effect.
+      - path: internal/trading_robot/position/trade_apply.go
+        action: modify
+        responsibility: Только ApplyTrade ambient-tx guard до attribution/store/metrics; retry пока прежний.
+      - path: internal/trading_robot/position/book_recovery.go
+        action: modify
+        responsibility: Только RestorePositions/LoadHeld guards до DB/broker/list effects.
+      - path: internal/trading_robot/position/trade_recovery.go
+        action: modify
+        responsibility: Guard ReconcileFromTrades до nil reader, once и broker read.
+      - path: internal/trading_robot/position/book_transaction_test.go
+        action: create
+        responsibility: 'TestT65_Runtime_AC_DATA_006: полный применимый inventory entries, empty/nonempty/early-return
+          fixtures, контроль без WithTx, сохранение reconciled/pending/canon/metrics.'
+      - path: internal/trading_robot/position/db_integration_test.go
+        action: modify
+        responsibility: 'TestDB_T65_Runtime_AC_DATA_006: реальные caller tx/rollback и отсутствие phantom memory/durable
+          effect; адресные synthetic fixtures.'
+      depends_on:
+      - task-1.1
+      skills_to_load:
+      - core/code-style
+      - core/skeleton
+      - core/testing
+      - domain/store
+      - domain/trading-position
+      context_budget: high
+      context_budget_reason: Сериализация, persistence или атомарный cross-layer interface; требуется проверка всех
+        отказных и конкурентных ветвей в одной единице.
+      requirement_coverage:
+      - REQ-INV-006
+      - REQ-FUNC-009
+      - REQ-ERR-002
+      - REQ-ERR-004
+      ac_coverage:
+      - AC-DATA-006
+      constraint_coverage:
+      - CON-ARCH-001
+      - CON-DATA-005
+      - CON-COMP-001
+      - CON-SEC-001
+      - CON-TEST-001
+      - CON-TEST-002
+      risks:
+      - Изменение interface атомарно охватывает benchmark fake; generated mocks не нужны.
+      - Пустой snapshot, nil reader, consumed once и missing segment не обходят guard; обычный context сохраняет
+        baseline reconciliation.
+      validation:
+      - id: VAL-1.2-unit
+        type: component
+        command: env -u TEST_DATABASE_URL go test -mod=readonly ./internal/trading_robot/position -run '^TestT65_Runtime_'
+          -count=1 -v
+        preconditions: Только in-process fakes и synthetic account/order IDs; TEST_DATABASE_URL удалён из окружения
+          команды; без broker/network/credentials. Все перечисленные TestT65_* созданы в artifacts этой задачи.
+        proves:
+        - AC-DATA-006
+        - CON-DATA-005
+        expected: 'Все применимые entry subtests PASS. WithTx: ErrPositionAmbientTransaction до reader/store/wait/metrics/once;
+          snapshots reconciled/canon/pending неизменны. Empty/nonempty readers не вызываются. Без WithTx прежний
+          порядок apply-before-gate, error не открывает gate; synthetic tx unit fixtures не выполняют SQL.'
+        level: task
+      - id: VAL-1.2-db
+        type: store-integration
+        command: go test -mod=readonly ./internal/trading_robot/position -run '^TestDB_T65_Runtime_' -count=1 -v
+        preconditions: Изолированная заранее подготовленная PostgreSQL БД *_test со scoped schema t-63. Каждый test/helper
+          вызывает internal/testdb.URL(t) до подключения; TEST_DATABASE_URL предоставлен безопасной средой и не
+          печатается. Отсутствующая переменная/SKIP блокирует эту обязательную validation. Только synthetic rows
+          и адресный cleanup; production/data DB запрещены.
+        proves:
+        - AC-DATA-006
+        expected: Реальная внешняя tx остаётся у caller, rollback/commit доступны; runtime отказ не оставляет canonical/pending/DB
+          effects. Обычный successful path подтверждает только committed snapshot; без SKIP.
+        level: task
+      - id: VAL-1.2-compile
+        type: build
+        command: env -u TEST_DATABASE_URL go test -mod=readonly -run '^$' ./internal/trading_robot/... ./internal/store/...
+          ./internal/di/...
+        preconditions: Без БД, тестов и benchmarks.
+        proves:
+        - CON-ARCH-001
+        - CON-COMP-001
+        expected: Production adapter, common fake, самостоятельный bench fake и все compile-time consumers удовлетворяют
+          обязательному API одновременно.
+        level: task
+      - id: VAL-1.2-entry-inventory
+        type: static
+        procedure: Сопоставить public context methods PositionBook/bookSegment с таблицей применимых entries CON-DATA-005;
+          facade wrappers и post-loss caller возвращают/обрабатывают ошибку без маскировки в book success. Проверить
+          отсутствие optional raw fallback у нового метода.
+        preconditions: Read-only targeted inspection; не расширять scope и не читать sensitive paths.
+        proves:
+        - CON-DATA-005
+        - CON-ARCH-001
+        - CON-SEC-001
+        expected: Все применимые guards до успешных early returns; facade lifecycle NO-DELTA; AccountID явно передаётся,
+          чужой DTO не нормализуется.
+        level: task
+      - id: VAL-1.2-format
+        type: static
+        procedure: 'Для Go artifacts этой задачи выполнить gofmt -l с явным списком путей: вывод пуст. Выполнить
+          git diff --check -- с точным списком tracked artifacts; каждый новый/untracked artifact отдельно проверить
+          git diff --no-index --check /dev/null <точный путь из artifact>. Не включать чужие файлы. Для Markdown
+          проверить ссылки, diagram syntax и отсутствие whitespace errors.'
+        preconditions: Только task artifacts; учитывать исходный dirty WIP отдельно. Проверка untracked файла не
+          заменяется обычным git diff.
+        proves:
+        - CON-TEST-001
+        - CON-TEST-002
+        expected: Нет форматных/whitespace ошибок в t-65 delta; исходные чужие изменения сохранены.
+        level: task
+      done_when:
+      - Mandatory interface и все implementers компилируются; guard unit + DB suites PASS.
+      - Owned/borrowed граница не зависит от размера snapshot; ни один путь не снимает pending/gate при ambient
+        tx.
+      - Промежуточный runtime ещё не объявляется исправлением status race; deployment до итогового checkpoint запрещён.
+      - Все task validations PASS; обязательный SKIP/no-tests не считается доказательством. Execution status содержит
+        команды, результаты и AC evidence.
+      acceptance_tests:
+      - ac: AC-DATA-006
+        test: TestT65_Runtime_AC_DATA_006
+        artifact: internal/trading_robot/position/book_transaction_test.go
+        oracle_source: acceptance_criteria.md#AC-DATA-006
+      - ac: AC-DATA-006
+        test: TestDB_T65_Runtime_AC_DATA_006
+        artifact: internal/trading_robot/position/db_integration_test.go
+        oracle_source: AC-DATA-006, CON-DATA-005, CON-TEST-002
+      - ac: AC-DATA-006
+        test: TestT65_Runtime_CatchUpAmbientTransaction
+        artifact: internal/trading_robot/position/book_transaction_test.go
+        oracle_source: acceptance_criteria.md#AC-DATA-006
+      integration_prerequisite: Catch-up entrypoints уже присутствуют в d296 baseline. Проверить каждый actual public
+        wrapper, guard-before-effects/caller path и typed source outcome; отсутствие runtime evidence после реализации
+        не считать SKIP/PASS.
+    checkpoint:
+      description: Store сериализует transitions; обязательный API и полный runtime guard inventory введены совместимо.
+      stop_required: false
+      ac_coverage:
+      - AC-HAPPY-001
+      - AC-DATA-001
+      - AC-DATA-002
+      - AC-DATA-003
+      - AC-DATA-004
+      - AC-DATA-005
+      - AC-CONC-008
+      - AC-REC-003
+      - AC-SEC-001
+      - AC-DATA-006
+      constraint_coverage:
+      - CON-ARCH-001
+      - CON-DATA-002
+      - CON-DATA-003
+      - CON-DATA-005
+      - CON-ERR-001
+      - CON-SEC-001
+      - CON-TEST-002
+      - CON-COMP-001
+      - CON-TEST-001
+      criteria:
+      - Все store/guard AC validations PASS без SKIP; consumers компилируются.
+      - Совместимый промежуточный API не считается завершённым race fix; rollout запрещён до финального gate.
+      validation:
+      - id: CP-1-compile
+        type: build
+        command: env -u TEST_DATABASE_URL go test -mod=readonly -run '^$' ./internal/trading_robot/... ./internal/store/...
+          ./internal/di/...
+        preconditions: Compile-only, без DB/live/benchmark.
+        proves:
+        - CON-ARCH-001
+        expected: Все затронутые consumers компилируются; behavioral AC этим не закрываются.
+        level: phase
+      - id: CP-1-unit
+        type: component
+        command: env -u TEST_DATABASE_URL go test -mod=readonly ./internal/trading_robot/position -run '^TestT65_'
+          -count=1 -v
+        preconditions: Только in-process fakes и synthetic account/order IDs; TEST_DATABASE_URL удалён из окружения
+          команды; без broker/network/credentials. Все перечисленные TestT65_* созданы в artifacts этой задачи.
+        proves:
+        - AC-DATA-006
+        expected: Все уже созданные TestT65_* PASS; список фактически исполненных cases соответствует acceptance_tests
+          завершённых tasks. DB/static части AC подтверждаются отдельно.
+        level: phase
+      - id: CP-1-inventory
+        type: static
+        procedure: Сопоставить task evidence, исходный WIP inventory и текущий t-65 delta; проверить все static
+          validations завершённых задач, revisions и ownership. Зафиксировать итог в checkpoint_phase-1.yaml по
+          AGENTS.md без ожидания отдельного approval после полного одобрения плана.
+        preconditions: Не редактировать upstream; status/checkpoint пишет только execution.
+        proves:
+        - CON-ARCH-001
+        - CON-DATA-002
+        - CON-DATA-003
+        - CON-DATA-005
+        - CON-ERR-001
+        - CON-SEC-001
+        - CON-TEST-002
+        - CON-COMP-001
+        - CON-TEST-001
+        expected: Нет изменения входных revisions, неизвестных artifacts, unresolved failures или присвоения чужого
+          WIP.
+        level: phase
+      validation_ownership_note: Task suites остаются у task owner; phase suites запускаются после новых влияющих
+        изменений этой фазы. Повторные store/runtime DB/unit suites удалены там, где между владельцем и checkpoint
+        не менялись влияющие входы. Перед повторным использованием сверять актуальность evidence.
+  - id: phase-2
+    name: Общий ordering result/order/trade/recovery
+    objective: Полный runtime использует committed outcomes и общий per-position ordering с revalidation.
+    depends_on_phases:
+    - phase-1
+    tasks:
+    - id: task-2.1
+      name: Единый result/order ordering и evidence-aware cleanup
+      objective: Оба порядка result/stream сохраняют terminal status, канон и точный pending; отказы open/close
+        не маскируются.
+      description: Расширить существующий keyed registry с ref/waiter lifetime, единым lock order и public/locked
+        split. Перевести все status/evidence apply в book.go и order_apply.go на mandatory committed API, включая
+        initial acceptance binding; result никогда не создаёт terminal open/closed. Под position lock перечитать
+        scope/owner, классифицировать outcome, синхронизировать byPos/bySymbol/size и выполнить request+position+intent/evidence
+        CAS cleanup. Сохранить typed post-check только для domain invalid-transition; DB/commit/cancel не маскировать.
+        Ранние identity/ref mutations order path входят в границу. Новый API не вызывается через optional assertion
+        или legacy runtime fallback.
+      artifact:
+      - path: internal/trading_robot/position/book.go
+        action: modify
+        responsibility: Ref-counted keyed lock registry; committed result/strategy transitions, canonical sync и
+          exact cleanup; guards из task-1.2 сохраняются.
+      - path: internal/trading_robot/position/order_apply.go
+        action: modify
+        responsibility: Public acquisition + locked core; mandatory committed transitions/evidence, terminal canon/size
+          и no nested lock; полный guard contract сохраняется.
+      - path: internal/trading_robot/position/helpers_test.go
+        action: modify
+        responsibility: Thread-safe committed state/evidence outcomes и hooks до transition/после outcome/до cleanup;
+          отсутствие aliasing snapshots.
+      - path: internal/trading_robot/position/book_closing_test.go
+        action: modify
+        responsibility: 'TestT65_Result_*: close/open matrices, evidence/owner, pending CAS, typed error post-check,
+          cancellation и zap outcome logs.'
+      - path: internal/trading_robot/position/order_apply_test.go
+        action: modify
+        responsibility: 'TestT65_Ordering_AC_CONC_001/002: stream-first/result-first, terminal cleanup и single-author
+          traces.'
+      - path: internal/trading_robot/position/book_ordering_test.go
+        action: create
+        responsibility: 'TestT65_Ordering_AC_CONC_003/004/007: open-result/fill, result/order/trade и independent
+          position; bounded registry lifecycle.'
+      depends_on:
+      - task-1.2
+      skills_to_load:
+      - core/code-style
+      - core/testing
+      - core/logger
+      - domain/store
+      - domain/trading-position
+      - domain/trading-executor
+      - domain/order-management
+      - domain/robot-metrics
+      context_budget: high
+      context_budget_reason: Сериализация, persistence или cross-layer контракт; конкурентные и отказные ветви требуют
+        самостоятельной high-context единицы.
+      requirement_coverage:
+      - REQ-INV-003
+      - REQ-FUNC-001
+      - REQ-FUNC-006
+      - REQ-FUNC-007
+      - REQ-FUNC-009
+      - REQ-INV-002
+      - REQ-FUNC-002
+      - REQ-FUNC-003
+      - REQ-ERR-004
+      - REQ-FUNC-004
+      - REQ-INV-007
+      - REQ-FUNC-010
+      - REQ-REC-001
+      - REQ-FUNC-005
+      - REQ-INV-001
+      - REQ-INV-004
+      - REQ-FUNC-008
+      - REQ-CONC-001
+      - REQ-ERR-003
+      - REQ-CONC-002
+      - REQ-INV-008
+      - REQ-CONC-007
+      - REQ-NFR-003
+      - REQ-ERR-001
+      - REQ-ERR-002
+      - REQ-OBS-001
+      - REQ-OBS-002
+      - REQ-DATA-005
+      ac_coverage:
+      - AC-HAPPY-001
+      - AC-HAPPY-002
+      - AC-STATE-001
+      - AC-STATE-002
+      - AC-STATE-003
+      - AC-STATE-004
+      - AC-STATE-005
+      - AC-EDGE-001
+      - AC-EDGE-002
+      - AC-EDGE-003
+      - AC-CONC-001
+      - AC-CONC-002
+      - AC-CONC-003
+      - AC-CONC-007
+      - AC-ERR-001
+      - AC-ERR-002
+      - AC-ERR-003
+      - AC-ERR-004
+      - AC-ERR-005
+      - AC-OBS-001
+      - AC-OBS-002
+      - AC-SEC-001
+      constraint_coverage:
+      - CON-ARCH-002
+      - CON-OWN-001
+      - CON-OWN-002
+      - CON-DATA-002
+      - CON-CONC-001
+      - CON-CONC-002
+      - CON-CONC-004
+      - CON-ERR-001
+      - CON-ERR-002
+      - CON-OBS-001
+      - CON-PERF-001
+      - CON-SEC-001
+      - CON-TEST-001
+      risks:
+      - Не очищать pending после guard/commit/infra error; same status без same evidence не является success.
+      - Registry entry не удаляется при наличии waiter; SQL без segMu, acquire position без удержания segMu.
+      - Отказные open fixtures оставляют тот же pending, чтобы не пройти vacuous unknown-request return.
+      validation:
+      - id: VAL-2.1-behavior
+        type: component
+        command: env -u TEST_DATABASE_URL go test -mod=readonly ./internal/trading_robot/position -run '^TestT65_(Result|Ordering)_'
+          -count=1 -v
+        preconditions: Только in-process fakes и synthetic account/order IDs; TEST_DATABASE_URL удалён из окружения
+          команды; без broker/network/credentials. Все перечисленные TestT65_* созданы в artifacts этой задачи.
+        proves:
+        - AC-HAPPY-001
+        - AC-HAPPY-002
+        - AC-STATE-001
+        - AC-STATE-002
+        - AC-STATE-003
+        - AC-STATE-004
+        - AC-STATE-005
+        - AC-EDGE-001
+        - AC-EDGE-002
+        - AC-EDGE-003
+        - AC-CONC-001
+        - AC-CONC-002
+        - AC-CONC-003
+        - AC-CONC-007
+        - AC-ERR-001
+        - AC-ERR-002
+        - AC-ERR-003
+        - AC-ERR-004
+        - AC-ERR-005
+        - AC-OBS-001
+        - AC-OBS-002
+        - AC-SEC-001
+        expected: 'Все именованные cases PASS: допустимые два close traces и отсутствие closed→closing; open не
+          регрессирует; exact pending cleanup не трогает новый request; state/evidence/owner refusal без audit/canon/pending
+          effects; no-op logs не critical, поля безопасны. Barrier B-before-release-A доказывает isolation, registry
+          освобождается после holder/waiters. AC-HAPPY-001/SEC-001 дополняет store portion task-1.1.'
+        level: task
+      - id: VAL-2.1-legacy
+        type: unit
+        command: env -u TEST_DATABASE_URL go test -mod=readonly ./internal/trading_robot/position -run '^(TestBook_|TestClose_|TestApplyOrder|TestApplyTrade_|TestRecalc_)'
+          -count=1
+        preconditions: Только in-process fakes и synthetic account/order IDs; TEST_DATABASE_URL удалён из окружения
+          команды; без broker/network/credentials. Все перечисленные TestT65_* созданы в artifacts этой задачи.
+        proves:
+        - CON-OWN-001
+        - CON-CONC-001
+        expected: Существующие unit regressions не падают; утверждения на прежние call counters адаптируются только
+          в разрешённых artifacts. DB/network tests не входят в selectors; unexpected skip не подтверждает AC.
+        level: task
+      - id: VAL-2.1-compile
+        type: build
+        command: env -u TEST_DATABASE_URL go test -mod=readonly -run '^$' ./internal/trading_robot/... ./internal/store/...
+          ./internal/di/...
+        preconditions: Без БД и исполнения test cases.
+        proves:
+        - CON-ARCH-002
+        expected: Все runtime/bench consumers компилируются; recovery до своей задачи сохраняет совместимые старые
+          signatures и не делает nested acquisition нового locked core.
+        level: task
+      - id: VAL-2.1-locking
+        type: static
+        procedure: Проследить acquisition и release всех result/order exits, registry ref count, canonical sync,
+          метрики и cleanup. Проверить отсутствие terminal write из result и typed fallback.
+        preconditions: Read-only inspection только объявленных artifacts/consumers, без sensitive paths и внешних
+          effects.
+        proves:
+        - CON-CONC-002
+        - CON-CONC-004
+        - CON-OWN-001
+        - CON-OWN-002
+        - CON-ERR-001
+        - CON-ERR-002
+        expected: Один owner per-position; deadlock/SQL под segMu отсутствуют; cleanup только по доказанному outcome.
+        level: task
+      - id: VAL-2.1-format
+        type: static
+        procedure: 'Для Go artifacts этой задачи выполнить gofmt -l с явным списком путей: вывод пуст. Выполнить
+          git diff --check -- с точным списком tracked artifacts; каждый новый/untracked artifact отдельно проверить
+          git diff --no-index --check /dev/null <точный путь из artifact>. Не включать чужие файлы. Для Markdown
+          проверить ссылки, diagram syntax и отсутствие whitespace errors.'
+        preconditions: Только task artifacts; учитывать исходный dirty WIP отдельно. Проверка untracked файла не
+          заменяется обычным git diff.
+        proves:
+        - CON-TEST-001
+        expected: Нет форматных/whitespace ошибок в t-65 delta; исходные чужие изменения сохранены.
+        level: task
+      done_when:
+      - Все result/order/state/error/log AC cases PASS и прежние unit tests green.
+      - Typed interface потребляется book/order без runtime fallback; guard/refcount/error paths проверены.
+      - Heavy/light recovery interleavings ещё не объявляются выполненными до task-2.3.
+      - Все task validations PASS; обязательный SKIP/no-tests не считается доказательством. Execution status содержит
+        команды, результаты и AC evidence.
+      acceptance_tests:
+      - ac: AC-HAPPY-001
+        test: TestT65_Result_AC_HAPPY_001_CloseResultOnlyClosing
+        artifact: internal/trading_robot/position/book_closing_test.go
+        oracle_source: acceptance_criteria.md#AC-HAPPY-001
+      - ac: AC-HAPPY-002
+        test: TestT65_Result_AC_HAPPY_002_BindsAcceptedOpenEvidence
+        artifact: internal/trading_robot/position/book_ordering_test.go
+        oracle_source: acceptance_criteria.md#AC-HAPPY-002
+      - ac: AC-STATE-001
+        test: TestT65_Result_AC_STATE_001_SameEvidenceClosingIsNoop
+        artifact: internal/trading_robot/position/book_closing_test.go
+        oracle_source: acceptance_criteria.md#AC-STATE-001
+      - ac: AC-STATE-002
+        test: TestT65_Result_AC_STATE_002_ConflictingCloseEvidence
+        artifact: internal/trading_robot/position/book_closing_test.go
+        oracle_source: acceptance_criteria.md#AC-STATE-002
+      - ac: AC-STATE-003
+        test: TestT65_Result_AC_STATE_003_IncompatibleCloseStatus
+        artifact: internal/trading_robot/position/book_closing_test.go
+        oracle_source: acceptance_criteria.md#AC-STATE-003
+      - ac: AC-STATE-004
+        test: TestT65_Result_AC_STATE_004_LateOpenDoesNotResurrectPosition
+        artifact: internal/trading_robot/position/book_closing_test.go
+        oracle_source: acceptance_criteria.md#AC-STATE-004
+      - ac: AC-STATE-005
+        test: TestT65_Result_AC_STATE_005_OpenEvidenceMismatch
+        artifact: internal/trading_robot/position/book_ordering_test.go
+        oracle_source: acceptance_criteria.md#AC-STATE-005
+      - ac: AC-EDGE-001
+        test: TestT65_Result_AC_EDGE_001_CleanupKeepsReplacementPending
+        artifact: internal/trading_robot/position/book_ordering_test.go
+        oracle_source: acceptance_criteria.md#AC-EDGE-001
+      - ac: AC-EDGE-002
+        test: TestT65_Result_AC_EDGE_002_EmptyCloseEvidenceRejected
+        artifact: internal/trading_robot/position/book_closing_test.go
+        oracle_source: acceptance_criteria.md#AC-EDGE-002
+      - ac: AC-EDGE-003
+        test: TestT65_Result_AC_EDGE_003_ClosedCleanupIsIdempotent
+        artifact: internal/trading_robot/position/book_closing_test.go
+        oracle_source: acceptance_criteria.md#AC-EDGE-003
+      - ac: AC-CONC-001
+        test: TestT65_Ordering_AC_CONC_001_ResultFirstThenCloseFill
+        artifact: internal/trading_robot/position/book_ordering_test.go
+        oracle_source: acceptance_criteria.md#AC-CONC-001
+      - ac: AC-CONC-002
+        test: TestT65_Ordering_AC_CONC_002_StreamFirstThenTerminalResult
+        artifact: internal/trading_robot/position/book_ordering_test.go
+        oracle_source: acceptance_criteria.md#AC-CONC-002
+      - ac: AC-CONC-003
+        test: TestT65_Ordering_AC_CONC_003_OpenResultAndFillSchedules
+        artifact: internal/trading_robot/position/book_ordering_test.go
+        oracle_source: acceptance_criteria.md#AC-CONC-003
+      - ac: AC-CONC-007
+        test: TestT65_Ordering_AC_CONC_007_IndependentPositionProgress
+        artifact: internal/trading_robot/position/book_ordering_test.go
+        oracle_source: acceptance_criteria.md#AC-CONC-007
+      - ac: AC-ERR-001
+        test: TestT65_Result_AC_ERR_001_ClosedPostCheck
+        artifact: internal/trading_robot/position/book_closing_test.go
+        oracle_source: acceptance_criteria.md#AC-ERR-001
+      - ac: AC-ERR-002
+        test: TestT65_Result_AC_ERR_002_ClosingPostCheck
+        artifact: internal/trading_robot/position/book_closing_test.go
+        oracle_source: acceptance_criteria.md#AC-ERR-002
+      - ac: AC-ERR-003
+        test: TestT65_Result_AC_ERR_003_IncompatiblePostCheckPreservesError
+        artifact: internal/trading_robot/position/book_closing_test.go
+        oracle_source: acceptance_criteria.md#AC-ERR-003
+      - ac: AC-ERR-004
+        test: TestT65_Result_AC_ERR_004_InfrastructureErrorIsNotTerminalNoop
+        artifact: internal/trading_robot/position/book_closing_test.go
+        oracle_source: acceptance_criteria.md#AC-ERR-004
+      - ac: AC-ERR-005
+        test: TestT65_Result_AC_ERR_005_CancellationKeepsPending
+        artifact: internal/trading_robot/position/book_closing_test.go
+        oracle_source: acceptance_criteria.md#AC-ERR-005
+      - ac: AC-OBS-001
+        test: TestT65_Result_AC_OBS_001_LateTerminalResultLog
+        artifact: internal/trading_robot/position/book_closing_test.go
+        oracle_source: acceptance_criteria.md#AC-OBS-001
+      - ac: AC-OBS-002
+        test: TestT65_Result_AC_OBS_002_EvidenceConflictLog
+        artifact: internal/trading_robot/position/book_closing_test.go
+        oracle_source: acceptance_criteria.md#AC-OBS-002
+      - ac: AC-SEC-001
+        test: TestT65_Result_AC_SEC_001_ForeignAccountDoesNotMutatePosition
+        artifact: internal/trading_robot/position/book_ordering_test.go
+        oracle_source: acceptance_criteria.md#AC-SEC-001
+    - id: task-2.2
+      name: Trade retry без position lock на backoff
+      objective: Live close проходит во время retry, а следующая trade attempt видит closed и догоняет aggregates.
+      description: Реализовать SCR-65-008 через общий ref-counted PositionBook lock registry из task-2.1, независимый
+        от segment creation и используемый каждым result/order/evidence/recovery/trade mutation до первого effect.
+        ApplyTrade acquire-ит по canonical position ID; exact orphan replay остаётся до parent reread и segment
+        creation. Для новой attempt acquire → fresh scoped read/owner → один InsertOutcome → recalc при inserted+closed
+        → release. На retry release перед cancellable wait, затем reacquire и перечитать state; read/recalc failure
+        не повторяет insert. Один outer retry owner сохраняет прежний tradeRecoveryBudgetOrDef и identity-refusal
+        routing. Read/recalc failure не повторяет insert, compatible duplicate сохраняет replay semantics. Non-retriable
+        identity/content/legacy conflict сразу выходит; identity/content/legacy refusal без persist-failure callbacks;
+        infrastructure exhaustion callbacks после unlock, cancel без fatal. Адаптировать прямые consumers insertTradeWithRetry
+        в account_identity_test.go, не вводить новый retry owner/config/DI.
+      artifact:
+      - path: internal/trading_robot/position/trade_apply.go
+        action: modify
+        responsibility: Attempt/wait helper, fresh state на каждой попытке, сохранение dedup/escalation/budget;
+          guard из task-1.2 не обходится.
+      - path: internal/trading_robot/position/trade_apply_test.go
+        action: modify
+        responsibility: 'TestT65_Trade_*: failure→wait→live close→success, terminal aggregates, replay, cancel/exhaustion/conflict
+          и callbacks без position lock.'
+      - path: internal/trading_robot/position/account_identity_test.go
+        action: modify
+        responsibility: Адаптация TestT63TradeOutcomes/direct helper calls к callable contract с прежними identity/content
+          outcomes.
+      - path: internal/store/trade_replay_prepared_schema_test.go
+        action: create
+        responsibility: Canonical exact orphan replay, changed content/identity refusal и отказ нового trade без parent
+          на заранее подготовленной scoped *_test схеме без миграций.
+      depends_on:
+      - task-2.1
+      skills_to_load:
+      - core/code-style
+      - core/testing
+      - domain/trading-position
+      - domain/store
+      - domain/robot-metrics
+      context_budget: high
+      context_budget_reason: Сериализация, persistence или cross-layer контракт; конкурентные и отказные ветви требуют
+        самостоятельной high-context единицы.
+      requirement_coverage:
+      - REQ-INV-004
+      - REQ-CONC-002
+      - REQ-CONC-005
+      - REQ-NFR-001
+      - REQ-ERR-002
+      - REQ-COMP-002
+      - REQ-DATA-005
+      ac_coverage:
+      - AC-CONC-004
+      - AC-CONC-011
+      - AC-ERR-006
+      - AC-ERR-007
+      - AC-ERR-008
+      - AC-COMP-007
+      constraint_coverage:
+      - CON-CONC-001
+      - CON-CONC-002
+      - CON-CONC-006
+      - CON-PERF-001
+      - CON-ERR-003
+      - CON-TEST-001
+      risks:
+      - Нельзя вынести insert/recalc целиком из ordering или использовать status до wait.
+      - Сохранить один budget, один terminal persist-failure effect и cancellation без ложной readiness/fatal эскалации.
+      - Текущий insert/backoff уже вне position lock. Сохранить exact replay без segment, orphan replay-before-parent
+        и identity refusal без fatal; переписывание helper само по себе не результат.
+      validation:
+      - id: VAL-2.2-behavior
+        type: component
+        command: env -u TEST_DATABASE_URL go test -mod=readonly ./internal/trading_robot/position -run '^(TestT65_Trade_|TestT63TradeOutcomes$|TestT63TradeReplayDoesNotCreateSegment$|TestT63ProductionBookAcceptsExactOrphanTradeReplayBeforeParentRead$|TestT63ProductionBook.*|TestApplyTrade_|TestRecalc_|TestApplyOrderAndTrade_)'
+          -count=1 -v
+        preconditions: Только in-process fakes и synthetic account/order IDs; TEST_DATABASE_URL удалён из окружения
+          команды; без broker/network/credentials. Все перечисленные TestT65_* созданы в artifacts этой задачи.
+        proves:
+        - AC-CONC-011
+        - AC-ERR-006
+        - AC-ERR-007
+        - AC-ERR-008
+        - AC-COMP-007
+        expected: 'Close завершается до release wait; после вставки final metrics равны независимому close→trade
+          расчёту, один trade row. Cancel: no further insert/no fatal. Exhaustion: прежние TradePersistFail/critical/fatal
+          ровно один раз; identity/content/legacy конфликты: insert=1/wait=0 и persist-failure callbacks=0; segment
+          не создаётся. Callback probe получает ту же позицию без deadlock; recalc failure не создаёт insert retry.'
+        level: task
+      - id: VAL-2.2-ordering
+        type: component
+        command: env -u TEST_DATABASE_URL go test -mod=readonly ./internal/trading_robot/position -run '^TestT65_Ordering_'
+          -count=1
+        preconditions: Только in-process fakes и synthetic account/order IDs; TEST_DATABASE_URL удалён из окружения
+          команды; без broker/network/credentials. Все перечисленные TestT65_* созданы в artifacts этой задачи.
+        proves:
+        - AC-CONC-004
+        - CON-CONC-001
+        - CON-CONC-002
+        expected: Ранее доказанные order/result/trade schedules и independent progress не регрессируют.
+        level: task
+      - id: VAL-2.2-retry-owner
+        type: static
+        procedure: Проследить source budget, attempt result classification, wait timer cleanup, все release/error/duplicate
+          ветви и единственные persist escalation callbacks.
+        preconditions: Read-only inspection только объявленных artifacts/consumers, без sensitive paths и внешних
+          effects.
+        proves:
+        - CON-CONC-006
+        - CON-PERF-001
+        - CON-ERR-003
+        expected: Нет nested retry, broker/placement изменений или нового resolver; budget не сбрасывается при reacquire.
+        level: task
+      - id: VAL-2.2-format
+        type: static
+        procedure: 'Для Go artifacts этой задачи выполнить gofmt -l с явным списком путей: вывод пуст. Выполнить
+          git diff --check -- с точным списком tracked artifacts; каждый новый/untracked artifact отдельно проверить
+          git diff --no-index --check /dev/null <точный путь из artifact>. Не включать чужие файлы. Для Markdown
+          проверить ссылки, diagram syntax и отсутствие whitespace errors.'
+        preconditions: Только task artifacts; учитывать исходный dirty WIP отдельно. Проверка untracked файла не
+          заменяется обычным git diff.
+        proves:
+        - CON-TEST-001
+        expected: Нет форматных/whitespace ошибок в t-65 delta; исходные чужие изменения сохранены.
+        level: task
+      - id: VAL-2.2-replay-db
+        type: store-integration
+        level: task
+        command: go test -mod=readonly ./internal/store -run '^(TestT65_TradeReplay_DB_PreparedSchema|TestT63_AC_REC_004_Store|TestT63_AC_REC_005_Store|TestT63_AC_REC_006_Store|TestT63LegacyOrphanOrderReplay)$'
+          -count=1 -v
+        preconditions: Заранее подготовленная разрешённая PostgreSQL БД *_test со scoped schema t-63. Каждый test/helper
+          получает URL через internal/testdb.URL(t) до подключения; TEST_DATABASE_URL не печатается. Используются только
+          уникальные synthetic account/robot/position/trade IDs и адресный cleanup. Canonical orphan fixture удаляет только
+          созданную тестом позицию внутри транзакции с локальным отключением FK triggers, затем cleanup удаляет строки
+          своего account. Не создавать/удалять базы, не запускать миграции, live robot, broker, generation или deployment;
+          production/data DB запрещены. Отсутствующая переменная/SKIP блокирует обязательную validation.
+        proves:
+        - AC-COMP-007
+        expected: Canonical exact replay без parent даёт compatible no-op; changed content/identity сохраняет typed refusal;
+          новый trade без parent отклоняется; legacy exact/changed/new orphan cases сохраняются. Все cases проходят без SKIP
+          на подготовленной схеме.
+      done_when:
+      - Все trade acceptance/identity/legacy tests и ordering regression PASS.
+      - Backoff вне position/segMu, state перечитывается, error callbacks исполняются после release.
+      - Все task validations PASS; обязательный SKIP/no-tests не считается доказательством. Execution status содержит
+        команды, результаты и AC evidence.
+      acceptance_tests:
+      - ac: AC-CONC-004
+        test: TestT65_Ordering_AC_CONC_004_ResultOrderTradeSchedules
+        artifact: internal/trading_robot/position/book_ordering_test.go
+        oracle_source: acceptance_criteria.md#AC-CONC-004
+      - ac: AC-CONC-011
+        test: TestT65_Trade_CloseProgressesDuringRetryAndRetryReadsClosedPosition
+        artifact: internal/trading_robot/position/trade_apply_test.go
+        oracle_source: acceptance_criteria.md#AC-CONC-011
+      - ac: AC-ERR-006
+        test: TestT65_Trade_RetryCancellationExhaustionAndCallbacks/AC-ERR-006
+        artifact: internal/trading_robot/position/trade_apply_test.go
+        oracle_source: acceptance_criteria.md#AC-ERR-006
+      - ac: AC-ERR-007
+        test: TestT65_Trade_RetryCancellationExhaustionAndCallbacks/AC-ERR-007
+        artifact: internal/trading_robot/position/trade_apply_test.go
+        oracle_source: acceptance_criteria.md#AC-ERR-007
+      - ac: AC-ERR-008
+        test: TestT65_Trade_NonRetriableRefusalsDoNotEscalateOrCreateSegment
+        artifact: internal/trading_robot/position/trade_apply_test.go
+        oracle_source: acceptance_criteria.md#AC-ERR-008
+      - ac: AC-COMP-007
+        test: TestT65_TradeReplay_DB_PreparedSchema
+        artifact: internal/store/trade_replay_prepared_schema_test.go
+        oracle_source: acceptance_criteria.md#AC-COMP-007
+    - id: task-2.3
+      name: Heavy/light recovery и restart в общем ordering
+      objective: Recovery, LoadHeld и late facts не возвращают stale held/draft и завершаются без re-entry.
+      description: Перевести heavy position-specific helpers на acquire/re-read/locked core и committed outcome.
+        Broker prepare/RPC/backoff остаются до lock; все open/closing/opening/draft ветви проверяют актуальные owner/status/evidence.
+        LoadHeld использует списки только как candidate IDs, выполняет re-read/sync отдельно по позиции; compare-and-delete
+        только своих held/pendingPos markers. Добавить component restart/Stop/replay cases над настоящими book/facade
+        APIs с controlled fakes, без широкого lifecycle prune и без изменения facade.go.
+      artifact:
+      - path: internal/trading_robot/position/book_recovery.go
+        action: modify
+        responsibility: Heavy locked apply и lightweight LoadHeld candidate re-read/sync; все status writers используют
+          committed API; guards сохраняются.
+      - path: internal/trading_robot/position/book_recovery_closing_test.go
+        action: modify
+        responsibility: TestT65_Recovery_* для stale open/closing snapshot, replay и same/different evidence.
+      - path: internal/trading_robot/position/book_recovery_confirm_test.go
+        action: modify
+        responsibility: Адаптация существующих confirm/kept-held тестов к authoritative sync и non-reentrant helpers;
+          дополнение open/closing fixtures.
+      - path: internal/trading_robot/position/book_recovery_fallback_test.go
+        action: modify
+        responsibility: TestT65_Recovery_AC_CONC_006 и дополнение draft/opening local-order/rollback ветвей без
+          re-entry.
+      - path: internal/trading_robot/position/book_recovery_retry_test.go
+        action: modify
+        responsibility: 'TestT65_Recovery_AC_NFR_001: остановленный broker read/backoff не блокирует live apply.'
+      - path: internal/trading_robot/position/book_ordering_test.go
+        action: modify
+        responsibility: Добавить TestT65_Recovery_AC_CONC_009/010 и TestT65_Lifecycle_* для light load, process/robot
+          restart, Stop и точного pending ownership.
+      - path: internal/trading_robot/position/helpers_test.go
+        action: modify
+        responsibility: Расширить прежние barrier hooks только для list-read/recovery snapshots и thread-safe lifecycle
+          fixtures; сохранить hooks tasks-1.2/2.1.
+      depends_on:
+      - task-2.1
+      - task-2.2
+      skills_to_load:
+      - core/code-style
+      - core/testing
+      - domain/trading-position
+      - domain/order-management
+      - domain/store
+      - domain/robot-metrics
+      context_budget: high
+      context_budget_reason: Сериализация, persistence или cross-layer контракт; конкурентные и отказные ветви требуют
+        самостоятельной high-context единицы.
+      requirement_coverage:
+      - REQ-CONC-003
+      - REQ-INV-004
+      - REQ-REC-003
+      - REQ-CONC-004
+      - REQ-NFR-002
+      - REQ-INV-001
+      - REQ-FUNC-009
+      - REQ-CONC-002
+      - REQ-INV-007
+      - REQ-REC-004
+      - REQ-REC-001
+      - REQ-REC-002
+      - REQ-REC-005
+      - REQ-ERR-004
+      - REQ-CONC-005
+      - REQ-NFR-001
+      ac_coverage:
+      - AC-CONC-005
+      - AC-CONC-006
+      - AC-CONC-009
+      - AC-CONC-010
+      - AC-REC-001
+      - AC-REC-002
+      - AC-REC-003
+      - AC-REC-004
+      - AC-REC-005
+      - AC-REC-006
+      - AC-NFR-001
+      constraint_coverage:
+      - CON-ARCH-002
+      - CON-OWN-001
+      - CON-OWN-002
+      - CON-CONC-001
+      - CON-CONC-002
+      - CON-CONC-003
+      - CON-CONC-005
+      - CON-LIFE-001
+      - CON-ERR-001
+      - CON-ERR-002
+      - CON-PERF-001
+      - CON-TEST-001
+      - CON-TEST-003
+      risks:
+      - LoadHeld — настоящий startup path, нельзя подменить его heavy RestorePositions тестом.
+      - Draft/opening delegation не вызывает повторно locking public entry; batch/global lock и broad prune запрещены.
+      validation:
+      - id: VAL-2.3-behavior
+        type: component
+        command: env -u TEST_DATABASE_URL go test -mod=readonly ./internal/trading_robot/position -run '^TestT65_(Recovery|Lifecycle)_'
+          -count=1 -v
+        preconditions: Только in-process fakes и synthetic account/order IDs; TEST_DATABASE_URL удалён из окружения
+          команды; без broker/network/credentials. Все перечисленные TestT65_* созданы в artifacts этой задачи.
+        proves:
+        - AC-CONC-005
+        - AC-CONC-006
+        - AC-CONC-009
+        - AC-CONC-010
+        - AC-REC-001
+        - AC-REC-002
+        - AC-REC-003
+        - AC-REC-004
+        - AC-REC-005
+        - AC-REC-006
+        - AC-NFR-001
+        expected: Stale snapshot после live closed не даёт regression/audit; все four-state recovery ветви завершаются
+          по completion barriers. Light held/draft list-resume не возвращает stale entries и сохраняет чужой pending.
+          Restart/replay сохраняют terminal canon и audit, новый run не наследует завершённый in-flight; ambiguous
+          pending не очищается; late fact работает без facade. Live apply проходит до release broker read.
+        level: task
+      - id: VAL-2.3-regression
+        type: unit
+        command: env -u TEST_DATABASE_URL go test -mod=readonly ./internal/trading_robot/position -run '^(TestT65_(Result|Ordering|Runtime|Trade)_|TestBook_|TestRestore|TestRecovery)'
+          -count=1
+        preconditions: Только in-process fakes и synthetic account/order IDs; TEST_DATABASE_URL удалён из окружения
+          команды; без broker/network/credentials. Все перечисленные TestT65_* созданы в artifacts этой задачи.
+        proves:
+        - CON-CONC-001
+        - CON-CONC-002
+        - CON-LIFE-001
+        expected: Ранее доказанные suites и существующие recovery unit cases green; ни одна ветвь не оставляет deadlock.
+        level: task
+      - id: VAL-2.3-writer-inventory
+        type: static
+        procedure: 'Проследить все status/evidence writers book.go/order_apply.go/book_recovery.go: runtime calls
+          только через mandatory committed API, без optional type assertions/raw fallback. Инвентаризировать held/pendingPos
+          writers и все recovery entry/locked делегирования.'
+        preconditions: Read-only inspection только объявленных artifacts/consumers, без sensitive paths и внешних
+          effects.
+        proves:
+        - CON-ARCH-001
+        - CON-ARCH-002
+        - CON-CONC-003
+        - CON-CONC-005
+        - CON-OWN-002
+        expected: Полный целевой runtime-переход завершён; compatibility bridge phase-1 больше не нужен; LoadHeld
+          не пишет persistent status.
+        level: task
+      - id: VAL-2.3-format
+        type: static
+        procedure: 'Для Go artifacts этой задачи выполнить gofmt -l с явным списком путей: вывод пуст. Выполнить
+          git diff --check -- с точным списком tracked artifacts; каждый новый/untracked artifact отдельно проверить
+          git diff --no-index --check /dev/null <точный путь из artifact>. Не включать чужие файлы. Для Markdown
+          проверить ссылки, diagram syntax и отсутствие whitespace errors.'
+        preconditions: Только task artifacts; учитывать исходный dirty WIP отдельно. Проверка untracked файла не
+          заменяется обычным git diff.
+        proves:
+        - CON-TEST-001
+        - CON-TEST-003
+        expected: Нет форматных/whitespace ошибок в t-65 delta; исходные чужие изменения сохранены.
+        level: task
+      done_when:
+      - Все recovery/lifecycle/LoadHeld cases PASS, cancellation/errors не вызывают broad prune.
+      - Result/order/trade/recovery одной позиции имеют общий owner; RPC и retry wait вне critical section.
+      - Все конечные runtime status/evidence consumers используют mandatory committed contract.
+      - Все task validations PASS; обязательный SKIP/no-tests не считается доказательством. Execution status содержит
+        команды, результаты и AC evidence.
+      acceptance_tests:
+      - ac: AC-CONC-005
+        test: TestT65_Recovery_AC_CONC_005
+        artifact: internal/trading_robot/position/book_recovery_closing_test.go
+        oracle_source: acceptance_criteria.md#AC-CONC-005
+      - ac: AC-CONC-006
+        test: TestT65_Recovery_AC_CONC_006
+        artifact: internal/trading_robot/position/book_recovery_fallback_test.go
+        oracle_source: acceptance_criteria.md#AC-CONC-006
+      - ac: AC-CONC-009
+        test: TestT65_Recovery_AC_CONC_009
+        artifact: internal/trading_robot/position/book_ordering_test.go
+        oracle_source: acceptance_criteria.md#AC-CONC-009
+      - ac: AC-CONC-010
+        test: TestT65_Recovery_AC_CONC_010
+        artifact: internal/trading_robot/position/book_ordering_test.go
+        oracle_source: acceptance_criteria.md#AC-CONC-010
+      - ac: AC-REC-001
+        test: TestT65_Lifecycle_AC_REC_001
+        artifact: internal/trading_robot/position/book_ordering_test.go
+        oracle_source: acceptance_criteria.md#AC-REC-001
+      - ac: AC-REC-002
+        test: TestT65_Lifecycle_AC_REC_002
+        artifact: internal/trading_robot/position/book_ordering_test.go
+        oracle_source: acceptance_criteria.md#AC-REC-002
+      - ac: AC-REC-003
+        test: TestT65_Recovery_AC_REC_003
+        artifact: internal/trading_robot/position/book_recovery_closing_test.go
+        oracle_source: acceptance_criteria.md#AC-REC-003
+      - ac: AC-REC-004
+        test: TestT65_Recovery_AC_REC_004
+        artifact: internal/trading_robot/position/book_recovery_closing_test.go
+        oracle_source: acceptance_criteria.md#AC-REC-004
+      - ac: AC-REC-005
+        test: TestT65_Lifecycle_AC_REC_005
+        artifact: internal/trading_robot/position/book_ordering_test.go
+        oracle_source: acceptance_criteria.md#AC-REC-005
+      - ac: AC-REC-006
+        test: TestT65_Lifecycle_AC_REC_006
+        artifact: internal/trading_robot/position/book_ordering_test.go
+        oracle_source: acceptance_criteria.md#AC-REC-006
+      - ac: AC-NFR-001
+        test: TestT65_Recovery_AC_NFR_001
+        artifact: internal/trading_robot/position/book_recovery_retry_test.go
+        oracle_source: acceptance_criteria.md#AC-NFR-001
+    checkpoint:
+      description: Полный runtime использует committed outcomes и общий per-position ordering с revalidation.
+      stop_required: false
+      ac_coverage:
+      - AC-HAPPY-001
+      - AC-HAPPY-002
+      - AC-STATE-001
+      - AC-STATE-002
+      - AC-STATE-003
+      - AC-STATE-004
+      - AC-STATE-005
+      - AC-EDGE-001
+      - AC-EDGE-002
+      - AC-EDGE-003
+      - AC-CONC-001
+      - AC-CONC-002
+      - AC-CONC-003
+      - AC-CONC-004
+      - AC-CONC-007
+      - AC-ERR-001
+      - AC-ERR-002
+      - AC-ERR-003
+      - AC-ERR-004
+      - AC-ERR-005
+      - AC-OBS-001
+      - AC-OBS-002
+      - AC-SEC-001
+      - AC-CONC-011
+      - AC-ERR-006
+      - AC-ERR-007
+      - AC-ERR-008
+      - AC-CONC-005
+      - AC-CONC-006
+      - AC-CONC-009
+      - AC-CONC-010
+      - AC-REC-001
+      - AC-REC-002
+      - AC-REC-003
+      - AC-REC-004
+      - AC-REC-005
+      - AC-REC-006
+      - AC-NFR-001
+      constraint_coverage:
+      - CON-ARCH-002
+      - CON-OWN-001
+      - CON-OWN-002
+      - CON-DATA-002
+      - CON-CONC-001
+      - CON-CONC-002
+      - CON-CONC-004
+      - CON-ERR-001
+      - CON-ERR-002
+      - CON-OBS-001
+      - CON-PERF-001
+      - CON-SEC-001
+      - CON-TEST-001
+      - CON-CONC-006
+      - CON-ERR-003
+      - CON-CONC-003
+      - CON-CONC-005
+      - CON-LIFE-001
+      - CON-TEST-003
+      criteria:
+      - Все task validations этой и предыдущих фаз PASS; evidence связано с AC и текущим checkout.
+      - Нет regression terminal state, scope leak, broad cleanup или удержания lock на RPC/backoff.
+      - Нет schema/DI/metrics/deferred-scope delta; чужой WIP сохранён.
+      validation:
+      - id: CP-2-compile
+        type: build
+        command: env -u TEST_DATABASE_URL go test -mod=readonly -run '^$' ./internal/trading_robot/... ./internal/store/...
+          ./internal/di/...
+        preconditions: Compile-only, без DB/live/benchmark.
+        proves:
+        - CON-ARCH-001
+        expected: Все затронутые consumers компилируются; behavioral AC этим не закрываются.
+        level: phase
+      - id: CP-2-unit
+        type: component
+        command: env -u TEST_DATABASE_URL go test -mod=readonly ./internal/trading_robot/position -run '^TestT65_'
+          -count=1 -v
+        preconditions: Только in-process fakes и synthetic account/order IDs; TEST_DATABASE_URL удалён из окружения
+          команды; без broker/network/credentials. Все перечисленные TestT65_* созданы в artifacts этой задачи.
+        proves:
+        - AC-DATA-006
+        - AC-HAPPY-001
+        - AC-HAPPY-002
+        - AC-STATE-001
+        - AC-STATE-002
+        - AC-STATE-003
+        - AC-STATE-004
+        - AC-STATE-005
+        - AC-EDGE-001
+        - AC-EDGE-002
+        - AC-EDGE-003
+        - AC-CONC-001
+        - AC-CONC-002
+        - AC-CONC-003
+        - AC-CONC-004
+        - AC-CONC-007
+        - AC-ERR-001
+        - AC-ERR-002
+        - AC-ERR-003
+        - AC-ERR-004
+        - AC-ERR-005
+        - AC-OBS-001
+        - AC-OBS-002
+        - AC-SEC-001
+        - AC-CONC-011
+        - AC-ERR-006
+        - AC-ERR-007
+        - AC-ERR-008
+        - AC-CONC-005
+        - AC-CONC-006
+        - AC-CONC-009
+        - AC-CONC-010
+        - AC-REC-001
+        - AC-REC-002
+        - AC-REC-003
+        - AC-REC-004
+        - AC-REC-005
+        - AC-REC-006
+        - AC-NFR-001
+        expected: Все уже созданные TestT65_* PASS; список фактически исполненных cases соответствует acceptance_tests
+          завершённых tasks. DB/static части AC подтверждаются отдельно.
+        level: phase
+      - id: CP-2-store
+        type: store-integration
+        command: go test -mod=readonly ./internal/store -run '^(TestT65_Store_|TestPositionStore_)' -count=1 -v
+        preconditions: Изолированная заранее подготовленная PostgreSQL БД *_test со scoped schema t-63. Каждый test/helper
+          вызывает internal/testdb.URL(t) до подключения; TEST_DATABASE_URL предоставлен безопасной средой и не
+          печатается. Отсутствующая переменная/SKIP блокирует эту обязательную validation. Только synthetic rows
+          и адресный cleanup; production/data DB запрещены.
+        proves:
+        - AC-HAPPY-001
+        - AC-DATA-001
+        - AC-DATA-002
+        - AC-DATA-003
+        - AC-DATA-004
+        - AC-DATA-005
+        - AC-CONC-008
+        - AC-REC-003
+        - AC-SEC-001
+        expected: Все store serialization/audit/commit cases PASS без SKIP.
+        level: phase
+      - id: CP-2-runtime-db
+        type: store-integration
+        command: go test -mod=readonly ./internal/trading_robot/position -run '^TestDB_T65_Runtime_' -count=1 -v
+        preconditions: Изолированная заранее подготовленная PostgreSQL БД *_test со scoped schema t-63. Каждый test/helper
+          вызывает internal/testdb.URL(t) до подключения; TEST_DATABASE_URL предоставлен безопасной средой и не
+          печатается. Отсутствующая переменная/SKIP блокирует эту обязательную validation. Только synthetic rows
+          и адресный cleanup; production/data DB запрещены.
+        proves:
+        - AC-DATA-006
+        expected: Borrowed runtime refusal и committed book consistency PASS без SKIP.
+        level: phase
+      - id: CP-2-inventory
+        type: static
+        procedure: Сопоставить task evidence, исходный WIP inventory и текущий t-65 delta; проверить все static
+          validations завершённых задач, revisions и ownership. Зафиксировать итог в checkpoint_phase-2.yaml по
+          AGENTS.md без ожидания отдельного approval после полного одобрения плана.
+        preconditions: Не редактировать upstream; status/checkpoint пишет только execution.
+        proves:
+        - CON-ARCH-001
+        - CON-DATA-002
+        - CON-DATA-003
+        - CON-DATA-005
+        - CON-ERR-001
+        - CON-SEC-001
+        - CON-TEST-002
+        - CON-COMP-001
+        - CON-TEST-001
+        - CON-ARCH-002
+        - CON-OWN-001
+        - CON-OWN-002
+        - CON-CONC-001
+        - CON-CONC-002
+        - CON-CONC-004
+        - CON-ERR-002
+        - CON-OBS-001
+        - CON-PERF-001
+        - CON-CONC-006
+        - CON-ERR-003
+        - CON-CONC-003
+        - CON-CONC-005
+        - CON-LIFE-001
+        - CON-TEST-003
+        expected: Нет изменения входных revisions, неизвестных artifacts, unresolved failures или присвоения чужого
+          WIP.
+        level: phase
+      validation_ownership_note: Task suites остаются у task owner; phase suites запускаются после новых влияющих
+        изменений этой фазы. Повторные store/runtime DB/unit suites удалены там, где между владельцем и checkpoint
+        не менялись влияющие входы. Перед повторным использованием сверять актуальность evidence.
+  - id: phase-3
+    name: Совместимость и эксплуатационный контракт
+    objective: Contract profiles, observability и документация подтверждают интегрированный результат без расширения
+      scope.
+    depends_on_phases:
+    - phase-2
+    tasks:
+    - id: task-3.1
+      name: Совместимость evidence profiles и observability
+      objective: Contract fixtures подтверждают профиль scoped без raw fallback и неизменность внешних контрактов.
+      description: Добавить baseline/backport contract fixtures для AC-HAPPY-001/STATE-001/CONC-001/002 и scoped
+        runtime fixtures для IdentityID/alias/account collision. Baseline — изолированная модель контракта, не второй
+        runtime API и не доказательство запуска несуществующего backport checkout. На текущей integration revision
+        повторить state/concurrency/restart suites; oracle начинается с result/fact, не с placement retry. Gather
+        isolated metric registry и проверить bounded descriptors без новых metrics.
+      artifact:
+      - path: internal/trading_robot/position/book_ordering_test.go
+        action: modify
+        responsibility: 'TestT65_Contract: baseline/scoped contract matrix, retry-neutral outcomes и isolated metric
+          descriptor assertions.'
+      - path: internal/trading_robot/position/account_identity_test.go
+        action: modify
+        responsibility: Scoped alias/IdentityID/account collision contract fixtures.
+      - path: internal/trading_robot/position/helpers_test.go
+        action: modify
+        responsibility: Изолированные profile/registry fixtures без изменения production profile.
+      depends_on:
+      - task-2.2
+      - task-2.3
+      skills_to_load:
+      - core/code-style
+      - core/testing
+      - domain/trading-position
+      - domain/robot-metrics
+      context_budget: medium
+      context_budget_reason: Contract fixtures объединяют consumers и scoped/baseline профили без изменения production-архитектуры.
+      requirement_coverage:
+      - REQ-COMP-001
+      - REQ-INV-002
+      - REQ-FUNC-005
+      - REQ-COMP-002
+      - REQ-DATA-005
+      - REQ-COMP-003
+      - REQ-ERR-005
+      - REQ-COMP-004
+      - REQ-COMP-005
+      - REQ-ERR-006
+      - REQ-COMP-006
+      - REQ-OBS-003
+      ac_coverage:
+      - AC-COMP-001
+      - AC-COMP-002
+      - AC-COMP-003
+      - AC-COMP-004
+      - AC-COMP-005
+      - AC-COMP-006
+      - AC-OBS-003
+      constraint_coverage:
+      - CON-COMP-001
+      - CON-COMP-002
+      - CON-ERR-003
+      - CON-OBS-001
+      - CON-TEST-003
+      - CON-SCOPE-001
+      risks:
+      - Будущие rebase t-41/t-63 требуют повторного gate; результат текущего checkout не переносится автоматически.
+      - Baseline fixtures не разрешают raw-string fallback текущему scoped runtime.
+      validation:
+      - id: VAL-3.1-contract
+        type: contract
+        command: env -u TEST_DATABASE_URL go test -mod=readonly ./internal/trading_robot/position -run '^TestT65_Contract_'
+          -count=1 -v
+        preconditions: Только in-process fakes и synthetic account/order IDs; TEST_DATABASE_URL удалён из окружения
+          команды; без broker/network/credentials. Все перечисленные TestT65_* созданы в artifacts этой задачи.
+        proves:
+        - AC-COMP-001
+        - AC-COMP-002
+        - AC-COMP-003
+        - AC-COMP-004
+        - AC-OBS-003
+        expected: 'PASS всех contract fixtures: same IdentityID допустим при alias variation; чужие account/type/identity
+          не очищают pending; baseline сохраняет непустой persisted raw ID только внутри изолированного contract
+          profile. Gathered labels не содержат request/position/OrderId/ExecId/IdentityID; нет fast-fill counter.'
+        level: task
+      - id: VAL-3.1-regression
+        type: component
+        command: env -u TEST_DATABASE_URL go test -mod=readonly ./internal/trading_robot/position -run '^TestT65_'
+          -count=1 -v
+        preconditions: Только in-process fakes и synthetic account/order IDs; TEST_DATABASE_URL удалён из окружения
+          команды; без broker/network/credentials. Все перечисленные TestT65_* созданы в artifacts этой задачи.
+        proves:
+        - AC-COMP-004
+        expected: Все TestT65_* non-DB PASS на зафиксированном integration checkout; state/concurrency/restart oracle
+          не зависит от PlaceRetry count.
+        level: task
+      - id: VAL-3.1-boundaries
+        type: static
+        procedure: 'Сравнить t-65 delta с исходным WIP: нет raw inbox, durable placement_unknown, нового escalation
+          owner, transport retry и metric declarations. Проверить assertions TestT65_Contract и isolated registry;
+          сопоставить consumed revisions plan/constraints/verification с t-41/t-63 и profile scoped. Stale t-41→t-63
+          reference остаётся downstream impact владельца t-41.'
+        preconditions: Read-only inspection только объявленных artifacts/consumers, без sensitive paths и внешних
+          effects.
+        proves:
+        - AC-COMP-005
+        - AC-COMP-006
+        - AC-OBS-003
+        - CON-COMP-002
+        - CON-SCOPE-001
+        expected: Нет скрытого deferred scope; revisions 3/3/10 t-63 и 2/2/2 t-41 явно зафиксированы; будущий rebase
+          требует нового gate, не объявлен PASS заранее.
+        level: task
+      - id: VAL-3.1-format
+        type: static
+        procedure: 'Для Go artifacts этой задачи выполнить gofmt -l с явным списком путей: вывод пуст. Выполнить
+          git diff --check -- с точным списком tracked artifacts; каждый новый/untracked artifact отдельно проверить
+          git diff --no-index --check /dev/null <точный путь из artifact>. Не включать чужие файлы. Для Markdown
+          проверить ссылки, diagram syntax и отсутствие whitespace errors.'
+        preconditions: Только task artifacts; учитывать исходный dirty WIP отдельно. Проверка untracked файла не
+          заменяется обычным git diff.
+        proves:
+        - CON-TEST-003
+        - CON-SCOPE-001
+        expected: Нет форматных/whitespace ошибок в t-65 delta; исходные чужие изменения сохранены.
+        level: task
+      done_when:
+      - Contract и интегрированные non-DB suites PASS; baseline и scoped доказательства различены.
+      - Статический inventory подтверждает NO-DELTA metrics/deferred owners и актуальные consumed revisions.
+      - Все task validations PASS; обязательный SKIP/no-tests не считается доказательством. Execution status содержит
+        команды, результаты и AC evidence.
+      acceptance_tests:
+      - ac: AC-COMP-001
+        test: TestT65_Contract_AC_COMP_001
+        artifact: internal/trading_robot/position/book_ordering_test.go
+        oracle_source: acceptance_criteria.md#AC-COMP-001
+      - ac: AC-COMP-002
+        test: TestT65_Contract_AC_COMP_002
+        artifact: internal/trading_robot/position/account_identity_test.go
+        oracle_source: acceptance_criteria.md#AC-COMP-002
+      - ac: AC-COMP-003
+        test: TestT65_Contract_AC_COMP_003
+        artifact: internal/trading_robot/position/account_identity_test.go
+        oracle_source: acceptance_criteria.md#AC-COMP-003
+      - ac: AC-COMP-004
+        test: TestT65_Contract_AC_COMP_004
+        artifact: internal/trading_robot/position/book_ordering_test.go
+        oracle_source: acceptance_criteria.md#AC-COMP-004
+      - ac: AC-OBS-003
+        test: TestT65_Contract_AC_OBS_003
+        artifact: internal/trading_robot/position/book_ordering_test.go
+        oracle_source: acceptance_criteria.md#AC-OBS-003
+    - id: task-3.2
+      name: Документация close flow и остаточных рисков
+      objective: Документация соответствует реализованным ordering/transaction/evidence контрактам.
+      description: 'Обновить flow/state diagram t-43/t-65: signal оставляет open, сохранённый успешный result устанавливает
+        closing, terminal stream/reconciliation — closed. Различить process-local ordering и DB row serialization,
+        borrowed direct API и owned committed runtime API; описать LoadHeld revalidation, trade attempt/unlock/wait
+        и exact cleanup. Указать residual risks и действующие fail-safe/operator mitigations без обещания lossless
+        intake.'
+      artifact:
+      - path: docs/robot/position-book.md
+        action: modify
+        responsibility: Close diagram, state/evidence matrix, transaction ownership, recovery/trade ordering, deferred
+          owners и runtime-only rollout.
+      depends_on:
+      - task-3.1
+      skills_to_load:
+      - domain/trading-position
+      context_budget: low
+      context_budget_reason: Один документационный файл; поведение и механизм уже зафиксированы.
+      requirement_coverage:
+      - REQ-DOC-001
+      - REQ-DOC-002
+      - REQ-DOC-003
+      - REQ-ERR-006
+      - REQ-OBS-004
+      - REQ-NFR-004
+      ac_coverage:
+      - AC-DOC-001
+      - AC-DOC-002
+      - AC-DOC-003
+      - AC-OBS-004
+      - AC-NFR-002
+      constraint_coverage:
+      - CON-DOC-001
+      - CON-COMP-003
+      - CON-DATA-004
+      - CON-SCOPE-001
+      - CON-ERR-003
+      - CON-OBS-001
+      risks: []
+      validation:
+      - id: VAL-3.2-docs
+        type: static
+        procedure: Сопоставить текст/диаграммы position-book.md с AC-DOC-001—003 и AC-OBS-004, а state/evidence
+          matrix с constraints status matrix и runtime artifacts tasks 1–2. Проверить отдельные определения local/DB
+          ordering, terminal no-op с evidence, полный ambient guard inventory, LoadHeld candidate/re-read и bounded
+          trade retry. Проверить владельцев/mitigations t-53/t-69/t-51, отсутствие lossless claim и старого pre-placement
+          MarkClosing.
+        preconditions: Read-only inspection только объявленных artifacts/consumers, без sensitive paths и внешних
+          effects.
+        proves:
+        - AC-DOC-001
+        - AC-DOC-002
+        - AC-DOC-003
+        - AC-OBS-004
+        - CON-DOC-001
+        - CON-COMP-003
+        expected: Каждый AC имеет явный абзац/диаграмму; docs соответствуют коду. Trade-before-order не решён; placement_unknown
+          сохраняет fail-safe pending, reconciliation/escalation требует оператора/соседнего owner. Runtime rollback
+          не меняет schema; live rollout не выполняется.
+        level: task
+      - id: VAL-3.2-schema
+        type: static
+        procedure: 'Сравнить точный t-65 change set с execution baseline inventory: все изменённые пути учтены в
+          актуальной поверхности tasks/constraints; отсутствуют migrations, DDL, новые persistence entities, backfill
+          и config/DI components. Отдельно атрибутировать ранее существовавшие t-63 schema changes, не сравнивать
+          весь dirty checkout как t-65.'
+        preconditions: Read-only inspection только объявленных artifacts/consumers, без sensitive paths и внешних
+          effects.
+        proves:
+        - AC-NFR-002
+        - CON-DATA-004
+        - CON-SCOPE-001
+        expected: Schema delta t-65 пуст; существующие t-63 migrations не включены в t-65 и не применялись этой
+          задачей.
+        level: task
+      - id: VAL-3.2-format
+        type: static
+        procedure: 'Для Go artifacts этой задачи выполнить gofmt -l с явным списком путей: вывод пуст. Выполнить
+          git diff --check -- с точным списком tracked artifacts; каждый новый/untracked artifact отдельно проверить
+          git diff --no-index --check /dev/null <точный путь из artifact>. Не включать чужие файлы. Для Markdown
+          проверить ссылки, diagram syntax и отсутствие whitespace errors.'
+        preconditions: Только task artifacts; учитывать исходный dirty WIP отдельно. Проверка untracked файла не
+          заменяется обычным git diff.
+        proves:
+        - CON-DOC-001
+        - CON-SCOPE-001
+        expected: Нет форматных/whitespace ошибок в t-65 delta; исходные чужие изменения сохранены.
+        level: task
+      done_when:
+      - Все документационные AC и schema inventory PASS с указанием секций/строк evidence.
+      - Документация не объявляет deferred risks закрытыми; итоговый checkpoint не заменяет независимую final verification.
+      - Все task validations PASS; обязательный SKIP/no-tests не считается доказательством. Execution status содержит
+        команды, результаты и AC evidence.
+    checkpoint:
+      description: Contract profiles, observability и документация подтверждают интегрированный результат без расширения
+        scope.
+      stop_required: false
+      ac_coverage:
+      - AC-COMP-001
+      - AC-COMP-002
+      - AC-COMP-003
+      - AC-COMP-004
+      - AC-COMP-005
+      - AC-COMP-006
+      - AC-OBS-003
+      - AC-DOC-001
+      - AC-DOC-002
+      - AC-DOC-003
+      - AC-OBS-004
+      - AC-NFR-002
+      constraint_coverage:
+      - CON-COMP-001
+      - CON-COMP-002
+      - CON-ERR-003
+      - CON-OBS-001
+      - CON-TEST-003
+      - CON-SCOPE-001
+      - CON-DOC-001
+      - CON-COMP-003
+      - CON-DATA-004
+      criteria:
+      - Все task validations этой и предыдущих фаз PASS; evidence связано с AC и текущим checkout.
+      - Нет regression terminal state, scope leak, broad cleanup или удержания lock на RPC/backoff.
+      - Нет schema/DI/metrics/deferred-scope delta; чужой WIP сохранён.
+      validation:
+      - id: CP-3-compile
+        type: build
+        command: env -u TEST_DATABASE_URL go test -mod=readonly -run '^$' ./internal/trading_robot/... ./internal/store/...
+          ./internal/di/...
+        preconditions: Compile-only, без DB/live/benchmark.
+        proves:
+        - CON-ARCH-001
+        expected: Все затронутые consumers компилируются; behavioral AC этим не закрываются.
+        level: phase
+      - id: CP-3-inventory
+        type: static
+        procedure: Сопоставить task evidence, исходный WIP inventory и текущий t-65 delta; проверить все static
+          validations завершённых задач, revisions и ownership. Зафиксировать итог в checkpoint_phase-3.yaml по
+          AGENTS.md без ожидания отдельного approval после полного одобрения плана.
+        preconditions: Не редактировать upstream; status/checkpoint пишет только execution.
+        proves:
+        - CON-ARCH-001
+        - CON-DATA-002
+        - CON-DATA-003
+        - CON-DATA-005
+        - CON-ERR-001
+        - CON-SEC-001
+        - CON-TEST-002
+        - CON-COMP-001
+        - CON-TEST-001
+        - CON-ARCH-002
+        - CON-OWN-001
+        - CON-OWN-002
+        - CON-CONC-001
+        - CON-CONC-002
+        - CON-CONC-004
+        - CON-ERR-002
+        - CON-OBS-001
+        - CON-PERF-001
+        - CON-CONC-006
+        - CON-ERR-003
+        - CON-CONC-003
+        - CON-CONC-005
+        - CON-LIFE-001
+        - CON-TEST-003
+        - CON-COMP-002
+        - CON-SCOPE-001
+        - CON-DOC-001
+        - CON-COMP-003
+        - CON-DATA-004
+        expected: Нет изменения входных revisions, неизвестных artifacts, unresolved failures или присвоения чужого
+          WIP.
+        level: phase
+      - id: CP-3-race
+        type: race
+        command: env -u TEST_DATABASE_URL go test -mod=readonly -race ./internal/trading_robot/position -run '^TestT65_'
+          -count=1 -v
+        preconditions: Только in-process fakes и synthetic account/order IDs; TEST_DATABASE_URL удалён из окружения
+          команды; без broker/network/credentials. Все перечисленные TestT65_* созданы в artifacts этой задачи.
+          Сначала deterministic suites PASS; Go race toolchain доступен.
+        proves:
+        - AC-CONC-001
+        - AC-CONC-002
+        - AC-CONC-003
+        - AC-CONC-004
+        - AC-CONC-005
+        - AC-CONC-006
+        - AC-CONC-007
+        - AC-CONC-009
+        - AC-CONC-010
+        - AC-CONC-011
+        expected: Нет race report; все выбранные tests PASS. Не заменяет barriers и DB concurrency evidence.
+        level: phase
+      validation_ownership_note: Task suites остаются у task owner; phase suites запускаются после новых влияющих
+        изменений этой фазы. Повторные store/runtime DB/unit suites удалены там, где между владельцем и checkpoint
+        не менялись влияющие входы. Перед повторным использованием сверять актуальность evidence.
+  coverage:
+    requirements:
+    - id: REQ-COMP-001
+      tasks:
+      - task-3.1
+      via_acceptance_criteria:
+      - AC-COMP-001
+    - id: REQ-COMP-002
+      tasks:
+      - task-1.1
+      - task-2.2
+      - task-3.1
+      via_acceptance_criteria:
+      - AC-DATA-005
+      - AC-ERR-008
+      - AC-COMP-002
+      - AC-COMP-003
+    - id: REQ-COMP-003
+      tasks:
+      - task-3.1
+      via_acceptance_criteria:
+      - AC-COMP-003
+    - id: REQ-COMP-004
+      tasks:
+      - task-3.1
+      via_acceptance_criteria:
+      - AC-COMP-004
+    - id: REQ-COMP-005
+      tasks:
+      - task-3.1
+      via_acceptance_criteria:
+      - AC-COMP-004
+    - id: REQ-COMP-006
+      tasks:
+      - task-3.1
+      via_acceptance_criteria:
+      - AC-COMP-006
+    - id: REQ-CONC-001
+      tasks:
+      - task-2.1
+      via_acceptance_criteria:
+      - AC-CONC-001
+      - AC-CONC-002
+    - id: REQ-CONC-002
+      tasks:
+      - task-2.1
+      - task-2.2
+      - task-2.3
+      via_acceptance_criteria:
+      - AC-CONC-004
+      - AC-CONC-009
+      - AC-CONC-010
+      - AC-CONC-011
+      - AC-ERR-007
+    - id: REQ-CONC-003
+      tasks:
+      - task-2.3
+      via_acceptance_criteria:
+      - AC-CONC-005
+      - AC-REC-004
+    - id: REQ-CONC-004
+      tasks:
+      - task-2.3
+      via_acceptance_criteria:
+      - AC-CONC-006
+      - AC-CONC-009
+      - AC-CONC-010
+    - id: REQ-CONC-005
+      tasks:
+      - task-2.2
+      - task-2.3
+      via_acceptance_criteria:
+      - AC-CONC-011
+      - AC-ERR-006
+      - AC-NFR-001
+    - id: REQ-CONC-006
+      tasks:
+      - task-1.1
+      via_acceptance_criteria:
+      - AC-DATA-003
+      - AC-CONC-008
+    - id: REQ-CONC-007
+      tasks:
+      - task-2.1
+      via_acceptance_criteria:
+      - AC-CONC-007
+    - id: REQ-DATA-001
+      tasks:
+      - task-1.1
+      via_acceptance_criteria:
+      - AC-DATA-001
+      - AC-DATA-005
+      - AC-CONC-008
+    - id: REQ-DATA-002
+      tasks:
+      - task-1.1
+      via_acceptance_criteria:
+      - AC-DATA-002
+    - id: REQ-DATA-003
+      tasks:
+      - task-1.1
+      via_acceptance_criteria:
+      - AC-DATA-003
+      - AC-DATA-005
+    - id: REQ-DATA-004
+      tasks:
+      - task-1.1
+      via_acceptance_criteria:
+      - AC-DATA-004
+    - id: REQ-DATA-005
+      tasks:
+      - task-1.1
+      - task-2.1
+      - task-2.2
+      - task-3.1
+      via_acceptance_criteria:
+      - AC-ERR-008
+      - AC-COMP-003
+      - AC-SEC-001
+    - id: REQ-DOC-001
+      tasks:
+      - task-3.2
+      via_acceptance_criteria:
+      - AC-DOC-001
+    - id: REQ-DOC-002
+      tasks:
+      - task-3.2
+      via_acceptance_criteria:
+      - AC-DOC-002
+    - id: REQ-DOC-003
+      tasks:
+      - task-3.2
+      via_acceptance_criteria:
+      - AC-DOC-003
+    - id: REQ-ERR-001
+      tasks:
+      - task-2.1
+      via_acceptance_criteria:
+      - AC-ERR-001
+      - AC-ERR-002
+      - AC-ERR-003
+    - id: REQ-ERR-002
+      tasks:
+      - task-1.2
+      - task-2.1
+      - task-2.2
+      via_acceptance_criteria:
+      - AC-DATA-006
+      - AC-ERR-004
+      - AC-ERR-005
+      - AC-ERR-006
+      - AC-ERR-007
+      - AC-ERR-008
+    - id: REQ-ERR-003
+      tasks:
+      - task-2.1
+      via_acceptance_criteria:
+      - AC-CONC-001
+      - AC-CONC-002
+      - AC-ERR-003
+    - id: REQ-ERR-004
+      tasks:
+      - task-1.2
+      - task-2.1
+      - task-2.3
+      via_acceptance_criteria:
+      - AC-STATE-002
+      - AC-STATE-003
+      - AC-STATE-004
+      - AC-STATE-005
+      - AC-DATA-006
+      - AC-REC-006
+      - AC-ERR-003
+      - AC-ERR-004
+      - AC-ERR-005
+    - id: REQ-ERR-005
+      tasks:
+      - task-3.1
+      via_acceptance_criteria:
+      - AC-COMP-004
+      - AC-COMP-005
+    - id: REQ-ERR-006
+      tasks:
+      - task-3.1
+      - task-3.2
+      via_acceptance_criteria:
+      - AC-COMP-005
+      - AC-DOC-003
+    - id: REQ-FUNC-001
+      tasks:
+      - task-1.1
+      - task-2.1
+      via_acceptance_criteria:
+      - AC-HAPPY-001
+      - AC-DATA-001
+    - id: REQ-FUNC-002
+      tasks:
+      - task-2.1
+      via_acceptance_criteria:
+      - AC-STATE-001
+      - AC-STATE-002
+    - id: REQ-FUNC-003
+      tasks:
+      - task-2.1
+      via_acceptance_criteria:
+      - AC-STATE-002
+      - AC-EDGE-003
+      - AC-CONC-002
+    - id: REQ-FUNC-004
+      tasks:
+      - task-2.1
+      via_acceptance_criteria:
+      - AC-STATE-003
+    - id: REQ-FUNC-005
+      tasks:
+      - task-2.1
+      - task-3.1
+      via_acceptance_criteria:
+      - AC-EDGE-002
+      - AC-COMP-002
+      - AC-COMP-003
+    - id: REQ-FUNC-006
+      tasks:
+      - task-1.1
+      - task-2.1
+      via_acceptance_criteria:
+      - AC-HAPPY-001
+      - AC-STATE-001
+      - AC-STATE-002
+      - AC-STATE-003
+      - AC-EDGE-002
+    - id: REQ-FUNC-007
+      tasks:
+      - task-2.1
+      via_acceptance_criteria:
+      - AC-HAPPY-002
+      - AC-STATE-004
+      - AC-STATE-005
+      - AC-EDGE-001
+      - AC-CONC-003
+    - id: REQ-FUNC-008
+      tasks:
+      - task-2.1
+      via_acceptance_criteria:
+      - AC-CONC-001
+      - AC-CONC-002
+    - id: REQ-FUNC-009
+      tasks:
+      - task-1.2
+      - task-2.1
+      - task-2.3
+      via_acceptance_criteria:
+      - AC-HAPPY-002
+      - AC-STATE-004
+      - AC-DATA-006
+      - AC-EDGE-003
+      - AC-CONC-003
+      - AC-CONC-009
+    - id: REQ-FUNC-010
+      tasks:
+      - task-2.1
+      via_acceptance_criteria:
+      - AC-EDGE-001
+      - AC-EDGE-003
+    - id: REQ-INV-001
+      tasks:
+      - task-2.1
+      - task-2.3
+      via_acceptance_criteria:
+      - AC-CONC-001
+      - AC-CONC-002
+      - AC-CONC-009
+      - AC-REC-002
+      - AC-REC-004
+    - id: REQ-INV-002
+      tasks:
+      - task-2.1
+      - task-3.1
+      via_acceptance_criteria:
+      - AC-STATE-001
+      - AC-STATE-002
+      - AC-STATE-005
+      - AC-COMP-002
+    - id: REQ-INV-003
+      tasks:
+      - task-1.1
+      - task-2.1
+      via_acceptance_criteria:
+      - AC-HAPPY-001
+      - AC-HAPPY-002
+    - id: REQ-INV-004
+      tasks:
+      - task-2.1
+      - task-2.2
+      - task-2.3
+      via_acceptance_criteria:
+      - AC-CONC-001
+      - AC-CONC-003
+      - AC-CONC-004
+      - AC-CONC-005
+      - AC-CONC-009
+      - AC-CONC-010
+      - AC-CONC-011
+    - id: REQ-INV-005
+      tasks:
+      - task-1.1
+      via_acceptance_criteria:
+      - AC-DATA-003
+      - AC-CONC-008
+    - id: REQ-INV-006
+      tasks:
+      - task-1.1
+      - task-1.2
+      via_acceptance_criteria:
+      - AC-DATA-001
+      - AC-DATA-002
+      - AC-DATA-005
+      - AC-DATA-006
+      - AC-CONC-008
+    - id: REQ-INV-007
+      tasks:
+      - task-2.1
+      - task-2.3
+      via_acceptance_criteria:
+      - AC-EDGE-001
+      - AC-CONC-010
+      - AC-REC-001
+    - id: REQ-INV-008
+      tasks:
+      - task-2.1
+      via_acceptance_criteria:
+      - AC-CONC-007
+    - id: REQ-NFR-001
+      tasks:
+      - task-2.2
+      - task-2.3
+      via_acceptance_criteria:
+      - AC-CONC-011
+      - AC-ERR-006
+      - AC-ERR-007
+      - AC-NFR-001
+    - id: REQ-NFR-002
+      tasks:
+      - task-2.3
+      via_acceptance_criteria:
+      - AC-CONC-006
+    - id: REQ-NFR-003
+      tasks:
+      - task-2.1
+      via_acceptance_criteria:
+      - AC-CONC-007
+    - id: REQ-NFR-004
+      tasks:
+      - task-3.2
+      via_acceptance_criteria:
+      - AC-NFR-002
+    - id: REQ-OBS-001
+      tasks:
+      - task-2.1
+      via_acceptance_criteria:
+      - AC-OBS-001
+    - id: REQ-OBS-002
+      tasks:
+      - task-1.1
+      - task-2.1
+      via_acceptance_criteria:
+      - AC-OBS-002
+      - AC-SEC-001
+    - id: REQ-OBS-003
+      tasks:
+      - task-3.1
+      via_acceptance_criteria:
+      - AC-OBS-003
+    - id: REQ-OBS-004
+      tasks:
+      - task-3.2
+      via_acceptance_criteria:
+      - AC-OBS-004
+      - AC-DOC-003
+    - id: REQ-REC-001
+      tasks:
+      - task-2.1
+      - task-2.3
+      via_acceptance_criteria:
+      - AC-EDGE-001
+      - AC-REC-001
+    - id: REQ-REC-002
+      tasks:
+      - task-2.3
+      via_acceptance_criteria:
+      - AC-REC-002
+    - id: REQ-REC-003
+      tasks:
+      - task-1.1
+      - task-2.3
+      via_acceptance_criteria:
+      - AC-CONC-005
+      - AC-REC-003
+      - AC-REC-004
+    - id: REQ-REC-004
+      tasks:
+      - task-2.3
+      via_acceptance_criteria:
+      - AC-CONC-010
+      - AC-REC-006
+    - id: REQ-REC-005
+      tasks:
+      - task-2.3
+      via_acceptance_criteria:
+      - AC-REC-005
+    acceptance_criteria:
+    - id: AC-HAPPY-001
+      level: unit + store-integration
+      oracle_source: acceptance_criteria.md#AC-HAPPY-001
+      tasks:
+      - task-1.1
+      - task-2.1
+      validations:
+      - VAL-1.1-db
+      - VAL-2.1-behavior
+    - id: AC-HAPPY-002
+      level: unit
+      oracle_source: acceptance_criteria.md#AC-HAPPY-002
+      tasks:
+      - task-2.1
+      validations:
+      - VAL-2.1-behavior
+    - id: AC-STATE-001
+      level: unit
+      oracle_source: acceptance_criteria.md#AC-STATE-001
+      tasks:
+      - task-2.1
+      validations:
+      - VAL-2.1-behavior
+    - id: AC-STATE-002
+      level: unit
+      oracle_source: acceptance_criteria.md#AC-STATE-002
+      tasks:
+      - task-2.1
+      validations:
+      - VAL-2.1-behavior
+    - id: AC-STATE-003
+      level: unit
+      oracle_source: acceptance_criteria.md#AC-STATE-003
+      tasks:
+      - task-2.1
+      validations:
+      - VAL-2.1-behavior
+    - id: AC-STATE-004
+      level: unit
+      oracle_source: acceptance_criteria.md#AC-STATE-004
+      tasks:
+      - task-2.1
+      validations:
+      - VAL-2.1-behavior
+    - id: AC-STATE-005
+      level: unit + contract
+      oracle_source: acceptance_criteria.md#AC-STATE-005
+      tasks:
+      - task-2.1
+      validations:
+      - VAL-2.1-behavior
+    - id: AC-DATA-001
+      level: store-integration
+      oracle_source: acceptance_criteria.md#AC-DATA-001
+      tasks:
+      - task-1.1
+      validations:
+      - VAL-1.1-db
+    - id: AC-DATA-002
+      level: store-integration
+      oracle_source: acceptance_criteria.md#AC-DATA-002
+      tasks:
+      - task-1.1
+      validations:
+      - VAL-1.1-db
+    - id: AC-DATA-003
+      level: store-integration + static
+      oracle_source: acceptance_criteria.md#AC-DATA-003
+      tasks:
+      - task-1.1
+      validations:
+      - VAL-1.1-db
+    - id: AC-DATA-004
+      level: store-integration
+      oracle_source: acceptance_criteria.md#AC-DATA-004
+      tasks:
+      - task-1.1
+      validations:
+      - VAL-1.1-db
+    - id: AC-DATA-005
+      level: store-integration
+      oracle_source: acceptance_criteria.md#AC-DATA-005
+      tasks:
+      - task-1.1
+      validations:
+      - VAL-1.1-db
+    - id: AC-DATA-006
+      level: component + store-integration
+      oracle_source: acceptance_criteria.md#AC-DATA-006
+      tasks:
+      - task-1.2
+      validations:
+      - VAL-1.2-unit
+      - VAL-1.2-db
+    - id: AC-EDGE-001
+      level: unit
+      oracle_source: acceptance_criteria.md#AC-EDGE-001
+      tasks:
+      - task-2.1
+      validations:
+      - VAL-2.1-behavior
+    - id: AC-EDGE-002
+      level: unit
+      oracle_source: acceptance_criteria.md#AC-EDGE-002
+      tasks:
+      - task-2.1
+      validations:
+      - VAL-2.1-behavior
+    - id: AC-EDGE-003
+      level: unit
+      oracle_source: acceptance_criteria.md#AC-EDGE-003
+      tasks:
+      - task-2.1
+      validations:
+      - VAL-2.1-behavior
+    - id: AC-CONC-001
+      level: unit/component
+      oracle_source: acceptance_criteria.md#AC-CONC-001
+      tasks:
+      - task-2.1
+      validations:
+      - VAL-2.1-behavior
+    - id: AC-CONC-002
+      level: unit/component
+      oracle_source: acceptance_criteria.md#AC-CONC-002
+      tasks:
+      - task-2.1
+      validations:
+      - VAL-2.1-behavior
+    - id: AC-CONC-003
+      level: unit
+      oracle_source: acceptance_criteria.md#AC-CONC-003
+      tasks:
+      - task-2.1
+      validations:
+      - VAL-2.1-behavior
+    - id: AC-CONC-004
+      level: component
+      oracle_source: acceptance_criteria.md#AC-CONC-004
+      tasks:
+      - task-2.2
+      validations:
+      - VAL-2.2-ordering
+    - id: AC-CONC-005
+      level: unit/component
+      oracle_source: acceptance_criteria.md#AC-CONC-005
+      tasks:
+      - task-2.3
+      validations:
+      - VAL-2.3-behavior
+    - id: AC-CONC-006
+      level: unit
+      oracle_source: acceptance_criteria.md#AC-CONC-006
+      tasks:
+      - task-2.3
+      validations:
+      - VAL-2.3-behavior
+    - id: AC-CONC-007
+      level: component/store-integration
+      oracle_source: acceptance_criteria.md#AC-CONC-007
+      tasks:
+      - task-2.1
+      - task-1.1
+      validations:
+      - VAL-2.1-behavior
+      - VAL-1.1-db
+    - id: AC-CONC-008
+      level: store-integration
+      oracle_source: acceptance_criteria.md#AC-CONC-008
+      tasks:
+      - task-1.1
+      validations:
+      - VAL-1.1-db
+    - id: AC-CONC-009
+      level: component
+      oracle_source: acceptance_criteria.md#AC-CONC-009
+      tasks:
+      - task-2.3
+      validations:
+      - VAL-2.3-behavior
+    - id: AC-CONC-010
+      level: component
+      oracle_source: acceptance_criteria.md#AC-CONC-010
+      tasks:
+      - task-2.3
+      validations:
+      - VAL-2.3-behavior
+    - id: AC-CONC-011
+      level: component
+      oracle_source: acceptance_criteria.md#AC-CONC-011
+      tasks:
+      - task-2.2
+      validations:
+      - VAL-2.2-behavior
+    - id: AC-REC-001
+      level: component
+      oracle_source: acceptance_criteria.md#AC-REC-001
+      tasks:
+      - task-2.3
+      validations:
+      - VAL-2.3-behavior
+    - id: AC-REC-002
+      level: component
+      oracle_source: acceptance_criteria.md#AC-REC-002
+      tasks:
+      - task-2.3
+      validations:
+      - VAL-2.3-behavior
+    - id: AC-REC-003
+      level: unit + store-integration
+      oracle_source: acceptance_criteria.md#AC-REC-003
+      tasks:
+      - task-1.1
+      - task-2.3
+      validations:
+      - VAL-1.1-db
+      - VAL-2.3-behavior
+    - id: AC-REC-004
+      level: unit
+      oracle_source: acceptance_criteria.md#AC-REC-004
+      tasks:
+      - task-2.3
+      validations:
+      - VAL-2.3-behavior
+    - id: AC-REC-005
+      level: component
+      oracle_source: acceptance_criteria.md#AC-REC-005
+      tasks:
+      - task-2.3
+      validations:
+      - VAL-2.3-behavior
+    - id: AC-REC-006
+      level: component
+      oracle_source: acceptance_criteria.md#AC-REC-006
+      tasks:
+      - task-2.3
+      validations:
+      - VAL-2.3-behavior
+    - id: AC-ERR-001
+      level: unit
+      oracle_source: acceptance_criteria.md#AC-ERR-001
+      tasks:
+      - task-2.1
+      validations:
+      - VAL-2.1-behavior
+    - id: AC-ERR-002
+      level: unit
+      oracle_source: acceptance_criteria.md#AC-ERR-002
+      tasks:
+      - task-2.1
+      validations:
+      - VAL-2.1-behavior
+    - id: AC-ERR-003
+      level: unit/component
+      oracle_source: acceptance_criteria.md#AC-ERR-003
+      tasks:
+      - task-2.1
+      validations:
+      - VAL-2.1-behavior
+    - id: AC-ERR-004
+      level: unit
+      oracle_source: acceptance_criteria.md#AC-ERR-004
+      tasks:
+      - task-2.1
+      validations:
+      - VAL-2.1-behavior
+    - id: AC-ERR-005
+      level: unit
+      oracle_source: acceptance_criteria.md#AC-ERR-005
+      tasks:
+      - task-2.1
+      validations:
+      - VAL-2.1-behavior
+    - id: AC-ERR-006
+      level: unit/component
+      oracle_source: acceptance_criteria.md#AC-ERR-006
+      tasks:
+      - task-2.2
+      validations:
+      - VAL-2.2-behavior
+    - id: AC-ERR-007
+      level: component
+      oracle_source: acceptance_criteria.md#AC-ERR-007
+      tasks:
+      - task-2.2
+      validations:
+      - VAL-2.2-behavior
+    - id: AC-ERR-008
+      level: unit/contract
+      oracle_source: acceptance_criteria.md#AC-ERR-008
+      tasks:
+      - task-2.2
+      validations:
+      - VAL-2.2-behavior
+    - id: AC-OBS-001
+      level: unit
+      oracle_source: acceptance_criteria.md#AC-OBS-001
+      tasks:
+      - task-2.1
+      validations:
+      - VAL-2.1-behavior
+    - id: AC-OBS-002
+      level: unit
+      oracle_source: acceptance_criteria.md#AC-OBS-002
+      tasks:
+      - task-2.1
+      validations:
+      - VAL-2.1-behavior
+    - id: AC-OBS-003
+      level: contract + static
+      oracle_source: acceptance_criteria.md#AC-OBS-003
+      tasks:
+      - task-3.1
+      validations:
+      - VAL-3.1-contract
+      - VAL-3.1-boundaries
+    - id: AC-OBS-004
+      level: static
+      oracle_source: acceptance_criteria.md#AC-OBS-004
+      tasks:
+      - task-3.2
+      validations:
+      - VAL-3.2-docs
+    - id: AC-COMP-001
+      level: contract/unit
+      oracle_source: acceptance_criteria.md#AC-COMP-001
+      tasks:
+      - task-3.1
+      validations:
+      - VAL-3.1-contract
+    - id: AC-COMP-002
+      level: contract/component
+      oracle_source: acceptance_criteria.md#AC-COMP-002
+      tasks:
+      - task-3.1
+      validations:
+      - VAL-3.1-contract
+    - id: AC-COMP-003
+      level: contract/component
+      oracle_source: acceptance_criteria.md#AC-COMP-003
+      tasks:
+      - task-3.1
+      validations:
+      - VAL-3.1-contract
+    - id: AC-COMP-004
+      level: contract + static
+      oracle_source: acceptance_criteria.md#AC-COMP-004
+      tasks:
+      - task-3.1
+      validations:
+      - VAL-3.1-contract
+      - VAL-3.1-regression
+    - id: AC-COMP-005
+      level: static + contract
+      oracle_source: acceptance_criteria.md#AC-COMP-005
+      tasks:
+      - task-3.1
+      validations:
+      - VAL-3.1-boundaries
+    - id: AC-COMP-006
+      level: static
+      oracle_source: acceptance_criteria.md#AC-COMP-006
+      tasks:
+      - task-3.1
+      validations:
+      - VAL-3.1-boundaries
+    - id: AC-SEC-001
+      level: store-integration + unit
+      oracle_source: acceptance_criteria.md#AC-SEC-001
+      tasks:
+      - task-1.1
+      - task-2.1
+      validations:
+      - VAL-1.1-db
+      - VAL-2.1-behavior
+    - id: AC-NFR-001
+      level: component
+      oracle_source: acceptance_criteria.md#AC-NFR-001
+      tasks:
+      - task-2.3
+      validations:
+      - VAL-2.3-behavior
+    - id: AC-NFR-002
+      level: static
+      oracle_source: acceptance_criteria.md#AC-NFR-002
+      tasks:
+      - task-3.2
+      validations:
+      - VAL-3.2-schema
+    - id: AC-DOC-001
+      level: static
+      oracle_source: acceptance_criteria.md#AC-DOC-001
+      tasks:
+      - task-3.2
+      validations:
+      - VAL-3.2-docs
+    - id: AC-DOC-002
+      level: static
+      oracle_source: acceptance_criteria.md#AC-DOC-002
+      tasks:
+      - task-3.2
+      validations:
+      - VAL-3.2-docs
+    - id: AC-DOC-003
+      level: static
+      oracle_source: acceptance_criteria.md#AC-DOC-003
+      tasks:
+      - task-3.2
+      validations:
+      - VAL-3.2-docs
+    - id: AC-COMP-007
+      level: component/store-integration
+      oracle_source: acceptance_criteria.md#AC-COMP-007
+      tasks:
+      - task-2.2
+      validations:
+      - VAL-2.2-behavior
+      - VAL-2.2-replay-db
+    constraints:
+    - id: CON-ARCH-001
+      tasks:
+      - task-1.1
+      - task-1.2
+      status: PASS
+    - id: CON-ARCH-002
+      tasks:
+      - task-2.1
+      - task-2.3
+      status: PASS
+    - id: CON-OWN-001
+      tasks:
+      - task-2.1
+      - task-2.3
+      status: PASS
+    - id: CON-OWN-002
+      tasks:
+      - task-2.1
+      - task-2.3
+      status: PASS
+    - id: CON-DATA-002
+      tasks:
+      - task-1.1
+      - task-2.1
+      status: PASS
+    - id: CON-DATA-003
+      tasks:
+      - task-1.1
+      status: PASS
+    - id: CON-DATA-004
+      tasks:
+      - task-3.2
+      status: PASS
+    - id: CON-DATA-005
+      tasks:
+      - task-1.1
+      - task-1.2
+      status: PASS
+    - id: CON-CONC-001
+      tasks:
+      - task-2.1
+      - task-2.2
+      - task-2.3
+      status: PASS
+    - id: CON-CONC-002
+      tasks:
+      - task-2.1
+      - task-2.2
+      - task-2.3
+      status: PASS
+    - id: CON-CONC-003
+      tasks:
+      - task-2.3
+      status: PASS
+    - id: CON-CONC-004
+      tasks:
+      - task-2.1
+      status: PASS
+    - id: CON-CONC-005
+      tasks:
+      - task-2.3
+      status: PASS
+    - id: CON-CONC-006
+      tasks:
+      - task-2.2
+      status: PASS
+    - id: CON-LIFE-001
+      tasks:
+      - task-2.3
+      status: PASS
+    - id: CON-ERR-001
+      tasks:
+      - task-1.1
+      - task-2.1
+      - task-2.3
+      status: PASS
+    - id: CON-ERR-002
+      tasks:
+      - task-2.1
+      - task-2.3
+      status: PASS
+    - id: CON-ERR-003
+      tasks:
+      - task-2.2
+      - task-3.1
+      - task-3.2
+      status: PASS
+    - id: CON-OBS-001
+      tasks:
+      - task-2.1
+      - task-3.1
+      - task-3.2
+      status: PASS
+    - id: CON-COMP-001
+      tasks:
+      - task-1.2
+      - task-3.1
+      status: PASS
+    - id: CON-COMP-002
+      tasks:
+      - task-3.1
+      status: PASS
+    - id: CON-COMP-003
+      tasks:
+      - task-3.2
+      status: PASS
+    - id: CON-SEC-001
+      tasks:
+      - task-1.1
+      - task-1.2
+      - task-2.1
+      status: PASS
+    - id: CON-PERF-001
+      tasks:
+      - task-2.1
+      - task-2.2
+      - task-2.3
+      status: PASS
+    - id: CON-TEST-001
+      tasks:
+      - task-1.2
+      - task-2.1
+      - task-2.2
+      - task-2.3
+      status: PASS
+    - id: CON-TEST-002
+      tasks:
+      - task-1.1
+      - task-1.2
+      status: PASS
+    - id: CON-TEST-003
+      tasks:
+      - task-2.3
+      - task-3.1
+      status: PASS
+    - id: CON-DOC-001
+      tasks:
+      - task-3.2
+      status: PASS
+    - id: CON-SCOPE-001
+      tasks:
+      - task-3.1
+      - task-3.2
+      status: PASS
+    artifacts:
+    - path: internal/store/position_store.go
+      action: modify
+      tasks:
+      - task-1.1
+      constraints:
+      - CON-ARCH-001
+      - CON-DATA-002
+      - CON-DATA-003
+      - CON-DATA-005
+      - CON-ERR-001
+      - CON-SEC-001
+      - CON-TEST-002
+      source_surface: CON-DATA-002/003/005, CON-ERR-001, CON-SEC-001
+      ownership:
+      - task: task-1.1
+        responsibility: Общий core, scoped row locking, operation-specific evidence, committed API/types/sentinel,
+          прямые borrowed wrappers и ordinary public read.
+      overlap_policy: Один владелец.
+    - path: internal/store/position_store_closing_test.go
+      action: modify
+      tasks:
+      - task-1.1
+      constraints:
+      - CON-ARCH-001
+      - CON-DATA-002
+      - CON-DATA-003
+      - CON-DATA-005
+      - CON-ERR-001
+      - CON-SEC-001
+      - CON-TEST-002
+      source_surface: CON-TEST-002, AC-DATA-001/002
+      ownership:
+      - task: task-1.1
+        responsibility: Новые TestT65_Store happy/replay/same-target/conflict/audit; адаптация прежних closing tests
+          к текущему evidence contract.
+      overlap_policy: Один владелец.
+    - path: internal/store/position_store_transition_concurrency_test.go
+      action: create
+      tasks:
+      - task-1.1
+      constraints:
+      - CON-ARCH-001
+      - CON-DATA-002
+      - CON-DATA-003
+      - CON-DATA-005
+      - CON-ERR-001
+      - CON-SEC-001
+      - CON-TEST-002
+      source_surface: CON-TEST-002, AC-CONC-008, AC-DATA-003/004
+      ownership:
+      - task: task-1.1
+        responsibility: 'Два соединения и barriers: transition families, close race, ordinary read и account isolation.'
+      overlap_policy: Один владелец.
+    - path: internal/trading_robot/position/shared.go
+      action: modify
+      tasks:
+      - task-1.2
+      constraints:
+      - CON-ARCH-001
+      - CON-DATA-005
+      - CON-COMP-001
+      - CON-SEC-001
+      - CON-TEST-001
+      - CON-TEST-002
+      source_surface: CON-ARCH-001, CON-COMP-001, CON-SEC-001
+      ownership:
+      - task: task-1.2
+        responsibility: Mandatory committed method в consumer/scoped interfaces и bound adapter; constructor signature
+          и направление imports прежние.
+      overlap_policy: Один владелец.
+    - path: internal/trading_robot/position/book.go
+      action: modify
+      tasks:
+      - task-1.2
+      - task-2.1
+      constraints:
+      - CON-ARCH-001
+      - CON-DATA-005
+      - CON-COMP-001
+      - CON-SEC-001
+      - CON-TEST-001
+      - CON-TEST-002
+      - CON-ARCH-002
+      - CON-OWN-001
+      - CON-OWN-002
+      - CON-DATA-002
+      - CON-CONC-001
+      - CON-CONC-002
+      - CON-CONC-004
+      - CON-ERR-001
+      - CON-ERR-002
+      - CON-OBS-001
+      - CON-PERF-001
+      source_surface: CON-CONC-001/002/004, CON-OWN-002, CON-ERR-002
+      ownership:
+      - task: task-1.2
+        responsibility: Только entry guards HandleStrategySignal/HandleExecutionResult до side effects; не менять
+          ordering в этой задаче.
+      - task: task-2.1
+        responsibility: Ref-counted keyed lock registry; committed result/strategy transitions, canonical sync и
+          exact cleanup; guards из task-1.2 сохраняются.
+      overlap_policy: Строгий transitive depends_on; каждая задача сохраняет ранее введённый контракт и green validation.
+    - path: internal/trading_robot/position/order_apply.go
+      action: modify
+      tasks:
+      - task-1.2
+      - task-2.1
+      constraints:
+      - CON-ARCH-001
+      - CON-DATA-005
+      - CON-COMP-001
+      - CON-SEC-001
+      - CON-TEST-001
+      - CON-TEST-002
+      - CON-ARCH-002
+      - CON-OWN-001
+      - CON-OWN-002
+      - CON-DATA-002
+      - CON-CONC-001
+      - CON-CONC-002
+      - CON-CONC-004
+      - CON-ERR-001
+      - CON-ERR-002
+      - CON-OBS-001
+      - CON-PERF-001
+      source_surface: CON-ARCH-002, CON-CONC-001/002, CON-OWN-001/002, CON-DATA-005
+      ownership:
+      - task: task-1.2
+        responsibility: Только guards ApplyOrderState/ReconcileFromOrders/ReconcileSymbol до RPC/early return/reconciled
+          effect.
+      - task: task-2.1
+        responsibility: Public acquisition + locked core; mandatory committed transitions/evidence, terminal canon/size
+          и no nested lock; полный guard contract сохраняется.
+      overlap_policy: Строгий transitive depends_on; каждая задача сохраняет ранее введённый контракт и green validation.
+    - path: internal/trading_robot/position/trade_apply.go
+      action: modify
+      tasks:
+      - task-1.2
+      - task-2.2
+      constraints:
+      - CON-ARCH-001
+      - CON-DATA-005
+      - CON-COMP-001
+      - CON-SEC-001
+      - CON-TEST-001
+      - CON-TEST-002
+      - CON-CONC-001
+      - CON-CONC-002
+      - CON-CONC-006
+      - CON-PERF-001
+      - CON-ERR-003
+      source_surface: CON-CONC-001/002/006, CON-OWN-001, CON-DATA-005
+      ownership:
+      - task: task-1.2
+        responsibility: Только ApplyTrade ambient-tx guard до attribution/store/metrics; retry пока прежний.
+      - task: task-2.2
+        responsibility: Attempt/wait helper, fresh state на каждой попытке, сохранение dedup/escalation/budget;
+          guard из task-1.2 не обходится.
+      overlap_policy: Строгий transitive depends_on; каждая задача сохраняет ранее введённый контракт и green validation.
+    - path: internal/trading_robot/position/book_recovery.go
+      action: modify
+      tasks:
+      - task-1.2
+      - task-2.3
+      constraints:
+      - CON-ARCH-001
+      - CON-DATA-005
+      - CON-COMP-001
+      - CON-SEC-001
+      - CON-TEST-001
+      - CON-TEST-002
+      - CON-ARCH-002
+      - CON-OWN-001
+      - CON-OWN-002
+      - CON-CONC-001
+      - CON-CONC-002
+      - CON-CONC-003
+      - CON-CONC-005
+      - CON-LIFE-001
+      - CON-ERR-001
+      - CON-ERR-002
+      - CON-PERF-001
+      - CON-TEST-003
+      source_surface: CON-CONC-002/003/005, CON-LIFE-001, CON-DATA-005
+      ownership:
+      - task: task-1.2
+        responsibility: Только RestorePositions/LoadHeld guards до DB/broker/list effects.
+      - task: task-2.3
+        responsibility: Heavy locked apply и lightweight LoadHeld candidate re-read/sync; все status writers используют
+          committed API; guards сохраняются.
+      overlap_policy: Строгий transitive depends_on; каждая задача сохраняет ранее введённый контракт и green validation.
+    - path: internal/trading_robot/position/helpers_test.go
+      action: modify
+      tasks:
+      - task-1.2
+      - task-2.1
+      - task-2.3
+      - task-3.1
+      constraints:
+      - CON-ARCH-001
+      - CON-DATA-005
+      - CON-COMP-001
+      - CON-SEC-001
+      - CON-TEST-001
+      - CON-TEST-002
+      - CON-ARCH-002
+      - CON-OWN-001
+      - CON-OWN-002
+      - CON-DATA-002
+      - CON-CONC-001
+      - CON-CONC-002
+      - CON-CONC-004
+      - CON-ERR-001
+      - CON-ERR-002
+      - CON-OBS-001
+      - CON-PERF-001
+      - CON-CONC-003
+      - CON-CONC-005
+      - CON-LIFE-001
+      - CON-TEST-003
+      - CON-COMP-002
+      - CON-ERR-003
+      - CON-SCOPE-001
+      source_surface: CON-TEST-001
+      ownership:
+      - task: task-1.2
+        responsibility: Faithful thread-safe fake committed outcomes, копии snapshots, scoped evidence и программируемые
+          errors/barriers; прежние fake методы/fixtures остаются совместимыми.
+      - task: task-2.1
+        responsibility: Thread-safe committed state/evidence outcomes и hooks до transition/после outcome/до cleanup;
+          отсутствие aliasing snapshots.
+      - task: task-2.3
+        responsibility: Расширить прежние barrier hooks только для list-read/recovery snapshots и thread-safe lifecycle
+          fixtures; сохранить hooks tasks-1.2/2.1.
+      - task: task-3.1
+        responsibility: Изолированные profile/registry fixtures без изменения production profile.
+      overlap_policy: Строгий transitive depends_on; каждая задача сохраняет ранее введённый контракт и green validation.
+    - path: internal/trading_robot/position/book_closing_test.go
+      action: modify
+      tasks:
+      - task-2.1
+      constraints:
+      - CON-ARCH-002
+      - CON-OWN-001
+      - CON-OWN-002
+      - CON-DATA-002
+      - CON-CONC-001
+      - CON-CONC-002
+      - CON-CONC-004
+      - CON-ERR-001
+      - CON-ERR-002
+      - CON-OBS-001
+      - CON-PERF-001
+      - CON-SEC-001
+      - CON-TEST-001
+      source_surface: CON-TEST-001, AC-HAPPY-001, AC-STATE-001—005, AC-OBS-001/002
+      ownership:
+      - task: task-2.1
+        responsibility: 'TestT65_Result_*: close/open matrices, evidence/owner, pending CAS, typed error post-check,
+          cancellation и zap outcome logs.'
+      overlap_policy: Один владелец.
+    - path: internal/trading_robot/position/order_apply_test.go
+      action: modify
+      tasks:
+      - task-2.1
+      constraints:
+      - CON-ARCH-002
+      - CON-OWN-001
+      - CON-OWN-002
+      - CON-DATA-002
+      - CON-CONC-001
+      - CON-CONC-002
+      - CON-CONC-004
+      - CON-ERR-001
+      - CON-ERR-002
+      - CON-OBS-001
+      - CON-PERF-001
+      - CON-SEC-001
+      - CON-TEST-001
+      source_surface: CON-TEST-001, AC-CONC-001/002/004
+      ownership:
+      - task: task-2.1
+        responsibility: 'TestT65_Ordering_AC_CONC_001/002: stream-first/result-first, terminal cleanup и single-author
+          traces.'
+      overlap_policy: Один владелец.
+    - path: internal/trading_robot/position/trade_apply_test.go
+      action: modify
+      tasks:
+      - task-2.2
+      constraints:
+      - CON-CONC-001
+      - CON-CONC-002
+      - CON-CONC-006
+      - CON-PERF-001
+      - CON-ERR-003
+      - CON-TEST-001
+      source_surface: CON-TEST-001, AC-CONC-011, AC-ERR-006/007/008
+      ownership:
+      - task: task-2.2
+        responsibility: 'TestT65_Trade_*: failure→wait→live close→success, terminal aggregates, replay, cancel/exhaustion/conflict
+          и callbacks без position lock.'
+      overlap_policy: Один владелец.
+    - path: internal/trading_robot/position/book_recovery_closing_test.go
+      action: modify
+      tasks:
+      - task-2.3
+      constraints:
+      - CON-ARCH-002
+      - CON-OWN-001
+      - CON-OWN-002
+      - CON-CONC-001
+      - CON-CONC-002
+      - CON-CONC-003
+      - CON-CONC-005
+      - CON-LIFE-001
+      - CON-ERR-001
+      - CON-ERR-002
+      - CON-PERF-001
+      - CON-TEST-001
+      - CON-TEST-003
+      source_surface: CON-TEST-001/003, AC-CONC-005/006, AC-REC-002—004
+      ownership:
+      - task: task-2.3
+        responsibility: TestT65_Recovery_* для stale open/closing snapshot, replay и same/different evidence.
+      overlap_policy: Один владелец.
+    - path: internal/trading_robot/position/book_recovery_confirm_test.go
+      action: modify
+      tasks:
+      - task-2.3
+      constraints:
+      - CON-ARCH-002
+      - CON-OWN-001
+      - CON-OWN-002
+      - CON-CONC-001
+      - CON-CONC-002
+      - CON-CONC-003
+      - CON-CONC-005
+      - CON-LIFE-001
+      - CON-ERR-001
+      - CON-ERR-002
+      - CON-PERF-001
+      - CON-TEST-001
+      - CON-TEST-003
+      source_surface: CON-TEST-001, AC-CONC-005/006
+      ownership:
+      - task: task-2.3
+        responsibility: Адаптация существующих confirm/kept-held тестов к authoritative sync и non-reentrant helpers;
+          дополнение open/closing fixtures.
+      overlap_policy: Один владелец.
+    - path: internal/trading_robot/position/book_recovery_fallback_test.go
+      action: modify
+      tasks:
+      - task-2.3
+      constraints:
+      - CON-ARCH-002
+      - CON-OWN-001
+      - CON-OWN-002
+      - CON-CONC-001
+      - CON-CONC-002
+      - CON-CONC-003
+      - CON-CONC-005
+      - CON-LIFE-001
+      - CON-ERR-001
+      - CON-ERR-002
+      - CON-PERF-001
+      - CON-TEST-001
+      - CON-TEST-003
+      source_surface: CON-TEST-001, AC-CONC-006
+      ownership:
+      - task: task-2.3
+        responsibility: TestT65_Recovery_AC_CONC_006 и дополнение draft/opening local-order/rollback ветвей без
+          re-entry.
+      overlap_policy: Один владелец.
+    - path: internal/trading_robot/position/book_recovery_retry_test.go
+      action: modify
+      tasks:
+      - task-2.3
+      constraints:
+      - CON-ARCH-002
+      - CON-OWN-001
+      - CON-OWN-002
+      - CON-CONC-001
+      - CON-CONC-002
+      - CON-CONC-003
+      - CON-CONC-005
+      - CON-LIFE-001
+      - CON-ERR-001
+      - CON-ERR-002
+      - CON-PERF-001
+      - CON-TEST-001
+      - CON-TEST-003
+      source_surface: CON-TEST-001, AC-NFR-001
+      ownership:
+      - task: task-2.3
+        responsibility: 'TestT65_Recovery_AC_NFR_001: остановленный broker read/backoff не блокирует live apply.'
+      overlap_policy: Один владелец.
+    - path: internal/trading_robot/position/book_ordering_test.go
+      action: create
+      tasks:
+      - task-2.1
+      - task-2.3
+      - task-3.1
+      constraints:
+      - CON-ARCH-002
+      - CON-OWN-001
+      - CON-OWN-002
+      - CON-DATA-002
+      - CON-CONC-001
+      - CON-CONC-002
+      - CON-CONC-004
+      - CON-ERR-001
+      - CON-ERR-002
+      - CON-OBS-001
+      - CON-PERF-001
+      - CON-SEC-001
+      - CON-TEST-001
+      - CON-CONC-003
+      - CON-CONC-005
+      - CON-LIFE-001
+      - CON-TEST-003
+      - CON-COMP-001
+      - CON-COMP-002
+      - CON-ERR-003
+      - CON-SCOPE-001
+      source_surface: CON-TEST-001, AC-CONC-001—007/009/010
+      ownership:
+      - task: task-2.1
+        responsibility: 'TestT65_Ordering_AC_CONC_003/004/007: open-result/fill, result/order/trade и independent
+          position; bounded registry lifecycle.'
+      - task: task-2.3
+        responsibility: Добавить TestT65_Recovery_AC_CONC_009/010 и TestT65_Lifecycle_* для light load, process/robot
+          restart, Stop и точного pending ownership.
+      - task: task-3.1
+        responsibility: 'TestT65_Contract: baseline/scoped contract matrix, retry-neutral outcomes и isolated metric
+          descriptor assertions.'
+      overlap_policy: Строгий transitive depends_on; каждая задача сохраняет ранее введённый контракт и green validation.
+    - path: internal/trading_robot/position/trade_recovery.go
+      action: modify
+      tasks:
+      - task-1.2
+      constraints:
+      - CON-ARCH-001
+      - CON-DATA-005
+      - CON-COMP-001
+      - CON-SEC-001
+      - CON-TEST-001
+      - CON-TEST-002
+      source_surface: CON-DATA-005
+      ownership:
+      - task: task-1.2
+        responsibility: Guard ReconcileFromTrades до nil reader, once и broker read.
+      overlap_policy: Один владелец.
+    - path: internal/trading_robot/position/account_identity_test.go
+      action: modify
+      tasks:
+      - task-2.2
+      - task-3.1
+      constraints:
+      - CON-CONC-001
+      - CON-CONC-002
+      - CON-CONC-006
+      - CON-PERF-001
+      - CON-ERR-003
+      - CON-TEST-001
+      - CON-COMP-001
+      - CON-COMP-002
+      - CON-OBS-001
+      - CON-TEST-003
+      - CON-SCOPE-001
+      source_surface: CON-CONC-006, AC-ERR-008
+      ownership:
+      - task: task-2.2
+        responsibility: Адаптация TestT63TradeOutcomes/direct helper calls к callable contract с прежними identity/content
+          outcomes.
+      - task: task-3.1
+        responsibility: Scoped alias/IdentityID/account collision contract fixtures.
+      overlap_policy: Строгий transitive depends_on; каждая задача сохраняет ранее введённый контракт и green validation.
+    - path: internal/trading_robot/position/book_transaction_test.go
+      action: create
+      tasks:
+      - task-1.2
+      constraints:
+      - CON-ARCH-001
+      - CON-DATA-005
+      - CON-COMP-001
+      - CON-SEC-001
+      - CON-TEST-001
+      - CON-TEST-002
+      source_surface: CON-DATA-005, CON-TEST-002, AC-DATA-006
+      ownership:
+      - task: task-1.2
+        responsibility: 'TestT65_Runtime_AC_DATA_006: полный применимый inventory entries, empty/nonempty/early-return
+          fixtures, контроль без WithTx, сохранение reconciled/pending/canon/metrics.'
+      overlap_policy: Один владелец.
+    - path: internal/trading_robot/position/db_integration_test.go
+      action: modify
+      tasks:
+      - task-1.2
+      constraints:
+      - CON-ARCH-001
+      - CON-DATA-005
+      - CON-COMP-001
+      - CON-SEC-001
+      - CON-TEST-001
+      - CON-TEST-002
+      source_surface: CON-DATA-005, AC-DATA-006
+      ownership:
+      - task: task-1.2
+        responsibility: 'TestDB_T65_Runtime_AC_DATA_006: реальные caller tx/rollback и отсутствие phantom memory/durable
+          effect; адресные synthetic fixtures.'
+      overlap_policy: Один владелец.
+    - path: internal/store/trade_replay_prepared_schema_test.go
+      action: create
+      tasks:
+      - task-2.2
+      constraints:
+      - CON-COMP-001
+      - CON-COMP-002
+      - CON-DATA-005
+      - CON-SEC-001
+      - CON-TEST-002
+      source_surface: CON-TEST-002, AC-COMP-007
+      ownership:
+      - task: task-2.2
+        responsibility: Canonical exact orphan replay и changed/new refusal на prepared scoped schema через URL guard,
+          synthetic account и адресный cleanup; без миграций и database lifecycle DDL.
+      overlap_policy: Один владелец.
+    - path: internal/store/position_store_transaction_test.go
+      action: create
+      tasks:
+      - task-1.1
+      constraints:
+      - CON-ARCH-001
+      - CON-DATA-002
+      - CON-DATA-003
+      - CON-DATA-005
+      - CON-ERR-001
+      - CON-SEC-001
+      - CON-TEST-002
+      source_surface: CON-DATA-005, AC-DATA-005/006
+      ownership:
+      - task: task-1.1
+        responsibility: Owned commit/no-op/commit-error и direct borrowed commit/rollback; отсутствие usable committed
+          outcome до commit.
+      overlap_policy: Один владелец.
+    - path: internal/trading_robot/bench/tradepath_bench_test.go
+      action: modify
+      tasks:
+      - task-1.2
+      constraints:
+      - CON-ARCH-001
+      - CON-DATA-005
+      - CON-COMP-001
+      - CON-SEC-001
+      - CON-TEST-001
+      - CON-TEST-002
+      source_surface: CON-ARCH-001, CON-COMP-001, VER-003
+      ownership:
+      - task: task-1.2
+        responsibility: Независимый benchPositionStore реализует committed API с состоянием/evidence, не nil stub.
+      overlap_policy: Один владелец.
+    - path: docs/robot/position-book.md
+      action: modify
+      tasks:
+      - task-3.2
+      constraints:
+      - CON-DOC-001
+      - CON-COMP-003
+      - CON-DATA-004
+      - CON-SCOPE-001
+      - CON-ERR-003
+      - CON-OBS-001
+      source_surface: CON-DOC-001
+      ownership:
+      - task: task-3.2
+        responsibility: Close diagram, state/evidence matrix, transaction ownership, recovery/trade ordering, deferred
+          owners и runtime-only rollout.
+      overlap_policy: Один владелец.
+    - path: internal/store/account_scope.go
+      action: modify_if_required
+      tasks:
+      - task-1.1
+      constraints:
+      - CON-DATA-005
+      - CON-SEC-001
+      source_surface: CON-DATA-005; выбранный SCR-65-007 parent lock protocol
+      ownership:
+      - task: task-1.1
+        responsibility: Изменение parent lock modes с owner revalidation и regression общего consumer surface.
+      overlap_policy: Общий helper; учитывать всех consumers T-63, не менять их контракт скрыто.
+  deferred:
+  - item: Durable trade inbox и late attribution
+    owner: t-53
+    reason: Ordering не делает trade-before-order lossless; operator residual warning.
+  - item: Durable placement_unknown/attempt resolver
+    owner: t-69
+    reason: Сохраняется fail-safe pending; новый retry/resolver вне t-65.
+  - item: Order-apply escalation и snapshot completeness
+    owner: t-51/t-69
+    reason: Новый error owner и freshness resolver не входят в status race fix.
+  - item: Net-position reconciliation
+    owner: t-73/t-51
+    reason: Order/status facts не доказывают account net consistency.
+  - item: Transport lifecycle и placement retry
+    owner: t-41
+    reason: Oracle t-65 начинается с result/fact; число placement retry не фиксируется.
+  - item: Stale reference t-41 на constraints t-63
+    owner: t-41
+    reason: Обновить consumed revision до планирования t-41; не blocker t-65. После rebase t-41/t-63 повторить AC-COMP-002—006
+      и concurrency/restart gates.
+  review_required: SPEC-006 завершил независимую delta 03 без открытых findings; post-review delta plan r9 PASS.
+    Plan r10 прошёл planning inventory. Для начала полного execution требуется отдельное approval пользователя.
+  integration_baseline:
+    main_head: cc8453481ba51f9c663ca100d12c60127f89f4d3
+    t50: 'Три catch-up entrypoint присутствуют в d296 и main на общем HEAD: ReconcileFromOrdersForCatchUp, ApplyOrderStateForCatchUp
+      и ReconcileFromTradesForCatchUp. Не переносить код; сверить каждый guard/caller и сохранить typed source outcome
+      при отказе.'
+    t63: Scoped API/identity уже в локальном коде; исходные нормативные документы 3/3/10 прочитаны в основном checkout,
+      локальной копии нет.
+    t71: Account-scoped test fixtures уже в коде; исторический global-cleanup blocker не переносится.
+  final_validation:
+  - id: VAL-FINAL-evidence
+    level: final
+    requires:
+    - phase-1
+    - phase-2
+    - phase-3
+    ac_coverage:
+    - AC-HAPPY-001
+    - AC-HAPPY-002
+    - AC-STATE-001
+    - AC-STATE-002
+    - AC-STATE-003
+    - AC-STATE-004
+    - AC-STATE-005
+    - AC-DATA-001
+    - AC-DATA-002
+    - AC-DATA-003
+    - AC-DATA-004
+    - AC-DATA-005
+    - AC-DATA-006
+    - AC-EDGE-001
+    - AC-EDGE-002
+    - AC-EDGE-003
+    - AC-CONC-001
+    - AC-CONC-002
+    - AC-CONC-003
+    - AC-CONC-004
+    - AC-CONC-005
+    - AC-CONC-006
+    - AC-CONC-007
+    - AC-CONC-008
+    - AC-CONC-009
+    - AC-CONC-010
+    - AC-CONC-011
+    - AC-REC-001
+    - AC-REC-002
+    - AC-REC-003
+    - AC-REC-004
+    - AC-REC-005
+    - AC-REC-006
+    - AC-ERR-001
+    - AC-ERR-002
+    - AC-ERR-003
+    - AC-ERR-004
+    - AC-ERR-005
+    - AC-ERR-006
+    - AC-ERR-007
+    - AC-ERR-008
+    - AC-OBS-001
+    - AC-OBS-002
+    - AC-OBS-003
+    - AC-OBS-004
+    - AC-COMP-001
+    - AC-COMP-002
+    - AC-COMP-003
+    - AC-COMP-004
+    - AC-COMP-005
+    - AC-COMP-006
+    - AC-SEC-001
+    - AC-NFR-001
+    - AC-NFR-002
+    - AC-DOC-001
+    - AC-DOC-002
+    - AC-DOC-003
+    - AC-COMP-007
+    procedure: 'В этапе 06 сверить каждый AC в coverage.acceptance_criteria с актуальным evidence_id в status: учесть
+      владельца validation, текущий checkout/изменившиеся входы и команды. Требовать PASS всех обязательных task/phase
+      validations без SKIP/NOT_RUN; runtime AC не подтверждать compile/static evidence. При изменившихся влияющих
+      входах повторить только затронутую validation по исходному validation ID; не запускать повторно suites с актуальным
+      evidence.'
+    expected: Все 58 AC имеют актуальный доказательный PASS; нет открытых findings или неподтверждённых обязательных
+      checks.
