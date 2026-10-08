@@ -1,0 +1,23 @@
+phase: phase-1
+result: COMPLETE
+approval: APPROVED
+plan_revision: 10
+tasks:
+  task-1.1: COMPLETE
+  task-1.2: COMPLETE
+evidence:
+  - E65-1.1-DB-001
+  - E65-1.1-COMPILE-001
+  - E65-1.1-CONSUMERS-001
+  - E65-1.1-WRITERS-001
+  - E65-1.1-FORMAT-001
+  - E65-1.2-DB-001
+  - E65-1.2-UNIT-001
+  - E65-1.2-COMPILE-001
+  - E65-1.2-ENTRY-001
+  - E65-1.2-FORMAT-001
+  - CP-1-compile: PASS
+  - CP-1-unit: PASS
+  - CP-1-inventory: PASS
+open_findings: []
+next: phase-2/task-2.1

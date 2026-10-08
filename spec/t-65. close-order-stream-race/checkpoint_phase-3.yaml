@@ -1,0 +1,19 @@
+phase: phase-3
+result: COMPLETE
+approval: APPROVED
+plan_revision: 12
+tasks:
+  task-3.1: COMPLETE
+  task-3.2: COMPLETE
+evidence:
+  - E65-3.1-CONTRACT-001
+  - E65-3.1-REGRESSION-001
+  - E65-3.1-BOUNDARIES-001
+  - E65-3.1-FORMAT-001
+  - E65-3.2-DOCS-001
+  - E65-3.2-SCHEMA-001
+  - E65-3.2-FORMAT-001
+  - E65-CP3-COMPILE-001
+  - E65-CP3-INVENTORY-001
+open_findings: []
+next: final-verification-06

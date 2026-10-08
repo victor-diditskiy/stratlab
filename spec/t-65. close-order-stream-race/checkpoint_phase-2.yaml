@@ -1,0 +1,46 @@
+phase: phase-2
+result: COMPLETE
+approval: APPROVED
+plan_revision: 12
+tasks:
+  task-1.1: COMPLETE
+  task-1.2: COMPLETE
+  task-2.1: COMPLETE
+  task-2.2: COMPLETE
+  task-2.3: COMPLETE
+evidence:
+  - E65-1.1-DB-001
+  - E65-1.1-COMPILE-001
+  - E65-1.1-CONSUMERS-001
+  - E65-1.1-WRITERS-001
+  - E65-1.1-FORMAT-001
+  - E65-1.2-DB-001
+  - E65-1.2-UNIT-001
+  - E65-1.2-COMPILE-001
+  - E65-1.2-ENTRY-001
+  - E65-1.2-FORMAT-001
+  - E65-2.1-BEHAVIOR-005
+  - E65-2.1-LEGACY-002
+  - E65-2.1-COMPILE-002
+  - E65-2.1-RACE-001
+  - E65-2.1-LOCKING-002
+  - E65-2.1-FORMAT-002
+  - E65-2.2-BEHAVIOR-003
+  - E65-2.2-RACE-003
+  - E65-2.2-PACKAGE-003
+  - E65-2.2-COMPILE-001
+  - E65-2.2-FORMAT-002
+  - E65-2.2-ORDERING-001
+  - E65-2.2-DB-001
+  - E65-2.2-RETRY-OWNER-001
+  - E65-2.3-BEHAVIOR-001
+  - E65-2.3-REGRESSION-001
+  - E65-2.3-WRITERS-001
+  - E65-2.3-FORMAT-001
+  - CP-2-compile: PASS
+  - CP-2-unit: PASS
+  - CP-2-store: PASS
+  - CP-2-runtime-db: PASS
+  - CP-2-inventory: PASS
+open_findings: []
+next: phase-3/task-3.1
