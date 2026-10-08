@@ -29,7 +29,52 @@ var (
 	ErrPositionNotFound = errors.New("position not found")
 	// ErrPositionInvalidTransition — переход статуса позиции недопустим.
 	ErrPositionInvalidTransition = errors.New("invalid position status transition")
+	// ErrPositionTransitionConflict — сохранённый status/evidence не подтверждает запрошенный effect.
+	ErrPositionTransitionConflict = errors.New("position transition evidence conflict")
+	// ErrPositionAmbientTransaction — committed API нельзя вызывать внутри caller-owned transaction.
+	ErrPositionAmbientTransaction = errors.New("position committed transition rejects ambient transaction")
 )
+
+// PositionTransitionOperation задаёт проверяемую операцию над persistent position.
+type PositionTransitionOperation string
+
+const (
+	PositionTransitionMarkOpening   PositionTransitionOperation = "mark_opening"
+	PositionTransitionAcceptOpen    PositionTransitionOperation = "accept_open_result"
+	PositionTransitionBindOpen      PositionTransitionOperation = "bind_open_evidence"
+	PositionTransitionBindClose     PositionTransitionOperation = "bind_close_evidence"
+	PositionTransitionMarkOpen      PositionTransitionOperation = "mark_open"
+	PositionTransitionMarkFailed    PositionTransitionOperation = "mark_failed"
+	PositionTransitionMarkClosing   PositionTransitionOperation = "mark_closing"
+	PositionTransitionClose         PositionTransitionOperation = "close_position"
+	PositionTransitionRevertClosing PositionTransitionOperation = "revert_closing"
+)
+
+// PositionTransitionCommand содержит scoped вход одной status/evidence операции.
+type PositionTransitionCommand struct {
+	PositionID       string
+	RobotID          string
+	Operation        PositionTransitionOperation
+	OrderRef         *types.OrderRef
+	ExpectedOrderRef *types.OrderRef
+	At               time.Time
+	Reason           string
+}
+
+// PositionTransitionKind различает committed mutation и доказанные no-op исходы.
+type PositionTransitionKind string
+
+const (
+	PositionTransitionChanged      PositionTransitionKind = "changed"
+	PositionTransitionSameEffect   PositionTransitionKind = "same_effect_noop"
+	PositionTransitionTerminalNoop PositionTransitionKind = "terminal_noop"
+)
+
+// PositionTransitionResult содержит authoritative snapshot только после owned commit.
+type PositionTransitionResult struct {
+	Kind     PositionTransitionKind
+	Position *FinamPosition
+}
 
 // getDB возвращает БД или транзакцию из контекста.
 func (s *PositionStore) getDB(ctx context.Context) dbQuerier {
@@ -202,13 +247,45 @@ func (s *PositionStore) setPositionOrderRef(ctx context.Context, accountID, id s
 		if onlyClosing && p.Status != PositionStatusClosing {
 			return nil
 		}
+		if p.Status == PositionStatusClosed || p.Status == PositionStatusFailed {
+			if positionHasOrderRef(p, closeRef, r) {
+				return nil
+			}
+			return ErrPositionTransitionConflict
+		}
+		if closeRef && p.Status != PositionStatusOpen && p.Status != PositionStatusClosing {
+			return errors.Wrapf(ErrPositionInvalidTransition, "set close evidence for %s", p.Status)
+		}
+		if !closeRef && p.Status != PositionStatusDraft && p.Status != PositionStatusOpening && p.Status != PositionStatusOpen {
+			return errors.Wrapf(ErrPositionInvalidTransition, "set open evidence for %s", p.Status)
+		}
+		currentIdentity, currentOrderID := p.OpenOrderIdentityID, p.OpenOrderID
+		if closeRef {
+			currentIdentity, currentOrderID = p.CloseOrderIdentityID, p.CloseOrderID
+		}
+		if currentIdentity != nil {
+			if *currentIdentity != r.IdentityID || (currentOrderID != nil && *currentOrderID != r.OrderID) {
+				return ErrPositionTransitionConflict
+			}
+			if currentOrderID != nil || r.OrderID == "" {
+				return nil
+			}
+		}
 		column := "open_order"
 		if closeRef {
 			column = "close_order"
 		}
-		_, err := s.getDB(tctx).ExecContext(tctx, `UPDATE finam_positions SET `+column+`_identity_id=$3,`+column+`_id=$4,updated_at=NOW()
+		result, err := s.getDB(tctx).ExecContext(tctx, `UPDATE finam_positions SET `+column+`_identity_id=$3,`+column+`_id=$4,updated_at=NOW()
    WHERE account_id=$1 AND id=$2 AND (`+column+`_identity_id IS DISTINCT FROM $3 OR `+column+`_id IS DISTINCT FROM $4)`, accountID, id, r.IdentityID, nullableString(r.OrderID))
-		return errors.Wrap(err, "set position order ref")
+		if err != nil {
+			return errors.Wrap(err, "set position order ref")
+		}
+		if count, err := result.RowsAffected(); err != nil {
+			return errors.Wrap(err, "inspect position order ref update")
+		} else if count != 1 {
+			return ErrPositionTransitionConflict
+		}
+		return nil
 	})
 }
 
@@ -279,6 +356,23 @@ func (s *PositionStore) GetPositionByID(ctx context.Context, accountID, id strin
 			return nil, nil
 		}
 		return nil, errors.Wrapf(err, "failed to get position by id %s", id)
+	}
+	return p, nil
+}
+
+// getPositionByIDForUpdate читает и блокирует одну scoped position только для mutation path.
+func (s *PositionStore) getPositionByIDForUpdate(ctx context.Context, accountID, id string) (*FinamPosition, error) {
+	if err := validateAccountID(accountID); err != nil {
+		return nil, err
+	}
+	row := s.getDB(ctx).QueryRowContext(ctx,
+		`SELECT `+positionColumns+` FROM finam_positions WHERE account_id=$1 AND id=$2 FOR UPDATE`, accountID, id)
+	p, err := positionScan(row)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+		return nil, errors.Wrapf(err, "failed to lock position %s", id)
 	}
 	return p, nil
 }
@@ -401,10 +495,9 @@ func (s *PositionStore) MarkOpenRef(ctx context.Context, accountID, id string, r
 			orderID = r.OrderID
 		}
 		return s.transition(tctx, accountID, id, PositionStatusOpen, func(txctx context.Context, _ *FinamPosition) error {
-			_, err := s.getDB(txctx).ExecContext(txctx, `UPDATE finam_positions SET status='open',
+			return s.execPositionUpdate(txctx, `UPDATE finam_positions SET status='open',
     open_order_id=$3,open_order_identity_id=$4, opened_at=$5,updated_at=NOW() WHERE account_id=$1 AND id=$2`, accountID, id, nullableString(orderID), identity, at)
-			return errors.Wrap(err, "typed position transition")
-		}, orderID, nil, PositionStatusDraft, PositionStatusOpening)
+		}, orderID, nil, func(current *FinamPosition) bool { return positionHasOrderRef(current, false, r) }, PositionStatusDraft, PositionStatusOpening)
 	})
 }
 
@@ -421,11 +514,15 @@ func (s *PositionStore) MarkFailed(ctx context.Context, accountID, id, reason st
 		if err != nil {
 			return errors.Wrapf(err, "failed to mark position %s failed", id)
 		}
-		if n, _ := res.RowsAffected(); n != 1 {
+		n, err := res.RowsAffected()
+		if err != nil {
+			return errors.Wrap(err, "inspect failed position update")
+		}
+		if n != 1 {
 			return errors.Wrapf(ErrPositionNotFound, "position %s to fail", id)
 		}
 		return nil
-	}, "", ptrStr(reason), PositionStatusDraft, PositionStatusOpening, PositionStatusOpen)
+	}, "", ptrStr(reason), func(*FinamPosition) bool { return true }, PositionStatusDraft, PositionStatusOpening, PositionStatusOpen)
 }
 
 // MarkOpening переводит draft → opening (персистентный transient «открывающая заявка размещена/
@@ -449,10 +546,9 @@ func (s *PositionStore) MarkOpeningRef(ctx context.Context, accountID, id string
 			orderID = r.OrderID
 		}
 		return s.transition(tctx, accountID, id, PositionStatusOpening, func(txctx context.Context, _ *FinamPosition) error {
-			_, err := s.getDB(txctx).ExecContext(txctx, `UPDATE finam_positions SET status='opening',
+			return s.execPositionUpdate(txctx, `UPDATE finam_positions SET status='opening',
     open_order_id=$3,open_order_identity_id=$4,updated_at=NOW() WHERE account_id=$1 AND id=$2`, accountID, id, nullableString(orderID), identity)
-			return errors.Wrap(err, "typed position transition")
-		}, orderID, nil, PositionStatusDraft)
+		}, orderID, nil, func(current *FinamPosition) bool { return positionHasOrderRef(current, false, r) }, PositionStatusDraft)
 	})
 }
 
@@ -479,10 +575,9 @@ func (s *PositionStore) ClosePositionRef(ctx context.Context, accountID, id stri
 			orderID = r.OrderID
 		}
 		return s.transition(tctx, accountID, id, PositionStatusClosed, func(txctx context.Context, _ *FinamPosition) error {
-			_, err := s.getDB(txctx).ExecContext(txctx, `UPDATE finam_positions SET status='closed',
+			return s.execPositionUpdate(txctx, `UPDATE finam_positions SET status='closed',
     close_order_id=$3,close_order_identity_id=$4, closed_at=$5,updated_at=NOW() WHERE account_id=$1 AND id=$2`, accountID, id, nullableString(orderID), identity, at)
-			return errors.Wrap(err, "typed position transition")
-		}, orderID, nil, PositionStatusDraft, PositionStatusOpen, PositionStatusClosing)
+		}, orderID, nil, func(current *FinamPosition) bool { return positionHasOrderRef(current, true, r) }, PositionStatusDraft, PositionStatusOpen, PositionStatusClosing)
 	})
 }
 
@@ -549,10 +644,9 @@ func (s *PositionStore) MarkClosingRef(ctx context.Context, accountID, id string
 			orderID = r.OrderID
 		}
 		return s.transition(tctx, accountID, id, PositionStatusClosing, func(txctx context.Context, _ *FinamPosition) error {
-			_, err := s.getDB(txctx).ExecContext(txctx, `UPDATE finam_positions SET status='closing',
+			return s.execPositionUpdate(txctx, `UPDATE finam_positions SET status='closing',
     close_order_id=$3,close_order_identity_id=$4,updated_at=NOW() WHERE account_id=$1 AND id=$2`, accountID, id, nullableString(orderID), identity)
-			return errors.Wrap(err, "typed position transition")
-		}, orderID, nil, PositionStatusOpen)
+		}, orderID, nil, func(current *FinamPosition) bool { return positionHasOrderRef(current, true, r) }, PositionStatusOpen)
 	})
 }
 
@@ -571,11 +665,17 @@ func (s *PositionStore) RevertClosing(ctx context.Context, accountID, id string)
 		if err != nil {
 			return errors.Wrapf(err, "failed to revert position %s to open", id)
 		}
-		if n, _ := res.RowsAffected(); n != 1 {
+		n, err := res.RowsAffected()
+		if err != nil {
+			return errors.Wrap(err, "inspect reverted position update")
+		}
+		if n != 1 {
 			return errors.Wrapf(ErrPositionNotFound, "position %s to open", id)
 		}
 		return nil
-	}, "", nil, PositionStatusClosing)
+	}, "", nil, func(current *FinamPosition) bool {
+		return current.CloseOrderID == nil && current.CloseOrderIdentityID == nil
+	}, PositionStatusClosing)
 }
 
 // SetCloseOrderID проставляет/сверяет close_order_id у уже-closing позиции с активным близ-ордером
@@ -599,11 +699,324 @@ func (s *PositionStore) SetCloseOrderIDRef(ctx context.Context, accountID, id st
 // из которых допустим переход (per-операционная валидация, t-27 — не глобальный хардкод draft|open).
 // Идемпотентность для to-status: уже-в-целевом — no-op. Недопустимый исходный статус →
 // ErrPositionInvalidTransition. orderID/requestID прокидываются в аудит-запись при наличии.
-func (s *PositionStore) transition(ctx context.Context, accountID, id, toStatus string, apply func(tctx context.Context, p *FinamPosition) error, orderID string, requestID *string, fromStatuses ...string) error {
-	if err := validateAccountID(accountID); err != nil {
-		return err
+func (s *PositionStore) transition(ctx context.Context, accountID, id, toStatus string, apply func(tctx context.Context, p *FinamPosition) error, orderID string, requestID *string, sameEffect func(*FinamPosition) bool, fromStatuses ...string) error {
+	_, err := s.transitionResult(ctx, accountID, id, "", toStatus, apply, orderID, requestID, sameEffect, fromStatuses...)
+	return err
+}
+
+// ApplyPositionCommitted исполняет один operation-aware transition под собственной транзакцией.
+// Возвращает snapshot только после commit и отказывает до SQL при ambient transaction.
+func (s *PositionStore) ApplyPositionCommitted(ctx context.Context, accountID string, command PositionTransitionCommand) (PositionTransitionResult, error) {
+	if _, ok := GetTx(ctx); ok {
+		return PositionTransitionResult{}, ErrPositionAmbientTransaction
 	}
-	return s.inTx(ctx, func(tctx context.Context) error {
+	if err := validateAccountID(accountID); err != nil {
+		return PositionTransitionResult{}, err
+	}
+	if command.PositionID == "" || command.RobotID == "" {
+		return PositionTransitionResult{}, &types.IdentityError{Kind: types.ErrInvalidIdentity, Reason: "position and robot ids are required"}
+	}
+	for _, ref := range []*types.OrderRef{command.OrderRef, command.ExpectedOrderRef} {
+		if ref == nil {
+			continue
+		}
+		if err := ref.Validate(); err != nil {
+			return PositionTransitionResult{}, err
+		}
+		if ref.AccountID != accountID {
+			return PositionTransitionResult{}, &types.OwnerMismatchError{Entity: "order identity account"}
+		}
+	}
+	if err := validatePositionTransitionCommand(command); err != nil {
+		return PositionTransitionResult{}, err
+	}
+
+	var outcome PositionTransitionResult
+	err := s.inTx(ctx, func(tctx context.Context) error {
+		ref := command.OrderRef
+		if command.Operation == PositionTransitionRevertClosing {
+			ref = command.ExpectedOrderRef
+		}
+		if ref == nil {
+			var err error
+			outcome, err = s.applyPositionCommand(tctx, accountID, command, nil)
+			return err
+		}
+		return s.withPositionRef(tctx, accountID, command.PositionID, ref, func(lockedCtx context.Context, _ *FinamPosition, canonical *types.OrderRef) error {
+			var err error
+			outcome, err = s.applyPositionCommand(lockedCtx, accountID, command, canonical)
+			return err
+		})
+	})
+	return positionTransitionCommittedOutcome(outcome, err)
+}
+
+// positionTransitionCommittedOutcome публикует результат только после успешного commit.
+func positionTransitionCommittedOutcome(outcome PositionTransitionResult, err error) (PositionTransitionResult, error) {
+	if err != nil {
+		return PositionTransitionResult{}, err
+	}
+	return outcome, nil
+}
+
+func validatePositionTransitionCommand(command PositionTransitionCommand) error {
+	switch command.Operation {
+	case PositionTransitionMarkOpening, PositionTransitionMarkFailed:
+	case PositionTransitionAcceptOpen, PositionTransitionBindOpen, PositionTransitionBindClose, PositionTransitionMarkOpen, PositionTransitionMarkClosing, PositionTransitionClose:
+		if command.OrderRef == nil {
+			return &types.IdentityError{Kind: types.ErrInvalidIdentity, Reason: "operation requires order evidence"}
+		}
+	case PositionTransitionRevertClosing:
+		if command.ExpectedOrderRef == nil {
+			return &types.IdentityError{Kind: types.ErrInvalidIdentity, Reason: "revert requires expected close evidence"}
+		}
+	default:
+		return &types.IdentityError{Kind: types.ErrInvalidIdentity, Reason: "unknown position transition operation"}
+	}
+	if command.Operation != PositionTransitionRevertClosing && command.ExpectedOrderRef != nil {
+		return &types.IdentityError{Kind: types.ErrInvalidIdentity, Reason: "unexpected expected-order evidence"}
+	}
+	return nil
+}
+
+func (s *PositionStore) applyPositionCommand(ctx context.Context, accountID string, command PositionTransitionCommand, ref *types.OrderRef) (PositionTransitionResult, error) {
+	if command.Operation == PositionTransitionAcceptOpen {
+		p, err := s.getPositionByIDForUpdate(ctx, accountID, command.PositionID)
+		if err != nil {
+			return PositionTransitionResult{}, err
+		}
+		if p == nil {
+			return PositionTransitionResult{}, errors.Wrapf(ErrPositionNotFound, "position %s", command.PositionID)
+		}
+		if p.RobotID != command.RobotID {
+			return PositionTransitionResult{}, &types.OwnerMismatchError{Entity: "position robot"}
+		}
+		if p.Status != PositionStatusOpening && p.Status != PositionStatusOpen {
+			return PositionTransitionResult{}, errors.Wrapf(ErrPositionInvalidTransition, "accept open result for %s", p.Status)
+		}
+		if positionHasOrderRef(p, false, ref) {
+			return PositionTransitionResult{Kind: PositionTransitionSameEffect, Position: p}, nil
+		}
+		// A successful placement may bind its canonical order evidence to an opening row exactly once.
+		// An already-open row must carry the same evidence, because a stream fact is authoritative there.
+		if p.Status != PositionStatusOpening || p.OpenOrderID != nil || p.OpenOrderIdentityID != nil {
+			return PositionTransitionResult{}, ErrPositionTransitionConflict
+		}
+		result, err := s.getDB(ctx).ExecContext(ctx, `UPDATE finam_positions
+    SET open_order_id=$3,open_order_identity_id=$4,updated_at=NOW()
+    WHERE account_id=$1 AND id=$2 AND status='opening'`, accountID, command.PositionID,
+			nullableString(ref.OrderID), ref.IdentityID)
+		if err != nil {
+			return PositionTransitionResult{}, errors.Wrap(err, "bind accepted open order evidence")
+		}
+		count, err := result.RowsAffected()
+		if err != nil {
+			return PositionTransitionResult{}, errors.Wrap(err, "inspect accepted open order evidence")
+		}
+		if count != 1 {
+			return PositionTransitionResult{}, ErrPositionTransitionConflict
+		}
+		updated, err := s.getPositionByIDForUpdate(ctx, accountID, command.PositionID)
+		if err != nil {
+			return PositionTransitionResult{}, err
+		}
+		if updated == nil {
+			return PositionTransitionResult{}, errors.Wrapf(ErrPositionNotFound, "position %s after open evidence binding", command.PositionID)
+		}
+		return PositionTransitionResult{Kind: PositionTransitionChanged, Position: updated}, nil
+	}
+	if command.Operation == PositionTransitionBindOpen || command.Operation == PositionTransitionBindClose {
+		p, err := s.getPositionByIDForUpdate(ctx, accountID, command.PositionID)
+		if err != nil {
+			return PositionTransitionResult{}, err
+		}
+		if p == nil {
+			return PositionTransitionResult{}, errors.Wrapf(ErrPositionNotFound, "position %s", command.PositionID)
+		}
+		if p.RobotID != command.RobotID {
+			return PositionTransitionResult{}, &types.OwnerMismatchError{Entity: "position robot"}
+		}
+		closeRef := command.Operation == PositionTransitionBindClose
+		identity, orderID := p.OpenOrderIdentityID, p.OpenOrderID
+		if closeRef {
+			identity, orderID = p.CloseOrderIdentityID, p.CloseOrderID
+		}
+		if positionHasOrderRef(p, closeRef, ref) {
+			return PositionTransitionResult{Kind: PositionTransitionSameEffect, Position: p}, nil
+		}
+		if identity != nil || orderID != nil {
+			return PositionTransitionResult{}, ErrPositionTransitionConflict
+		}
+		if closeRef {
+			if p.Status != PositionStatusOpen && p.Status != PositionStatusClosing {
+				return PositionTransitionResult{}, errors.Wrapf(ErrPositionInvalidTransition, "bind close evidence for %s", p.Status)
+			}
+		} else if p.Status != PositionStatusOpening && p.Status != PositionStatusOpen && p.Status != PositionStatusClosing {
+			return PositionTransitionResult{}, errors.Wrapf(ErrPositionInvalidTransition, "bind open evidence for %s", p.Status)
+		}
+		query := `UPDATE finam_positions SET open_order_id=$3,open_order_identity_id=$4,updated_at=NOW() WHERE account_id=$1 AND id=$2`
+		if closeRef {
+			query = `UPDATE finam_positions SET close_order_id=$3,close_order_identity_id=$4,updated_at=NOW() WHERE account_id=$1 AND id=$2`
+		}
+		result, err := s.getDB(ctx).ExecContext(ctx, query, accountID, command.PositionID, nullableString(ref.OrderID), ref.IdentityID)
+		if err != nil {
+			return PositionTransitionResult{}, errors.Wrap(err, "bind position order evidence")
+		}
+		count, err := result.RowsAffected()
+		if err != nil {
+			return PositionTransitionResult{}, errors.Wrap(err, "inspect bound position evidence")
+		}
+		if count != 1 {
+			return PositionTransitionResult{}, ErrPositionNotFound
+		}
+		updated, err := s.getPositionByIDForUpdate(ctx, accountID, command.PositionID)
+		if err != nil {
+			return PositionTransitionResult{}, err
+		}
+		if updated == nil {
+			return PositionTransitionResult{}, errors.Wrapf(ErrPositionNotFound, "position %s after evidence binding", command.PositionID)
+		}
+		return PositionTransitionResult{Kind: PositionTransitionChanged, Position: updated}, nil
+	}
+
+	var toStatus string
+	var orderID string
+	var sameEffect func(*FinamPosition) bool
+	var from []string
+	var apply func(context.Context, *FinamPosition) error
+	identityArg := func(r *types.OrderRef) interface{} {
+		if r == nil {
+			return nil
+		}
+		return r.IdentityID
+	}
+	orderIDArg := func(r *types.OrderRef) string {
+		if r == nil {
+			return ""
+		}
+		return r.OrderID
+	}
+	setEvidence := func(r *types.OrderRef) []interface{} {
+		return []interface{}{nullableString(orderIDArg(r)), identityArg(r)}
+	}
+	update := func(query string, args ...interface{}) error {
+		result, err := s.getDB(ctx).ExecContext(ctx, query, args...)
+		if err != nil {
+			return errors.Wrap(err, "apply committed position transition")
+		}
+		count, err := result.RowsAffected()
+		if err != nil {
+			return errors.Wrap(err, "inspect committed position transition")
+		}
+		if count != 1 {
+			return ErrPositionNotFound
+		}
+		return nil
+	}
+
+	switch command.Operation {
+	case PositionTransitionMarkOpening:
+		toStatus, from = PositionStatusOpening, []string{PositionStatusDraft}
+		orderID, sameEffect = orderIDArg(ref), func(p *FinamPosition) bool { return positionHasOrderRef(p, false, ref) }
+		apply = func(_ context.Context, p *FinamPosition) error {
+			evidence := setEvidence(ref)
+			return update(`UPDATE finam_positions SET status='opening',open_order_id=$3,open_order_identity_id=$4,updated_at=NOW() WHERE account_id=$1 AND id=$2`, accountID, command.PositionID, evidence[0], evidence[1])
+		}
+	case PositionTransitionMarkOpen:
+		toStatus, from = PositionStatusOpen, []string{PositionStatusDraft, PositionStatusOpening}
+		orderID, sameEffect = orderIDArg(ref), func(p *FinamPosition) bool { return positionHasOrderRef(p, false, ref) }
+		apply = func(_ context.Context, p *FinamPosition) error {
+			evidence := setEvidence(ref)
+			return update(`UPDATE finam_positions SET status='open',open_order_id=$3,open_order_identity_id=$4,opened_at=$5,updated_at=NOW() WHERE account_id=$1 AND id=$2`, accountID, command.PositionID, evidence[0], evidence[1], command.At)
+		}
+	case PositionTransitionMarkFailed:
+		toStatus, from = PositionStatusFailed, []string{PositionStatusDraft, PositionStatusOpening, PositionStatusOpen}
+		sameEffect = func(p *FinamPosition) bool { return ref == nil || positionHasOrderRef(p, false, ref) }
+		apply = func(_ context.Context, _ *FinamPosition) error {
+			if ref != nil {
+				evidence := setEvidence(ref)
+				return update(`UPDATE finam_positions SET status='failed',open_order_id=$3,open_order_identity_id=$4,updated_at=NOW() WHERE account_id=$1 AND id=$2`, accountID, command.PositionID, evidence[0], evidence[1])
+			}
+			return update(`UPDATE finam_positions SET status='failed',updated_at=NOW() WHERE account_id=$1 AND id=$2`, accountID, command.PositionID)
+		}
+	case PositionTransitionMarkClosing:
+		toStatus, from = PositionStatusClosing, []string{PositionStatusOpen}
+		orderID, sameEffect = orderIDArg(ref), func(p *FinamPosition) bool { return positionHasOrderRef(p, true, ref) }
+		apply = func(_ context.Context, _ *FinamPosition) error {
+			evidence := setEvidence(ref)
+			return update(`UPDATE finam_positions SET status='closing',close_order_id=$3,close_order_identity_id=$4,updated_at=NOW() WHERE account_id=$1 AND id=$2`, accountID, command.PositionID, evidence[0], evidence[1])
+		}
+	case PositionTransitionClose:
+		toStatus, from = PositionStatusClosed, []string{PositionStatusDraft, PositionStatusOpen, PositionStatusClosing}
+		orderID, sameEffect = orderIDArg(ref), func(p *FinamPosition) bool { return positionHasOrderRef(p, true, ref) }
+		apply = func(_ context.Context, _ *FinamPosition) error {
+			evidence := setEvidence(ref)
+			return update(`UPDATE finam_positions SET status='closed',close_order_id=$3,close_order_identity_id=$4,closed_at=$5,updated_at=NOW() WHERE account_id=$1 AND id=$2`, accountID, command.PositionID, evidence[0], evidence[1], command.At)
+		}
+	case PositionTransitionRevertClosing:
+		toStatus, from = PositionStatusOpen, []string{PositionStatusClosing}
+		expected := command.ExpectedOrderRef
+		current, err := s.getPositionByIDForUpdate(ctx, accountID, command.PositionID)
+		if err != nil {
+			return PositionTransitionResult{}, err
+		}
+		if current == nil {
+			return PositionTransitionResult{}, errors.Wrapf(ErrPositionNotFound, "position %s", command.PositionID)
+		}
+		if current.RobotID != command.RobotID {
+			return PositionTransitionResult{}, &types.OwnerMismatchError{Entity: "position robot"}
+		}
+		if current.Status != PositionStatusClosing || !positionHasOrderRef(current, true, expected) {
+			return PositionTransitionResult{}, ErrPositionTransitionConflict
+		}
+		sameEffect = func(p *FinamPosition) bool { return p.CloseOrderID == nil && p.CloseOrderIdentityID == nil }
+		apply = func(_ context.Context, _ *FinamPosition) error {
+			return update(`UPDATE finam_positions SET status='open',close_order_id=NULL,close_order_identity_id=NULL,updated_at=NOW() WHERE account_id=$1 AND id=$2`, accountID, command.PositionID)
+		}
+	default:
+		return PositionTransitionResult{}, &types.IdentityError{Kind: types.ErrInvalidIdentity, Reason: "unknown position transition operation"}
+	}
+	return s.transitionResult(ctx, accountID, command.PositionID, command.RobotID, toStatus, apply, orderID, nil, sameEffect, from...)
+}
+
+func positionHasOrderRef(p *FinamPosition, closeRef bool, ref *types.OrderRef) bool {
+	orderID, identityID := p.OpenOrderID, p.OpenOrderIdentityID
+	if closeRef {
+		orderID, identityID = p.CloseOrderID, p.CloseOrderIdentityID
+	}
+	if ref == nil {
+		return orderID == nil && identityID == nil
+	}
+	if identityID == nil || *identityID != ref.IdentityID {
+		return false
+	}
+	if ref.OrderID == "" {
+		return orderID == nil
+	}
+	return orderID != nil && *orderID == ref.OrderID
+}
+
+func (s *PositionStore) execPositionUpdate(ctx context.Context, query string, args ...interface{}) error {
+	result, err := s.getDB(ctx).ExecContext(ctx, query, args...)
+	if err != nil {
+		return errors.Wrap(err, "update locked position")
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return errors.Wrap(err, "inspect locked position update")
+	}
+	if count != 1 {
+		return ErrPositionNotFound
+	}
+	return nil
+}
+
+func (s *PositionStore) transitionResult(ctx context.Context, accountID, id, expectedRobotID, toStatus string, apply func(tctx context.Context, p *FinamPosition) error, orderID string, requestID *string, sameEffect func(*FinamPosition) bool, fromStatuses ...string) (PositionTransitionResult, error) {
+	if err := validateAccountID(accountID); err != nil {
+		return PositionTransitionResult{}, err
+	}
+	var outcome PositionTransitionResult
+	err := s.inTx(ctx, func(tctx context.Context) error {
 		p, err := s.GetPositionByID(tctx, accountID, id)
 		if err != nil {
 			return err
@@ -618,12 +1031,26 @@ func (s *PositionStore) transition(ctx context.Context, accountID, id, toStatus 
 		if err := lockWriteParents(tctx, s.getDB(tctx), accountID, parents); err != nil {
 			return err
 		}
-		p, err = s.GetPositionByID(tctx, accountID, id)
+		p, err = s.getPositionByIDForUpdate(tctx, accountID, id)
 		if err != nil {
 			return err
 		}
+		if p == nil {
+			return errors.Wrapf(ErrPositionNotFound, "position %s", id)
+		}
+		if expectedRobotID != "" && p.RobotID != expectedRobotID {
+			return &types.OwnerMismatchError{Entity: "position robot"}
+		}
 		if p.Status == toStatus {
-			return nil // идемпотентно: повторная доставка не ломает статус (AC-EDGE.10)
+			if sameEffect == nil || !sameEffect(p) {
+				return ErrPositionTransitionConflict
+			}
+			kind := PositionTransitionSameEffect
+			if p.Status == PositionStatusClosed {
+				kind = PositionTransitionTerminalNoop
+			}
+			outcome = PositionTransitionResult{Kind: kind, Position: p}
+			return nil
 		}
 		if !containsStatus(fromStatuses, p.Status) {
 			return errors.Wrapf(ErrPositionInvalidTransition, "from %s to %s", p.Status, toStatus)
@@ -632,9 +1059,12 @@ func (s *PositionStore) transition(ctx context.Context, accountID, id, toStatus 
 		if err := apply(tctx, p); err != nil {
 			return err
 		}
-		updated, err := s.GetPositionByID(tctx, accountID, id)
+		updated, err := s.getPositionByIDForUpdate(tctx, accountID, id)
 		if err != nil {
 			return err
+		}
+		if updated == nil {
+			return errors.Wrapf(ErrPositionNotFound, "position %s after transition", id)
 		}
 
 		var orderIDPtr *string
@@ -645,7 +1075,7 @@ func (s *PositionStore) transition(ctx context.Context, accountID, id, toStatus 
 		if toStatus == PositionStatusClosing || toStatus == PositionStatusClosed {
 			identityID = updated.CloseOrderIdentityID
 		}
-		return s.insertEvent(tctx, &PositionEvent{
+		if err := s.insertEvent(tctx, &PositionEvent{
 			AccountID:       accountID,
 			PositionID:      p.ID,
 			RobotID:         p.RobotID,
@@ -656,8 +1086,16 @@ func (s *PositionStore) transition(ctx context.Context, accountID, id, toStatus 
 			RequestID:       requestID,
 			OrderID:         orderIDPtr,
 			OrderIdentityID: identityID,
-		})
+		}); err != nil {
+			return err
+		}
+		outcome = PositionTransitionResult{Kind: PositionTransitionChanged, Position: updated}
+		return nil
 	})
+	if err != nil {
+		return PositionTransitionResult{}, err
+	}
+	return outcome, nil
 }
 
 // containsStatus сообщает, присутствует ли статус s в наборе fromStatuses.

@@ -48,6 +48,25 @@ func lockRobotScope(ctx context.Context, db dbQuerier, accountID, robotID string
 	return nil
 }
 
+// lockRobotScopeShared stabilizes owner fields without serializing independent position writes.
+func lockRobotScopeShared(ctx context.Context, db dbQuerier, accountID, robotID string) error {
+	if err := validateAccountID(accountID); err != nil {
+		return err
+	}
+	var persistedAccount string
+	err := db.QueryRowContext(ctx, `SELECT account_id FROM robots WHERE id = $1 FOR SHARE`, robotID).Scan(&persistedAccount)
+	if err == sql.ErrNoRows {
+		return errors.Wrapf(types.ErrNotFound, "robot %s", robotID)
+	}
+	if err != nil {
+		return errors.Wrapf(err, "failed to shared-lock robot %s scope", robotID)
+	}
+	if persistedAccount != accountID {
+		return &types.OwnerMismatchError{Entity: "robot"}
+	}
+	return nil
+}
+
 func lockWriteParents(ctx context.Context, db dbQuerier, accountID string, parents writeParents) error {
 	runIDs, positionIDs := sortedUnique(parents.RunIDs), sortedUnique(parents.PositionIDs)
 	runOwners := make(map[string]string, len(runIDs))
@@ -82,7 +101,7 @@ func lockWriteParents(ctx context.Context, db dbQuerier, accountID string, paren
 	}
 	robotIDs = sortedUnique(robotIDs)
 	for _, robotID := range robotIDs {
-		if err := lockRobotScope(ctx, db, accountID, robotID); err != nil {
+		if err := lockRobotScopeShared(ctx, db, accountID, robotID); err != nil {
 			return err
 		}
 	}
@@ -96,7 +115,7 @@ func lockWriteParents(ctx context.Context, db dbQuerier, accountID string, paren
 	}
 	for _, runID := range runIDs {
 		var owner string
-		err := db.QueryRowContext(ctx, `SELECT robot_id::text FROM robot_runs WHERE id=$1 FOR UPDATE`, runID).Scan(&owner)
+		err := db.QueryRowContext(ctx, `SELECT robot_id::text FROM robot_runs WHERE id=$1 FOR SHARE`, runID).Scan(&owner)
 		if err == sql.ErrNoRows {
 			return errors.Wrapf(types.ErrNotFound, "run %s", runID)
 		}

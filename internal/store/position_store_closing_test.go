@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/victor-diditskiy/finam-downloader/internal/types"
 )
 
 // Интеграционные тесты персистентного закрытия (t-27) в store (finam_positions / position_events):
@@ -165,12 +166,19 @@ func TestPositionStore_SetCloseOrderID_Idempotent(t *testing.T) {
 		Status: PositionStatusOpen, OpenedAt: time.Now().UTC(), OpenOrderID: strPtr("o1"), Exchange: "finam",
 	}
 	require.NoError(t, positions.CreatePosition(ctx, testAccountID(t), p))
-	require.NoError(t, positions.MarkClosingRef(ctx, testAccountID(t), p.ID, t63PositionRef(t, db, positions, testAccountID(t), p.ID, ""), time.Now().UTC()))
+	initialRef := t63PositionRef(t, db, positions, testAccountID(t), p.ID, "")
+	require.NoError(t, positions.MarkClosingRef(ctx, testAccountID(t), p.ID, initialRef, time.Now().UTC()))
 
 	eventsBefore, err := positions.GetPositionEventsByPositionID(ctx, testAccountID(t), p.ID)
 	require.NoError(t, err)
 
-	require.NoError(t, positions.SetCloseOrderIDRef(ctx, testAccountID(t), p.ID, t63PositionRef(t, db, positions, testAccountID(t), p.ID, "broker-c1")))
+	enrichedRef, err := NewOrderIdentityStore(db).RecordEvidence(ctx, OrderEvidence{
+		AccountID: testAccountID(t), OrderID: "broker-c1", ExecID: initialRef.ExecID,
+		RobotID: &robot.ID, PositionID: p.ID, Symbol: p.Symbol, Side: p.Side,
+	})
+	require.NoError(t, err)
+	require.Equal(t, initialRef.IdentityID, enrichedRef.IdentityID, "O alias must enrich the same identity")
+	require.NoError(t, positions.SetCloseOrderIDRef(ctx, testAccountID(t), p.ID, enrichedRef))
 	got, err := positions.GetPositionByID(ctx, testAccountID(t), p.ID)
 	require.NoError(t, err)
 	require.NotNil(t, got.CloseOrderID)
@@ -350,4 +358,141 @@ func TestT63_FIX014_Rollback(t *testing.T) {
 			require.Equal(t, before, t63TransitionSnapshot(t, f.db, f.account))
 		})
 	}
+}
+
+func TestT65_Store_AC_HAPPY_001(t *testing.T) {
+	f, s, _ := t63TransitionFixture(t, PositionStatusOpen)
+	closeRef := t63PositionRef(t, f.db, s, f.account, f.position.ID, "t65-close-happy")
+	require.NoError(t, s.MarkClosingRef(context.Background(), f.account, f.position.ID, closeRef, time.Unix(1700000000, 0).UTC()))
+
+	got, err := s.GetPositionByID(context.Background(), f.account, f.position.ID)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, PositionStatusClosing, got.Status)
+	assert.Equal(t, &closeRef.IdentityID, got.CloseOrderIdentityID)
+	events, err := s.GetPositionEventsByPositionID(context.Background(), f.account, f.position.ID)
+	require.NoError(t, err)
+	require.Len(t, events, 2)
+	assert.Equal(t, PositionStatusOpen, events[1].FromStatus)
+	assert.Equal(t, PositionStatusClosing, events[1].ToStatus)
+}
+
+func TestT65_Store_AC_DATA_001(t *testing.T) {
+	f, s, _ := t63TransitionFixture(t, PositionStatusOpen)
+	closeRef := t63PositionRef(t, f.db, s, f.account, f.position.ID, "t65-data-001")
+	before, err := s.GetPositionEventsByPositionID(context.Background(), f.account, f.position.ID)
+	require.NoError(t, err)
+	require.NoError(t, s.MarkClosingRef(context.Background(), f.account, f.position.ID, closeRef, time.Unix(1700000001, 0).UTC()))
+	got, err := s.GetPositionByID(context.Background(), f.account, f.position.ID)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, PositionStatusClosing, got.Status)
+	assert.Equal(t, &closeRef.IdentityID, got.CloseOrderIdentityID)
+	after, err := s.GetPositionEventsByPositionID(context.Background(), f.account, f.position.ID)
+	require.NoError(t, err)
+	assert.Len(t, after, len(before)+1)
+	assert.Equal(t, &closeRef.IdentityID, after[len(after)-1].OrderIdentityID)
+}
+
+func TestT65_Store_AC_DATA_002(t *testing.T) {
+	f, s, _ := t63TransitionFixture(t, PositionStatusOpen)
+	ctx := context.Background()
+	closeRef := t63PositionRef(t, f.db, s, f.account, f.position.ID, "t65-data-002-a")
+	require.NoError(t, s.MarkClosingRef(ctx, f.account, f.position.ID, closeRef, time.Unix(1700000002, 0).UTC()))
+	other := t63PositionRef(t, f.db, s, f.account, f.position.ID, "t65-data-002-b")
+	before := t63TransitionSnapshot(t, f.db, f.account)
+	require.NoError(t, s.MarkClosingRef(ctx, f.account, f.position.ID, closeRef, time.Unix(1700000003, 0).UTC()))
+	assert.Equal(t, before, t63TransitionSnapshot(t, f.db, f.account), "same evidence must be an audit-free no-op")
+
+	err := s.MarkClosingRef(ctx, f.account, f.position.ID, other, time.Unix(1700000004, 0).UTC())
+	require.ErrorIs(t, err, ErrPositionTransitionConflict)
+	assert.Equal(t, before, t63TransitionSnapshot(t, f.db, f.account), "conflicting evidence must not mutate state")
+}
+
+func TestT65_Store_AC_DATA_004(t *testing.T) {
+	f, s, _ := t63TransitionFixture(t, PositionStatusOpen)
+	ctx := context.Background()
+	closeRef := t63PositionRef(t, f.db, s, f.account, f.position.ID, "t65-data-004")
+	tx, err := f.db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tx.Rollback() })
+	require.NoError(t, s.MarkClosingRef(WithTx(ctx, tx), f.account, f.position.ID, closeRef, time.Unix(1700000005, 0).UTC()))
+
+	readCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	readDone := make(chan struct {
+		position *FinamPosition
+		err      error
+	}, 1)
+	go func() {
+		position, err := s.GetPositionByID(readCtx, f.account, f.position.ID)
+		readDone <- struct {
+			position *FinamPosition
+			err      error
+		}{position: position, err: err}
+	}()
+	select {
+	case result := <-readDone:
+		require.NoError(t, result.err)
+		require.NotNil(t, result.position)
+		assert.Equal(t, PositionStatusOpen, result.position.Status, "public reader sees last committed row")
+	case <-readCtx.Done():
+		t.Fatal("ordinary position reader waited for the uncommitted transition")
+	}
+	events, err := s.GetPositionEventsByPositionID(ctx, f.account, f.position.ID)
+	require.NoError(t, err)
+	assert.Len(t, events, 1, "uncommitted audit stays invisible")
+	require.NoError(t, tx.Rollback())
+}
+
+func TestT65_Store_AC_DATA_005(t *testing.T) {
+	f, s, _ := t63TransitionFixture(t, PositionStatusOpen)
+	ctx := context.Background()
+	closeRef := t63PositionRef(t, f.db, s, f.account, f.position.ID, "t65-data-005")
+	before := t63TransitionSnapshot(t, f.db, f.account)
+
+	tx, err := f.db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	require.NoError(t, s.MarkClosingRef(WithTx(ctx, tx), f.account, f.position.ID, closeRef, time.Unix(1700000006, 0).UTC()))
+	inside, err := s.GetPositionByID(WithTx(ctx, tx), f.account, f.position.ID)
+	require.NoError(t, err)
+	require.Equal(t, PositionStatusClosing, inside.Status)
+	assert.Equal(t, before, t63TransitionSnapshot(t, f.db, f.account), "independent reader must see old committed state")
+	require.NoError(t, tx.Rollback())
+	assert.Equal(t, before, t63TransitionSnapshot(t, f.db, f.account), "caller rollback removes status and audit together")
+
+	tx, err = f.db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	require.NoError(t, s.MarkClosingRef(WithTx(ctx, tx), f.account, f.position.ID, closeRef, time.Unix(1700000007, 0).UTC()))
+	require.NoError(t, tx.Commit())
+	committed, err := s.GetPositionByID(ctx, f.account, f.position.ID)
+	require.NoError(t, err)
+	assert.Equal(t, PositionStatusClosing, committed.Status)
+	events, err := s.GetPositionEventsByPositionID(ctx, f.account, f.position.ID)
+	require.NoError(t, err)
+	assert.Len(t, events, 2)
+}
+
+func TestT65_Store_AC_REC_003(t *testing.T) {
+	f, s, _ := t63TransitionFixture(t, PositionStatusOpen)
+	ctx := context.Background()
+	closeRef := t63PositionRef(t, f.db, s, f.account, f.position.ID, "t65-rec-003")
+	at := time.Unix(1700000008, 0).UTC()
+	require.NoError(t, s.ClosePositionRef(ctx, f.account, f.position.ID, closeRef, at))
+	before := t63TransitionSnapshot(t, f.db, f.account)
+	require.NoError(t, s.ClosePositionRef(ctx, f.account, f.position.ID, closeRef, at.Add(time.Second)))
+	assert.Equal(t, before, t63TransitionSnapshot(t, f.db, f.account), "compatible terminal replay must not add audit")
+}
+
+func TestT65_Store_AC_SEC_001(t *testing.T) {
+	f, s, _ := t63TransitionFixture(t, PositionStatusOpen)
+	ctx := context.Background()
+	foreignRobot := t63CreateRobot(t, f.db, f.account, "t65-foreign-"+f.position.ID)
+	foreignPosition := &FinamPosition{RobotID: foreignRobot.ID, Symbol: f.position.Symbol, Side: f.position.Side, Status: PositionStatusOpen, Exchange: "test"}
+	require.NoError(t, s.CreatePosition(ctx, f.account, foreignPosition))
+	foreignRef := t63PositionRef(t, f.db, s, f.account, foreignPosition.ID, "t65-foreign-order")
+	before := t63TransitionSnapshot(t, f.db, f.account)
+	err := s.MarkClosingRef(ctx, f.account, f.position.ID, foreignRef, time.Unix(1700000009, 0).UTC())
+	require.ErrorIs(t, err, types.ErrOwnerMismatch)
+	assert.Equal(t, before, t63TransitionSnapshot(t, f.db, f.account))
 }
