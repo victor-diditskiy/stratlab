@@ -3,6 +3,10 @@
 Статус: BACKLOG / P0. Отдельно принимаемый ранний этап; не включает durable placement attempts.
 Актуализировано: 2026-10-05 — основной этап выделен в [t-69](../t-69.%20durable-placement-attempts/proposal.md).
 
+Уточнения 2026-10-07 по SCR-58-009–012 находятся в REQ/AC/CON r2: runtime handoff ошибок,
+optional observation после materialization/read/recovery, numeric domain и schema validation.
+Результат независимого SPEC-001 относится к r1; r2 ожидает нового независимого review.
+
 ## Проблема
 
 В потоке исполнений дробное broker quantity теряется при преобразованиях, либо невалидная строка может

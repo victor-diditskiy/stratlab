@@ -1,8 +1,10 @@
 # Критерии приёмки: точность исполненных quantities (t-58)
 
 Статус: ГОТОВО К АРХИТЕКТУРНЫМ ОГРАНИЧЕНИЯМ
-Ревизия: 1
-Требования: requirements.md, ревизия 1
+Ревизия: 4
+Требования: requirements.md, ревизия 4
+Дельта r4: live OrderStream validation failure поступает в process-level fatal receiver и останавливает
+процесс через существующий StopCancel; T-50 catch-up contract остаётся только для GetOrders.
 
 ## AC-HAPPY-001 — точное decimal значение во всех order ingress и read paths
 
@@ -30,6 +32,10 @@ observation. Cumulative order fill не складывается повторн�
 
 Проверка: component/integration с конкурентными/переставленными ingress и рестартным recovery; требуется
 проверить max semantics одновременно в identity evidence, materialized order и read paths.
+Варианты: раннее evidence до materialization; evidence после неё; повторный CreateOrderRef с большим
+fill; отдельный fill update. При отказе между записью evidence и payload новый max либо виден согласованно
+после commit, либо обе записи сохраняют предыдущее состояние; частичный commit запрещён. Проверка через
+независимое соединение и управляемые interleavings обязательна, fake не доказывает SQL atomicity.
 
 ## AC-EDGE-002 — отсутствие quantity при первом наблюдении
 
@@ -40,30 +46,70 @@ REQ: REQ-006.
 `0`. При уже известном fill прежнее значение сохраняется. Order status продолжает передаваться отдельно
 согласно своему контракту.
 
-Проверка: unit/component на конвертере и его consumer DTO; проверка отделяет поле quantity от status.
+Проверка: converter/component плюс store integration: absent → materialization → независимое чтение →
+рестарт/recovery → replay → повторное чтение evidence. SQL `observed_filled_quantity` остаётся NULL и
+read models сохраняют признак отсутствия. Парный сценарий с явным `0` даёт numeric 0 с presence=true;
+после положительного наблюдения absence/0 не снижают max. Проверить Place/live/GetOrders и локальную
+recovery-проекцию, исключив превращение default payload 0 в evidence. Статус передаётся отдельно.
 
 ## AC-ERR-001 — отрицательное или некорректное значение
 
 REQ: REQ-002, REQ-003.
 
-Когда Place response, live stream или GetOrders содержит отрицательное либо синтаксически некорректное
-quantity, соответствующий ingress возвращает явную validation error и не выдаёт обычное нулевое,
-усечённое или частично применённое quantity-событие.
+Когда Place response, live stream или GetOrders содержит отрицательное, синтаксически некорректное
+либо непредставимое в numeric domain quantity, соответствующий ingress возвращает явную validation error
+и не выдаёт обычное нулевое, усечённое или частично применённое quantity-событие.
 
-Проверка: unit/component отдельно для каждого ingress adapter/converter с malformed и negative input;
-snapshot gate/atomicity остаётся проверкой владельца catch-up/reconciliation, а не этого AC.
+Проверка: unit/component отдельно для каждого ingress и production handoff. Для live вызвать настоящий
+callback адаптера с fake broker input через production wiring: `RobotProcess` получает typed failure с
+account/source и причиной, вызывает существующий `StopCancel`, а обычное quantity-событие не доставляется.
+Проверить malformed, negative и out-of-domain quantity; лог без callback и остановки не считается успехом.
+Для GetOrders пройти реальный adapter с валидной и невалидной строками: caller получает typed отказ без
+обычного успешного/частичного snapshot; он отражается как T-50 catch-up source failure. Эти два ingress
+не используют один контракт receiver.
 
 ## AC-ERR-002 — validation failure в Place response не скрывает факт ответа
 
 REQ: REQ-003.
 
-Когда Place response получен, но его `ExecutedQuantity` невалиден, результат сохраняет различие между
-полученным ответом с ошибкой поля и отсутствующим ответом. Quantity не подменяется нулём. Слой T-69
-получает typed validation outcome и самостоятельно классифицирует broker effect/retry согласно своему
-контракту.
+Когда Place response получен, но его `ExecutedQuantity` невалиден, production result сохраняет различие
+между полученным ответом с ошибкой поля и отсутствующим ответом. Quantity не подменяется нулём. Настоящий
+inline caller получает typed failure с request/account/source correlation и response-presence. Он
+передаёт отказ по существующему fail-closed пути, не трактует его как подтверждённый отказ брокера и не
+повторяет Place. Durable классификация и журналирование attempt остаются будущей интеграцией T-69.
 
-Проверка: component с fake placer для ответа с malformed fill и отдельного transport error; проверяется
-только факт/ошибка producer boundary, не политика attempt или повторного RPC.
+Проверка: fake только на broker input → настоящий Executor → production wrapper/RobotPositionFacade.
+Malformed/negative response и отсутствие response с transport error остаются различимыми по typed failure
+и response-presence. Строка Reason без typed failure недостаточна. Проверить, что facade не вызывает
+PlaceRetry, не применяет обычный `MarkFailed` для definitive rejection и передаёт ошибку вверх по
+существующему fail-closed пути. Отсутствие кода T-69 не блокирует это доказательство.
+
+## AC-ERR-003 — границы представимости numeric
+
+REQ: REQ-001, REQ-002, REQ-003.
+
+Для поддерживаемого domain CON-004 проверить предельные допустимые значения и ближайшие значения вне
+границ целой и дробной частей, в обычной записи и exponent notation. Допустимые значения сохраняются
+точно; положительное синтаксически корректное, но непредставимое значение даёт typed validation failure
+до вызова writer. Эквивалентные записи одного числа имеют одинаковый результат проверки. Отказ не
+создаёт identity/payload и не изменяет прежний max. Точные fixtures и пределы фиксируются в плане по
+поддерживаемым версиям PostgreSQL/decimal; произвольное округление или торговый шаг не являются решением.
+
+Проверка: общий validator и все три ingress, включая handoff по AC-ERR-001/002; store-boundary guard
+не позволяет обойти проверку прямым вызовом публичного writer.
+
+## AC-COMP-001 — переход SQL precision
+
+REQ: REQ-001, REQ-005, REQ-006.
+
+На изолированной тестовой схеме с прежними типами применить forward migration: оба fill-столбца хранят
+`0.1234567` и допустимые boundary fixtures без изменения значения. Прежние числовые факты, NULL identity
+observations, keys и Trade ledger остаются прежними. Отсутствие новых observations не реконструируется
+из legacy нулей. Проверить чтение новым runtime и повторное применение fill после миграции.
+
+Проверка: отдельная schema/migration validation на disposable `*_test`, без рабочей/общей тестовой БД;
+подготовка среды и запуск требуют разрешений выбранного процесса. Обратная миграция с округлением не
+считается совместимым rollback; ограничения отката отражаются в migration documentation.
 
 ## Границы критериев
 

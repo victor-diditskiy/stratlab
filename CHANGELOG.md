@@ -35,6 +35,14 @@
     - [task-1.1 · Эпизоды WARN и точный fill](#t-70-1-1)
 - [t-74 order-identity-diagnostics](#t-74)
 - [t-58 decimal-filled-quantities](#t-58)
+  - [Фаза 1 — optional decimal и миграция](#t-58-1)
+    - [task-1.1 · Optional decimal contract](#t-58-1-1)
+    - [task-1.2 · NUMERIC migration](#t-58-1-2)
+  - [Фаза 2 — хранение и read models](#t-58-2)
+    - [task-2.1 · Атомарная точность fill](#t-58-2-1)
+  - [Фаза 3 — ingress и production handoff](#t-58-3)
+    - [task-3.1 · Typed quantity failures](#t-58-3-1)
+  - [Итоговая проверка](#t-58-final)
 - [t-71 store-integration-test-isolation](#t-71)
 - [Сборка: восстановить отсутствующие source packages](#build-source-packages-20261007)
 - [t-69 durable-placement-attempts — требования](#t-69)
@@ -823,8 +831,33 @@
 <a id="t-58"></a>
 ## [t-58] decimal-filled-quantities
 
-Подготовлена отдельная спецификация точного cumulative filled quantity заявки для Place, live stream,
-GetOrders, persistence и recovery. Этапы 00–02 завершены; независимая проверка спецификации ожидает reviewer context.
+Сквозная точность исполненных quantities: optional decimal observation, exact NUMERIC storage, recovery и typed validation failures.
+
+<a id="t-58-1"></a>
+### Фаза 1 — optional decimal и миграция
+<a id="t-58-1-1"></a>
+#### task-1.1 · Optional decimal contract
+- Добавить `OptionalDecimal`, typed `QuantityFailure` и проверку PostgreSQL NUMERIC domain без округления или опасного разворачивания exponent (AC-HAPPY-001, AC-EDGE-002, AC-ERR-001/003).
+
+<a id="t-58-1-2"></a>
+#### task-1.2 · NUMERIC migration
+- Перевести только fill-столбцы на unconstrained `NUMERIC`; добавить migration oracle, проверяющий прежние значения, дробную точность и безопасный отказ rollback (AC-COMP-001, AC-ERR-003).
+
+<a id="t-58-2"></a>
+### Фаза 2 — хранение и read models
+<a id="t-58-2-1"></a>
+#### task-2.1 · Атомарная точность fill
+- Сохранять presence и monotone max между identity evidence и materialized order, возвращать точные значения через readers/recovery и адаптировать consumers без изменения Trade ledger.
+
+<a id="t-58-3"></a>
+### Фаза 3 — ingress и production handoff
+<a id="t-58-3-1"></a>
+#### task-3.1 · Typed quantity failures
+- Подключить Place/live/GetOrders к exact optional quantities; invalid Place не попадает в retry, live failure доходит до `RobotProcess.StopCancel`, GetOrders snapshot отвергается целиком.
+
+<a id="t-58-final"></a>
+#### Итоговая проверка
+- VAL-NUMERIC/MIGRATION/STORE/INGRESS/ROUNDTRIP/RACE/REGRESSION/BUILD — PASS; `AvgBars` использует `avg_bars`, полный `go vet` проходит. T-58 завершена и перенесена в master.
 
 <a id="t-71"></a>
 ## [t-71] store-integration-test-isolation
