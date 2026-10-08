@@ -18,6 +18,58 @@ import (
 // open (окно «близ создан», баг №1 t-43). Fallback-атрибуция по ЛОКАЛЬНОЙ finam_orders (position_id)
 // синтезирует BrokerOrder и отдаёт его в сверку: локальная заявка — авторитет «активности» стороны.
 
+func TestT65_Recovery_AC_CONC_006(t *testing.T) {
+	cases := []struct {
+		name   string
+		status string
+		side   string
+		order  BrokerOrder
+		final  string
+	}{
+		{name: "open", status: store.PositionStatusOpen, side: "BUY", order: brokerOrderSide("robot-1", "p-recovery", "o-open", orders.OrderStatus_ORDER_STATUS_FILLED, "BUY", time.Unix(10, 0)), final: store.PositionStatusClosed},
+		{name: "closing", status: store.PositionStatusClosing, side: "BUY", order: brokerOrderSide("robot-1", "p-recovery", "o-close", orders.OrderStatus_ORDER_STATUS_NEW, "SELL", time.Unix(10, 0)), final: store.PositionStatusClosed},
+		{name: "opening", status: store.PositionStatusOpening, side: "BUY", order: brokerOrderSide("robot-1", "p-recovery", "o-open", orders.OrderStatus_ORDER_STATUS_FILLED, "BUY", time.Unix(10, 0)), final: store.PositionStatusClosed},
+		{name: "draft", status: store.PositionStatusDraft, side: "BUY", order: brokerOrderSide("robot-1", "p-recovery", "o-open", orders.OrderStatus_ORDER_STATUS_FILLED, "BUY", time.Unix(10, 0)), final: store.PositionStatusFailed},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			positions := newFakePositions()
+			positions.pos["p-recovery"] = &store.FinamPosition{ID: "p-recovery", AccountID: "account-1", RobotID: "robot-1", Symbol: testSymbol, Side: tc.side, Status: tc.status}
+			fo := newFakeOrders()
+			fo.orders = []BrokerOrder{tc.order}
+			entered, release := make(chan struct{}, 1), make(chan struct{})
+			fo.getOrdersEntered, fo.getOrdersRelease = entered, release
+			seg := newTestBookFull(positions, newFakeLocalOrders(), fo)
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			done := make(chan error, 1)
+			go func() { done <- seg.RestorePositions(ctx, "run-1", "account-1", testSymbol) }()
+			select {
+			case <-entered:
+			case <-ctx.Done():
+				t.Fatalf("recovery branch %s did not reach broker snapshot barrier: %v", tc.name, ctx.Err())
+			}
+			positions.mu.Lock()
+			positions.pos["p-recovery"].Status = tc.final
+			positions.mu.Unlock()
+			close(release)
+			select {
+			case err := <-done:
+				require.NoError(t, err)
+			case <-ctx.Done():
+				t.Fatalf("recovery branch %s did not complete after live fact: %v", tc.name, ctx.Err())
+			}
+			require.Equal(t, tc.final, positions.get("p-recovery").Status)
+			require.Zero(t, positions.committedCalls, "a candidate changed by the live fact must not be applied again")
+			require.Zero(t, positions.committedEffects, "no recovery transition means no additional audit effect")
+			seg.segMu.Lock()
+			_, held := seg.byPos["p-recovery"]
+			seg.segMu.Unlock()
+			require.False(t, held)
+		})
+	}
+}
+
 // TestBook_Restore_CloseOrderViaLocalFallback_ActiveToClosing — AC-HAPPY.5: open-позиция + ЛОКАЛЬНАЯ
 // закрывающая заявка (NEW, не исполнена), брокерская метка пуста (не атрибутируется по comment) →
 // заявка находится по position_id → позиция доводится до closing + close_order_id, БЕЗ failed и БЕЗ

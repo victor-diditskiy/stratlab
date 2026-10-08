@@ -17,6 +17,137 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/types"
 )
 
+func TestT65_Recovery_AC_CONC_009(t *testing.T) {
+	for _, status := range []string{store.PositionStatusOpen, store.PositionStatusClosing, store.PositionStatusOpening} {
+		t.Run(status, func(t *testing.T) {
+			positions := newPositionsWith("p-light-stale", status, "BUY")
+			positions.pos["p-light-stale"].AccountID = "account-1"
+			positions.getByIDHook = func(id string) {
+				require.Equal(t, "p-light-stale", id)
+				positions.mu.Lock()
+				if status == store.PositionStatusOpening {
+					positions.pos[id].Status = store.PositionStatusOpen // live open confirmation
+				}
+				positions.pos[id].Status = store.PositionStatusClosed // subsequent live close
+				positions.mu.Unlock()
+			}
+			ordersFake := newFakeOrders()
+			seg := newTestBookFull(positions, newFakeLocalOrders(), ordersFake)
+			replacement := &store.FinamPosition{ID: "p-other-pending", RobotID: "robot-1", Symbol: testSymbol, Status: store.PositionStatusDraft}
+			seg.segMu.Lock()
+			seg.byPos["p-light-stale"] = positions.get("p-light-stale")
+			seg.bySymbol[testSymbol] = []*store.FinamPosition{seg.byPos["p-light-stale"]}
+			seg.pendingPos[testSymbol] = replacement
+			seg.segMu.Unlock()
+
+			require.NoError(t, seg.LoadHeld(context.Background(), testSymbol))
+			require.Equal(t, store.PositionStatusClosed, positions.get("p-light-stale").Status)
+			seg.segMu.Lock()
+			_, stalePresent := seg.byPos["p-light-stale"]
+			gotPending := seg.pendingPos[testSymbol]
+			seg.segMu.Unlock()
+			require.False(t, stalePresent, "light restore must not reinsert a closed candidate")
+			require.Same(t, replacement, gotPending, "candidate cleanup must preserve another pending owner")
+			require.Zero(t, ordersFake.calls, "light restore does not require broker reads")
+		})
+	}
+}
+
+func TestT65_Recovery_AC_CONC_010(t *testing.T) {
+	positions := newFakePositions()
+	positions.pos["p-draft-stale"] = &store.FinamPosition{ID: "p-draft-stale", AccountID: "account-1", RobotID: "robot-1", Symbol: testSymbol, Side: "BUY", Status: store.PositionStatusDraft}
+	positions.getByIDHook = func(id string) {
+		require.Equal(t, "p-draft-stale", id)
+		positions.mu.Lock()
+		positions.pos[id].Status = store.PositionStatusOpening
+		positions.mu.Unlock()
+	}
+	seg := newTestBookFull(positions, newFakeLocalOrders(), newFakeOrders())
+	replacement := &store.FinamPosition{ID: "p-replacement", AccountID: "account-1", RobotID: "robot-1", Symbol: testSymbol, Status: store.PositionStatusDraft}
+	seg.segMu.Lock()
+	seg.pendingPos[testSymbol] = replacement
+	seg.segMu.Unlock()
+
+	require.NoError(t, seg.LoadHeld(context.Background(), testSymbol))
+	seg.segMu.Lock()
+	got := seg.byPos["p-draft-stale"]
+	gotPending := seg.pendingPos[testSymbol]
+	seg.segMu.Unlock()
+	require.NotNil(t, got)
+	require.Equal(t, store.PositionStatusOpening, got.Status)
+	require.Same(t, replacement, gotPending, "stale draft handling must preserve newer pending ownership")
+}
+
+func TestT65_Lifecycle_AC_REC_002(t *testing.T) {
+	positions := newFakePositions()
+	positions.pos["p-process-closed"] = &store.FinamPosition{ID: "p-process-closed", AccountID: "account-1", RobotID: "robot-1", Symbol: testSymbol, Side: "BUY", Status: store.PositionStatusClosed}
+	seg := newTestBookFull(positions, newFakeLocalOrders(), newFakeOrders()) // новый in-memory book над persistent store
+	require.NoError(t, seg.RestorePositions(context.Background(), "run-after-process-restart", "account-1", testSymbol))
+	require.Equal(t, store.PositionStatusClosed, positions.get("p-process-closed").Status)
+	require.Zero(t, positions.committedCalls, "process restart must not create a transition for terminal state")
+	require.Zero(t, positions.committedEffects, "process restart must preserve terminal audit history")
+	seg.segMu.Lock()
+	defer seg.segMu.Unlock()
+	require.Empty(t, seg.byPos)
+	require.Empty(t, seg.pending)
+}
+
+func TestT65_Lifecycle_AC_REC_001(t *testing.T) {
+	seg, positions := newTestBook()
+	ctx := context.Background()
+	open := openHeldPosition(t, seg)
+	oldID := uuid.New()
+	_, outcome, err := seg.HandleStrategySignal(ctx, closeSig(oldID, open.ID))
+	require.NoError(t, err)
+	require.True(t, outcome.Published)
+	closeRef := testOrderRef("o-terminal-close")
+	require.NoError(t, positions.ClosePositionRef(ctx, open.ID, closeRef, time.Unix(100, 0).UTC()))
+	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{RequestID: oldID, OrderID: closeRef.OrderID, OrderRef: closeRef, Success: true}))
+	require.False(t, seg.hasPending(oldID))
+	newFacade := NewRobotPositionFacade(seg.book, nil, nil, "robot-1", "robot-1", "account-1", nil)
+	newFacade.SetRunID("run-after-terminal-cleanup")
+	newID := uuid.New()
+	request, outcome, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, newID))
+	require.NoError(t, err)
+	require.True(t, outcome.Published, "new run must not inherit the terminal request")
+	require.NotNil(t, request)
+	require.NotEqual(t, open.ID, request.PositionID)
+	require.True(t, seg.hasPending(newID))
+}
+
+func TestT65_Lifecycle_AC_REC_005(t *testing.T) {
+	positions := newFakePositions()
+	positions.pos["p-late-fact"] = &store.FinamPosition{ID: "p-late-fact", AccountID: "account-1", RobotID: "robot-1", Symbol: testSymbol, Side: "BUY", Status: store.PositionStatusClosing}
+	seg := newTestBookFull(positions, newFakeLocalOrders(), newFakeOrders())
+	seg.addClosing(positions.get("p-late-fact"))
+	facade := NewRobotPositionFacade(seg.book, nil, nil, "robot-1", "robot-1", "account-1", nil)
+	facade.Stop()
+	require.NoError(t, seg.book.ApplyOrderState(context.Background(), orderEvent("p-late-fact", "SELL", orders.OrderStatus_ORDER_STATUS_FILLED, 1)))
+	require.Equal(t, store.PositionStatusClosed, positions.get("p-late-fact").Status)
+	seg.segMu.Lock()
+	_, held := seg.byPos["p-late-fact"]
+	seg.segMu.Unlock()
+	require.False(t, held, "process-level order fact remains active after facade Stop")
+}
+
+func TestT65_Lifecycle_AC_REC_006(t *testing.T) {
+	seg, _ := newTestBook()
+	firstID := uuid.New()
+	_, outcome, err := seg.HandleStrategySignal(context.Background(), openSignal(testSymbol, firstID))
+	require.NoError(t, err)
+	require.True(t, outcome.Published)
+	facade := NewRobotPositionFacade(seg.book, nil, nil, "robot-1", "robot-1", "account-1", nil)
+	facade.Stop()
+	facade.SetRunID("run-after-stop")
+	secondID := uuid.New()
+	request, outcome, err := seg.HandleStrategySignal(context.Background(), openSignal(testSymbol, secondID))
+	require.NoError(t, err)
+	require.Nil(t, request)
+	require.Equal(t, "in_flight", outcome.Reason)
+	require.True(t, seg.hasPending(firstID), "ambiguous old pending remains fail-safe across lifecycle boundaries")
+	require.False(t, seg.hasPending(secondID))
+}
+
 func TestT65_Result_AC_HAPPY_002_BindsAcceptedOpenEvidence(t *testing.T) {
 	seg, positions := newTestBook()
 	ctx := context.Background()

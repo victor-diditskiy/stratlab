@@ -114,6 +114,9 @@ func restoreOrdersBackoff(attempt int) time.Duration {
 // runID фиксируется в сегмент (треб. 17); accountID — счёт брокера. Вызывается фасадом до engine.Run.
 // Возвращает ошибку при критическом сбое (GetOrders/персист/рассинхрон closing) — фасад эскалирует (AC-ERR.2/3).
 func (s *bookSegment) RestorePositions(ctx context.Context, runID, accountID, symbol string) error {
+	if err := rejectAmbientPositionTransaction(ctx); err != nil {
+		return err
+	}
 	s.SetRunID(runID)
 
 	// (a) open|closing позиции символа (t-27): единая сверка по брокеру. Выборка выполняется ДО
@@ -213,37 +216,115 @@ func (s *bookSegment) RestorePositions(ctx context.Context, runID, accountID, sy
 
 	// (f) Сверка open|closing позиций (t-27 треб. 10-12).
 	for _, p := range target {
-		if err := s.reconcileOpenClosing(ctx, p, byPos); err != nil {
+		unlock := s.book.lockPosition(p.ID)
+		current, readErr := s.book.positions.GetPositionByID(ctx, p.ID)
+		if readErr != nil {
+			unlock()
+			return errors.Wrapf(readErr, "failed to refresh position %s before broker reconciliation", p.ID)
+		}
+		if current == nil || current.RobotID != s.robotID || current.Symbol != symbol ||
+			(current.Status != store.PositionStatusOpen && current.Status != store.PositionStatusClosing && current.Status != store.PositionStatusOpening) {
+			s.removeHeldCandidate(p.ID, symbol)
+			unlock()
+			continue
+		}
+		if !sameRecoveryCandidate(p, current) {
+			s.syncHeldCandidate(current)
+			unlock()
+			continue
+		}
+		if err := s.reconcileOpenClosing(ctx, current, byPos); err != nil {
+			unlock()
 			return err
 		}
+		unlock()
 	}
 
 	// (g) Draft-сверка (26a-i..vi).
 	for _, d := range remaining {
+		unlock := s.book.lockPosition(d.ID)
+		current, readErr := s.book.positions.GetPositionByID(ctx, d.ID)
+		if readErr != nil {
+			unlock()
+			return errors.Wrapf(readErr, "failed to refresh draft position %s before broker reconciliation", d.ID)
+		}
+		if current == nil || current.RobotID != s.robotID || current.Symbol != symbol || current.Status != store.PositionStatusDraft {
+			if current != nil && current.RobotID == s.robotID && current.Symbol == symbol &&
+				(current.Status == store.PositionStatusOpen || current.Status == store.PositionStatusClosing || current.Status == store.PositionStatusOpening) {
+				s.syncHeldCandidate(current)
+			}
+			if current == nil || current.RobotID != s.robotID || current.Symbol != symbol || current.Status == store.PositionStatusClosed || current.Status == store.PositionStatusFailed {
+				s.removeHeldCandidate(d.ID, symbol)
+			}
+			unlock()
+			continue
+		}
+		if !sameRecoveryCandidate(d, current) {
+			s.segMu.Lock()
+			if existing := s.pendingPos[symbol]; existing == nil || existing.ID == d.ID {
+				copy := *current
+				s.pendingPos[symbol] = &copy
+			}
+			s.segMu.Unlock()
+			unlock()
+			continue
+		}
+		d = current
 		order, found := lastMatchingOrder(byPos[d.ID], d.Side)
 		if !found {
 			// 26a-vi: подтверждающей заявки нет — откат.
 			if err := s.restoreRollback(ctx, d, "broker_order_not_found"); err != nil {
+				unlock()
 				return err
 			}
+			unlock()
 			continue
 		}
 		switch classifyOrder(order.Status) {
 		case brokerFilled:
 			if err := s.restoreOpen(ctx, d, order); err != nil {
+				unlock()
 				return err
 			}
 		case brokerActive:
 			if err := s.restorePending(ctx, d, order); err != nil {
+				unlock()
 				return err
 			}
 		default:
 			if err := s.restoreRollback(ctx, d, "terminal_not_filled"); err != nil {
+				unlock()
 				return err
 			}
 		}
+		unlock()
 	}
 	return nil
+}
+
+func sameRecoveryCandidate(snapshot, current *store.FinamPosition) bool {
+	if snapshot == nil || current == nil || snapshot.ID != current.ID || snapshot.RobotID != current.RobotID ||
+		snapshot.Symbol != current.Symbol || snapshot.Status != current.Status {
+		return false
+	}
+	return sameOptionalString(snapshot.OpenOrderID, current.OpenOrderID) &&
+		sameOptionalUUID(snapshot.OpenOrderIdentityID, current.OpenOrderIdentityID) &&
+		sameOptionalString(snapshot.CloseOrderID, current.CloseOrderID) &&
+		sameOptionalUUID(snapshot.CloseOrderIdentityID, current.CloseOrderIdentityID)
+}
+
+func sameOptionalString(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
+}
+
+func sameOptionalUUID(a, b *uuid.UUID) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
 }
 
 // maybeLogEmptyRestore — одноразовый Info «на момент старта позиций нет» для ТЯЖЁЛОЙ GetOrders-сверки
@@ -359,24 +440,38 @@ func (s *bookSegment) knownOrderToBrokerOrder(p *store.FinamPosition, known stor
 // runID фиксируется фасадом; гейт reconciled перевооружается самим фактом загрузки активного инвентаря
 // (на свежем сегменте reconciled пуст → held/draft-символ не сведён; пустой инвентарь — сведён сразу).
 func (s *bookSegment) LoadHeld(ctx context.Context, symbol string) error {
+	if err := rejectAmbientPositionTransaction(ctx); err != nil {
+		return err
+	}
 	held, err := s.book.positions.GetHeldPositionsByRobot(ctx, s.robotID)
 	if err != nil {
 		return errors.Wrap(err, "failed to load held positions for light restore")
 	}
 	var open, closing, opening int
 	for _, p := range held {
-		if p.Symbol != symbol {
+		if p.Symbol != symbol || p.ID == "" {
 			continue
 		}
-		switch p.Status {
+		unlock := s.book.lockPosition(p.ID)
+		current, readErr := s.book.positions.GetPositionByID(ctx, p.ID)
+		if readErr != nil {
+			unlock()
+			return errors.Wrapf(readErr, "failed to refresh held position %s for light restore", p.ID)
+		}
+		if current == nil || current.RobotID != s.robotID || current.Symbol != symbol ||
+			(current.Status != store.PositionStatusOpen && current.Status != store.PositionStatusClosing && current.Status != store.PositionStatusOpening) {
+			s.removeHeldCandidate(p.ID, symbol)
+			unlock()
+			continue
+		}
+		s.syncHeldCandidate(current)
+		unlock()
+		switch current.Status {
 		case store.PositionStatusOpen:
-			s.addOpen(p)
 			open++
 		case store.PositionStatusClosing:
-			s.addClosing(p)
 			closing++
 		case store.PositionStatusOpening:
-			s.addOpening(p)
 			opening++
 		}
 	}
@@ -387,13 +482,35 @@ func (s *bookSegment) LoadHeld(ctx context.Context, symbol string) error {
 	}
 	draftCount := 0
 	for _, d := range drafts {
-		if d.Symbol != symbol {
+		if d.Symbol != symbol || d.ID == "" {
+			continue
+		}
+		unlock := s.book.lockPosition(d.ID)
+		current, readErr := s.book.positions.GetPositionByID(ctx, d.ID)
+		if readErr != nil {
+			unlock()
+			return errors.Wrapf(readErr, "failed to refresh draft position %s for light restore", d.ID)
+		}
+		if current == nil || current.RobotID != s.robotID || current.Symbol != symbol || current.Status != store.PositionStatusDraft {
+			if current != nil && current.RobotID == s.robotID && current.Symbol == symbol &&
+				(current.Status == store.PositionStatusOpen || current.Status == store.PositionStatusClosing || current.Status == store.PositionStatusOpening) {
+				s.syncHeldCandidate(current)
+			}
+			if current == nil || current.RobotID != s.robotID || current.Symbol != symbol || current.Status == store.PositionStatusClosed || current.Status == store.PositionStatusFailed {
+				s.removeHeldCandidate(d.ID, symbol)
+			}
+			unlock()
 			continue
 		}
 		s.segMu.Lock()
-		s.pendingPos[symbol] = d // блок открытия по символу (26g) до сходимости
+		// Не перезаписываем маркер более нового candidate, опубликованный после list snapshot.
+		if existing := s.pendingPos[symbol]; existing == nil || existing.ID == d.ID {
+			copy := *current
+			s.pendingPos[symbol] = &copy // блок открытия по символу (26g) до сходимости
+			draftCount++
+		}
 		s.segMu.Unlock()
-		draftCount++
+		unlock()
 	}
 
 	// Наблюдаемость восстановления (t-44): лёгкая загрузка held+draft на старте. Один Info — видно, что
@@ -409,6 +526,33 @@ func (s *bookSegment) LoadHeld(ctx context.Context, symbol string) error {
 			zap.String("symbol", symbol))
 	}
 	return nil
+}
+
+// syncHeldCandidate применяет только актуальный persistent snapshot к in-memory канону.
+func (s *bookSegment) syncHeldCandidate(p *store.FinamPosition) {
+	s.segMu.Lock()
+	s.syncCanonicalPositionLocked(p)
+	if p.Status == store.PositionStatusOpen || p.Status == store.PositionStatusClosing {
+		if pending := s.pendingPos[p.Symbol]; pending != nil && pending.ID == p.ID {
+			delete(s.pendingPos, p.Symbol)
+		}
+	}
+	s.segMu.Unlock()
+	s.syncPositionSizeMetric(p.Symbol)
+}
+
+// removeHeldCandidate compare-and-deletes только маркеры конкретной позиции, не чужую замену.
+func (s *bookSegment) removeHeldCandidate(positionID, symbol string) {
+	s.segMu.Lock()
+	if current := s.byPos[positionID]; current != nil {
+		delete(s.byPos, positionID)
+		s.bySymbol[current.Symbol] = removeByID(s.bySymbol[current.Symbol], positionID)
+	}
+	if pending := s.pendingPos[symbol]; pending != nil && pending.ID == positionID {
+		delete(s.pendingPos, symbol)
+	}
+	s.segMu.Unlock()
+	s.syncPositionSizeMetric(symbol)
 }
 
 // reconcileOpenClosing классифицирует одну open|closing|opening позицию по брокерским заявкам
@@ -495,6 +639,31 @@ func (s *bookSegment) readPosition(ctx context.Context, id string) (*store.Finam
 	return p, nil
 }
 
+func (s *bookSegment) applyRecoveryTransition(ctx context.Context, p *store.FinamPosition, operation store.PositionTransitionOperation, ref, expected *types.OrderRef, at time.Time, reason string) (*store.FinamPosition, error) {
+	result, err := s.book.positions.ApplyPositionCommitted(ctx, store.PositionTransitionCommand{
+		PositionID: p.ID, RobotID: s.robotID, Operation: operation, OrderRef: ref,
+		ExpectedOrderRef: expected, At: at, Reason: reason,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if result.Position == nil || result.Position.ID != p.ID || result.Position.RobotID != s.robotID {
+		return nil, store.ErrPositionTransitionConflict
+	}
+	return result.Position, nil
+}
+
+func recoveryCloseRef(p *store.FinamPosition) *types.OrderRef {
+	if p == nil || p.CloseOrderIdentityID == nil {
+		return nil
+	}
+	ref := types.OrderRef{AccountID: p.AccountID, IdentityID: *p.CloseOrderIdentityID}
+	if p.CloseOrderID != nil {
+		ref.OrderID = *p.CloseOrderID
+	}
+	return &ref
+}
+
 // restoreCloseClosed — закрывающая заявка FILLED/EXECUTED (AC-HAPPY.4): позиция закрыта на момент рестарта.
 func (s *bookSegment) restoreCloseClosed(ctx context.Context, p *store.FinamPosition, closeOrder BrokerOrder) error {
 	ref, err := s.orderRefForPosition(ctx, p, closeOrder, opposite(p.Side))
@@ -505,7 +674,7 @@ func (s *bookSegment) restoreCloseClosed(ctx context.Context, p *store.FinamPosi
 	if !closeOrder.TransactAt.IsZero() {
 		closedAt = closeOrder.TransactAt.UTC()
 	}
-	if err := s.book.positions.ClosePositionRef(ctx, p.ID, ref, closedAt); err != nil {
+	if _, err := s.applyRecoveryTransition(ctx, p, store.PositionTransitionClose, &ref, nil, closedAt, ""); err != nil {
 		return errors.Wrapf(err, "failed to close restored position %s", p.ID)
 	}
 	s.removeFromHeld(p.ID)
@@ -525,10 +694,10 @@ func (s *bookSegment) restoreCloseActive(ctx context.Context, p *store.FinamPosi
 		return err
 	}
 	if p.Status != store.PositionStatusClosing {
-		if err := s.book.positions.MarkClosingRef(ctx, p.ID, ref, time.Now().UTC()); err != nil {
+		if _, err := s.applyRecoveryTransition(ctx, p, store.PositionTransitionMarkClosing, &ref, nil, time.Now().UTC(), ""); err != nil {
 			return errors.Wrapf(err, "failed to mark restored position %s closing", p.ID)
 		}
-	} else if err := s.book.positions.SetCloseOrderIDRef(ctx, p.ID, ref); err != nil {
+	} else if _, err := s.applyRecoveryTransition(ctx, p, store.PositionTransitionBindClose, &ref, nil, time.Time{}, ""); err != nil {
 		return errors.Wrapf(err, "failed to set close order id for restored closing position %s", p.ID)
 	}
 	restored, err := s.readPosition(ctx, p.ID)
@@ -555,10 +724,13 @@ func (s *bookSegment) restoreCloseActive(ctx context.Context, p *store.FinamPosi
 func (s *bookSegment) restoreOpenConfirmed(ctx context.Context, p *store.FinamPosition, openOrder BrokerOrder) error {
 	reverted := false
 	if p.Status == store.PositionStatusClosing {
-		if err := s.book.positions.RevertClosing(ctx, p.ID); err != nil {
+		expected := recoveryCloseRef(p)
+		updated, err := s.applyRecoveryTransition(ctx, p, store.PositionTransitionRevertClosing, nil, expected, time.Time{}, "")
+		if err != nil {
 			return errors.Wrapf(err, "failed to revert restored position %s to open", p.ID)
 		}
 		reverted = true
+		p = updated
 	}
 	restored, err := s.readPosition(ctx, p.ID)
 	if err != nil {
@@ -674,11 +846,13 @@ func (s *bookSegment) clearMissingActiveOpenWarnings(symbol string, heldIDs map[
 // вовсе сюда НЕ попадает — это restoreKeptHeld (t-31).
 func (s *bookSegment) restorePhantomOpen(ctx context.Context, p *store.FinamPosition) error {
 	if p.Status == store.PositionStatusClosing {
-		if err := s.book.positions.RevertClosing(ctx, p.ID); err != nil {
+		updated, err := s.applyRecoveryTransition(ctx, p, store.PositionTransitionRevertClosing, nil, recoveryCloseRef(p), time.Time{}, "")
+		if err != nil {
 			return errors.Wrapf(err, "failed to revert closing position %s before phantom rollback", p.ID)
 		}
+		p = updated
 	}
-	if err := s.book.positions.MarkFailed(ctx, p.ID, "open_not_confirmed"); err != nil {
+	if _, err := s.applyRecoveryTransition(ctx, p, store.PositionTransitionMarkFailed, nil, nil, time.Time{}, "open_not_confirmed"); err != nil {
 		return errors.Wrapf(err, "failed to mark phantom open position %s failed", p.ID)
 	}
 	s.removeFromHeld(p.ID)
@@ -744,14 +918,11 @@ func (s *bookSegment) confirmChanged(id, status string, filled decimal.Decimal) 
 // RevertClosing → open (позиция снова открыта, не тупик, не failed) + критическая ошибка → RestorePositions
 // вернёт её, фасад эскалирует (AC-ERR.3) и робот останавливается для ручного разбора.
 func (s *bookSegment) restoreCloseTerminal(ctx context.Context, p *store.FinamPosition) error {
-	if err := s.book.positions.RevertClosing(ctx, p.ID); err != nil {
+	updated, err := s.applyRecoveryTransition(ctx, p, store.PositionTransitionRevertClosing, nil, recoveryCloseRef(p), time.Time{}, "")
+	if err != nil {
 		return errors.Wrapf(err, "failed to revert terminal-close position %s to open", p.ID)
 	}
-	restored, err := s.readPosition(ctx, p.ID)
-	if err != nil {
-		return err
-	}
-	s.addOpen(restored)
+	s.addOpen(updated)
 	orderID := ""
 	if p.CloseOrderID != nil {
 		orderID = *p.CloseOrderID
@@ -823,13 +994,11 @@ func (s *bookSegment) restoreOpeningToOpen(ctx context.Context, p *store.FinamPo
 	if openedAt.IsZero() {
 		openedAt = time.Now().UTC()
 	}
-	if err := s.book.positions.MarkOpenRef(ctx, p.ID, ref, openedAt); err != nil {
+	updated, err := s.applyRecoveryTransition(ctx, p, store.PositionTransitionMarkOpen, &ref, nil, openedAt, "")
+	if err != nil {
 		return errors.Wrapf(err, "failed to mark restored opening position %s open", p.ID)
 	}
-	restored, err := s.readPosition(ctx, p.ID)
-	if err != nil {
-		return err
-	}
+	restored := updated
 	s.addOpen(restored)
 	s.book.logger.Info("opening position restored to open (broker open filled)",
 		zap.String("event_source", "position_restore"), zap.String("exec_id_source", "get_orders"),
@@ -866,7 +1035,7 @@ func (s *bookSegment) restoreOpening(ctx context.Context, p *store.FinamPosition
 // closing → closing→failed (прежние ветки). Удаление из held; выше RestorePositions вернёт ошибку, фасад
 // эскалирует критически (AC-ERR.2/3).
 func (s *bookSegment) failOpeningUnconfirmed(ctx context.Context, p *store.FinamPosition) error {
-	if err := s.book.positions.MarkFailed(ctx, p.ID, "open_not_confirmed"); err != nil {
+	if _, err := s.applyRecoveryTransition(ctx, p, store.PositionTransitionMarkFailed, nil, nil, time.Time{}, "open_not_confirmed"); err != nil {
 		return errors.Wrapf(err, "failed to mark unconfirmed opening position %s failed", p.ID)
 	}
 	s.removeFromHeld(p.ID)
@@ -909,6 +1078,16 @@ func (s *bookSegment) removeFromHeld(id string) {
 // (finam_orders.position_id = draft.ID) с совпадающим направлением (26a-viii, корнер-кейс
 // «MarkOpen не успел»). Записывает в канон сегмента (N3). Возвращает true, если восстановлена.
 func (s *bookSegment) tryRestoreFromLocalOrder(ctx context.Context, d *store.FinamPosition) (bool, error) {
+	unlock := s.book.lockPosition(d.ID)
+	defer unlock()
+	current, err := s.book.positions.GetPositionByID(ctx, d.ID)
+	if err != nil {
+		return false, errors.Wrapf(err, "failed to refresh draft position %s before local recovery", d.ID)
+	}
+	if current == nil || current.RobotID != s.robotID || current.Status != store.PositionStatusDraft {
+		return false, nil
+	}
+	d = current
 	orders, err := s.book.localOrders.ListKnownOrders(ctx, d.ID)
 	if err != nil {
 		return false, errors.Wrapf(err, "failed to read local orders for position %s", d.ID)
@@ -934,22 +1113,16 @@ func (s *bookSegment) tryRestoreFromLocalOrder(ctx context.Context, d *store.Fin
 		if known.Payload != nil && known.Payload.TransactAt != nil {
 			openedAt = known.Payload.TransactAt.UTC()
 		}
-		if err := s.book.positions.MarkOpenRef(ctx, d.ID, ref, openedAt); err != nil {
+		updated, err := s.applyRecoveryTransition(ctx, d, store.PositionTransitionMarkOpen, &ref, nil, openedAt, "")
+		if err != nil {
 			return false, errors.Wrapf(err, "failed to open restored position %s from local order", d.ID)
 		}
 		// Источник истины — позиция из БД после MarkOpen (аналогично applyOpenResult): не пересоздаём
 		// структуру в памяти, а читаем обновлённую (status/open_order_id/opened_at) из хранилища.
-		p, err := s.book.positions.GetPositionByID(ctx, d.ID)
-		if err != nil {
-			return false, errors.Wrapf(err, "failed to read restored position %s after open", d.ID)
-		}
-		if p == nil {
-			return false, errors.Errorf("restored position %s not found after open", d.ID)
-		}
-		s.addOpen(p)
+		s.addOpen(updated)
 		s.book.logger.Info("draft restored to open (local persisted order)",
 			zap.String("robot_id", s.robotID), zap.String("robot_name", s.robotName), zap.String("run_id", s.runID),
-			zap.String("symbol", p.Symbol), zap.String("position_id", d.ID),
+			zap.String("symbol", updated.Symbol), zap.String("position_id", d.ID),
 			zap.String("order_id", ref.OrderID), zap.String("status", store.PositionStatusOpen))
 		return true, nil
 	}
@@ -969,18 +1142,13 @@ func (s *bookSegment) restoreOpen(ctx context.Context, d *store.FinamPosition, o
 	if openedAt.IsZero() {
 		openedAt = time.Now().UTC()
 	}
-	if err := s.book.positions.MarkOpenRef(ctx, d.ID, ref, openedAt); err != nil {
+	updated, err := s.applyRecoveryTransition(ctx, d, store.PositionTransitionMarkOpen, &ref, nil, openedAt, "")
+	if err != nil {
 		return errors.Wrapf(err, "failed to open restored position %s", d.ID)
 	}
 	// Источник истины — позиция из БД после MarkOpen (аналогично applyOpenResult): читаем обновлённую
 	// (status/open_order_id/opened_at) вместо ручного дублирования полей в памяти.
-	p, err := s.book.positions.GetPositionByID(ctx, d.ID)
-	if err != nil {
-		return errors.Wrapf(err, "failed to read restored position %s after open", d.ID)
-	}
-	if p == nil {
-		return errors.Errorf("restored position %s not found after open", d.ID)
-	}
+	p := updated
 	s.addOpen(p)
 	s.book.logger.Info("draft restored to open (broker filled)",
 		zap.String("robot_id", s.robotID), zap.String("robot_name", s.robotName), zap.String("run_id", s.runID),
@@ -996,18 +1164,13 @@ func (s *bookSegment) restorePending(ctx context.Context, d *store.FinamPosition
 	if err != nil {
 		return err
 	}
-	if err := s.book.positions.MarkOpeningRef(ctx, d.ID, &ref); err != nil {
+	updated, err := s.applyRecoveryTransition(ctx, d, store.PositionTransitionMarkOpening, &ref, nil, time.Time{}, "")
+	if err != nil {
 		return errors.Wrapf(err, "failed to mark restored position %s opening", d.ID)
 	}
 	// Источник истины — позиция из БД после MarkOpening (status/open_order_id): читаем обновлённую
 	// вместо ручного дублирования полей.
-	p, err := s.book.positions.GetPositionByID(ctx, d.ID)
-	if err != nil {
-		return errors.Wrapf(err, "failed to read restored position %s after opening", d.ID)
-	}
-	if p == nil {
-		return errors.Errorf("restored position %s not found after opening", d.ID)
-	}
+	p := updated
 	s.segMu.Lock()
 	s.pendingPos[p.Symbol] = p
 	s.segMu.Unlock()
@@ -1068,7 +1231,7 @@ func recoveryOrderError(err error, p *store.FinamPosition, order BrokerOrder, si
 
 // restoreRollback переводит draft → failed (restart_aborted): нет брокерского подтверждения (26a-v/vi).
 func (s *bookSegment) restoreRollback(ctx context.Context, d *store.FinamPosition, reason string) error {
-	if err := s.book.positions.MarkFailed(ctx, d.ID, "restart_aborted"); err != nil {
+	if _, err := s.applyRecoveryTransition(ctx, d, store.PositionTransitionMarkFailed, nil, nil, time.Time{}, "restart_aborted"); err != nil {
 		return errors.Wrapf(err, "failed to rollback stuck draft position %s", d.ID)
 	}
 	s.book.logger.Warn("stuck draft rolled back on restart",

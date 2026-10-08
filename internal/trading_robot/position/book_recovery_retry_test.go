@@ -7,12 +7,52 @@ import (
 	"time"
 
 	"github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/orders"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/victor-diditskiy/finam-downloader/internal/events"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 )
+
+func TestT65_Recovery_AC_NFR_001(t *testing.T) {
+	positions := newFakePositions()
+	positions.pos["p-recovery-read"] = &store.FinamPosition{ID: "p-recovery-read", AccountID: "account-1", RobotID: "robot-1", Symbol: testSymbol, Side: "BUY", Status: store.PositionStatusOpen}
+	fo := newFakeOrders()
+	entered, release := make(chan struct{}, 1), make(chan struct{})
+	fo.getOrdersEntered, fo.getOrdersRelease = entered, release
+	seg := newTestBookFull(positions, newFakeLocalOrders(), fo)
+	seg.addOpen(positions.get("p-recovery-read"))
+	seg.segMu.Lock()
+	seg.reconciled[testSymbol] = true
+	seg.segMu.Unlock()
+	requestID := uuid.New()
+	_, outcome, err := seg.HandleStrategySignal(context.Background(), closeSig(requestID, "p-recovery-read"))
+	require.NoError(t, err)
+	require.True(t, outcome.Published)
+
+	recoveryDone := make(chan error, 1)
+	go func() { recoveryDone <- seg.RestorePositions(context.Background(), "run-1", "account-1", testSymbol) }()
+	<-entered
+	liveDone := make(chan error, 1)
+	liveCtx, cancelLive := context.WithTimeout(context.Background(), time.Second)
+	defer cancelLive()
+	go func() {
+		liveDone <- seg.HandleExecutionResult(liveCtx, &events.ExecutionResult{
+			RequestID: requestID, OrderID: "o-live-close", OrderRef: testOrderRef("o-live-close"), Success: true,
+		})
+	}()
+	select {
+	case err := <-liveDone:
+		require.NoError(t, err)
+	case <-liveCtx.Done():
+		t.Fatalf("live apply waited for a stopped broker read: %v", liveCtx.Err())
+	}
+	close(release)
+	require.NoError(t, <-recoveryDone)
+	require.Equal(t, store.PositionStatusClosing, positions.get("p-recovery-read").Status)
+}
 
 // t-30 треб. 9 / AC-HAPPY.5 / AC-EDGE.6 / AC-ERR.1: ограниченный retry GetOrders при восстановлении.
 // fakeOrders.failSeq/failGet + счётчик calls (helpers_test.go).

@@ -15,6 +15,83 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 )
 
+func TestT65_Recovery_AC_CONC_005(t *testing.T) {
+	for _, status := range []string{store.PositionStatusOpen, store.PositionStatusClosing} {
+		t.Run(status, func(t *testing.T) {
+			positions := newPositionsWith("p-heavy-stale", status, "BUY")
+			positions.pos["p-heavy-stale"].AccountID = "account-1"
+			fo := newFakeOrders()
+			entered, release := make(chan struct{}, 1), make(chan struct{})
+			fo.getOrdersEntered, fo.getOrdersRelease = entered, release
+			seg := newTestBookFull(positions, newFakeLocalOrders(), fo)
+
+			done := make(chan error, 1)
+			go func() { done <- seg.RestorePositions(context.Background(), "run-1", "account-1", testSymbol) }()
+			<-entered // held candidate list уже прочитан; broker RPC всё ещё не завершён
+			positions.mu.Lock()
+			positions.pos["p-heavy-stale"].Status = store.PositionStatusClosed
+			positions.mu.Unlock()
+			close(release)
+			require.NoError(t, <-done)
+			require.Equal(t, store.PositionStatusClosed, positions.get("p-heavy-stale").Status)
+			require.Equal(t, 0, positions.committedCalls, "stale candidate must not cause a recovery transition")
+			require.Zero(t, positions.committedEffects, "stale snapshot must not create an audit effect")
+			seg.segMu.Lock()
+			_, inCanon := seg.byPos["p-heavy-stale"]
+			seg.segMu.Unlock()
+			require.False(t, inCanon, "closed candidate must not be reinserted into held canon")
+		})
+	}
+}
+
+func TestT65_Recovery_AC_REC_003(t *testing.T) {
+	seg, positions := newTestBook()
+	ctx := context.Background()
+	p := &store.FinamPosition{ID: "p-recovery-replay", AccountID: "account-1", RobotID: "robot-1", Symbol: testSymbol, Side: "BUY", Status: store.PositionStatusOpen}
+	positions.pos[p.ID] = p
+	seg.addOpen(p)
+	require.NoError(t, seg.book.ApplyOrderState(ctx, orderEvent(p.ID, "BUY", orders.OrderStatus_ORDER_STATUS_FILLED, 3)))
+	knownBefore, err := seg.book.localOrders.LookupKnownOrder(ctx, "o-x", "")
+	require.NoError(t, err)
+	require.NotNil(t, knownBefore)
+	effectsBefore := positions.committedEffects
+	fo := seg.book.orders.(*fakeOrders)
+	fo.orders = []BrokerOrder{brokerOrderSide("robot-1", p.ID, "o-x", orders.OrderStatus_ORDER_STATUS_FILLED, "BUY", time.Unix(100, 0))}
+	require.NoError(t, seg.RestorePositions(ctx, "run-1", "account-1", testSymbol))
+	first := positions.get(p.ID)
+	require.NoError(t, seg.RestorePositions(ctx, "run-1", "account-1", testSymbol))
+	second := positions.get(p.ID)
+	knownAfter, err := seg.book.localOrders.LookupKnownOrder(ctx, "o-x", "")
+	require.NoError(t, err)
+	require.Equal(t, store.PositionStatusOpen, second.Status)
+	require.Equal(t, first.OpenOrderIdentityID, second.OpenOrderIdentityID)
+	require.Equal(t, knownBefore.Ref, knownAfter.Ref)
+	require.Equal(t, effectsBefore, positions.committedEffects, "compatible replay must not add an audit effect")
+	seg.segMu.Lock()
+	require.Len(t, seg.byPos, 1)
+	seg.segMu.Unlock()
+}
+
+func TestT65_Recovery_AC_REC_004(t *testing.T) {
+	seg, positions := newTestBook()
+	p := &store.FinamPosition{ID: "p-terminal-replay", AccountID: "account-1", RobotID: "robot-1", Symbol: testSymbol, Side: "BUY", Status: store.PositionStatusOpen}
+	positions.pos[p.ID] = p
+	ref := testOrderRef("o-close-canonical")
+	_, err := positions.ApplyPositionCommitted(context.Background(), store.PositionTransitionCommand{
+		PositionID: p.ID, RobotID: p.RobotID, Operation: store.PositionTransitionClose, OrderRef: &ref, At: time.Unix(100, 0),
+	})
+	require.NoError(t, err)
+	effectsBefore := positions.committedEffects
+	closed := positions.get(p.ID)
+	unlock := seg.book.lockPosition(p.ID)
+	err = seg.restoreCloseClosed(context.Background(), closed, brokerOrderSide("robot-1", p.ID, "o-close-stale", orders.OrderStatus_ORDER_STATUS_FILLED, "SELL", time.Unix(90, 0)))
+	unlock()
+	require.ErrorIs(t, err, store.ErrPositionTransitionConflict)
+	require.Equal(t, store.PositionStatusClosed, positions.get(p.ID).Status)
+	require.Equal(t, ref.IdentityID, *positions.get(p.ID).CloseOrderIdentityID)
+	require.Equal(t, effectsBefore, positions.committedEffects, "conflicting stale fact must not add an audit effect")
+}
+
 // t-27: юнит-тесты восстановления open|closing по брокеру (fakePositions + fakeOrders, без БД).
 // Позицию кладём прямо в канон фейка (ID/статус/сторона); стороны: позиция BUY → открывающая заявка
 // side=BUY, закрывающая заявка side=SELL.

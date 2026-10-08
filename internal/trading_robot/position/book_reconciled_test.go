@@ -178,7 +178,7 @@ func restoreOpeningFixture(t *testing.T, status orders.OrderStatus, filled int64
 	t.Helper()
 	positions := newFakePositions()
 	positions.pos["p-openflag"] = &store.FinamPosition{
-		ID: "p-openflag", RobotID: "robot-1", Symbol: testSymbol, Status: store.PositionStatusOpening, Side: "BUY",
+		ID: "p-openflag", AccountID: "account-1", RobotID: "robot-1", Symbol: testSymbol, Status: store.PositionStatusOpening, Side: "BUY",
 	}
 	fo := newFakeOrders()
 	if hasOrder {

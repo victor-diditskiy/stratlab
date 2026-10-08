@@ -65,10 +65,12 @@ type fakePositions struct {
 	failGetDrafts   error
 	failGetByID     error // сбой GetPositionByID (критическое чтение позиции в applyOpenResult, AC-ERR)
 	failCommitted   error
+	getByIDHook     func(string)
 
 	countMarkOpen    int // счётчик вызовов MarkOpen (single-author: воркер их НЕ делает, AC-ERR-OPEN.2)
 	countClose       int // счётчик вызовов ClosePosition (single-author: воркер их НЕ делает, AC-ERR-OPEN.2)
 	committedCalls   int
+	committedEffects int // committed mutations; useful as an in-memory audit proxy in ordering tests
 	committedBarrier <-chan struct{}
 	committedEntered chan<- store.PositionTransitionCommand
 }
@@ -148,7 +150,7 @@ func (f *fakePositions) ApplyPositionCommitted(ctx context.Context, command stor
 		if err := ref.Validate(); err != nil {
 			return store.PositionTransitionResult{}, err
 		}
-		if ref.AccountID != p.AccountID {
+		if p.AccountID != "" && ref.AccountID != p.AccountID {
 			return store.PositionTransitionResult{}, &types.OwnerMismatchError{Entity: "fake position evidence account"}
 		}
 	}
@@ -301,6 +303,8 @@ func (f *fakePositions) ApplyPositionCommitted(ctx context.Context, command stor
 		if p.Status == store.PositionStatusClosed {
 			kind = store.PositionTransitionTerminalNoop
 		}
+	} else {
+		f.committedEffects++
 	}
 	return store.PositionTransitionResult{Kind: kind, Position: copy}, nil
 }
@@ -612,6 +616,13 @@ func (f *fakePositions) get(id string) *store.FinamPosition {
 // failGetByID эмулирует критический сбой чтения (AC-ERR-OPEN.4: applyOpenResult после успеха).
 func (f *fakePositions) GetPositionByID(ctx context.Context, id string) (*store.FinamPosition, error) {
 	f.mu.Lock()
+	hook := f.getByIDHook
+	f.getByIDHook = nil
+	f.mu.Unlock()
+	if hook != nil {
+		hook(id)
+	}
+	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.failGetByID != nil {
 		return nil, f.failGetByID
@@ -638,11 +649,13 @@ func (f *fakePositions) all() []*store.FinamPosition {
 // failGet эмулирует сбой GetOrders на старте (AC-EDGE.19/AC-ERR.3); failSeq — последовательные
 // ошибки для тестов retry (t-30): исчерпавшись (вплоть до успеха) — возвращает orders.
 type fakeOrders struct {
-	mu      sync.Mutex
-	orders  []BrokerOrder
-	failGet error   // статический сбой (всегда)
-	failSeq []error // последовательные сбои; последний nil ⇒ успех после N транзиентных
-	calls   int     // число вызовов GetOrders
+	mu               sync.Mutex
+	orders           []BrokerOrder
+	failGet          error   // статический сбой (всегда)
+	failSeq          []error // последовательные сбои; последний nil ⇒ успех после N транзиентных
+	calls            int     // число вызовов GetOrders
+	getOrdersEntered chan struct{}
+	getOrdersRelease <-chan struct{}
 }
 
 func newFakeOrders() *fakeOrders { return &fakeOrders{} }
@@ -759,7 +772,7 @@ func (f *fakeLocalOrders) addAttrOrder(positionID, orderID, side, robotID string
 	})
 }
 
-func (f *fakeOrders) GetOrders(_ context.Context, _ string) ([]BrokerOrder, error) {
+func (f *fakeOrders) GetOrders(ctx context.Context, _ string) ([]BrokerOrder, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
@@ -773,7 +786,27 @@ func (f *fakeOrders) GetOrders(_ context.Context, _ string) ([]BrokerOrder, erro
 			return nil, err
 		}
 	}
-	return f.orders, nil
+	ordersSnapshot := append([]BrokerOrder(nil), f.orders...)
+	entered, release := f.getOrdersEntered, f.getOrdersRelease
+	f.mu.Unlock()
+	if entered != nil {
+		select {
+		case entered <- struct{}{}:
+		case <-ctx.Done():
+			f.mu.Lock()
+			return nil, ctx.Err()
+		}
+	}
+	if release != nil {
+		select {
+		case <-release:
+		case <-ctx.Done():
+			f.mu.Lock()
+			return nil, ctx.Err()
+		}
+	}
+	f.mu.Lock()
+	return ordersSnapshot, nil
 }
 
 // brokerOrder строит BrokerOrder с меткой robotID:positionID:side (12g) и заданным статусом (сторона BUY).
