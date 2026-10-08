@@ -380,7 +380,7 @@ type activeOpenWarnState struct {
 // restoreConfirmState — последнее подтверждённое состояние позиции при фоновой сверке (t-42, task-3.1).
 type restoreConfirmState struct {
 	Status string
-	Filled int64
+	Filled decimal.Decimal
 }
 
 // lockPosition захватывает per-position мьютекс сегмента и возвращает функцию освобождения

@@ -106,14 +106,14 @@ func (b *PositionBook) tradeCatchUpCoverage(ctx context.Context) (bool, error) {
 			return false, errors.Wrapf(err, "list trades for trade coverage position %s", position.ID)
 		}
 		for _, order := range orders {
-			filled := order.ObservedFilledQuantity
-			if order.Payload == nil {
-				if filled.Sign() <= 0 {
-					return false, nil // observed=0 без payload не отличает нулевой fill от неизвестного
-				}
-			} else if order.Payload.FilledQuantity.GreaterThan(filled) {
-				filled = order.Payload.FilledQuantity
+			filledKnown := order.ObservedFilledQuantity.Present
+			if order.Payload != nil && order.Payload.FilledQuantityPresent {
+				filledKnown = true
 			}
+			if !filledKnown {
+				return false, nil
+			}
+			filled := knownOrderFill(order)
 			identityID := order.Ref.IdentityID
 			if identityID == uuid.Nil {
 				return false, nil

@@ -129,13 +129,6 @@ func (s *bookSegment) RestorePositions(ctx context.Context, runID, accountID, sy
 			target = append(target, p)
 		}
 	}
-	// Успешный held-снимок подтверждает выход из ambiguity для отсутствующих позиций,
-	// даже если далее чтение заявок завершится ошибкой.
-	heldIDs := make(map[string]struct{}, len(target))
-	for _, p := range target {
-		heldIDs[p.ID] = struct{}{}
-	}
-	s.clearMissingActiveOpenWarnings(symbol, heldIDs)
 
 	// (b) draft-позиции символа: сначала локальная заявка позиции (26a-viii), потом брокерская сверка.
 	drafts, err := s.book.positions.GetDraftPositionsByRobot(ctx, s.robotID)
@@ -186,9 +179,6 @@ func (s *bookSegment) RestorePositions(ctx context.Context, runID, accountID, sy
 	// (e) По метке robotID:positionID:side индексируем заявки НАШЕГО робота по position_id.
 	byPos := make(map[string][]BrokerOrder, len(resp))
 	for _, o := range resp {
-		if o.ID == "" {
-			return errors.Errorf("event_source=position_restore order_source=get_orders row without OrderId (exec_id=%q comment=%q); refusing reconciliation", o.ExecID, o.Comment)
-		}
 		rid, pid, _, ok := parseOrderLabel(o.Comment)
 		if !ok || rid != s.robotID || pid == "" {
 			continue
@@ -197,7 +187,7 @@ func (s *bookSegment) RestorePositions(ctx context.Context, runID, accountID, sy
 	}
 
 	// (e2) t-43 (T-2, AC-HAPPY.4/5, AC-EDGE.3): fallback-атрибуция по ЛОКАЛЬНОЙ finam_orders. Когда
-	// брокерская comment-метка пуста/непарсима или заявка
+	// брокерская comment-метка пуста/непарсима (баг №2 t-42 — расхождение OrderId/ExecId) или заявка
 	// создана, но позиция ещё open (окно «близ создан» после рестарта, баг №1 t-43), привязка заявки
 	// к позиции по position_id из локальной БД устоит против пустой метки. Синтезируем BrokerOrder из
 	// локальной записи (сторона — из ЛОКАЛЬНОЙ записи, не из метки!) и добавляем в byPos[p.ID], если
@@ -276,12 +266,16 @@ func (s *bookSegment) mergeLocalOrdersByPositionID(ctx context.Context, p *store
 	}
 	existing := make(map[uuid.UUID]bool, len(byPos[p.ID]))
 	existingOrderIDs := make(map[string]bool, len(byPos[p.ID]))
+	existingExecIDs := make(map[string]bool, len(byPos[p.ID]))
 	for _, o := range byPos[p.ID] {
 		if o.IdentityID != uuid.Nil {
 			existing[o.IdentityID] = true
 		}
 		if o.ID != "" {
 			existingOrderIDs[o.ID] = true
+		}
+		if o.ExecID != "" {
+			existingExecIDs[o.ExecID] = true
 		}
 	}
 	for _, known := range local {
@@ -291,10 +285,8 @@ func (s *bookSegment) mergeLocalOrdersByPositionID(ctx context.Context, p *store
 		if known.Side == nil || *known.Side == "" || (known.Symbol != nil && *known.Symbol != p.Symbol) {
 			return &types.IdentityError{Kind: types.ErrLegacyIdentityUnresolved, Reason: "known local order metadata is incomplete"}
 		}
-		if known.Ref.OrderID == "" {
-			return errors.Errorf("local recovery order for position %s has no OrderId; ExecId cannot identify an order across sources", p.ID)
-		}
-		if existing[known.Ref.IdentityID] || (known.Ref.OrderID != "" && existingOrderIDs[known.Ref.OrderID]) {
+		if existing[known.Ref.IdentityID] || (known.Ref.OrderID != "" && existingOrderIDs[known.Ref.OrderID]) ||
+			(known.Ref.ExecID != "" && existingExecIDs[known.Ref.ExecID]) {
 			continue
 		}
 		added := s.knownOrderToBrokerOrder(p, known)
@@ -315,10 +307,10 @@ func (s *bookSegment) localOrderToBrokerOrder(positionID string, lo *store.Finam
 	out := BrokerOrder{
 		IdentityID:     lo.IdentityID,
 		ID:             lo.OrderID,
+		ExecID:         lo.ExecID, // связка OrderId/ExecId (t-42, баг №2): write-through по любому ключу
 		Comment:        s.robotID + ":" + positionID + ":" + side,
 		Status:         orders.OrderStatus_ORDER_STATUS_NEW,
-		FilledQuantity: lo.FilledQuantity.IntPart(),
-		FilledDecimal:  lo.FilledQuantity,
+		FilledQuantity: types.OptionalDecimal{Value: lo.FilledQuantity, Present: lo.FilledQuantityPresent},
 	}
 	if ts := lo.TransactAt; ts != nil && !ts.IsZero() {
 		out.TransactAt = ts.UTC()
@@ -326,9 +318,9 @@ func (s *bookSegment) localOrderToBrokerOrder(positionID string, lo *store.Finam
 		out.TransactAt = lo.CreatedAt.UTC()
 	}
 	// Десятичное сравнение исполненности (t-34 §10): точность для дробных лотов.
-	if lo.Quantity.Sign() > 0 && lo.FilledQuantity.GreaterThanOrEqual(lo.Quantity) {
+	if lo.FilledQuantityPresent && lo.Quantity.Sign() > 0 && lo.FilledQuantity.GreaterThanOrEqual(lo.Quantity) {
 		out.Status = orders.OrderStatus_ORDER_STATUS_FILLED
-	} else if lo.FilledQuantity.Sign() > 0 {
+	} else if lo.FilledQuantityPresent && lo.FilledQuantity.Sign() > 0 {
 		out.Status = orders.OrderStatus_ORDER_STATUS_PARTIALLY_FILLED
 	}
 	return out
@@ -339,13 +331,14 @@ func (s *bookSegment) knownOrderToBrokerOrder(p *store.FinamPosition, known stor
 		return s.localOrderToBrokerOrder(p.ID, known.Payload)
 	}
 	filled := knownOrderFill(known)
+	filledPresent := known.ObservedFilledQuantity.Present || (known.Payload != nil && known.Payload.FilledQuantityPresent)
 	out := BrokerOrder{
-		IdentityID: known.Ref.IdentityID, ID: known.Ref.OrderID,
-		Comment: s.robotID + ":" + p.ID + ":" + *known.Side,
-		Status:  orders.OrderStatus_ORDER_STATUS_NEW, FilledDecimal: filled,
-		FilledQuantity: filled.IntPart(),
+		IdentityID: known.Ref.IdentityID, ID: known.Ref.OrderID, ExecID: known.Ref.ExecID,
+		Comment:        s.robotID + ":" + p.ID + ":" + *known.Side,
+		Status:         orders.OrderStatus_ORDER_STATUS_NEW,
+		FilledQuantity: types.OptionalDecimal{Value: filled, Present: filledPresent},
 	}
-	if filled.Sign() > 0 {
+	if filledPresent && filled.Sign() > 0 {
 		out.Status = orders.OrderStatus_ORDER_STATUS_PARTIALLY_FILLED
 	}
 	return out
@@ -427,13 +420,7 @@ func (s *bookSegment) LoadHeld(ctx context.Context, symbol string) error {
 //     - терминальная (видна сегодня) → phantom-open → MarkFailed(open_not_confirmed), удалить из held;
 //     - отсутствует вовсе → доверие персист-состоянию (open → keep, held) / рассинхрон (closing → failed +
 //     эскалация) → restoreKeptHeld.
-func (s *bookSegment) reconcileOpenClosing(ctx context.Context, p *store.FinamPosition, byPos map[string][]BrokerOrder) (resultErr error) {
-	ambiguous := false
-	defer func() {
-		if resultErr == nil && !ambiguous {
-			s.clearActiveOpenWarning(p.ID)
-		}
-	}()
+func (s *bookSegment) reconcileOpenClosing(ctx context.Context, p *store.FinamPosition, byPos map[string][]BrokerOrder) error {
 	// (0) t-32 task-5.3: opening-ветка восстанавливается по ОТКРЫВАЮЩЕЙ заявке (сторона == p.Side);
 	// прежняя логика (закрывающая/открывающая) — только для open|closing.
 	if p.Status == store.PositionStatusOpening {
@@ -441,10 +428,7 @@ func (s *bookSegment) reconcileOpenClosing(ctx context.Context, p *store.FinamPo
 	}
 
 	// (1) Релевантная закрывающая заявка.
-	closeResolution := "not_found"
-	var closeOrder BrokerOrder
-	if candidate, ok := lastMatchingOrder(byPos[p.ID], opposite(p.Side)); ok {
-		closeOrder = candidate
+	if closeOrder, ok := lastMatchingOrder(byPos[p.ID], opposite(p.Side)); ok {
 		switch classifyOrder(closeOrder.Status) {
 		case brokerFilled:
 			return s.restoreCloseClosed(ctx, p, closeOrder)
@@ -459,7 +443,6 @@ func (s *bookSegment) reconcileOpenClosing(ctx context.Context, p *store.FinamPo
 			}
 			// open: терминальная закрывающая заявка — просто неудачная попытка закрытия, позиция
 			// остаётся open → сверка открывающей (2).
-			closeResolution = "terminal_not_filled"
 		}
 	}
 
@@ -468,10 +451,9 @@ func (s *bookSegment) reconcileOpenClosing(ctx context.Context, p *store.FinamPo
 	if ok {
 		switch classifyOrder(openOrder.Status) {
 		case brokerFilled:
-			return s.restoreOpenConfirmed(ctx, p, openOrder)
+			return s.restoreOpenConfirmed(ctx, p)
 		case brokerActive:
-			ambiguous = true
-			return s.restoreOpenActiveWarn(ctx, p, openOrder, closeOrder, closeResolution)
+			return s.restoreOpenActiveWarn(ctx, p, openOrder)
 		default:
 			// открывающая заявка видна сегодня и терминальна — same-day явный отказ → phantom.
 			return s.restorePhantomOpen(ctx, p)
@@ -551,7 +533,7 @@ func (s *bookSegment) restoreCloseActive(ctx context.Context, p *store.FinamPosi
 //     возврат после removeFromHeld) → Info «подтверждена открытой»;
 //   - уже-open, позиция уже в held (идемпотентный дедуп addOpen, false) — повторное подтверждение
 //     фоновой сверки (каждые ~30с) НЕ логируем: это чистый no-op, шум не нужен.
-func (s *bookSegment) restoreOpenConfirmed(ctx context.Context, p *store.FinamPosition, openOrder BrokerOrder) error {
+func (s *bookSegment) restoreOpenConfirmed(ctx context.Context, p *store.FinamPosition) error {
 	reverted := false
 	if p.Status == store.PositionStatusClosing {
 		if err := s.book.positions.RevertClosing(ctx, p.ID); err != nil {
@@ -566,33 +548,25 @@ func (s *bookSegment) restoreOpenConfirmed(ctx context.Context, p *store.FinamPo
 	if reverted {
 		s.addOpen(restored)
 		s.book.logger.Info("position restored to open (broker open order filled)",
-			zap.String("event_source", "position_restore"), zap.String("exec_id_source", "get_orders"),
 			zap.String("robot_id", s.robotID), zap.String("robot_name", s.robotName), zap.String("run_id", s.runID),
 			zap.String("symbol", p.Symbol), zap.String("position_id", p.ID),
-			zap.String("order_id", openOrder.ID), zap.String("exec_id", openOrder.ExecID),
-			zap.String("broker_status", openOrder.Status.String()),
-			zap.String("filled_quantity", brokerOrderFilledQuantity(openOrder).String()),
-			zap.String("position_status", store.PositionStatusOpen))
+			zap.String("status", store.PositionStatusOpen))
 		return nil
 	}
 	if !s.addOpen(restored) {
 		return nil // уже в held — подтверждение без изменений, лог не нужен
 	}
 	s.book.logger.Info("position confirmed open (broker open order filled)",
-		zap.String("event_source", "position_restore"), zap.String("exec_id_source", "get_orders"),
 		zap.String("robot_id", s.robotID), zap.String("robot_name", s.robotName), zap.String("run_id", s.runID),
 		zap.String("symbol", p.Symbol), zap.String("position_id", p.ID),
-		zap.String("order_id", openOrder.ID), zap.String("exec_id", openOrder.ExecID),
-		zap.String("broker_status", openOrder.Status.String()),
-		zap.String("filled_quantity", brokerOrderFilledQuantity(openOrder).String()),
-		zap.String("position_status", store.PositionStatusOpen))
+		zap.String("status", store.PositionStatusOpen))
 	return nil
 }
 
 // restoreOpenActiveWarn — открывающий ордер активен, эффективной закрывающей заявки нет: неоднозначно.
 // Консервативно НЕ откатываем и НЕ закрываем — остаёмся held (open|closing) с Warn-логом
 // (AC-EDGE.13, треб. 12 п.3).
-func (s *bookSegment) restoreOpenActiveWarn(ctx context.Context, p *store.FinamPosition, openOrder, closeOrder BrokerOrder, closeResolution string) error {
+func (s *bookSegment) restoreOpenActiveWarn(ctx context.Context, p *store.FinamPosition, openOrder BrokerOrder) error {
 	restored, err := s.readPosition(ctx, p.ID)
 	if err != nil {
 		return err
@@ -602,69 +576,11 @@ func (s *bookSegment) restoreOpenActiveWarn(ctx context.Context, p *store.FinamP
 	} else {
 		s.addOpen(restored)
 	}
-	state := activeOpenWarnState{
-		Symbol: p.Symbol, PositionStatus: restored.Status,
-		BrokerOrderID: openOrder.ID, BrokerOrderStatus: openOrder.Status.String(),
-		BrokerFilledQty: brokerOrderFilledQuantity(openOrder).String(),
-		CloseResolution: closeResolution, CloseOrderID: closeOrder.ID,
-		CloseOrderStatus: closeOrder.Status.String(),
-	}
-	if restored.OpenOrderID != nil {
-		state.PositionOpenID = *restored.OpenOrderID
-	}
-	if !s.shouldLogActiveOpenWarning(p.ID, state) {
-		return nil
-	}
-	fields := []zap.Field{
-		zap.String("event_source", "position_restore"), zap.String("exec_id_source", "get_orders"),
+	s.book.logger.Warn("position has active open order without effective close order; kept held",
 		zap.String("robot_id", s.robotID), zap.String("robot_name", s.robotName), zap.String("run_id", s.runID),
 		zap.String("symbol", p.Symbol), zap.String("position_id", p.ID),
-		zap.String("order_id", openOrder.ID), zap.String("exec_id", openOrder.ExecID),
-		zap.String("open_order_status", openOrder.Status.String()),
-		zap.String("filled_quantity", brokerOrderFilledQuantity(openOrder).String()),
-		zap.Time("transact_at", openOrder.TransactAt), zap.Time("accept_at", openOrder.AcceptAt),
-		zap.String("position_status", restored.Status),
-		zap.String("close_order_resolution", closeResolution),
-	}
-	if closeResolution == "terminal_not_filled" {
-		fields = append(fields,
-			zap.String("close_order_id", closeOrder.ID), zap.String("close_order_exec_id", closeOrder.ExecID),
-			zap.String("close_order_status", closeOrder.Status.String()), zap.String("close_order_exec_id_source", "get_orders"))
-	}
-	s.book.logger.Warn("position has active open order without effective close order; kept held", fields...)
+		zap.String("order_id", openOrder.ID), zap.String("status", restored.Status))
 	return nil
-}
-
-func (s *bookSegment) shouldLogActiveOpenWarning(positionID string, state activeOpenWarnState) bool {
-	s.segMu.Lock()
-	defer s.segMu.Unlock()
-	if s.activeOpenWarnLast == nil {
-		s.activeOpenWarnLast = map[string]activeOpenWarnState{}
-	}
-	if previous, ok := s.activeOpenWarnLast[positionID]; ok && previous == state {
-		return false
-	}
-	s.activeOpenWarnLast[positionID] = state
-	return true
-}
-
-func (s *bookSegment) clearActiveOpenWarning(positionID string) {
-	s.segMu.Lock()
-	delete(s.activeOpenWarnLast, positionID)
-	s.segMu.Unlock()
-}
-
-func (s *bookSegment) clearMissingActiveOpenWarnings(symbol string, heldIDs map[string]struct{}) {
-	s.segMu.Lock()
-	defer s.segMu.Unlock()
-	for positionID, state := range s.activeOpenWarnLast {
-		if state.Symbol != symbol {
-			continue
-		}
-		if _, exists := heldIDs[positionID]; !exists {
-			delete(s.activeOpenWarnLast, positionID)
-		}
-	}
 }
 
 // restorePhantomOpen — открывающая заявка ВИДНА сегодня и терминальна (REJECTED/CANCELED): same-day явный
@@ -714,7 +630,7 @@ func (s *bookSegment) restoreKeptHeld(ctx context.Context, p *store.FinamPositio
 	if err != nil {
 		return errors.Wrapf(err, "failed to compute filled for kept-held position %s", p.ID)
 	}
-	if s.confirmChanged(restored.ID, restored.Status, filled.IntPart()) {
+	if s.confirmChanged(restored.ID, restored.Status, filled) {
 		s.book.logger.Info("restore: open position kept held (no broker evidence of close)",
 			zap.String("robot_id", s.robotID), zap.String("robot_name", s.robotName), zap.String("run_id", s.runID),
 			zap.String("symbol", p.Symbol), zap.String("position_id", p.ID),
@@ -726,7 +642,7 @@ func (s *bookSegment) restoreKeptHeld(ctx context.Context, p *store.FinamPositio
 // confirmChanged возвращает true, если state позиции ИЗМЕНИЛСЯ с прошлого подтверждения сверки
 // (status ИЛИ filled_quantity; AC-EDGE.4); фиксирует новое состояние и при повторном совпадении даёт
 // false — чтобы не писать info на каждое тик сверки неизменной held-позиции (AC-EDGE.5, баг №4).
-func (s *bookSegment) confirmChanged(id, status string, filled int64) bool {
+func (s *bookSegment) confirmChanged(id, status string, filled decimal.Decimal) bool {
 	s.segMu.Lock()
 	defer s.segMu.Unlock()
 	prev, ok := s.confirmLast[id]
@@ -791,15 +707,7 @@ func (s *bookSegment) reconcileOpening(ctx context.Context, p *store.FinamPositi
 }
 
 func brokerOrderHasFill(order BrokerOrder) bool {
-	return order.FilledDecimal.GreaterThan(decimal.NewFromInt(order.FilledQuantity)) || order.FilledQuantity > 0
-}
-
-func brokerOrderFilledQuantity(order BrokerOrder) decimal.Decimal {
-	filled := order.FilledDecimal
-	if integerFilled := decimal.NewFromInt(order.FilledQuantity); integerFilled.GreaterThan(filled) {
-		return integerFilled
-	}
-	return filled
+	return order.FilledQuantity.Present && order.FilledQuantity.Value.Sign() > 0
 }
 
 // restoreOpeningToOpen — открывающий ордер opening-позиции исполнен полностью либо частично с фактическим
@@ -810,9 +718,9 @@ func (s *bookSegment) restoreOpeningToOpen(ctx context.Context, p *store.FinamPo
 	if err != nil {
 		return err
 	}
-	filled := brokerOrderFilledQuantity(openOrder)
-	if filled.Sign() > 0 {
-		if err := s.book.localOrders.UpdateOrderFilledQuantity(ctx, openOrder.ID, "", filled); err != nil {
+	filled := openOrder.FilledQuantity
+	if filled.Present {
+		if err := s.book.localOrders.UpdateOrderFilledQuantity(ctx, openOrder.ID, openOrder.ExecID, filled.Value); err != nil {
 			return errors.Wrapf(err, "failed to write opening filled quantity for position %s", p.ID)
 		}
 	}
@@ -832,13 +740,9 @@ func (s *bookSegment) restoreOpeningToOpen(ctx context.Context, p *store.FinamPo
 	}
 	s.addOpen(restored)
 	s.book.logger.Info("opening position restored to open (broker open filled)",
-		zap.String("event_source", "position_restore"), zap.String("exec_id_source", "get_orders"),
 		zap.String("robot_id", s.robotID), zap.String("robot_name", s.robotName), zap.String("run_id", s.runID),
 		zap.String("symbol", p.Symbol), zap.String("position_id", p.ID),
-		zap.String("order_id", openOrder.ID), zap.String("exec_id", openOrder.ExecID),
-		zap.String("broker_status", openOrder.Status.String()),
-		zap.String("filled_quantity", filled.String()),
-		zap.String("position_status", store.PositionStatusOpen))
+		zap.String("order_id", openOrder.ID), zap.String("status", store.PositionStatusOpen))
 	return nil
 }
 
@@ -851,13 +755,9 @@ func (s *bookSegment) restoreOpening(ctx context.Context, p *store.FinamPosition
 	}
 	s.addOpening(restored)
 	s.book.logger.Warn("opening position kept opening (broker open order active)",
-		zap.String("event_source", "position_restore"), zap.String("exec_id_source", "get_orders"),
 		zap.String("robot_id", s.robotID), zap.String("robot_name", s.robotName), zap.String("run_id", s.runID),
 		zap.String("symbol", p.Symbol), zap.String("position_id", p.ID),
-		zap.String("order_id", openOrder.ID), zap.String("exec_id", openOrder.ExecID),
-		zap.String("broker_status", openOrder.Status.String()),
-		zap.String("filled_quantity", brokerOrderFilledQuantity(openOrder).String()),
-		zap.String("position_status", store.PositionStatusOpening))
+		zap.String("order_id", openOrder.ID), zap.String("status", store.PositionStatusOpening))
 	return nil
 }
 
@@ -922,9 +822,6 @@ func (s *bookSegment) tryRestoreFromLocalOrder(ctx context.Context, d *store.Fin
 		}
 		if *known.Side != d.Side {
 			continue // сверка направления (26a-viii): только открывающая заявка той же стороны
-		}
-		if known.Ref.OrderID == "" {
-			return false, errors.Errorf("local recovery order for draft %s has no OrderId; ExecId cannot identify an order across sources", d.ID)
 		}
 		ref := known.Ref
 		if err := ref.Validate(); err != nil {
@@ -1018,16 +915,13 @@ func (s *bookSegment) restorePending(ctx context.Context, d *store.FinamPosition
 	return nil
 }
 
-// orderRefForPosition разрешает broker OrderId в canonical identity перед любым persisted transition.
+// orderRefForPosition разрешает broker O/E в canonical identity перед любым persisted transition.
 // Если identity ещё не записана, используется только проверенная attribution из уже выбранной
 // позиции; конфликт или ошибка reader не превращаются в raw-ID fallback.
 func (s *bookSegment) orderRefForPosition(ctx context.Context, p *store.FinamPosition, order BrokerOrder, side string) (types.OrderRef, error) {
-	if order.ID == "" {
-		return types.OrderRef{}, recoveryOrderError(types.ErrInvalidIdentity, p, order, side)
-	}
-	known, err := s.book.localOrders.LookupKnownOrder(ctx, order.ID, "")
+	known, err := s.book.localOrders.LookupKnownOrder(ctx, order.ID, order.ExecID)
 	if err != nil {
-		return types.OrderRef{}, recoveryOrderError(err, p, order, side)
+		return types.OrderRef{}, errors.Wrap(err, "lookup canonical recovery order")
 	}
 	if known != nil {
 		if known.Ref.AccountID != s.book.accountID ||
@@ -1035,35 +929,20 @@ func (s *bookSegment) orderRefForPosition(ctx context.Context, p *store.FinamPos
 			(known.PositionID != nil && *known.PositionID != p.ID) ||
 			(known.Side != nil && *known.Side != side) ||
 			(known.Symbol != nil && *known.Symbol != p.Symbol) {
-			return types.OrderRef{}, recoveryOrderError(&types.IdentityError{Kind: types.ErrIdentityConflict, Reason: "recovery order attribution conflicts with position"}, p, order, side)
+			return types.OrderRef{}, &types.IdentityError{Kind: types.ErrIdentityConflict, Reason: "recovery order attribution conflicts with position"}
 		}
 		return known.Ref, nil
 	}
 	if order.IdentityID != uuid.Nil {
-		ref := types.OrderRef{AccountID: s.book.accountID, IdentityID: order.IdentityID, OrderID: order.ID}
-		if err := ref.Validate(); err != nil {
-			return types.OrderRef{}, recoveryOrderError(err, p, order, side)
-		}
-		return ref, nil
+		ref := types.OrderRef{AccountID: s.book.accountID, IdentityID: order.IdentityID, OrderID: order.ID, ExecID: order.ExecID}
+		return ref, ref.Validate()
 	}
-	ref, err := s.book.localOrders.RecordEvidence(ctx, store.OrderEvidence{
-		AccountID: s.book.accountID, OrderID: order.ID,
+	return s.book.localOrders.RecordEvidence(ctx, store.OrderEvidence{
+		AccountID: s.book.accountID, OrderID: order.ID, ExecID: order.ExecID,
 		// Broker snapshot и UUID-метка не доказывают run размещения заявки.
 		// Неизвестное происхождение остаётся NULL до validated evidence.
 		RobotID: &p.RobotID, PositionID: p.ID, Symbol: p.Symbol, Side: side,
 	})
-	if err != nil {
-		return types.OrderRef{}, recoveryOrderError(err, p, order, side)
-	}
-	return ref, nil
-}
-
-func recoveryOrderError(err error, p *store.FinamPosition, order BrokerOrder, side string) error {
-	return errors.Wrapf(err,
-		"event_source=position_restore exec_id_source=get_orders operation=resolve_order_identity account_id=%q robot_id=%q position_id=%q symbol=%q side=%q order_id=%q exec_id=%q status=%q filled_quantity=%q transact_at=%q accept_at=%q",
-		p.AccountID, p.RobotID, p.ID, p.Symbol, side, order.ID, order.ExecID, order.Status.String(),
-		brokerOrderFilledQuantity(order).String(), order.TransactAt.UTC().Format(time.RFC3339Nano),
-		order.AcceptAt.UTC().Format(time.RFC3339Nano))
 }
 
 // restoreRollback переводит draft → failed (restart_aborted): нет брокерского подтверждения (26a-v/vi).

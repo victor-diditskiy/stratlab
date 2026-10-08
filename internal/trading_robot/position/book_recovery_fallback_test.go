@@ -47,7 +47,7 @@ func TestBook_Restore_CloseOrderViaLocalFallback_FilledToClosed(t *testing.T) {
 	fo.orders = []BrokerOrder{{ID: "close-1", Comment: "garbage-label", Status: orders.OrderStatus_ORDER_STATUS_FILLED, TransactAt: time.Now().UTC()}}
 	lo := newFakeLocalOrders()
 	lo.orders["pos-c"] = append(lo.orders["pos-c"], &store.FinamOrder{
-		OrderID: "close-1", PositionID: "pos-c", Side: "SELL", Quantity: decimal.NewFromInt(10), FilledQuantity: decimal.NewFromInt(10),
+		OrderID: "close-1", PositionID: "pos-c", Side: "SELL", Quantity: decimal.NewFromInt(10), FilledQuantity: decimal.NewFromInt(10), FilledQuantityPresent: true,
 	})
 	seg := newTestBookFull(positions, lo, fo)
 

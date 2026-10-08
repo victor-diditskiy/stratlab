@@ -31,6 +31,9 @@ type FinamOrder struct {
 	Status         *string         // из OrderState.Status на момент размещения (AC-EDGE.3)
 	Quantity       decimal.Decimal // запрошенный объём (t-34 §10: дробные лоты, колонка NUMERIC)
 	FilledQuantity decimal.Decimal // исполненный объём из OrderState.ExecutedQuantity на момент размещения
-	TransactAt     *time.Time      // из OrderState.TransactAt
-	CreatedAt      time.Time
+	// FilledQuantityPresent отделяет broker observation от нулевого payload default.
+	// Ненулевой legacy value также считается observation при записи для совместимости.
+	FilledQuantityPresent bool
+	TransactAt            *time.Time // из OrderState.TransactAt
+	CreatedAt             time.Time
 }

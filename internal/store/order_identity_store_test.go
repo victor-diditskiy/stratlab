@@ -57,7 +57,8 @@ func assertTypedLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, known, 1)
 	require.Nil(t, known[0].Payload)
-	require.True(t, known[0].ObservedFilledQuantity.Equal(fill))
+	require.True(t, known[0].ObservedFilledQuantity.Present)
+	require.True(t, known[0].ObservedFilledQuantity.Value.Equal(fill))
 	o := &FinamOrder{AccountID: f.account, OrderID: "O-" + uuid.NewString(), ExecID: early.ExecID, RobotID: &f.robot.ID, PositionID: f.position.ID, Side: "BUY", Symbol: f.position.Symbol, Quantity: decimal.NewFromInt(2), FilledQuantity: fill}
 	ref, inserted, err := NewOrderStore(f.db).CreateOrderRef(ctx, f.account, o)
 	require.NoError(t, err)
@@ -98,7 +99,8 @@ func TestT63KnownOrderMetadata(t *testing.T) {
 		require.Equal(t, &f.position.Symbol, k.Symbol)
 		require.Equal(t, &f.position.Side, k.Side)
 		require.Nil(t, k.RunID)
-		require.True(t, fill.Equal(k.ObservedFilledQuantity))
+		require.True(t, k.ObservedFilledQuantity.Present)
+		require.True(t, fill.Equal(k.ObservedFilledQuantity.Value))
 		var payloads int
 		require.NoError(t, reader.QueryRowContext(ctx, `SELECT count(*) FROM finam_orders WHERE account_id=$1`, f.account).Scan(&payloads))
 		require.Zero(t, payloads)
@@ -143,10 +145,10 @@ func TestT63KnownOrderMetadata(t *testing.T) {
 			require.Equal(t, ref, known[0].Ref)
 			require.NotNil(t, known[0].Payload)
 			require.True(t, decimal.Max(payloadFill, fill).Equal(known[0].Payload.FilledQuantity))
-			// Read-model не переписывает исходный materialized payload.
+			// Identity evidence и payload атомарно сходятся на максимальном fill.
 			var persisted decimal.Decimal
 			require.NoError(t, reader.QueryRowContext(ctx, `SELECT filled_quantity FROM finam_orders WHERE account_id=$1 AND identity_id=$2`, f.account, ref.IdentityID).Scan(&persisted))
-			require.True(t, payloadFill.Equal(persisted))
+			require.True(t, decimal.Max(payloadFill, fill).Equal(persisted))
 		})
 	}
 }
@@ -849,7 +851,7 @@ func t63R11ChangedOrphan(t *testing.T) {
 		{"robot", func(v *FinamOrder) { v.RobotID = &other }}, {"run", func(v *FinamOrder) { v.RunID = &other }},
 		{"position", func(v *FinamOrder) { v.PositionID = other }}, {"symbol", func(v *FinamOrder) { v.Symbol = "Y" }},
 		{"side", func(v *FinamOrder) { v.Side = "SELL" }}, {"quantity", func(v *FinamOrder) { v.Quantity = decimal.NewFromInt(9) }},
-		{"fill", func(v *FinamOrder) { v.FilledQuantity = decimal.NewFromInt(9) }}, {"status", func(v *FinamOrder) { status := "FILLED"; v.Status = &status }},
+		{"status", func(v *FinamOrder) { status := "FILLED"; v.Status = &status }},
 		{"transact", func(v *FinamOrder) { at := v.TransactAt.Add(time.Second); v.TransactAt = &at }},
 		{"alias", func(v *FinamOrder) { v.ExecID = "another-E" }},
 		{"canonical_without_parents", func(v *FinamOrder) { v.ExecID = "" }},
@@ -883,6 +885,29 @@ func t63R11ChangedOrphan(t *testing.T) {
 			require.Equal(t, before, t63R11Facts(t, reader))
 		})
 	}
+	t.Run("order/fill increases without rewriting legacy source", func(t *testing.T) {
+		var orderBefore, identityBefore, tradesBefore string
+		require.NoError(t, reader.QueryRow(`SELECT (to_jsonb(o)-'filled_quantity')::text FROM finam_orders o WHERE id=$1`, o.ID).Scan(&orderBefore))
+		require.NoError(t, reader.QueryRow(`SELECT (to_jsonb(i)-'observed_filled_quantity')::text FROM finam_order_identities i WHERE account_id=$1 AND id=$2`, o.AccountID, o.IdentityID).Scan(&identityBefore))
+		require.NoError(t, reader.QueryRow(`SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY trade_id),'[]')::text FROM finam_trades t WHERE account_id=$1`, o.AccountID).Scan(&tradesBefore))
+		increased := *o
+		increased.FilledQuantity = decimal.NewFromInt(9)
+		_, inserted, err := NewOrderStore(db).CreateOrderRef(context.Background(), o.AccountID, &increased)
+		require.NoError(t, err)
+		require.False(t, inserted)
+		got, err := NewOrderStore(reader).GetOrderByID(context.Background(), o.AccountID, o.OrderID, o.ExecID)
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		require.True(t, got.FilledQuantityPresent)
+		require.True(t, got.FilledQuantity.Equal(decimal.NewFromInt(9)))
+		var orderAfter, identityAfter, tradesAfter string
+		require.NoError(t, reader.QueryRow(`SELECT (to_jsonb(o)-'filled_quantity')::text FROM finam_orders o WHERE id=$1`, o.ID).Scan(&orderAfter))
+		require.NoError(t, reader.QueryRow(`SELECT (to_jsonb(i)-'observed_filled_quantity')::text FROM finam_order_identities i WHERE account_id=$1 AND id=$2`, o.AccountID, o.IdentityID).Scan(&identityAfter))
+		require.NoError(t, reader.QueryRow(`SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY trade_id),'[]')::text FROM finam_trades t WHERE account_id=$1`, o.AccountID).Scan(&tradesAfter))
+		require.Equal(t, orderBefore, orderAfter, "legacy source/history fields remain unchanged")
+		require.Equal(t, identityBefore, identityAfter, "identity aliases and attribution remain unchanged")
+		require.Equal(t, tradesBefore, tradesAfter, "Trade ledger remains unchanged")
+	})
 }
 
 func t63R11NewOrphan(t *testing.T) {
@@ -954,7 +979,8 @@ func t63R11CrashBeforePayload(t *testing.T) {
 	require.Equal(t, ref, known.Ref)
 	require.Equal(t, source.RobotID, known.RobotID)
 	require.Equal(t, &source.PositionID, known.PositionID)
-	require.True(t, known.ObservedFilledQuantity.Equal(*e.Filled))
+	require.True(t, known.ObservedFilledQuantity.Present)
+	require.True(t, known.ObservedFilledQuantity.Value.Equal(*e.Filled))
 	status := "NEW"
 	late := &FinamOrder{AccountID: e.AccountID, ExecID: e.ExecID, RobotID: e.RobotID, PositionID: e.PositionID, Symbol: e.Symbol, Side: e.Side, Status: &status, Quantity: decimal.NewFromInt(2), FilledQuantity: *e.Filled}
 	got, inserted, err := NewOrderStore(reader).CreateOrderRef(ctx, e.AccountID, late)

@@ -19,7 +19,7 @@ import (
 // KnownOrder отделяет canonical identity от необязательного materialized payload.
 type KnownOrder struct {
 	Ref                    types.OrderRef
-	ObservedFilledQuantity decimal.Decimal
+	ObservedFilledQuantity types.OptionalDecimal
 	Payload                *FinamOrder
 	// Attribution принадлежит identity и доступна до materialization payload.
 	RobotID    *string
@@ -105,6 +105,23 @@ func validateEvidence(e OrderEvidence) error {
 	}
 	if e.OrderID == "" && e.ExecID == "" {
 		return &types.IdentityError{Kind: types.ErrInvalidIdentity, Reason: "order_id and exec_id are both empty"}
+	}
+	if e.Filled != nil {
+		if err := types.ValidateQuantityDomain(*e.Filled); err != nil {
+			return errors.Wrap(err, "invalid filled quantity evidence")
+		}
+	}
+	return nil
+}
+
+func syncMaterializedOrderFill(ctx context.Context, db dbQuerier, accountID string, identityID uuid.UUID) error {
+	_, err := db.ExecContext(ctx, `UPDATE finam_orders o SET filled_quantity=GREATEST(o.filled_quantity,i.observed_filled_quantity)
+		FROM finam_order_identities i
+		WHERE o.account_id=i.account_id AND o.identity_id=i.id AND o.id=i.primary_order_row_id
+		  AND i.account_id=$1 AND i.id=$2 AND i.observed_filled_quantity IS NOT NULL
+		  AND o.filled_quantity<i.observed_filled_quantity`, accountID, identityID)
+	if err != nil {
+		return errors.Wrap(err, "sync materialized order fill from identity evidence")
 	}
 	return nil
 }
@@ -377,6 +394,9 @@ func (s *OrderIdentityStore) recordEvidenceLockedDB(ctx context.Context, db dbQu
 	if err == sql.ErrNoRows {
 		return types.OrderRef{}, &types.IdentityError{Kind: types.ErrIdentityConflict, Reason: "proved identity parent or content conflict"}
 	}
+	if err == nil {
+		err = syncMaterializedOrderFill(ctx, db, e.AccountID, updated.IdentityID)
+	}
 	return updated, err
 }
 
@@ -396,7 +416,7 @@ func (s *OrderIdentityStore) ListKnownOrders(ctx context.Context, account, posit
 		return nil, err
 	}
 	rows, err := s.getDB(ctx).QueryContext(ctx, `
-		SELECT i.account_id,i.id,i.order_id,i.exec_id,COALESCE(i.observed_filled_quantity,0),
+		SELECT i.account_id,i.id,i.order_id,i.exec_id,i.observed_filled_quantity,
 		       i.robot_id::text,i.run_id::text,i.position_id,i.symbol,i.side,
 		       o.id::text,o.source_order_id,o.source_exec_id,o.robot_id::text,o.run_id::text,o.position_id::text,
 		       o.side,o.symbol,o.status,o.quantity,o.filled_quantity,o.transact_at,o.created_at,o.legacy_source
@@ -418,12 +438,16 @@ func (s *OrderIdentityStore) ListKnownOrders(ctx context.Context, account, posit
 		var transact sql.NullTime
 		var created sql.NullTime
 		var legacy sql.NullBool
-		if err := rows.Scan(&k.Ref.AccountID, &k.Ref.IdentityID, &oid, &eid, &k.ObservedFilledQuantity,
+		var observed decimal.NullDecimal
+		if err := rows.Scan(&k.Ref.AccountID, &k.Ref.IdentityID, &oid, &eid, &observed,
 			&k.RobotID, &k.RunID, &k.PositionID, &k.Symbol, &k.Side,
 			&payloadID, &sourceO, &sourceE, &robot, &run, &pos, &side, &symbol, &status, &qty, &filled, &transact, &created, &legacy); err != nil {
 			return nil, err
 		}
 		k.Ref.OrderID, k.Ref.ExecID = oid.String, eid.String
+		if observed.Valid {
+			k.ObservedFilledQuantity = types.OptionalDecimal{Value: observed.Decimal, Present: true}
+		}
 		if payloadID.Valid {
 			o := &FinamOrder{ID: payloadID.String, AccountID: account, IdentityID: k.Ref.IdentityID, OrderID: k.Ref.OrderID, ExecID: k.Ref.ExecID,
 				PositionID: pos.String, Side: side.String, Symbol: symbol.String, Quantity: qty.Decimal, FilledQuantity: filled.Decimal, CreatedAt: created.Time, LegacySource: legacy.Bool}
@@ -452,8 +476,11 @@ func (s *OrderIdentityStore) ListKnownOrders(ctx context.Context, account, posit
 				o.TransactAt = &v
 			}
 			k.Payload = o
-			if k.ObservedFilledQuantity.GreaterThan(o.FilledQuantity) {
-				o.FilledQuantity = k.ObservedFilledQuantity
+			if k.ObservedFilledQuantity.Present {
+				o.FilledQuantityPresent = true
+				if k.ObservedFilledQuantity.Value.GreaterThan(o.FilledQuantity) {
+					o.FilledQuantity = k.ObservedFilledQuantity.Value
+				}
 			}
 		}
 		out = append(out, k)
@@ -469,11 +496,15 @@ func (s *OrderIdentityStore) LookupKnownOrder(ctx context.Context, account, orde
 		return nil, err
 	}
 	k := &KnownOrder{Ref: *ref}
+	var observed decimal.NullDecimal
 	err = s.getDB(ctx).QueryRowContext(ctx, `SELECT robot_id::text,run_id::text,position_id,symbol,side,
- COALESCE(observed_filled_quantity,0) FROM finam_order_identities WHERE account_id=$1 AND id=$2`, account, ref.IdentityID).
-		Scan(&k.RobotID, &k.RunID, &k.PositionID, &k.Symbol, &k.Side, &k.ObservedFilledQuantity)
+ observed_filled_quantity FROM finam_order_identities WHERE account_id=$1 AND id=$2`, account, ref.IdentityID).
+		Scan(&k.RobotID, &k.RunID, &k.PositionID, &k.Symbol, &k.Side, &observed)
 	if err != nil {
 		return nil, errors.Wrap(err, "read known identity attribution")
+	}
+	if observed.Valid {
+		k.ObservedFilledQuantity = types.OptionalDecimal{Value: observed.Decimal, Present: true}
 	}
 	return k, nil
 }

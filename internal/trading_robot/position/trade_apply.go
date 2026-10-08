@@ -439,8 +439,11 @@ func (s *bookSegment) closeOrderFilled(ctx context.Context, p *store.FinamPositi
 }
 
 func knownOrderFill(order store.KnownOrder) decimal.Decimal {
-	filled := order.ObservedFilledQuantity
-	if order.Payload != nil && order.Payload.FilledQuantity.GreaterThan(filled) {
+	var filled decimal.Decimal
+	if order.ObservedFilledQuantity.Present {
+		filled = order.ObservedFilledQuantity.Value
+	}
+	if order.Payload != nil && order.Payload.FilledQuantityPresent && order.Payload.FilledQuantity.GreaterThan(filled) {
 		filled = order.Payload.FilledQuantity
 	}
 	return filled

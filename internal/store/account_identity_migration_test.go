@@ -23,19 +23,15 @@ import (
 func t63MigrationFixtureDB(t *testing.T, initialVersion ...string) (*sql.DB, string) {
 	t.Helper()
 	baseDSN := testdb.URL(t)
-	baseURL, err := url.Parse(baseDSN)
-	require.NoError(t, err)
 	name := "t63_migration_" + strings.ReplaceAll(uuid.NewString(), "-", "_") + "_test"
-	adminURL := *baseURL
-	adminURL.Path = "/postgres"
-	admin, err := sql.Open("postgres", adminURL.String())
+	adminDSN := t63MigrationDSN(t, baseDSN, "postgres")
+	fixtureDSN := t63MigrationDSN(t, baseDSN, name)
+	admin, err := sql.Open("postgres", adminDSN)
 	require.NoError(t, err)
 	require.NoError(t, admin.Ping())
 	_, err = admin.Exec(`CREATE DATABASE "` + name + `"`)
 	require.NoError(t, err)
-	fixtureURL := *baseURL
-	fixtureURL.Path = "/" + name
-	db, err := sql.Open("postgres", fixtureURL.String())
+	db, err := sql.Open("postgres", fixtureDSN)
 	require.NoError(t, err)
 	require.NoError(t, db.Ping())
 	t.Cleanup(func() {
@@ -47,8 +43,26 @@ func t63MigrationFixtureDB(t *testing.T, initialVersion ...string) (*sql.DB, str
 	if len(initialVersion) != 0 {
 		version = initialVersion[0]
 	}
-	t63RunMigration(t, fixtureURL.String(), version)
-	return db, fixtureURL.String()
+	t63RunMigration(t, fixtureDSN, version)
+	return db, fixtureDSN
+}
+
+func t63MigrationDSN(t *testing.T, dsn, database string) string {
+	t.Helper()
+	parsed, err := url.Parse(dsn)
+	require.NoError(t, err)
+	if parsed.Scheme == "postgres" || parsed.Scheme == "postgresql" {
+		parsed.Path = "/" + database
+		return parsed.String()
+	}
+	fields := strings.Fields(dsn)
+	for i, field := range fields {
+		if strings.HasPrefix(field, "dbname=") {
+			fields[i] = "dbname=" + database
+			return strings.Join(fields, " ")
+		}
+	}
+	return strings.TrimSpace(dsn + " dbname=" + database)
 }
 
 func t63RunMigration(t *testing.T, dsn, version string) {

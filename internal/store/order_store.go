@@ -29,7 +29,7 @@ func (s *OrderStore) getDB(ctx context.Context) dbQuerier {
 	return s.db
 }
 
-const orderColumns = "o.id, o.account_id, o.identity_id, COALESCE(i.order_id,''), COALESCE(i.exec_id,''), o.source_order_id, o.source_exec_id, o.legacy_source, o.robot_id, o.run_id, COALESCE(o.position_id::text,''), o.side, o.symbol, o.status, o.quantity, o.filled_quantity, o.transact_at, o.created_at"
+const orderColumns = "o.id, o.account_id, o.identity_id, COALESCE(i.order_id,''), COALESCE(i.exec_id,''), o.source_order_id, o.source_exec_id, o.legacy_source, o.robot_id, o.run_id, COALESCE(o.position_id::text,''), o.side, o.symbol, o.status, o.quantity, o.filled_quantity, o.transact_at, o.created_at, i.observed_filled_quantity"
 
 // orderDualKeyWhere — SQL-условие поиска заявки по одному из двух id события (OrderId/ExecId, t-42
 // баг №2): `order_id = id OR exec_id = id` для каждого НЕПУСТОГО id события. Пустые id отфильтрованы
@@ -41,14 +41,28 @@ func orderDualKeyWhere() string {
 // orderScan сканирует строку в FinamOrder
 func orderScan(scanner interface{ Scan(...interface{}) error }) (*FinamOrder, error) {
 	var o FinamOrder
+	var observed decimal.NullDecimal
 	err := scanner.Scan(
 		&o.ID, &o.AccountID, &o.IdentityID, &o.OrderID, &o.ExecID, &o.SourceOrderID, &o.SourceExecID, &o.LegacySource, &o.RobotID, &o.RunID, &o.PositionID, &o.Side, &o.Symbol,
-		&o.Status, &o.Quantity, &o.FilledQuantity, &o.TransactAt, &o.CreatedAt,
+		&o.Status, &o.Quantity, &o.FilledQuantity, &o.TransactAt, &o.CreatedAt, &observed,
 	)
 	if err != nil {
 		return nil, err
 	}
+	if observed.Valid {
+		o.FilledQuantityPresent = true
+		if observed.Decimal.GreaterThan(o.FilledQuantity) {
+			o.FilledQuantity = observed.Decimal
+		}
+	}
 	return &o, nil
+}
+
+func filledQuantityObservation(o *FinamOrder) *decimal.Decimal {
+	if o == nil || (!o.FilledQuantityPresent && o.FilledQuantity.IsZero()) {
+		return nil
+	}
+	return &o.FilledQuantity
 }
 
 // ValidatePositionScope проверяет сохранённых владельцев до dedup/RPC размещения.
@@ -96,11 +110,11 @@ func exactLegacyOrderReplay(ctx context.Context, identities *OrderIdentityStore,
 		o.robot_id IS NOT DISTINCT FROM $5::uuid AND o.run_id IS NOT DISTINCT FROM $6::uuid AND
 		COALESCE(o.position_id,'')=$7 AND o.side=$8 AND o.symbol=$9 AND
 		o.status IS NOT DISTINCT FROM NULLIF($10,'') AND o.quantity=$11::numeric AND
-		o.filled_quantity=$12::numeric AND o.transact_at IS NOT DISTINCT FROM $13
+		o.transact_at IS NOT DISTINCT FROM $12
 		FROM finam_order_identities i JOIN finam_orders o
 		  ON o.account_id=i.account_id AND o.identity_id=i.id AND o.id=i.primary_order_row_id
 		WHERE i.account_id=$1 AND i.id=$2`, accountID, refs[0].IdentityID, o.OrderID, o.ExecID,
-		o.RobotID, o.RunID, o.PositionID, o.Side, o.Symbol, o.Status, o.Quantity, o.FilledQuantity, o.TransactAt).Scan(&sourceID, &legacy, &sameSource, &sameContent)
+		o.RobotID, o.RunID, o.PositionID, o.Side, o.Symbol, o.Status, o.Quantity, o.TransactAt).Scan(&sourceID, &legacy, &sameSource, &sameContent)
 	if err == sql.ErrNoRows {
 		return nil, false, nil
 	}
@@ -147,6 +161,12 @@ func (s *OrderStore) CreateOrderRef(ctx context.Context, accountID string, o *Fi
 	if o.OrderID == "" && o.ExecID == "" {
 		return ref, false, &types.IdentityError{Kind: types.ErrInvalidIdentity, Reason: "materialized order has no broker alias"}
 	}
+	filledObservation := filledQuantityObservation(o)
+	if filledObservation != nil {
+		if err := types.ValidateQuantityDomain(*filledObservation); err != nil {
+			return ref, false, errors.Wrap(err, "invalid order filled quantity")
+		}
+	}
 	o.AccountID = accountID
 	identities := NewOrderIdentityStore(s.db)
 	err = identities.inTx(ctx, func(tctx context.Context, db dbQuerier) error {
@@ -158,21 +178,43 @@ func (s *OrderStore) CreateOrderRef(ctx context.Context, accountID string, o *Fi
 			return x
 		}
 		if replay {
+			if filledObservation != nil {
+				if _, x = db.ExecContext(tctx, `UPDATE finam_order_identities SET
+					observed_filled_quantity=GREATEST(COALESCE(observed_filled_quantity,0),$3::numeric)
+					WHERE account_id=$1 AND id=$2`, accountID, legacyRef.IdentityID, *filledObservation); x != nil {
+					return errors.Wrap(x, "update exact legacy replay fill evidence")
+				}
+			}
+			if x = syncMaterializedOrderFill(tctx, db, accountID, legacyRef.IdentityID); x != nil {
+				return x
+			}
 			ref = *legacyRef
 			o.IdentityID = legacyRef.IdentityID
 			ok = false
 			return nil
 		}
-		filled := o.FilledQuantity
-		ref, x = identities.recordEvidenceAfterKeys(tctx, db, OrderEvidence{AccountID: accountID, OrderID: o.OrderID, ExecID: o.ExecID, RobotID: o.RobotID, PositionID: o.PositionID, RunID: o.RunID, Symbol: o.Symbol, Side: o.Side, Filled: &filled})
+		ref, x = identities.recordEvidenceAfterKeys(tctx, db, OrderEvidence{AccountID: accountID, OrderID: o.OrderID, ExecID: o.ExecID, RobotID: o.RobotID, PositionID: o.PositionID, RunID: o.RunID, Symbol: o.Symbol, Side: o.Side, Filled: filledObservation})
 		if x != nil {
 			return x
+		}
+		var observed decimal.NullDecimal
+		if x = db.QueryRowContext(tctx, `SELECT observed_filled_quantity FROM finam_order_identities WHERE account_id=$1 AND id=$2 FOR UPDATE`, accountID, ref.IdentityID).Scan(&observed); x != nil {
+			return errors.Wrap(x, "read canonical filled quantity before materialization")
+		}
+		if observed.Valid {
+			o.FilledQuantityPresent = true
+			if observed.Decimal.GreaterThan(o.FilledQuantity) {
+				o.FilledQuantity = observed.Decimal
+			}
 		}
 		var primary sql.NullString
 		if x = db.QueryRowContext(tctx, `SELECT primary_order_row_id::text FROM finam_order_identities WHERE account_id=$1 AND id=$2 FOR UPDATE`, accountID, ref.IdentityID).Scan(&primary); x != nil {
 			return x
 		}
 		if primary.Valid {
+			if x = syncMaterializedOrderFill(tctx, db, accountID, ref.IdentityID); x != nil {
+				return x
+			}
 			o.ID = primary.String
 			o.IdentityID = ref.IdentityID
 			ok = false
@@ -258,13 +300,16 @@ func (s *OrderStore) GetOrdersByPositionID(ctx context.Context, accountID, posit
 // UpdateOrderFilledQuantity монотонно обновляет исполненный объём (filled_quantity) заявки по
 // ОДНОМУ ИЗ двух биржевых id события (t-32 write-through, t-42 баг №2): пишет ТОЛЬКО если новое
 // значение больше текущего — идемпотентно и монотонно (повторная/более-старая строка fill не
-// откатывает объём назад; AC-EDGE-STREAM.2, AC-EDGE-CLOSE.1). Матч по обоим ключам (order_id/exec_id),
+// откатывает order-level cumulative fill назад). Матч по обоим ключам (order_id/exec_id),
 // как в GetOrderByID, атрибуция fill не зависит от того, под каким id записана заявка (AC-HAPPY.4).
-// filled_quantity — авторитетный объём открытия/закрытия (размер закрытия берётся из него).
+// filled_quantity — факт конкретной заявки; позиционные агрегаты считаются по Trade ledger.
 // Несуществующие id — no-op (без ошибки, идемпотентно). Ошибка БД возвращается (AC-ERR.2, эскалация).
 func (s *OrderStore) UpdateOrderFilledQuantity(ctx context.Context, accountID, orderID, execID string, filled decimal.Decimal) error {
 	if err := validateAccountID(accountID); err != nil {
 		return err
+	}
+	if err := types.ValidateQuantityDomain(filled); err != nil {
+		return errors.Wrap(err, "invalid order filled quantity update")
 	}
 	identities := NewOrderIdentityStore(s.db)
 	return identities.inTx(ctx, func(tctx context.Context, db dbQuerier) error {

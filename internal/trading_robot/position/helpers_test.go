@@ -403,6 +403,14 @@ func newFakeLocalOrders() *fakeLocalOrders {
 	return &fakeLocalOrders{orders: map[string][]*store.FinamOrder{}, known: map[uuid.UUID]store.KnownOrder{}, legacy: map[string]error{}}
 }
 
+func observedFillInt(value int64) types.OptionalDecimal {
+	return types.ObservedDecimal(decimal.NewFromInt(value))
+}
+
+func observedFillDecimal(value decimal.Decimal) types.OptionalDecimal {
+	return types.ObservedDecimal(value)
+}
+
 func (f *fakeLocalOrders) GetOrdersByPositionID(_ context.Context, positionID string) ([]*store.FinamOrder, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -477,7 +485,7 @@ func (f *fakeLocalOrders) addOrderFilled(positionID, orderID, side string, fille
 	defer f.mu.Unlock()
 	oid := orderID
 	f.orders[positionID] = append(f.orders[positionID], &store.FinamOrder{
-		ID: uuid.NewString(), AccountID: "account-1", IdentityID: uuid.New(), OrderID: orderID, PositionID: positionID, Side: side, Status: &oid, FilledQuantity: decimal.NewFromInt(filled),
+		ID: uuid.NewString(), AccountID: "account-1", IdentityID: uuid.New(), OrderID: orderID, PositionID: positionID, Side: side, Status: &oid, FilledQuantity: decimal.NewFromInt(filled), FilledQuantityPresent: true,
 	})
 }
 
@@ -489,7 +497,7 @@ func (f *fakeLocalOrders) addAttrOrder(positionID, orderID, side, robotID string
 	oid := orderID
 	f.orders[positionID] = append(f.orders[positionID], &store.FinamOrder{
 		OrderID: orderID, ExecID: orderID + "-x", PositionID: positionID, Side: side,
-		Status: &oid, RobotID: ptrStr(robotID), FilledQuantity: decimal.NewFromInt(filled),
+		Status: &oid, RobotID: ptrStr(robotID), FilledQuantity: decimal.NewFromInt(filled), FilledQuantityPresent: true,
 	})
 }
 
@@ -695,7 +703,9 @@ func (f *fakeLocalOrders) knownLocked() {
 			if o.Symbol != "" {
 				k.Symbol = ptrStr(o.Symbol)
 			}
-			k.ObservedFilledQuantity = maxDec(k.ObservedFilledQuantity, o.FilledQuantity)
+			if o.FilledQuantityPresent || !o.FilledQuantity.IsZero() {
+				k.ObservedFilledQuantity = optionalMax(k.ObservedFilledQuantity, o.FilledQuantity)
+			}
 			f.known[o.IdentityID] = k
 		}
 	}
@@ -800,10 +810,17 @@ func (f *fakeLocalOrders) RecordEvidence(_ context.Context, e store.OrderEvidenc
 		k.Side = ptrStr(e.Side)
 	}
 	if e.Filled != nil {
-		k.ObservedFilledQuantity = maxDec(k.ObservedFilledQuantity, *e.Filled)
+		k.ObservedFilledQuantity = optionalMax(k.ObservedFilledQuantity, *e.Filled)
 	}
 	f.known[k.Ref.IdentityID] = *k
 	return k.Ref, nil
+}
+
+func optionalMax(current types.OptionalDecimal, value decimal.Decimal) types.OptionalDecimal {
+	if !current.Present || value.GreaterThan(current.Value) {
+		return types.OptionalDecimal{Value: value, Present: true}
+	}
+	return current
 }
 
 // t63R12Check управляет только read-only completeness seam; состояние сценария защищает сам callback.
