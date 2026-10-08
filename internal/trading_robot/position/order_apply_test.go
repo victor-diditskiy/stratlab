@@ -167,6 +167,23 @@ func TestApplyCloseRejectedReverts(t *testing.T) {
 	fresh := createPosition(t, positions, seg, store.PositionStatusClosing)
 	size := decimal.NewFromInt(5)
 	fresh.Size = &size
+	positions.mu.Lock()
+	positions.pos[fresh.ID].Size = &size
+	positions.mu.Unlock()
+	ref := testOrderRef("o-x")
+	fresh.CloseOrderIdentityID = &ref.IdentityID
+	fresh.CloseOrderID = &ref.OrderID
+	positions.mu.Lock()
+	positions.pos[fresh.ID].CloseOrderIdentityID = &ref.IdentityID
+	positions.pos[fresh.ID].CloseOrderID = &ref.OrderID
+	positions.mu.Unlock()
+	robotID, runID, positionID, symbol, side := seg.robotID, seg.runID, fresh.ID, fresh.Symbol, "SELL"
+	localOrders := seg.book.localOrders.(*fakeLocalOrders)
+	localOrders.mu.Lock()
+	localOrders.known[ref.IdentityID] = store.KnownOrder{
+		Ref: ref, RobotID: &robotID, RunID: &runID, PositionID: &positionID, Symbol: &symbol, Side: &side,
+	}
+	localOrders.mu.Unlock()
 	seedHeld(seg, fresh)
 
 	err := seg.book.ApplyOrderState(ctx, orderEvent(fresh.ID, "SELL", orders.OrderStatus_ORDER_STATUS_CANCELED, 0))

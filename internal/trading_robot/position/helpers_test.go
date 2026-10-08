@@ -70,6 +70,7 @@ type fakePositions struct {
 	countClose       int // счётчик вызовов ClosePosition (single-author: воркер их НЕ делает, AC-ERR-OPEN.2)
 	committedCalls   int
 	committedBarrier <-chan struct{}
+	committedEntered chan<- store.PositionTransitionCommand
 }
 
 func newFakePositions() *fakePositions {
@@ -88,10 +89,39 @@ func (f *fakePositions) ApplyPositionCommitted(ctx context.Context, command stor
 	if err := rejectAmbientPositionTransaction(ctx); err != nil {
 		return store.PositionTransitionResult{}, err
 	}
+	if err := ctx.Err(); err != nil {
+		return store.PositionTransitionResult{}, err
+	}
 	f.mu.Lock()
 	f.committedCalls++
 	barrier, fail := f.committedBarrier, f.failCommitted
+	entered := f.committedEntered
+	if fail == nil {
+		switch command.Operation {
+		case store.PositionTransitionMarkOpening:
+			fail = f.failMarkPend
+		case store.PositionTransitionMarkOpen:
+			f.countMarkOpen++
+			fail = f.failMarkOpen
+		case store.PositionTransitionMarkFailed:
+			fail = f.failMarkFail
+		case store.PositionTransitionMarkClosing:
+			fail = f.failMarkClose
+		case store.PositionTransitionRevertClosing:
+			fail = f.failRevertClose
+		case store.PositionTransitionClose:
+			f.countClose++
+			fail = f.failClose
+		}
+	}
 	f.mu.Unlock()
+	if entered != nil {
+		select {
+		case entered <- command:
+		case <-ctx.Done():
+			return store.PositionTransitionResult{}, ctx.Err()
+		}
+	}
 	if barrier != nil {
 		select {
 		case <-ctx.Done():
@@ -164,10 +194,13 @@ func (f *fakePositions) ApplyPositionCommitted(ctx context.Context, command stor
 		if p.Status != store.PositionStatusOpening && p.Status != store.PositionStatusOpen {
 			return store.PositionTransitionResult{}, store.ErrPositionInvalidTransition
 		}
-		if !checkEvidence(p.OpenOrderIdentityID, p.OpenOrderID, command.OrderRef) {
+		if checkEvidence(p.OpenOrderIdentityID, p.OpenOrderID, command.OrderRef) {
+			changed = false
+		} else if p.Status == store.PositionStatusOpening && p.OpenOrderID == nil && p.OpenOrderIdentityID == nil {
+			setEvidence(&p.OpenOrderIdentityID, &p.OpenOrderID, command.OrderRef)
+		} else {
 			return store.PositionTransitionResult{}, store.ErrPositionTransitionConflict
 		}
-		changed = false
 	case store.PositionTransitionMarkOpen:
 		if p.Status != store.PositionStatusDraft && p.Status != store.PositionStatusOpening {
 			if p.Status == store.PositionStatusOpen {
@@ -189,7 +222,35 @@ func (f *fakePositions) ApplyPositionCommitted(ctx context.Context, command stor
 				return store.PositionTransitionResult{}, store.ErrPositionInvalidTransition
 			}
 		}
+		if command.OrderRef != nil {
+			if p.Status == store.PositionStatusFailed && !checkEvidence(p.OpenOrderIdentityID, p.OpenOrderID, command.OrderRef) {
+				return store.PositionTransitionResult{}, store.ErrPositionTransitionConflict
+			}
+			setEvidence(&p.OpenOrderIdentityID, &p.OpenOrderID, command.OrderRef)
+		}
 		p.Status = store.PositionStatusFailed
+	case store.PositionTransitionBindOpen, store.PositionTransitionBindClose:
+		closeRef := command.Operation == store.PositionTransitionBindClose
+		identity, orderID := p.OpenOrderIdentityID, p.OpenOrderID
+		if closeRef {
+			identity, orderID = p.CloseOrderIdentityID, p.CloseOrderID
+		}
+		if checkEvidence(identity, orderID, command.OrderRef) {
+			changed = false
+		} else if identity != nil || orderID != nil {
+			return store.PositionTransitionResult{}, store.ErrPositionTransitionConflict
+		} else if closeRef && p.Status != store.PositionStatusOpen && p.Status != store.PositionStatusClosing {
+			return store.PositionTransitionResult{}, store.ErrPositionInvalidTransition
+		} else if !closeRef && p.Status != store.PositionStatusOpening && p.Status != store.PositionStatusOpen && p.Status != store.PositionStatusClosing {
+			return store.PositionTransitionResult{}, store.ErrPositionInvalidTransition
+		} else {
+			setEvidence(&identity, &orderID, command.OrderRef)
+			if closeRef {
+				p.CloseOrderIdentityID, p.CloseOrderID = identity, orderID
+			} else {
+				p.OpenOrderIdentityID, p.OpenOrderID = identity, orderID
+			}
+		}
 	case store.PositionTransitionMarkClosing:
 		if p.Status != store.PositionStatusOpen {
 			if p.Status == store.PositionStatusClosing {
@@ -229,6 +290,7 @@ func (f *fakePositions) ApplyPositionCommitted(ctx context.Context, command stor
 			return store.PositionTransitionResult{}, store.ErrPositionTransitionConflict
 		}
 		p.Status = store.PositionStatusOpen
+		p.CloseOrderIdentityID, p.CloseOrderID = nil, nil
 	default:
 		return store.PositionTransitionResult{}, &types.IdentityError{Kind: types.ErrInvalidIdentity, Reason: "unknown fake transition operation"}
 	}

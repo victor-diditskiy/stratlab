@@ -338,10 +338,8 @@ type bookSegment struct {
 	pending    map[string]pendingEntry
 	pendingPos map[string]*store.FinamPosition
 	doors      map[string]int // задел на счётчик (invariant v1 сейчас гарантирует ≤1)
-	// posMu — per-position мьютексы сериализации двух лент (t-34 task-4.5, AC-ERR.5): ApplyOrderState
-	// (order-стрим) и ApplyTrade (trade-стрим) по одной позиции не теряют обновлений друг друга.
-	// Создаются лениво под segMu; освобождаются через lockPosition. Не персистятся; живут жизни сегмента.
-	posMu map[string]*sync.Mutex
+	// positionLocks — bounded ref-counted per-position ordering registry shared by apply paths.
+	positionLocks map[string]*positionLockEntry
 	// reconciled per-(robotID,symbol) — гейт сведённости (t-32, Раздел 3, task-5.2):
 	// true = символ сведён (получено событие стрима по метке робота ИЛИ успешная GetOrders-сверка).
 	// НЕ персистится; сбрасывается при рестарте ПРОЦЕССА (новый сегмент — empty → гейт перевооружается,
@@ -383,25 +381,35 @@ type restoreConfirmState struct {
 	Filled decimal.Decimal
 }
 
-// lockPosition захватывает per-position мьютекс сегмента и возвращает функцию освобождения
-// (t-34 task-4.5, AC-ERR.5): сериализует ApplyOrderState/ApplyTrade на позицию. Ленивое создание —
-// под segMu; карта мутабельная (позиции добавляются по мере прихода событий). Порядок захвата:
-// posMu → segMu (внутренние секции) — единый во всех применятелях, дедлоков нет.
-// Внешние broker-RPC (GetOrders/GetTrades) выполняются НЕ под posMu (в восстановлении, вне критической
-// секции); под локом — только локальные БД-записи.
+type positionLockEntry struct {
+	mu   sync.Mutex
+	refs int
+}
+
+// lockPosition installs its waiter reference before blocking and removes the keyed entry only when
+// its holder and every waiter have released their references.
 func (s *bookSegment) lockPosition(positionID string) func() {
 	s.segMu.Lock()
-	if s.posMu == nil {
-		s.posMu = map[string]*sync.Mutex{}
+	if s.positionLocks == nil {
+		s.positionLocks = map[string]*positionLockEntry{}
 	}
-	mu, ok := s.posMu[positionID]
+	entry, ok := s.positionLocks[positionID]
 	if !ok {
-		mu = &sync.Mutex{}
-		s.posMu[positionID] = mu
+		entry = &positionLockEntry{}
+		s.positionLocks[positionID] = entry
 	}
+	entry.refs++
 	s.segMu.Unlock()
-	mu.Lock()
-	return mu.Unlock
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+		s.segMu.Lock()
+		entry.refs--
+		if entry.refs == 0 && s.positionLocks[positionID] == entry {
+			delete(s.positionLocks, positionID)
+		}
+		s.segMu.Unlock()
+	}
 }
 
 func newBookSegment(book *PositionBook, robotID string) *bookSegment {
@@ -504,6 +512,9 @@ func (s *bookSegment) remainingOfLocked(ctx context.Context, p *store.FinamPosit
 // В отличие от V-21, сегмент НЕ публикует execution.request: размещением занимается воркер (зовёт
 // Executor inline), сегмент лишь готовит request/draft (треб. 4/Q6).
 func (s *bookSegment) HandleStrategySignal(ctx context.Context, sig *events.StrategySignal) (*events.ExecutionRequest, SignalOutcome, error) {
+	if err := rejectAmbientPositionTransaction(ctx); err != nil {
+		return nil, SignalOutcome{}, err
+	}
 	switch sig.Intent {
 	case events.IntentOpen:
 		return s.onOpenSignal(ctx, sig)
@@ -626,8 +637,12 @@ func (s *bookSegment) onOpenSignal(ctx context.Context, sig *events.StrategySign
 	// (2.5) MarkOpening: draft → opening ДО размещения (персистентный транзиент открытия, t-32,
 	// AC-HAPPY-OPEN.1). Вне лока. При сбое — откат по факту: БД осталась draft → MarkFailed из draft,
 	// pending снимается, заявку НЕ размещаем, ошибка КРИТИЧЕСКАЯ (слой данных отказал, AC-ERR-OPEN.1).
-	if err := s.book.positions.MarkOpeningRef(ctx, draft.ID, nil); err != nil {
-		rmErr := s.book.positions.MarkFailed(ctx, draft.ID, "mark_opening_failed")
+	if _, err := s.book.positions.ApplyPositionCommitted(ctx, store.PositionTransitionCommand{
+		PositionID: draft.ID, RobotID: s.robotID, Operation: store.PositionTransitionMarkOpening,
+	}); err != nil {
+		_, rmErr := s.book.positions.ApplyPositionCommitted(ctx, store.PositionTransitionCommand{
+			PositionID: draft.ID, RobotID: s.robotID, Operation: store.PositionTransitionMarkFailed, Reason: "mark_opening_failed",
+		})
 		s.segMu.Lock()
 		delete(s.pending, symbol)
 		s.segMu.Unlock()
@@ -772,6 +787,9 @@ func (s *bookSegment) hasPending(requestID uuid.UUID) bool {
 // started-гейта). Коррелирует по requestID (A1); неизвестный игнорируется (AC-EDGE.2/RACE.2).
 // Возвращает error при критическом сбое персиста перехода (фасад эскалирует, AC-ERR.4/5).
 func (s *bookSegment) HandleExecutionResult(ctx context.Context, res *events.ExecutionResult) error {
+	if err := rejectAmbientPositionTransaction(ctx); err != nil {
+		return err
+	}
 	s.segMu.Lock()
 	symbol, pe, found := s.findPending(res.RequestID)
 	s.segMu.Unlock()
@@ -780,6 +798,19 @@ func (s *bookSegment) HandleExecutionResult(ctx context.Context, res *events.Exe
 			zap.String("robot_id", s.robotID), zap.String("robot_name", s.robotName), zap.String("request_id", res.RequestID.String()))
 		return nil
 	}
+	if pe.positionID == "" {
+		return errors.Errorf("execution result %s has no correlated position id", res.RequestID)
+	}
+	unlock := s.lockPosition(pe.positionID)
+	defer unlock()
+	s.segMu.Lock()
+	currentSymbol, currentPending, found := s.findPending(res.RequestID)
+	s.segMu.Unlock()
+	if !found || currentSymbol != symbol || currentPending.requestID != pe.requestID ||
+		currentPending.positionID != pe.positionID || currentPending.intent != pe.intent {
+		return nil
+	}
+	pe = currentPending
 	switch pe.intent {
 	case events.IntentOpen:
 		return s.applyOpenResult(ctx, res, symbol, pe)
@@ -796,51 +827,78 @@ func (s *bookSegment) HandleExecutionResult(ctx context.Context, res *events.Exe
 // opening. Персист-ошибка перехода — критическая ошибка наверх (AC-ERR.4).
 func (s *bookSegment) applyOpenResult(ctx context.Context, res *events.ExecutionResult, symbol string, pe pendingEntry) error {
 	if !res.Success {
-		if err := s.book.positions.MarkFailed(ctx, pe.positionID, reasonOrDef(res.Reason, "execution_failed")); err != nil {
+		result, err := s.book.positions.ApplyPositionCommitted(ctx, store.PositionTransitionCommand{
+			PositionID: pe.positionID, RobotID: s.robotID, Operation: store.PositionTransitionMarkFailed,
+			Reason: reasonOrDef(res.Reason, "execution_failed"),
+		})
+		if err != nil {
 			return errors.Wrapf(err, "failed to mark position %s failed", pe.positionID)
 		}
+		if result.Position == nil || result.Position.ID != pe.positionID || result.Position.RobotID != s.robotID || result.Position.Status != store.PositionStatusFailed {
+			return store.ErrPositionTransitionConflict
+		}
 		s.segMu.Lock()
-		delete(s.pending, symbol)
+		if pendingMatches(s.pending[symbol], pe) {
+			delete(s.pending, symbol)
+		}
+		if in := s.byPos[pe.positionID]; in != nil {
+			delete(s.byPos, pe.positionID)
+			s.bySymbol[symbol] = removeByID(s.bySymbol[symbol], pe.positionID)
+		}
 		s.segMu.Unlock()
+		s.syncPositionSizeMetric(symbol)
 		s.book.logger.Warn("position failed (open order rejected)",
 			zap.String("robot_id", s.robotID), zap.String("robot_name", s.robotName), zap.String("run_id", s.runID),
 			zap.String("position_id", pe.positionID), zap.String("symbol", symbol), zap.String("reason", res.Reason))
 		return nil
 	}
-	if res.OrderRef.IdentityID == uuid.Nil {
+	if res.OrderRef.IdentityID == uuid.Nil || res.OrderRef.AccountID != s.book.accountID {
 		return &types.IdentityError{Kind: types.ErrInvalidIdentity, Reason: "accepted open order has no canonical identity"}
 	}
-	if err := s.book.positions.SetOpenOrderRef(ctx, pe.positionID, res.OrderRef); err != nil {
-		return errors.Wrap(err, "persist open order identity")
-	}
-
-	// Успех («принято»): воркер НЕ пишет open (single-author, AC-ERR-OPEN.2). Позиция уже opening в БД
-	// (MarkOpening в onOpenSignal) — читаем как источник истины и кладём в канон как held-opening.
-	// Финальный open→ стрим по завершённому fill>0.
-	p, err := s.book.positions.GetPositionByID(ctx, pe.positionID)
+	result, err := s.book.positions.ApplyPositionCommitted(ctx, store.PositionTransitionCommand{
+		PositionID: pe.positionID, RobotID: s.robotID, Operation: store.PositionTransitionAcceptOpen,
+		OrderRef: &res.OrderRef,
+	})
 	if err != nil {
-		return errors.Wrapf(err, "failed to read position %s after open accepted", pe.positionID)
+		if errors.Is(err, store.ErrPositionTransitionConflict) || errors.Is(err, store.ErrPositionInvalidTransition) || errors.Is(err, store.ErrPositionNotFound) {
+			status := "unknown"
+			if current, readErr := s.book.positions.GetPositionByID(ctx, pe.positionID); readErr == nil {
+				status = "missing"
+				if current != nil {
+					status = string(current.Status)
+				}
+			}
+			s.logResultConflict(pe, res.OrderRef, status, "committed_transition_refused")
+		}
+		return errors.Wrapf(err, "failed to bind accepted open evidence for position %s", pe.positionID)
 	}
+	p := result.Position
 	if p == nil {
+		s.logResultConflict(pe, res.OrderRef, "missing", "committed_snapshot_missing")
 		return errors.Errorf("open result for unknown position %s", pe.positionID)
 	}
-	s.segMu.Lock()
-	// Защита инварианта v1 (≤1 открытая на (robotID,symbol)): на всякий случай очищаем прежнюю
-	// открытую по символу из канона, если она была (не должно при рабочем pending-гейте).
-	if old := s.byPos[pe.positionID]; old != nil {
-		s.bySymbol[symbol] = removeByID(s.bySymbol[symbol], pe.positionID)
+	if (p.Status != store.PositionStatusOpening && p.Status != store.PositionStatusOpen) || p.ID != pe.positionID || p.RobotID != s.robotID || !positionMatchesOrderRef(p, false, res.OrderRef) {
+		s.logResultConflict(pe, res.OrderRef, string(p.Status), "committed_snapshot_mismatch")
+		return store.ErrPositionTransitionConflict
 	}
-	s.byPos[p.ID] = p
-	s.bySymbol[symbol] = append(s.bySymbol[symbol], p)
-	delete(s.pending, symbol)
+	s.segMu.Lock()
+	s.syncCanonicalPositionLocked(p)
+	if pendingMatches(s.pending[symbol], pe) {
+		delete(s.pending, symbol)
+	}
 	s.segMu.Unlock()
 	s.syncPositionSizeMetric(symbol)
-	s.book.logger.Info("position opening (accepted, awaiting fill confirmation)",
-		zap.String("robot_id", s.robotID), zap.String("robot_name", s.robotName), zap.String("run_id", s.runID),
+	message, outcome := "position opening (accepted, awaiting fill confirmation)", "accepted_open"
+	if p.Status == store.PositionStatusOpen {
+		message, outcome = "late open result confirmed existing open position", "already_open"
+	}
+	s.book.logger.Info(message,
+		zap.String("account_id", s.book.accountID), zap.String("robot_id", s.robotID), zap.String("robot_name", s.robotName), zap.String("run_id", s.runID),
 		zap.String("request_id", res.RequestID.String()),
 		zap.String("position_id", pe.positionID), zap.String("symbol", symbol),
 		zap.String("side", sideString(pe.side)), zap.String("order_id", res.OrderID),
-		zap.String("status", store.PositionStatusOpening))
+		zap.String("order_identity_id", res.OrderRef.IdentityID.String()),
+		zap.String("status", string(p.Status)), zap.String("outcome", outcome))
 	return nil
 }
 
@@ -856,53 +914,125 @@ func (s *bookSegment) applyOpenResult(ctx context.Context, res *events.Execution
 func (s *bookSegment) applyCloseResult(ctx context.Context, res *events.ExecutionResult, symbol string, pe pendingEntry) error {
 	_ = res.Success // (t-43) вызывается только на success; fail обрабатывает фасад, см. AC-ERR.7
 	if res.OrderRef.IdentityID == uuid.Nil && res.OrderID == "" {
-		// AC-EDGE.5: успех без биржевого id — недостоверный, closing на пустом ордере не фиксируем.
-		s.segMu.Lock()
-		delete(s.pending, symbol)
-		s.segMu.Unlock()
+		// Недостоверный успех сохраняет request для безопасного recovery/диагностики.
 		return errors.Errorf("close order placed with empty order id for position %s", pe.positionID)
 	}
-
-	// Авторитетный статус позиции (не снапшот — может быть обновлён стримом в параллельной горутине).
-	cur, err := s.book.positions.GetPositionByID(ctx, pe.positionID)
-	if err != nil {
-		return errors.Wrapf(err, "failed to read position %s for closing", pe.positionID)
-	}
-	if cur == nil || cur.Status != store.PositionStatusOpen {
-		// AC-EDGE-STREAM-CLOSE: стрим уже исполнил близ (closed) — MarkClosing из закрытой позиции был бы
-		// ErrPositionInvalidTransition. Снимаем pending и no-op (закрытие и так прошло чисто).
-		s.segMu.Lock()
-		delete(s.pending, symbol)
-		s.segMu.Unlock()
-		s.book.logger.Info("close result: position already closed by stream, closing skipped",
-			zap.String("robot_id", s.robotID), zap.String("robot_name", s.robotName), zap.String("run_id", s.runID),
-			zap.String("position_id", pe.positionID), zap.String("symbol", symbol), zap.String("order_id", res.OrderID))
-		return nil
-	}
-
-	// open → closing здесь, а не на сигнале (T-1): транзиент закрытия фиксируется при успешном размещении.
-	var markErr error
-	if res.OrderRef.IdentityID == uuid.Nil {
+	if res.OrderRef.IdentityID == uuid.Nil || res.OrderRef.AccountID != s.book.accountID {
 		return &types.IdentityError{Kind: types.ErrInvalidIdentity, Reason: "accepted close order has no canonical identity"}
 	}
-	markErr = s.book.positions.MarkClosingRef(ctx, pe.positionID, res.OrderRef, time.Now().UTC())
-	if markErr != nil {
-		// Слой данных отказал: pending НЕ снимаем до успешного персиста (AC-ERR.4) — возврат ошибки → эскалация.
-		return errors.Wrapf(markErr, "failed to mark position %s closing", pe.positionID)
+	result, err := s.book.positions.ApplyPositionCommitted(ctx, store.PositionTransitionCommand{
+		PositionID: pe.positionID, RobotID: s.robotID, Operation: store.PositionTransitionMarkClosing,
+		OrderRef: &res.OrderRef, At: time.Now().UTC(),
+	})
+	if err != nil {
+		if !errors.Is(err, store.ErrPositionInvalidTransition) {
+			if errors.Is(err, store.ErrPositionTransitionConflict) || errors.Is(err, store.ErrPositionNotFound) {
+				status := "unknown"
+				if current, readErr := s.book.positions.GetPositionByID(ctx, pe.positionID); readErr == nil {
+					status = "missing"
+					if current != nil {
+						status = string(current.Status)
+					}
+				}
+				s.logResultConflict(pe, res.OrderRef, status, "committed_transition_refused")
+			}
+			return errors.Wrapf(err, "failed to mark position %s closing", pe.positionID)
+		}
+		// Compatibility post-check is limited to typed state rejection; infrastructure/cancel errors pass through.
+		current, readErr := s.book.positions.GetPositionByID(ctx, pe.positionID)
+		if readErr != nil {
+			return errors.Wrapf(err, "failed to recheck position %s after invalid transition: %v", pe.positionID, readErr)
+		}
+		if current == nil || (current.Status != store.PositionStatusClosing && current.Status != store.PositionStatusClosed) || !positionMatchesOrderRef(current, true, res.OrderRef) {
+			status := "missing"
+			if current != nil {
+				status = string(current.Status)
+			}
+			s.logResultConflict(pe, res.OrderRef, status, "postcheck_mismatch")
+			return errors.Wrapf(err, "position %s rejected close result", pe.positionID)
+		}
+		kind := store.PositionTransitionSameEffect
+		if current.Status == store.PositionStatusClosed {
+			kind = store.PositionTransitionTerminalNoop
+		}
+		result = store.PositionTransitionResult{Kind: kind, Position: current}
+	}
+	p := result.Position
+	if p == nil || p.ID != pe.positionID || p.RobotID != s.robotID ||
+		(p.Status != store.PositionStatusClosing && p.Status != store.PositionStatusClosed) || !positionMatchesOrderRef(p, true, res.OrderRef) {
+		status := "missing"
+		if p != nil {
+			status = string(p.Status)
+		}
+		s.logResultConflict(pe, res.OrderRef, status, "committed_snapshot_mismatch")
+		return store.ErrPositionTransitionConflict
 	}
 	s.segMu.Lock()
-	if in := s.byPos[pe.positionID]; in != nil {
-		in.Status = store.PositionStatusClosing
+	if p.Status == store.PositionStatusClosed {
+		s.removeCanonicalPositionLocked(pe.positionID, symbol)
+	} else {
+		s.syncCanonicalPositionLocked(p)
 	}
-	delete(s.pending, symbol)
+	if pendingMatches(s.pending[symbol], pe) {
+		delete(s.pending, symbol)
+	}
 	s.segMu.Unlock()
 	s.syncPositionSizeMetric(symbol)
-	s.book.logger.Info("position closing (order placed)",
-		zap.String("robot_id", s.robotID), zap.String("robot_name", s.robotName), zap.String("run_id", s.runID),
+	message, outcome := "position closing (order placed)", "closing_committed"
+	if p.Status == store.PositionStatusClosed {
+		message, outcome = "late close result observed terminal position", "already_closed"
+	}
+	s.book.logger.Info(message,
+		zap.String("account_id", s.book.accountID), zap.String("robot_id", s.robotID), zap.String("robot_name", s.robotName), zap.String("run_id", s.runID),
 		zap.String("request_id", res.RequestID.String()),
 		zap.String("position_id", pe.positionID), zap.String("symbol", symbol),
-		zap.String("order_id", res.OrderID), zap.String("status", store.PositionStatusClosing))
+		zap.String("order_id", res.OrderID), zap.String("order_identity_id", res.OrderRef.IdentityID.String()),
+		zap.String("status", string(p.Status)), zap.String("outcome", outcome))
 	return nil
+}
+
+func (s *bookSegment) logResultConflict(pe pendingEntry, ref types.OrderRef, status, reason string) {
+	s.book.logger.Warn("position execution result conflict",
+		zap.String("account_id", s.book.accountID), zap.String("robot_id", s.robotID),
+		zap.String("run_id", s.runID), zap.String("request_id", pe.requestID.String()),
+		zap.String("position_id", pe.positionID), zap.String("order_id", ref.OrderID),
+		zap.String("order_identity_id", ref.IdentityID.String()), zap.String("status", status),
+		zap.String("outcome", "state_evidence_conflict"), zap.String("reason", reason))
+}
+
+func pendingMatches(current, expected pendingEntry) bool {
+	return current.requestID == expected.requestID && current.positionID == expected.positionID && current.intent == expected.intent
+}
+
+func positionMatchesOrderRef(p *store.FinamPosition, close bool, ref types.OrderRef) bool {
+	identity, orderID := p.OpenOrderIdentityID, p.OpenOrderID
+	if close {
+		identity, orderID = p.CloseOrderIdentityID, p.CloseOrderID
+	}
+	if identity == nil || *identity != ref.IdentityID {
+		return false
+	}
+	if ref.OrderID == "" {
+		return orderID == nil
+	}
+	return orderID != nil && *orderID == ref.OrderID
+}
+
+func (s *bookSegment) syncCanonicalPositionLocked(p *store.FinamPosition) {
+	if old := s.byPos[p.ID]; old != nil {
+		s.bySymbol[old.Symbol] = removeByID(s.bySymbol[old.Symbol], p.ID)
+	}
+	copy := *p
+	s.byPos[p.ID] = &copy
+	s.bySymbol[p.Symbol] = append(s.bySymbol[p.Symbol], &copy)
+}
+
+func (s *bookSegment) removeCanonicalPositionLocked(positionID, symbol string) {
+	if old := s.byPos[positionID]; old != nil {
+		symbol = old.Symbol
+		delete(s.byPos, positionID)
+	}
+	s.bySymbol[symbol] = removeByID(s.bySymbol[symbol], positionID)
 }
 
 // findPending возвращает symbol и запись pending по requestID (неизвестный → not found).

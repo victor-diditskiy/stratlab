@@ -475,16 +475,18 @@ func TestBook_CreateDraftErrorReturnsError(t *testing.T) {
 	require.Nil(t, seg.GetPosition(testSymbol))
 }
 
-// TestBook_ApplyOpenReadErrorCritical — сбой GetPositionByID при применении принятого открытия
-// (applyOpenResult success) → критическая ошибка наверх (AC-ERR.4): воркер больше не вызывает MarkOpen.
-func TestBook_ApplyOpenReadErrorCritical(t *testing.T) {
+// TestBook_ApplyOpenCommittedSnapshot — принятие открытия использует committed snapshot и не делает
+// отдельный GetPositionByID после commit.
+func TestBook_ApplyOpenCommittedSnapshot(t *testing.T) {
 	seg, positions := newTestBook()
 	ctx := context.Background()
 	reqID := uuid.New()
 	_, _, err := seg.HandleStrategySignal(ctx, openSignal(testSymbol, reqID))
 	require.NoError(t, err)
 	positions.failGetByID = errors.New("db down")
-	require.Error(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{RequestID: reqID, OrderID: "o", OrderRef: testOrderRef("o"), Success: true}))
+	require.NoError(t, seg.HandleExecutionResult(ctx, &events.ExecutionResult{RequestID: reqID, OrderID: "o", OrderRef: testOrderRef("o"), Success: true}))
+	require.False(t, seg.hasPending(reqID))
+	require.Equal(t, store.PositionStatusOpening, seg.GetPosition(testSymbol).Status)
 }
 
 // TestBook_GetOrdersErrorReturnsError — сбой GetOrders при восстановлении (AC-ERR.2).

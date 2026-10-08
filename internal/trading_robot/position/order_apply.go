@@ -30,6 +30,9 @@ import (
 // фактическому статусу заявки, дата (в т.ч. вчерашние) не участвует (треб. 29). Транзиентные сбои
 // GetOrders — ограниченный retry (как в restore, book_recovery.go). Ошибка — критическая (эскалация).
 func (b *PositionBook) ReconcileFromOrders(ctx context.Context, accountID string) error {
+	if err := rejectAmbientPositionTransaction(ctx); err != nil {
+		return &ReconciliationError{Stage: ReconciliationApply, Err: err}
+	}
 	var resp []BrokerOrder
 	var err error
 	for attempt := 0; ; attempt++ {
@@ -51,6 +54,9 @@ func (b *PositionBook) ReconcileFromOrders(ctx context.Context, accountID string
 
 // ReconcileFromOrdersForCatchUp выполняет одно чтение; повторами владеет process coordinator.
 func (b *PositionBook) ReconcileFromOrdersForCatchUp(ctx context.Context, accountID string) error {
+	if err := rejectAmbientPositionTransaction(ctx); err != nil {
+		return &ReconciliationError{Stage: ReconciliationApply, Err: err}
+	}
 	resp, err := b.orders.GetOrders(ctx, accountID)
 	if err != nil {
 		return &ReconciliationError{Stage: ReconciliationRead, Err: err}
@@ -111,6 +117,9 @@ func validateBrokerOrderSnapshot(orders []BrokerOrder) error {
 // (RestorePositions, включая opening-ветку task-5.3) БЕЗ эскалации — ошибка возвращается, конвергенция
 // НЕ фатальна. Успех (в т.ч. пустой активный инвентарь) снимает гейт reconciled символа (AC-EDGE-RESTORE.1).
 func (b *PositionBook) ReconcileSymbol(ctx context.Context, robotID, accountID, symbol string) error {
+	if err := rejectAmbientPositionTransaction(ctx); err != nil {
+		return err
+	}
 	seg, ok := b.segmentOf(robotID)
 	if !ok {
 		return nil
@@ -245,12 +254,18 @@ func (s *bookSegment) upsertHeld(p *store.FinamPosition) {
 // Operation ExecId не участвует в identity. Сегмент создаётся только после принятого evidence;
 // lookup error и конфликт источников возвращаются без fallback, fill apply или status transition.
 func (b *PositionBook) ApplyOrderState(ctx context.Context, ev events.OrderStateEvent) error {
+	if err := rejectAmbientPositionTransaction(ctx); err != nil {
+		return err
+	}
 	_, err := b.applyOrderState(ctx, ev)
 	return err
 }
 
 // ApplyOrderStateForCatchUp сообщает, разрешён ли факт в позицию; отсутствие attribution не считается успехом.
 func (b *PositionBook) ApplyOrderStateForCatchUp(ctx context.Context, ev events.OrderStateEvent) (bool, error) {
+	if err := rejectAmbientPositionTransaction(ctx); err != nil {
+		return false, err
+	}
 	return b.applyOrderState(ctx, ev)
 }
 
@@ -274,7 +289,19 @@ func (b *PositionBook) applyOrderState(ctx context.Context, ev events.OrderState
 	if p == nil {
 		return false, nil
 	}
-	if err := b.localOrders.CheckLegacyPosition(ctx, p.ID); err != nil {
+	seg := b.Segment(att.robotID)
+	unlock := seg.lockPosition(p.ID)
+	defer unlock()
+	// Attribution is repeated under the shared position ordering. The first lookup only identifies
+	// the key; it is never authority for a write after waiting on that key.
+	lockedAtt, lockedPosition, err := b.resolveAttribution(ctx, ev.OrderID, ev.Comment, "", "")
+	if err != nil {
+		return false, err
+	}
+	if lockedPosition == nil || lockedPosition.ID != p.ID || lockedAtt.robotID != att.robotID || lockedAtt.positionID != att.positionID {
+		return false, types.ErrIdentityConflict
+	}
+	if err := b.localOrders.CheckLegacyPosition(ctx, lockedPosition.ID); err != nil {
 		return false, err
 	}
 	var filled *decimal.Decimal
@@ -283,20 +310,12 @@ func (b *PositionBook) applyOrderState(ctx context.Context, ev events.OrderState
 		filled = &value
 	}
 	ref, err := b.localOrders.RecordEvidence(ctx, store.OrderEvidence{AccountID: b.accountID,
-		OrderID: ev.OrderID, RobotID: &att.robotID, PositionID: p.ID,
-		RunID: att.runID, Symbol: p.Symbol, Side: att.side, Filled: filled})
+		OrderID: ev.OrderID, RobotID: &lockedAtt.robotID, PositionID: lockedPosition.ID,
+		RunID: lockedAtt.runID, Symbol: lockedPosition.Symbol, Side: lockedAtt.side, Filled: filled})
 	if err != nil {
 		return false, errors.Wrap(err, "record order event identity")
 	}
-	if att.side == p.Side {
-		err = b.positions.SetOpenOrderRef(ctx, p.ID, ref)
-	} else {
-		err = b.positions.SetCloseOrderRef(ctx, p.ID, ref)
-	}
-	if err != nil {
-		return false, err
-	}
-	if err := b.Segment(att.robotID).applyOrderState(ctx, ev, p.ID, att.side, ref); err != nil {
+	if err := seg.applyOrderStateLocked(ctx, ev, lockedPosition.ID, lockedAtt.side, ref); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -418,29 +437,19 @@ func (b *PositionBook) hasRobot(robotID string) bool {
 // applyOrderState — монотонное применение одного факта заявки к позиции сегмента (single-author).
 // Инвариант: регресс подтверждённого статуса недопустим (stale игнорируются); уже-в-целевом → no-op;
 // вторая позиция НЕ создаётся (применяется к существующей по positionID, реплей 27).
-func (s *bookSegment) applyOrderState(ctx context.Context, ev events.OrderStateEvent, positionID, side string, ref types.OrderRef) (err error) {
-	// t-34 task-4.5 (AC-ERR.5): per-position мьютекс сериализует с trade-стримом — обе ленты по одной
-	// позиции не теряют обновлений друг друга; внешних broker-RPC под локом нет.
-	unlock := s.lockPosition(positionID)
-	defer unlock()
-
-	s.segMu.Lock()
-	p := s.byPos[positionID]
-	s.segMu.Unlock()
-
+func (s *bookSegment) applyOrderStateLocked(ctx context.Context, ev events.OrderStateEvent, positionID, side string, ref types.OrderRef) (err error) {
+	// Caller owns the shared position lock. This locked helper never reacquires it.
+	p, err := s.book.positions.GetPositionByID(ctx, positionID)
+	if err != nil {
+		return errors.Wrapf(err, "failed to re-read position %s for order stream", positionID)
+	}
 	if p == nil {
-		// Позиция не в каноне сегмента (например, ещё не сконвергирована/восстановленная) — читаем из БД
-		// как источник истины; неизвестная позиция робота → ignore (AC-EDGE-STREAM.1).
-		var err error
-		p, err = s.book.positions.GetPositionByID(ctx, positionID)
-		if err != nil {
-			return errors.Wrapf(err, "failed to read position %s for order stream", positionID)
-		}
-		if p == nil {
-			s.book.logger.Debug("order event ignored: unknown position",
-				zap.String("robot_id", s.robotID), zap.String("robot_name", s.robotName), zap.String("position_id", positionID), zap.String("order_id", ev.OrderID))
-			return nil
-		}
+		s.book.logger.Debug("order event ignored: unknown position",
+			zap.String("robot_id", s.robotID), zap.String("robot_name", s.robotName), zap.String("position_id", positionID), zap.String("order_id", ev.OrderID))
+		return nil
+	}
+	if p.AccountID != s.book.accountID || p.RobotID != s.robotID || p.ID != positionID {
+		return &types.OwnerMismatchError{Entity: "order event position"}
 	}
 
 	// t-32, Раздел 3 (AC-EDGE-RESTORE.1): событие стрима по метке робота подтверждает сходимость символа
@@ -503,6 +512,22 @@ func (s *bookSegment) applyOrderState(ctx context.Context, ev events.OrderStateE
 		}
 		if p.Status == store.PositionStatusOpen || p.Status == store.PositionStatusOpening ||
 			p.Status == store.PositionStatusClosing {
+			operation := store.PositionTransitionBindOpen
+			if !opening {
+				operation = store.PositionTransitionBindClose
+			}
+			bound, err := s.book.positions.ApplyPositionCommitted(ctx, store.PositionTransitionCommand{
+				PositionID: positionID, RobotID: s.robotID, Operation: operation, OrderRef: &ref,
+			})
+			if err != nil {
+				return err
+			}
+			if bound.Position == nil || bound.Position.ID != positionID || bound.Position.RobotID != s.robotID || bound.Position.Status != p.Status {
+				return store.ErrPositionTransitionConflict
+			}
+			s.segMu.Lock()
+			s.syncCanonicalPositionLocked(bound.Position)
+			s.segMu.Unlock()
 			s.book.logger.Debug("order stream: active order, position held (no-op)",
 				zap.String("robot_id", s.robotID),
 				zap.String("robot_name", s.robotName),
@@ -517,14 +542,14 @@ func (s *bookSegment) applyOrderState(ctx context.Context, ev events.OrderStateE
 			// Терминальная неисполненная открывающая: opening → failed (phantom-open). Уже подтверждённый
 			// open НЕ регрессируем (stale/старая заявка не откатывает по-подтверждённое, треб. 29).
 			if p.Status == store.PositionStatusOpening {
-				return s.applyOpenTerminal(ctx, p, positionID)
+				return s.applyOpenTerminal(ctx, p, positionID, ref)
 			}
 			return nil
 		}
 		// Терминальная закрывающая: отказ/неисполнение закрытия → closing → open (RevertClosing,
 		// AC-EDGE-STREAM.3); close_order_id очищен; частичный неисполненный остаток — в open.
 		if p.Status == store.PositionStatusClosing {
-			return s.applyCloseRejected(ctx, p, positionID)
+			return s.applyCloseRejected(ctx, p, positionID, ref)
 		}
 		return nil
 	}
@@ -545,14 +570,21 @@ func (s *bookSegment) applyOpenFilled(ctx context.Context, p *store.FinamPositio
 	if openedAt.IsZero() {
 		openedAt = nowUTC()
 	}
-	if err := s.book.positions.MarkOpenRef(ctx, positionID, ref, openedAt); err != nil {
+	result, err := s.book.positions.ApplyPositionCommitted(ctx, store.PositionTransitionCommand{
+		PositionID: positionID, RobotID: s.robotID, Operation: store.PositionTransitionMarkOpen,
+		OrderRef: &ref, At: openedAt,
+	})
+	if err != nil {
 		return errors.Wrapf(err, "failed to mark position %s open (stream filled)", positionID)
 	}
-	restored, err := s.readPosition(ctx, positionID)
-	if err != nil {
-		return err
+	restored := result.Position
+	if restored == nil || restored.Status != store.PositionStatusOpen || restored.ID != positionID || restored.RobotID != s.robotID {
+		return store.ErrPositionTransitionConflict
 	}
-	s.upsertHeld(restored)
+	s.segMu.Lock()
+	s.syncCanonicalPositionLocked(restored)
+	s.segMu.Unlock()
+	s.syncPositionSizeMetric(restored.Symbol)
 	s.book.logger.Info("position open confirmed by stream fill",
 		zap.String("robot_id", s.robotID), zap.String("robot_name", s.robotName), zap.String("run_id", s.runID),
 		zap.String("symbol", restored.Symbol), zap.String("position_id", positionID),
@@ -562,11 +594,21 @@ func (s *bookSegment) applyOpenFilled(ctx context.Context, p *store.FinamPositio
 
 // applyOpenTerminal — терминальная неисполненная открывающая заявка (phantom-open): opening → failed.
 // Позиция удаляется из held (AC-HAPPY-STREAM.4).
-func (s *bookSegment) applyOpenTerminal(ctx context.Context, p *store.FinamPosition, positionID string) error {
-	if err := s.book.positions.MarkFailed(ctx, positionID, "open_not_confirmed"); err != nil {
+func (s *bookSegment) applyOpenTerminal(ctx context.Context, p *store.FinamPosition, positionID string, ref types.OrderRef) error {
+	result, err := s.book.positions.ApplyPositionCommitted(ctx, store.PositionTransitionCommand{
+		PositionID: positionID, RobotID: s.robotID, Operation: store.PositionTransitionMarkFailed,
+		OrderRef: &ref, Reason: "open_not_confirmed",
+	})
+	if err != nil {
 		return errors.Wrapf(err, "failed to mark phantom open position %s failed", positionID)
 	}
-	s.removeFromHeld(positionID)
+	if result.Position == nil || result.Position.ID != positionID || result.Position.RobotID != s.robotID || result.Position.Status != store.PositionStatusFailed {
+		return store.ErrPositionTransitionConflict
+	}
+	s.segMu.Lock()
+	s.removeCanonicalPositionLocked(positionID, p.Symbol)
+	s.segMu.Unlock()
+	s.syncPositionSizeMetric(p.Symbol)
 	s.book.logger.Warn("position rolled back to failed (opening order terminal/unfilled)",
 		zap.String("robot_id", s.robotID), zap.String("robot_name", s.robotName), zap.String("run_id", s.runID),
 		zap.String("symbol", p.Symbol), zap.String("position_id", positionID),
@@ -591,10 +633,20 @@ func (s *bookSegment) applyCloseFilled(ctx context.Context, p *store.FinamPositi
 	if closedAt.IsZero() {
 		closedAt = nowUTC()
 	}
-	if err := s.book.positions.ClosePositionRef(ctx, positionID, ref, closedAt); err != nil {
+	result, err := s.book.positions.ApplyPositionCommitted(ctx, store.PositionTransitionCommand{
+		PositionID: positionID, RobotID: s.robotID, Operation: store.PositionTransitionClose,
+		OrderRef: &ref, At: closedAt,
+	})
+	if err != nil {
 		return errors.Wrapf(err, "failed to close position %s (stream close filled)", positionID)
 	}
-	s.removeFromHeld(positionID)
+	if result.Position == nil || result.Position.ID != positionID || result.Position.RobotID != s.robotID || result.Position.Status != store.PositionStatusClosed {
+		return store.ErrPositionTransitionConflict
+	}
+	s.segMu.Lock()
+	s.removeCanonicalPositionLocked(positionID, p.Symbol)
+	s.segMu.Unlock()
+	s.syncPositionSizeMetric(p.Symbol)
 
 	// Точка пересчёта (б): переход в closed — финализация агрегатов из трейд-ленты (t-34 task-4.3,
 	// AC-HAPPY.6). Значение в момент ClosePosition НЕ подлежит эскалации при рассинхроне (треб. 19: трейды
@@ -657,15 +709,19 @@ func (s *bookSegment) fillBreakdown(ctx context.Context, p *store.FinamPosition)
 // сверка-путём — RevertClosing → open (позиция снова открыта, НЕ failed — прямого closing→failed нет,
 // T-4.2) + КРИТИЧЕСКАЯ эскалация: возвращаем ошибку (вместо прежнего тихого nil), выше по цепочке
 // ApplyOrderState она эскалирует робота (фасад останавливает) для ручного разбора.
-func (s *bookSegment) applyCloseRejected(ctx context.Context, p *store.FinamPosition, positionID string) error {
-	if err := s.book.positions.RevertClosing(ctx, positionID); err != nil {
+func (s *bookSegment) applyCloseRejected(ctx context.Context, p *store.FinamPosition, positionID string, ref types.OrderRef) error {
+	result, err := s.book.positions.ApplyPositionCommitted(ctx, store.PositionTransitionCommand{
+		PositionID: positionID, RobotID: s.robotID, Operation: store.PositionTransitionRevertClosing,
+		ExpectedOrderRef: &ref,
+	})
+	if err != nil {
 		return errors.Wrapf(err, "failed to revert rejected close position %s to open", positionID)
 	}
-	s.segMu.Lock()
-	if in := s.byPos[positionID]; in != nil {
-		in.Status = store.PositionStatusOpen
-		in.CloseOrderID = nil
+	if result.Position == nil || result.Position.ID != positionID || result.Position.RobotID != s.robotID || result.Position.Status != store.PositionStatusOpen {
+		return store.ErrPositionTransitionConflict
 	}
+	s.segMu.Lock()
+	s.syncCanonicalPositionLocked(result.Position)
 	s.segMu.Unlock()
 	s.syncPositionSizeMetric(p.Symbol)
 	s.book.logger.Warn("close order rejected, position reverted to open + critical escalation (stream)",
