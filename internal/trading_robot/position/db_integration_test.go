@@ -52,6 +52,81 @@ func setupDBTestDB(t *testing.T) (*store.Store, *sql.DB) {
 	return store.NewStore(db), db
 }
 
+func TestDB_T65_Runtime_AC_DATA_006(t *testing.T) {
+	dsn := testdb.URL(t)
+	db, err := sql.Open("postgres", dsn)
+	require.NoError(t, err)
+	require.NoError(t, db.Ping())
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+
+	ctx := context.Background()
+	accountID := "t65-ambient-" + uuid.NewString()
+	stores := store.NewStore(db)
+	robot, err := stores.Robots.CreateOrGetByName(ctx, accountID, &store.Robot{
+		Name: "t65-ambient-" + uuid.NewString(), StrategyType: "T65", Symbol: testSymbol, Status: store.RobotStatusRunning,
+	})
+	require.NoError(t, err)
+	run, err := stores.Runs.AcquireRun(ctx, accountID, robot.ID, "", 0, time.Now().UTC())
+	require.NoError(t, err)
+	positions := store.NewPositionStore(db)
+	position := &store.FinamPosition{AccountID: accountID, RobotID: robot.ID, RunID: &run.ID, Symbol: testSymbol,
+		Side: "BUY", Status: store.PositionStatusOpen, OpenedAt: time.Now().UTC(), Exchange: "test"}
+	require.NoError(t, positions.CreatePosition(ctx, accountID, position))
+	t.Cleanup(func() {
+		if _, err := db.Exec(`DELETE FROM position_events WHERE position_id=$1`, position.ID); err != nil {
+			t.Errorf("delete fixture events: %v", err)
+		}
+		if _, err := db.Exec(`DELETE FROM finam_positions WHERE account_id=$1 AND id=$2`, accountID, position.ID); err != nil {
+			t.Errorf("delete fixture position: %v", err)
+		}
+		if _, err := db.Exec(`DELETE FROM robot_runs WHERE id=$1 AND robot_id=$2`, run.ID, robot.ID); err != nil {
+			t.Errorf("delete fixture run: %v", err)
+		}
+		if err := stores.Robots.Delete(ctx, accountID, robot.ID); err != nil {
+			t.Errorf("delete fixture robot: %v", err)
+		}
+	})
+	beforeEvents, err := positions.GetPositionEventsByPositionID(ctx, accountID, position.ID)
+	require.NoError(t, err)
+
+	tx, err := db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	ambient := store.WithTx(ctx, tx)
+	result, err := positions.ApplyPositionCommitted(ambient, accountID, store.PositionTransitionCommand{
+		PositionID: position.ID, RobotID: robot.ID, Operation: store.PositionTransitionMarkFailed, Reason: "must be rejected",
+	})
+	require.ErrorIs(t, err, store.ErrPositionAmbientTransaction)
+	require.Empty(t, result.Kind)
+	require.Nil(t, result.Position)
+	book := NewPositionBook(accountID, BindPositionStore(accountID, positions), BindLocalOrders(accountID, store.NewOrderStore(db)), dbOrdersReader{}, testRisk(), nil, zap.NewNop())
+	require.ErrorIs(t, book.ApplyOrderState(ambient, events.OrderStateEvent{}), store.ErrPositionAmbientTransaction)
+	var status string
+	require.NoError(t, tx.QueryRowContext(ctx, `SELECT status FROM finam_positions WHERE account_id=$1 AND id=$2`, accountID, position.ID).Scan(&status))
+	require.Equal(t, store.PositionStatusOpen, status)
+	require.NoError(t, tx.Commit(), "caller retains commit ownership after runtime refusal")
+	rollbackTx, err := db.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	require.ErrorIs(t, book.ApplyTrade(store.WithTx(ctx, rollbackTx), nil), store.ErrPositionAmbientTransaction)
+	require.NoError(t, rollbackTx.Rollback(), "caller retains rollback ownership after runtime refusal")
+
+	afterEvents, err := positions.GetPositionEventsByPositionID(ctx, accountID, position.ID)
+	require.NoError(t, err)
+	require.Equal(t, beforeEvents, afterEvents, "ambient refusal must not append audit")
+	stored, err := positions.GetPositionByID(ctx, accountID, position.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.PositionStatusOpen, stored.Status)
+	committed, err := BindPositionStore(accountID, positions).ApplyPositionCommitted(ctx, store.PositionTransitionCommand{
+		PositionID: position.ID, RobotID: robot.ID, Operation: store.PositionTransitionMarkFailed, Reason: "owned commit",
+	})
+	require.NoError(t, err)
+	require.Equal(t, store.PositionTransitionChanged, committed.Kind)
+	require.NotNil(t, committed.Position)
+	require.Equal(t, store.PositionStatusFailed, committed.Position.Status)
+	stored, err = positions.GetPositionByID(ctx, accountID, position.ID)
+	require.NoError(t, err)
+	require.Equal(t, committed.Position, stored, "successful bound API exposes only the committed authoritative snapshot")
+}
+
 // dbPlacer — фейк брокера (orderPlacer Executor'а): немедленный FILLED-статус, фиксирует comment.
 type dbPlacer struct {
 	accountID string

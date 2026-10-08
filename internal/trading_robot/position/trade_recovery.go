@@ -45,6 +45,9 @@ const (
 // частичных/NULL агрегатов через позиционную сверку T-38/T-39, робот НЕ останавливается). Ошибку
 // применённого трейда (AC-ERR.1/6) возвращает как есть — выше по цепочке решается о критичности.
 func (b *PositionBook) ReconcileFromTrades(ctx context.Context, accountID string) error {
+	if err := rejectAmbientPositionTransaction(ctx); err != nil {
+		return err
+	}
 	reader, rec := b.tradesBrokerOrNil()
 	if reader == nil {
 		// Источник не провязан (фаза 6) — восстановление не запущено, нефатально.
@@ -60,6 +63,9 @@ func (b *PositionBook) ReconcileFromTrades(ctx context.Context, accountID string
 // ReconcileFromTradesForCatchUp выполняет один read/apply проход без legacy sync.Once.
 // Координатор счёта владеет дедупликацией и общим generation key.
 func (b *PositionBook) ReconcileFromTradesForCatchUp(ctx context.Context, accountID string) (bool, error) {
+	if err := rejectAmbientPositionTransaction(ctx); err != nil {
+		return false, &ReconciliationError{Stage: ReconciliationApply, Err: err}
+	}
 	if accountID != b.accountID {
 		return false, &ReconciliationError{Stage: ReconciliationApply,
 			Err: errors.Errorf("trade catch-up account %q does not match position book account %q", accountID, b.accountID)}
