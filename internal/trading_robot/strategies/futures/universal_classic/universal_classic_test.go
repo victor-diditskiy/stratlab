@@ -727,6 +727,41 @@ func TestUniversalClassic_NoEarlyCloseWhenTradingTomorrow(t *testing.T) {
 	require.False(t, ok, "если завтра торги есть, раннее закрытие в 22:30 не публикуется")
 }
 
+// TestUniversalClassic_EarlyCloseOnFridayWhenTradingTomorrow — в пятницу позиция закрывается
+// перед выходными независимо от того, что расписание сообщает о торгах на следующий день.
+func TestUniversalClassic_EarlyCloseOnFridayWhenTradingTomorrow(t *testing.T) {
+	bt := &recordingBus{}
+	// candleAt(4, ...) — пятница 2026-01-09; расписание содержит субботнюю сессию.
+	nextDay := time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC)
+	s := newUC(bt, newSecurities(), &stubSchedule{resp: &assets.ScheduleResponse{
+		Sessions: []*assets.ScheduleResponse_Sessions{session("OPEN", nextDay, nextDay.Add(24*time.Hour))},
+	}}, testCfgEarlyClose())
+
+	err := s.HandleCandle(context.Background(), historyFromCloses(100, 100, 100, 100, 100, 100), candleAt(4, winEarlyClose, 101), openPos("BUY"), false)
+	require.NoError(t, err)
+
+	signals := bt.snapshot()
+	require.Len(t, signals, 1, "закрывающая ветка пятницы не должна публиковать дублирующий сигнал")
+	require.Equal(t, events.IntentClose, signals[0].Intent)
+	require.Equal(t, v1.Side_SIDE_SELL, signals[0].Side)
+	require.Equal(t, testSymbol, signals[0].Symbol)
+}
+
+// TestUniversalClassic_NoEarlyCloseOnThursdayWhenTradingTomorrow — в четверг ветка пятницы
+// не срабатывает, если на следующий день расписание подтверждает торговую сессию.
+func TestUniversalClassic_NoEarlyCloseOnThursdayWhenTradingTomorrow(t *testing.T) {
+	bt := &recordingBus{}
+	// candleAt(3, ...) — четверг 2026-01-08; расписание содержит пятничную сессию.
+	nextDay := time.Date(2026, 1, 9, 0, 0, 0, 0, time.UTC)
+	s := newUC(bt, newSecurities(), &stubSchedule{resp: &assets.ScheduleResponse{
+		Sessions: []*assets.ScheduleResponse_Sessions{session("OPEN", nextDay, nextDay.Add(24*time.Hour))},
+	}}, testCfgEarlyClose())
+
+	err := s.HandleCandle(context.Background(), historyFromCloses(100, 100, 100, 100, 100, 100), candleAt(3, winEarlyClose, 101), openPos("BUY"), false)
+	require.NoError(t, err)
+	require.Zero(t, countIntent(bt, events.IntentClose), "в четверг перед торговой пятницей досрочное закрытие не публикуется")
+}
+
 // TestUniversalClassic_EarlyCloseDisabled — config.CloseBeforeNonTradingDayTime == 0
 // → раннее закрытие выключено (GetSchedule даже не запрашивается).
 func TestUniversalClassic_EarlyCloseDisabled(t *testing.T) {
