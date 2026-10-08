@@ -183,7 +183,7 @@ func restoreOpeningFixture(t *testing.T, status orders.OrderStatus, filled int64
 	fo := newFakeOrders()
 	if hasOrder {
 		o := brokerOrderSide("robot-1", "p-openflag", "o-open", status, "BUY", time.Now().UTC())
-		o.FilledQuantity = filled
+		o.FilledQuantity = observedFillInt(filled)
 		fo.orders = []BrokerOrder{o}
 	}
 	lo := newFakeLocalOrders()
@@ -345,7 +345,7 @@ func TestT63R11CompletenessBaseline(t *testing.T) {
 		require.NoError(t, seg.LoadHeld(context.Background(), "X"))
 		snapshot := t63R11PositionSource(t, reader)
 		require.False(t, seg.reconciled["X"])
-		require.NoError(t, book.ApplyOrderState(context.Background(), events.OrderStateEvent{AccountID: "1993176", OrderID: "closed-O", ExecID: "closed-E", Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: 2}))
+		require.NoError(t, book.ApplyOrderState(context.Background(), events.OrderStateEvent{AccountID: "1993176", OrderID: "closed-O", ExecID: "closed-E", Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: observedFillInt(2)}))
 		require.False(t, seg.reconciled["X"], "terminal C не подтверждает completeness активной A")
 		require.Equal(t, snapshot, t63R11PositionSource(t, reader))
 	})
@@ -535,7 +535,7 @@ func TestT63R11Completeness(t *testing.T) {
 					require.NoError(t, book.ReconcileSymbol(ctx, robot, "1993176", "B"))
 					for snapshot := 0; snapshot < 2; snapshot++ {
 						require.NoError(t, book.ReconcileFromOrders(ctx, "1993176"))
-						require.NoError(t, book.ApplyOrderState(ctx, events.OrderStateEvent{AccountID: "1993176", OrderID: "C-O", ExecID: "C-E", Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: 2}))
+						require.NoError(t, book.ApplyOrderState(ctx, events.OrderStateEvent{AccountID: "1993176", OrderID: "C-O", ExecID: "C-E", Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: observedFillInt(2)}))
 						require.False(t, t63R12Gate(seg, "X"))
 						require.True(t, t63R12Gate(seg, "B"))
 						ex := newSuccessExecutor()

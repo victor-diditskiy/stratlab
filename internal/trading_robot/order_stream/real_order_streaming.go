@@ -10,14 +10,15 @@ package order_stream
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	orders_service "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/orders"
 	"github.com/Ruvad39/go-finam-grpc"
-	"github.com/shopspring/decimal"
 	"go.uber.org/zap"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
+	"github.com/victor-diditskiy/finam-downloader/internal/types"
 )
 
 // orderStreamHandleCloser — вендорный *finam.OrderStream, приведённый к OrderStreamHandle.
@@ -103,10 +104,17 @@ func validateAndConvertOrderState(accID string, st *orders_service.OrderState) (
 	if st.GetOrder() != nil {
 		ev.Comment = st.GetOrder().GetComment()
 	}
-	if v := st.GetExecutedQuantity(); v != nil && v.GetValue() != "" {
-		if d, err := decimal.NewFromString(v.GetValue()); err == nil {
-			ev.FilledQuantity = d.IntPart()
+	if v := st.GetExecutedQuantity(); v != nil {
+		filled, err := types.ParseOptionalQuantity(&v.Value, accID, "live_order_stream", true)
+		if err != nil {
+			var failure *types.QuantityFailure
+			if errors.As(err, &failure) {
+				failure.OrderID = st.GetOrderId()
+				failure.ExecID = st.GetExecId()
+			}
+			return nil, err
 		}
+		ev.FilledQuantity = filled
 	}
 	if ts := st.GetTransactAt(); ts != nil {
 		ev.TransactAt = ts.AsTime().UTC()
@@ -122,6 +130,15 @@ func (a *RealOrderStreaming) eventCallback(ctx context.Context, accountID string
 	return func(st *orders_service.OrderState) {
 		ev, err := validateAndConvertOrderState(accountID, st)
 		if err != nil {
+			var failure *types.QuantityFailure
+			if errors.As(err, &failure) {
+				ev = &events.OrderStateEvent{AccountID: accountID, OrderID: st.GetOrderId(), ExecID: st.GetExecId(), QuantityFailure: failure}
+				select {
+				case evCh <- ev:
+				case <-ctx.Done():
+				}
+				return
+			}
 			a.logger.Warn("order stream payload account mismatch", zap.String("account", accountID), zap.Error(err))
 			return
 		}

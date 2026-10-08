@@ -14,12 +14,85 @@ import (
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
+	decimalpb "google.golang.org/genproto/googleapis/type/decimal"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/account_stream"
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
 	"github.com/victor-diditskiy/finam-downloader/internal/testdb"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/account_reconciler"
+	"github.com/victor-diditskiy/finam-downloader/internal/types"
 )
+
+func TestT58IngressLiveQuantityFailureStopsProductionProcess(t *testing.T) {
+	db, err := sql.Open("postgres", testdb.URL(t))
+	require.NoError(t, err)
+	require.NoError(t, db.Ping())
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+
+	ctx := context.Background()
+	account := "t58-live-failure-" + uuid.NewString()
+	feeds := newTask65Feeds(account)
+	cfg := DefaultRobotProcessConfig()
+	cfg.AccountID = account
+	cfg.LogDir = t.TempDir()
+	proc, err := BuildRobotProcessWithDependencies(ctx, cfg, task65Dependencies(db, feeds))
+	require.NoError(t, err)
+	var stopped atomic.Int32
+	proc.StopCancel = func() { stopped.Add(1) }
+	t.Cleanup(func() { proc.Close(ctx, time.Second) })
+	require.NoError(t, proc.Start(ctx))
+
+	failure := &types.QuantityFailure{AccountID: account, Source: "live_order_stream", Reason: "malformed decimal"}
+	go func() { feeds.orders.events <- &events.OrderStateEvent{AccountID: account, QuantityFailure: failure} }()
+	require.Eventually(t, func() bool { return stopped.Load() == 1 }, time.Second, time.Millisecond)
+	require.EqualValues(t, 1, stopped.Load(), "production DI receiver must stop the process")
+}
+
+func TestT58IngressGetOrdersInvalidSnapshotIsCatchUpReadFailure(t *testing.T) {
+	db, err := sql.Open("postgres", testdb.URL(t))
+	require.NoError(t, err)
+	require.NoError(t, db.Ping())
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+
+	ctx := context.Background()
+	account := "t58-get-orders-failure-" + uuid.NewString()
+	response := &orders.OrdersResponse{Orders: []*orders.OrderState{
+		{OrderId: "valid-before", Order: &orders.Order{AccountId: account}, ExecutedQuantity: &decimalpb.Decimal{Value: "0.5"}},
+		{OrderId: "invalid", Order: &orders.Order{AccountId: account}, ExecutedQuantity: &decimalpb.Decimal{Value: "malformed"}},
+		{OrderId: "valid-after", Order: &orders.Order{AccountId: account}, ExecutedQuantity: &decimalpb.Decimal{Value: "1.25"}},
+	}}
+	placer := &t63OrderPlacer{accountID: account, response: response}
+	reader := brokerOrderReader{accountID: account, placer: placer}
+	for _, invalid := range []string{"malformed", "-0.5", "1e131072"} {
+		response.Orders[1].ExecutedQuantity = &decimalpb.Decimal{Value: invalid}
+		got, readErr := reader.GetOrders(ctx, account)
+		require.Error(t, readErr)
+		require.Nil(t, got, "invalid GetOrders snapshot must not expose partial rows")
+		var failure *types.QuantityFailure
+		require.ErrorAs(t, readErr, &failure)
+		require.Equal(t, account, failure.AccountID)
+		require.Equal(t, "get_orders", failure.Source)
+		require.True(t, failure.ResponseReceived)
+	}
+	response.Orders[1].ExecutedQuantity = &decimalpb.Decimal{Value: "malformed"}
+	feeds := newTask65Feeds(account)
+	deps := task65Dependencies(db, feeds)
+	deps.OrderPlacer = placer
+	cfg := DefaultRobotProcessConfig()
+	cfg.AccountID = account
+	cfg.LogDir = t.TempDir()
+	proc, err := BuildRobotProcessWithDependencies(ctx, cfg, deps)
+	require.NoError(t, err)
+	t.Cleanup(func() { proc.Close(ctx, time.Second) })
+
+	result := proc.CatchUpAccount(ctx)
+	require.Equal(t, account_reconciler.SourceReadFailed, result.Orders.Status)
+	require.Error(t, result.Orders.Err)
+	require.False(t, result.Successful())
+	var count int
+	require.NoError(t, db.QueryRow(`SELECT count(*) FROM finam_orders WHERE account_id=$1`, account).Scan(&count))
+	require.Zero(t, count, "invalid snapshot must not partially apply preceding/following valid orders")
+}
 
 type t50ProcessSources struct {
 	mu          sync.Mutex

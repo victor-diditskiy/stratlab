@@ -109,7 +109,7 @@ func TestT63AttributionBeforeEffects(t *testing.T) {
 				ev.Symbol = "WRONG"
 				require.ErrorIs(t, book.ApplyTrade(context.Background(), ev), expected)
 			} else {
-				ev := events.OrderStateEvent{AccountID: "account-1", OrderID: "O", Comment: comment, Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: 1}
+				ev := events.OrderStateEvent{AccountID: "account-1", OrderID: "O", Comment: comment, Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: observedFillInt(1)}
 				if mode == "different_exec_id" {
 					ev.ExecID = "other-E"
 					require.NoError(t, book.ApplyOrderState(context.Background(), ev), "ExecId from another operation does not conflict with the known OrderId")
@@ -160,8 +160,8 @@ func TestT63PayloadlessKnownOrdersRecoverCanonicalRefsAndDecimalFills(t *testing
 	openID, closeID := uuid.New(), uuid.New()
 	openRef := types.OrderRef{AccountID: "account-1", IdentityID: openID, ExecID: "E-open"}
 	closeRef := types.OrderRef{AccountID: "account-1", IdentityID: closeID, OrderID: "O-close"}
-	local.known[openID] = store.KnownOrder{Ref: openRef, RobotID: ptrStr(p.RobotID), PositionID: ptrStr(p.ID), Symbol: ptrStr(p.Symbol), Side: ptrStr("BUY"), ObservedFilledQuantity: decimal.RequireFromString("1.25")}
-	local.known[closeID] = store.KnownOrder{Ref: closeRef, RobotID: ptrStr(p.RobotID), PositionID: ptrStr(p.ID), Symbol: ptrStr(p.Symbol), Side: ptrStr("SELL"), ObservedFilledQuantity: decimal.RequireFromString("0.75")}
+	local.known[openID] = store.KnownOrder{Ref: openRef, RobotID: ptrStr(p.RobotID), PositionID: ptrStr(p.ID), Symbol: ptrStr(p.Symbol), Side: ptrStr("BUY"), ObservedFilledQuantity: types.OptionalDecimal{Value: decimal.RequireFromString("1.25"), Present: true}}
+	local.known[closeID] = store.KnownOrder{Ref: closeRef, RobotID: ptrStr(p.RobotID), PositionID: ptrStr(p.ID), Symbol: ptrStr(p.Symbol), Side: ptrStr("SELL"), ObservedFilledQuantity: types.OptionalDecimal{Value: decimal.RequireFromString("0.75"), Present: true}}
 
 	restored, err := seg.tryRestoreFromLocalOrder(context.Background(), p)
 	require.ErrorContains(t, err, "has no OrderId")
@@ -226,7 +226,7 @@ func TestT63RecoveryKeepsSubunitObservedFill(t *testing.T) {
 	identityID := uuid.New()
 	local.known[identityID] = store.KnownOrder{Ref: types.OrderRef{AccountID: "account-1", IdentityID: identityID, OrderID: "O-subunit"},
 		RobotID: ptrStr(p.RobotID), PositionID: ptrStr(p.ID), Symbol: ptrStr(p.Symbol), Side: ptrStr("BUY"),
-		ObservedFilledQuantity: decimal.RequireFromString("0.25")}
+		ObservedFilledQuantity: types.OptionalDecimal{Value: decimal.RequireFromString("0.25"), Present: true}}
 
 	require.NoError(t, seg.RestorePositions(context.Background(), "run-1", "account-1", p.Symbol))
 	stored, err := positions.GetPositionByID(context.Background(), p.ID)
@@ -784,7 +784,7 @@ func TestT63R11Attribution(t *testing.T) {
 		_, err := f.db.Exec(`UPDATE finam_positions SET status='opening' WHERE id=$1`, f.position)
 		require.NoError(t, err)
 		require.Empty(t, f.book.segments)
-		ev := events.OrderStateEvent{AccountID: "1993176", OrderID: "early-O", ExecID: "early-E", Comment: f.robot + ":" + f.position + ":BUY", Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: 1}
+		ev := events.OrderStateEvent{AccountID: "1993176", OrderID: "early-O", ExecID: "early-E", Comment: f.robot + ":" + f.position + ":BUY", Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: observedFillInt(1)}
 		require.NoError(t, f.book.ApplyOrderState(context.Background(), ev))
 		p, err := f.book.positions.GetPositionByID(context.Background(), f.position)
 		require.NoError(t, err)
@@ -811,12 +811,12 @@ func TestT63R11Attribution(t *testing.T) {
 		before := t63R11Memory(t, seg.book)
 		ordersBefore, err := json.Marshal(local.orders)
 		require.NoError(t, err)
-		require.NoError(t, seg.book.ApplyOrderState(context.Background(), events.OrderStateEvent{AccountID: "account-1", Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: 2}))
+		require.NoError(t, seg.book.ApplyOrderState(context.Background(), events.OrderStateEvent{AccountID: "account-1", Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: observedFillInt(2)}))
 		require.Equal(t, before, t63R11Memory(t, seg.book))
 		after, err := json.Marshal(local.orders)
 		require.NoError(t, err)
 		require.Equal(t, string(ordersBefore), string(after))
-		require.NoError(t, seg.book.ApplyOrderState(context.Background(), events.OrderStateEvent{AccountID: "account-1", OrderID: "O", ExecID: "O-x", Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: 2}))
+		require.NoError(t, seg.book.ApplyOrderState(context.Background(), events.OrderStateEvent{AccountID: "account-1", OrderID: "O", ExecID: "O-x", Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: observedFillInt(2)}))
 		require.True(t, t63R12Gate(seg, p.Symbol))
 		require.True(t, local.orders[p.ID][0].FilledQuantity.Equal(decimal.NewFromInt(2)))
 	})
@@ -960,7 +960,7 @@ func TestT63R11Attribution(t *testing.T) {
 							}
 							var err error
 							if path == "order" {
-								err = book.ApplyOrderState(context.Background(), events.OrderStateEvent{AccountID: ev.AccountID, OrderID: ev.OrderID, ExecID: eid, Comment: ev.Comment, Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: 2})
+								err = book.ApplyOrderState(context.Background(), events.OrderStateEvent{AccountID: ev.AccountID, OrderID: ev.OrderID, ExecID: eid, Comment: ev.Comment, Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: observedFillInt(2)})
 							} else {
 								err = t63R11RunTrade(book, ev, path == "recovery")
 							}
@@ -1043,7 +1043,7 @@ func t63R11HappyScope(t *testing.T) {
 			require.Equal(t, f.robot, risk.requests[0].RobotID)
 			req := capture.requests[0]
 			if intent == "close" {
-				require.NoError(t, f.book.ApplyOrderState(ctx, events.OrderStateEvent{AccountID: "1993176", OrderID: "o-SIDE_BUY-X", Comment: placer.comments[0], Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: 4}))
+				require.NoError(t, f.book.ApplyOrderState(ctx, events.OrderStateEvent{AccountID: "1993176", OrderID: "o-SIDE_BUY-X", Comment: placer.comments[0], Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: observedFillInt(4)}))
 				saved, err := f.book.positions.GetPositionByID(ctx, req.PositionID)
 				require.NoError(t, err)
 				require.Equal(t, store.PositionStatusOpen, saved.Status)
@@ -1127,7 +1127,7 @@ func t63R11RecoveryScope(t *testing.T) {
 			}
 			a, b := makeBook("1993176"), makeBook("B")
 			makeSource := func(account, robot, position string) *t63R11RecoverySource {
-				return &t63R11RecoverySource{account: account, orders: []BrokerOrder{{ID: "shared-O", ExecID: "shared-E", Comment: robot + ":" + position + ":BUY", Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: 1}}, trades: []*events.TradeEvent{{AccountID: account, TradeID: "shared-T", OrderID: "shared-O", Comment: robot + ":" + position + ":BUY", Symbol: "X", Side: v1.Side_SIDE_BUY, Price: 100, Size: decimal.NewFromInt(1), TransactAt: time.Unix(100, 0).UTC()}}}
+				return &t63R11RecoverySource{account: account, orders: []BrokerOrder{{ID: "shared-O", ExecID: "shared-E", Comment: robot + ":" + position + ":BUY", Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: observedFillInt(1)}}, trades: []*events.TradeEvent{{AccountID: account, TradeID: "shared-T", OrderID: "shared-O", Comment: robot + ":" + position + ":BUY", Symbol: "X", Side: v1.Side_SIDE_BUY, Price: 100, Size: decimal.NewFromInt(1), TransactAt: time.Unix(100, 0).UTC()}}}
 			}
 			for _, item := range []struct{ account, robot, position string }{{"1993176", f.robot, f.position}, {"B", robotB, positionB}} {
 				ref, _, err := store.NewOrderStore(f.db).CreateOrderRef(ctx, item.account, &store.FinamOrder{AccountID: item.account, OrderID: "shared-O", ExecID: "shared-E", RobotID: &item.robot, PositionID: item.position, Symbol: "X", Side: "BUY", Quantity: decimal.NewFromInt(1), FilledQuantity: decimal.NewFromInt(1)})

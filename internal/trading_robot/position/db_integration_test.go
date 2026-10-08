@@ -29,6 +29,7 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/testdb"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/executor"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/order_management"
+	"github.com/victor-diditskiy/finam-downloader/internal/types"
 )
 
 // setupDBTestDB открывает реальную тестовую БД (мигрированную) и возвращает store + *sql.DB для
@@ -73,6 +74,78 @@ func (p *dbPlacer) PlaceOrderWithComment(_ context.Context, accountID string, si
 			ExecutedQuantity: &decimalpb.Decimal{Value: "1"},
 			TransactAt:       timestamppb.Now(),
 		}, nil
+}
+
+type t58ExactPlacer struct{}
+
+func (t58ExactPlacer) ValidateAccount(string) error { return nil }
+
+func (t58ExactPlacer) PlaceOrderWithComment(_ context.Context, _ string, side v1.Side, symbol string, size decimal.Decimal, _ string) (*orders.Order, *orders.OrderState, error) {
+	fill := "0.1234567"
+	return &orders.Order{Side: side, Symbol: symbol, Quantity: &decimalpb.Decimal{Value: size.String()}},
+		&orders.OrderState{OrderId: "t58-exact-" + uuid.NewString(), Status: orders.OrderStatus_ORDER_STATUS_FILLED,
+			ExecutedQuantity: &decimalpb.Decimal{Value: fill}, TransactAt: timestamppb.Now()}, nil
+}
+
+func TestT58RoundTripPlaceStoreIndependentReadAndRecoveryProjection(t *testing.T) {
+	st, db := setupDBTestDB(t)
+	ctx := context.Background()
+	positions := store.NewPositionStore(db)
+	orderStore := store.NewOrderStore(db)
+	account := "account-1"
+	robot, err := st.Robots.CreateOrGetByName(ctx, account, &store.Robot{
+		Name: "t58-roundtrip-" + uuid.NewString()[:8], StrategyType: "T58", Symbol: testSymbol,
+		Status: store.RobotStatusRunning,
+	})
+	require.NoError(t, err)
+	run, err := st.Runs.AcquireRun(ctx, account, robot.ID, "", 0, time.Now().UTC())
+	require.NoError(t, err)
+	fill := decimal.RequireFromString("0.1234567")
+	position := &store.FinamPosition{RobotID: robot.ID, RunID: &run.ID, Symbol: testSymbol, Side: "BUY",
+		Status: store.PositionStatusDraft, Exchange: "finam", Size: &fill}
+	require.NoError(t, positions.CreatePosition(ctx, account, position))
+	t.Cleanup(func() {
+		_, _ = db.Exec(`DELETE FROM finam_orders WHERE robot_id=$1`, robot.ID)
+		_, _ = db.Exec(`DELETE FROM position_events WHERE position_id=$1`, position.ID)
+		_, _ = db.Exec(`DELETE FROM finam_positions WHERE id=$1`, position.ID)
+		_, _ = db.Exec(`DELETE FROM robot_runs WHERE id=$1`, run.ID)
+		_ = st.Robots.Delete(ctx, account, robot.ID)
+	})
+
+	ex, err := executor.NewExecutor(t58ExactPlacer{}, orderStore, zap.NewNop())
+	require.NoError(t, err)
+	request := &events.ExecutionRequest{AccountID: account, RequestID: uuid.New(), PositionID: position.ID,
+		RobotID: robot.ID, RunID: run.ID, Symbol: testSymbol, Side: v1.Side_SIDE_BUY, Size: fill}
+	result, err := ex.Place(ctx, request)
+	require.NoError(t, err)
+	require.True(t, result.Success)
+	require.True(t, result.FilledQuantity.Present)
+	require.True(t, result.FilledQuantity.Value.Equal(fill))
+
+	independentDB, err := sql.Open("postgres", testdb.URL(t))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, independentDB.Close()) })
+	readOrder, err := store.NewOrderStore(independentDB).GetOrderByID(ctx, account, result.OrderID, result.OrderRef.ExecID)
+	require.NoError(t, err)
+	require.NotNil(t, readOrder)
+	require.True(t, readOrder.FilledQuantityPresent)
+	require.True(t, readOrder.FilledQuantity.Equal(fill))
+	known, err := store.NewOrderIdentityStore(independentDB).LookupKnownOrder(ctx, account, result.OrderID, result.OrderRef.ExecID)
+	require.NoError(t, err)
+	require.True(t, known.ObservedFilledQuantity.Present)
+	require.True(t, known.ObservedFilledQuantity.Value.Equal(fill))
+
+	book := NewPositionBook(account, BindPositionStore(account, positions), BindLocalOrders(account, orderStore), dbOrdersReader{}, testRisk(), nil, zap.NewNop())
+	segment := book.Segment(robot.ID)
+	projected := segment.knownOrderToBrokerOrder(position, *known)
+	require.True(t, projected.FilledQuantity.Present)
+	require.True(t, projected.FilledQuantity.Value.Equal(fill), "recovery projection preserves exact optional decimal")
+	require.NoError(t, positions.MarkOpenRef(ctx, account, position.ID, result.OrderRef, time.Now().UTC()))
+	restarted := NewPositionBook(account, BindPositionStore(account, positions), BindLocalOrders(account, orderStore), dbOrdersReader{}, testRisk(), nil, zap.NewNop()).Segment(robot.ID)
+	require.NoError(t, restarted.RestorePositions(ctx, run.ID, account, testSymbol))
+	restored := restarted.GetPosition(testSymbol)
+	require.NotNil(t, restored)
+	require.Equal(t, position.ID, restored.ID)
 }
 
 // dbOrdersReader — ordersReader для PositionBook (восстановление, в этом тесте не используется): пустой.
@@ -144,7 +217,7 @@ func TestDB_AsyncWorker_OpenClosePersist(t *testing.T) {
 	require.NoError(t, book.ApplyOrderState(ctx, events.OrderStateEvent{
 		AccountID: "account-1", OrderID: ord[0].OrderID,
 		Comment: robot.ID + ":" + openPos.ID + ":BUY",
-		Status:  orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: openPos.Size.IntPart(),
+		Status:  orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: types.ObservedDecimal(*openPos.Size),
 	}))
 	require.Eventually(t, func() bool {
 		p, err := positions.GetOpenPositionsByRobot(ctx, "account-1", robot.ID)
@@ -170,7 +243,7 @@ func TestDB_AsyncWorker_OpenClosePersist(t *testing.T) {
 	require.NoError(t, book.ApplyOrderState(ctx, events.OrderStateEvent{
 		AccountID: "account-1", OrderID: *closing.CloseOrderID,
 		Comment: robot.ID + ":" + openPos.ID + ":" + closeSide,
-		Status:  orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: closing.Size.IntPart(),
+		Status:  orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: types.ObservedDecimal(*closing.Size),
 	}))
 	require.Eventually(t, func() bool {
 		p, err := positions.GetPositionByID(ctx, "account-1", openPos.ID)
@@ -293,7 +366,7 @@ func TestDB_LastDay_TradeFinalizedAfterRobotStop(t *testing.T) {
 	require.NoError(t, book.ApplyOrderState(ctx, events.OrderStateEvent{
 		AccountID: "account-1", OrderID: posOrders[0].OrderID,
 		Comment: robot.ID + ":" + openPos.ID + ":BUY",
-		Status:  orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: openPos.Size.IntPart(),
+		Status:  orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: types.ObservedDecimal(*openPos.Size),
 	}))
 	require.Eventually(t, func() bool {
 		p, err := positions.GetPositionByID(ctx, "account-1", openPos.ID)
@@ -326,7 +399,7 @@ func TestDB_LastDay_TradeFinalizedAfterRobotStop(t *testing.T) {
 	require.NoError(t, book.ApplyOrderState(ctx, events.OrderStateEvent{
 		AccountID: "account-1", OrderID: closeOrderID,
 		Comment: robot.ID + ":" + openPos.ID + ":" + opposite(closing.Side),
-		Status:  orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: closing.Size.IntPart(),
+		Status:  orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: types.ObservedDecimal(*closing.Size),
 	}))
 	require.Eventually(t, func() bool {
 		p, err := positions.GetPositionByID(ctx, "account-1", openPos.ID)
@@ -397,7 +470,7 @@ func TestDB_ForceClose_WritesSignalExitPrice(t *testing.T) {
 	require.NoError(t, book.ApplyOrderState(ctx, events.OrderStateEvent{
 		AccountID: "account-1", OrderID: posOrders[0].OrderID,
 		Comment: robot.ID + ":" + openPos.ID + ":BUY",
-		Status:  orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: openPos.Size.IntPart(),
+		Status:  orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: types.ObservedDecimal(*openPos.Size),
 	}))
 	require.Eventually(t, func() bool {
 		p, err := positions.GetPositionByID(ctx, "account-1", openPos.ID)

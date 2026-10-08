@@ -277,10 +277,14 @@ func (b *PositionBook) applyOrderState(ctx context.Context, ev events.OrderState
 	if err := b.localOrders.CheckLegacyPosition(ctx, p.ID); err != nil {
 		return false, err
 	}
-	filled := decimal.NewFromInt(ev.FilledQuantity)
+	var filled *decimal.Decimal
+	if ev.FilledQuantity.Present {
+		value := ev.FilledQuantity.Value
+		filled = &value
+	}
 	ref, err := b.localOrders.RecordEvidence(ctx, store.OrderEvidence{AccountID: b.accountID,
 		OrderID: ev.OrderID, RobotID: &att.robotID, PositionID: p.ID,
-		RunID: att.runID, Symbol: p.Symbol, Side: att.side, Filled: &filled})
+		RunID: att.runID, Symbol: p.Symbol, Side: att.side, Filled: filled})
 	if err != nil {
 		return false, errors.Wrap(err, "record order event identity")
 	}
@@ -463,8 +467,8 @@ func (s *bookSegment) applyOrderState(ctx context.Context, ev events.OrderStateE
 	// стрима/GetOrders, персистится в finam_orders монотонно (UpdateOrderFilledQuantity идемпотентен,
 	// пишет только при росте; десятичный, t-34 §10) — остаток позиции (openFilled − ΣcloseFilled)
 	// вычислим из заявок без потери дроби.
-	if ev.FilledQuantity > 0 {
-		if err := s.book.localOrders.UpdateOrderFilledQuantity(ctx, ev.OrderID, "", decimal.NewFromInt(ev.FilledQuantity)); err != nil {
+	if ev.FilledQuantity.Present {
+		if err := s.book.localOrders.UpdateOrderFilledQuantity(ctx, ev.OrderID, "", ev.FilledQuantity.Value); err != nil {
 			return errors.Wrapf(err, "failed to write filled quantity for order %s", ev.OrderID)
 		}
 	}
@@ -494,7 +498,7 @@ func (s *bookSegment) applyOrderState(ctx context.Context, ev events.OrderStateE
 		// закрытие в процессе — closing held (no-op). Регресса нет.
 		// t-32 task-5.3: открывающий PARTIALLY_FILLED с fill>0 — позиция реально (частично) открыта
 		// (AC-HAPPY-RESTORE.6): opening→open с фактич. fill, иначе «застревает» в opening.
-		if p.Status == store.PositionStatusOpening && ev.FilledQuantity > 0 {
+		if p.Status == store.PositionStatusOpening && ev.FilledQuantity.Present && ev.FilledQuantity.Value.Sign() > 0 {
 			return s.applyOpenFilled(ctx, p, ev, positionID, ref)
 		}
 		if p.Status == store.PositionStatusOpen || p.Status == store.PositionStatusOpening ||

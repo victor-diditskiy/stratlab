@@ -26,6 +26,7 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/executor"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/order_management"
+	"github.com/victor-diditskiy/finam-downloader/internal/types"
 )
 
 // e2ePlacer — фейк брокера для e2e: мгновенный FILLED, УНИКАЛЬНЫЙ order_id по стороне заявки (в отличие от
@@ -128,7 +129,7 @@ func TestE2E_TradeLens_FullFlow(t *testing.T) {
 	// Подтверждение открытия СТРИМОМ заявок (single-author, AC-HAPPY.1): открывающая заявка FILLED → open.
 	require.NoError(t, book.ApplyOrderState(ctx, events.OrderStateEvent{
 		AccountID: "account-1", OrderID: openOrderID, Comment: label,
-		Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: openPos.Size.IntPart(),
+		Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: types.ObservedDecimal(*openPos.Size),
 	}))
 	require.Eventually(t, func() bool {
 		p, err := positions.GetPositionByID(ctx, "account-1", openPos.ID)
@@ -166,7 +167,7 @@ func TestE2E_TradeLens_FullFlow(t *testing.T) {
 	closeSide := opposite(closing.Side)
 	require.NoError(t, book.ApplyOrderState(ctx, events.OrderStateEvent{
 		AccountID: "account-1", OrderID: closeOrderID, Comment: robot.ID + ":" + openPos.ID + ":" + closeSide,
-		Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: closing.Size.IntPart(),
+		Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: types.ObservedDecimal(*closing.Size),
 	}))
 	var closedPos *store.FinamPosition
 	require.Eventually(t, func() bool {

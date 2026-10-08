@@ -60,9 +60,9 @@ type positionStore interface {
 }
 
 // localOrders — чтение/запись ЛОКАЛЬНЫХ заявок позиции (finam_orders). Реализуется *store.OrderStore.
-// Чтение — для корнер-кейса восстановления draft (26a-viii) и order-level recovery;
+// Чтение — для корнер-кейса восстановления draft (26a-viii) и расчёта остатка (closeSizeOfLocked);
 // WriteThroughFill — монотонный write-through исполненного объёма заявки со стрима/GetOrders
-// (t-32); позиционные агрегаты определяются Trade ledger, close sizing — отдельным контрактом T-76.
+// (t-32, треб. 15, AC-EDGE-STREAM.2): остаток позиции = filled(открывающей) − Σfilled(закрывающих).
 type localOrders interface {
 	LookupKnownOrder(context.Context, string, string) (*store.KnownOrder, error)
 	ListKnownOrders(context.Context, string) ([]store.KnownOrder, error)
@@ -72,10 +72,9 @@ type localOrders interface {
 	// UpdateOrderFilledQuantity — монотонный write-through исполненного объёма заявки; filled —
 	// ДЕСЯТИЧНЫЙ (t-34 §10, дробные лоты).
 	UpdateOrderFilledQuantity(ctx context.Context, orderID, execID string, filled decimal.Decimal) error
-	// GetOrderByID возвращает строку заявки из finam_orders по ОДНОМУ ИЗ двух биржевых id события
-	// (OrderId/ExecId; nil при отсутствии) — фолбэк атрибуции события стрима при пустой comment-метке
-	// (t-42, баг №2: брокер отдаёт id заявки несимметрично, поэтому матч по обоим; executor пишет
-	// robot_id/position_id/side при создании заявки, связь ордер↔позиция восстанавливается из БД).
+	// GetOrderByID — legacy lookup в локальной записи по переданным идентификаторам; ExecID допустим
+	// только в том source scope, где он был получен. Order stream/recovery attribution использует
+	// canonical OrderID/OrderIdentityID и не передаёт сюда source-scoped ExecID.
 	GetOrderByID(ctx context.Context, orderID, execID string) (*store.FinamOrder, error)
 }
 
@@ -322,7 +321,7 @@ type BrokerOrder struct {
 	Status         orders.OrderStatus    // статус заявки из OrderState.Status
 	TransactAt     time.Time             // метка времени заявки (26a-iii: opened_at при наличии)
 	AcceptAt       time.Time             // метка принятия заявки (fallback opened_at)
-	FilledQuantity types.OptionalDecimal // точное optional observation cumulative fill заявки
+	FilledQuantity types.OptionalDecimal // exact optional cumulative fill observation
 }
 
 // pendingEntry — запись in-flight гейта pending[symbol] (решение [D], треб. 10).

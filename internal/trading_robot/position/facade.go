@@ -306,6 +306,9 @@ func (f *RobotPositionFacade) applyPlaceResult(ctx context.Context, sig *events.
 		// Дубль RequestID (AC-RACE.1): результат уже применён ранее (Executor-дедуп) — обрабатывать нечего.
 		return nil
 	}
+	if result.QuantityFailure != nil {
+		return errors.Wrapf(result.QuantityFailure, "invalid quantity in Place response for request %s; placement outcome must be resolved", result.RequestID)
+	}
 	if !result.Success && result.Critical {
 		f.logger.Error("CRITICAL placed order not persisted",
 			zap.String("request_id", result.RequestID.String()), zap.String("symbol", sig.Symbol))
@@ -349,6 +352,9 @@ func (f *RobotPositionFacade) placeCloseWithRetry(ctx context.Context, sig *even
 		if result == nil {
 			// Дубль RequestID (AC-RACE.1): результат уже применён ранее — обрабатывать нечего.
 			return nil
+		}
+		if result.QuantityFailure != nil {
+			return errors.Wrapf(result.QuantityFailure, "invalid quantity in Place response for request %s; placement outcome must be resolved", result.RequestID)
 		}
 		if !result.Success && result.Critical {
 			// Ордер у брокера, но не в БД — распределённая неоднозначность. НЕ retry (AC-ERR.2).

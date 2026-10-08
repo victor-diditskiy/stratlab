@@ -114,13 +114,14 @@ func (r *ExecutionRequest) Topic() string { return TopicExecutionRequest }
 // draft→failed без остановки. Фасад при Success == false && Critical эскалирует робота per-робот.
 type ExecutionResult struct {
 	EventBase
-	RequestID      uuid.UUID
-	OrderID        string
-	OrderRef       types.OrderRef
-	Success        bool
-	Critical       bool
-	FilledQuantity int64
-	Reason         string
+	RequestID       uuid.UUID
+	OrderID         string
+	OrderRef        types.OrderRef
+	Success         bool
+	Critical        bool
+	FilledQuantity  types.OptionalDecimal
+	QuantityFailure *types.QuantityFailure
+	Reason          string
 }
 
 // Topic возвращает топик результата исполнения.
@@ -149,14 +150,15 @@ func (p *PositionEvent) Topic() string { return TopicPositionUpdated }
 // (AC-HAPPY-STREAM.3). FilledQuantity — авторитет объёма открытия/частичного закрытия
 // (AC-EDGE-CLOSE.1): по событию открывающей заявки (settled fill>0) ставится open.
 type OrderStateEvent struct {
-	AccountID      string             // счёт, к которому относится заявка (контекст подписки)
-	OrderID        string             // биржевой id заявки
-	ExecID         string             // альтернативный биржевой id (исполнение); связка OrderId/ExecId (t-42, баг №2)
-	Comment        string             // метка robotID:positionID:side (12g)
-	Status         orders.OrderStatus // фактический статус заявки у брокера
-	FilledQuantity int64              // исполненный объём заявки из OrderState.ExecutedQuantity
-	TransactAt     time.Time          // время выставления
-	AcceptAt       time.Time          // время принятия (fallback метки)
+	AccountID       string                 // счёт, к которому относится заявка (контекст подписки)
+	OrderID         string                 // биржевой id заявки
+	ExecID          string                 // альтернативный биржевой id (исполнение); связка OrderId/ExecId (t-42, баг №2)
+	Comment         string                 // метка robotID:positionID:side (12g)
+	Status          orders.OrderStatus     // фактический статус заявки у брокера
+	FilledQuantity  types.OptionalDecimal  // точное optional-наблюдение из OrderState.ExecutedQuantity
+	QuantityFailure *types.QuantityFailure // отдельный transport failure; handler не применяет как обычный order event
+	TransactAt      time.Time              // время выставления
+	AcceptAt        time.Time              // время принятия (fallback метки)
 }
 
 // AccountOrderSubscriber — подписчик событий заявок счёта (аналог RealtimePriceSubscriber цен; t-32,

@@ -22,7 +22,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 	"gopkg.in/yaml.v3"
 
-	"github.com/shopspring/decimal"
 	"github.com/victor-diditskiy/finam-downloader/internal/account_stream"
 	"github.com/victor-diditskiy/finam-downloader/internal/config"
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
@@ -419,6 +418,18 @@ func BuildRobotProcessWithDependencies(ctx context.Context, cfg *RobotProcessCon
 	orderStreamProvider.SetLogger(logger)
 	orderStreamProvider.SetOrderStreamMetrics(orderStreamMetrics) // t-32, AC-HAPPY-STREAM.9
 	orderStreamHandler := order_stream.NewOrderStreamHandler(book, logger)
+	orderStreamHandler.SetOnQuantityFailure(func(_ context.Context, failure *types.QuantityFailure) {
+		logger.Error("CRITICAL invalid live order quantity; stopping process",
+			zap.String("account", failure.AccountID), zap.String("source", failure.Source),
+			zap.String("order_id", failure.OrderID), zap.String("exec_id", failure.ExecID),
+			zap.String("reason", failure.Reason))
+		if proc == nil || proc.StopCancel == nil {
+			logger.Error("fatal live order quantity receiver has no process StopCancel",
+				zap.String("account", failure.AccountID))
+			return
+		}
+		proc.StopCancel()
+	})
 	orderStreamProvider.SetOrderHandler(orderStreamHandler)
 	// Process-level Start: подъём стрима счёта на жизнь процесса. onLost — единый process-wide колбэк
 	// потери потока (AC-ERR-STREAM.1): ре-арм гейтов reconciled ВСЕХ роботов счёта + GetOrders-сверка
@@ -899,13 +910,21 @@ func (b brokerOrderReader) GetOrders(ctx context.Context, accountID string) ([]p
 		if st.Order != nil {
 			bo.Comment = st.Order.Comment // метка robotID:positionID:side (12g)
 		}
-		// t-32 (разд. 4, треб. 15): исполненный объём заявки из OrderState.ExecutedQuantity — авторитет
-		// остатка после частичного закрытия (write-through) и fallback GetOrders.
-		if v := st.ExecutedQuantity; v != nil && v.GetValue() != "" {
-			if d, err := decimal.NewFromString(v.GetValue()); err == nil {
-				bo.FilledQuantity = d.IntPart()
-			}
+		var raw *string
+		if v := st.GetExecutedQuantity(); v != nil {
+			value := v.GetValue()
+			raw = &value
 		}
+		filled, err := types.ParseOptionalQuantity(raw, accountID, "get_orders", true)
+		if err != nil {
+			var failure *types.QuantityFailure
+			if errors.As(err, &failure) {
+				failure.OrderID = st.GetOrderId()
+				failure.ExecID = st.GetExecId()
+			}
+			return nil, errors.Wrap(err, "invalid filled quantity in GetOrders snapshot")
+		}
+		bo.FilledQuantity = filled
 		out = append(out, bo)
 	}
 	return out, nil

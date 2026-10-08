@@ -1090,7 +1090,7 @@ func t63R14FinishOrder(t *testing.T, a *t63R14Assembly, index int, tradeSize ...
 	}, 3*time.Second, time.Millisecond, "response не materialized до stream event")
 	call = a.broker.fill(index)
 	select {
-	case a.feeds.orders.events <- &events.OrderStateEvent{AccountID: call.Account, OrderID: call.OrderID, ExecID: call.ExecID, Comment: call.Comment, Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: call.Size.IntPart()}:
+	case a.feeds.orders.events <- &events.OrderStateEvent{AccountID: call.Account, OrderID: call.OrderID, ExecID: call.ExecID, Comment: call.Comment, Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: types.ObservedDecimal(call.Size)}:
 	case <-time.After(time.Second):
 		t.Fatal("order feed не читает")
 	}

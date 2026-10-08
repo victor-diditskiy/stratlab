@@ -28,8 +28,14 @@ type OrderApplier interface {
 // events.AccountOrderSubscriber; подписывается на OrderStreamProvider. Получает OrderStateEvent
 // из очереди подписчика (single-writer-воркер провайдера) и маршрутизирует в ядро книги.
 type OrderStreamHandler struct {
-	applier OrderApplier
-	logger  *zap.Logger
+	applier           OrderApplier
+	logger            *zap.Logger
+	onQuantityFailure func(context.Context, *types.QuantityFailure)
+}
+
+// SetOnQuantityFailure устанавливает process-level приёмник validation failure до старта стрима.
+func (h *OrderStreamHandler) SetOnQuantityFailure(handler func(context.Context, *types.QuantityFailure)) {
+	h.onQuantityFailure = handler
 }
 
 // NewOrderStreamHandler создаёт обработчик стрима заявок поверх ядра-applier (прод: *position.PositionBook;
@@ -49,13 +55,27 @@ func (h *OrderStreamHandler) SendOrderState(ctx context.Context, ev *events.Orde
 		h.logger.Debug("order stream: nil event ignored")
 		return
 	}
+	if ev.QuantityFailure != nil {
+		if h.onQuantityFailure != nil {
+			h.onQuantityFailure(ctx, ev.QuantityFailure)
+		} else {
+			h.logger.Error("order stream: invalid filled quantity has no production receiver",
+				zap.String("account", ev.QuantityFailure.AccountID),
+				zap.String("source", ev.QuantityFailure.Source),
+				zap.String("order_id", ev.QuantityFailure.OrderID),
+				zap.String("exec_id", ev.QuantityFailure.ExecID),
+				zap.String("reason", ev.QuantityFailure.Reason))
+		}
+		return
+	}
 	if err := h.applier.ApplyOrderState(ctx, *ev); err != nil {
 		fields := []zap.Field{
 			zap.String("event_source", "order_stream"),
 			zap.String("account_id", ev.AccountID),
 			zap.String("order_id", ev.OrderID), zap.String("exec_id", ev.ExecID),
 			zap.String("comment", ev.Comment), zap.String("broker_status", ev.Status.String()),
-			zap.Int64("filled_quantity", ev.FilledQuantity),
+			zap.String("filled_quantity", ev.FilledQuantity.Value.String()),
+			zap.Bool("filled_quantity_present", ev.FilledQuantity.Present),
 			zap.Time("transact_at", ev.TransactAt), zap.Time("accept_at", ev.AcceptAt),
 		}
 		var identityErr *types.IdentityError

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
+	"github.com/victor-diditskiy/finam-downloader/internal/types"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	orders_service "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/orders"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	decimalpb "google.golang.org/genproto/googleapis/type/decimal"
 )
 
 // TestConvertOrderState_CarriesOrderIDAndRawOperationExecID проверяет, что конвертер сохраняет OrderId
@@ -30,6 +32,28 @@ func TestConvertOrderState_CarriesOrderIDAndRawOperationExecID(t *testing.T) {
 	require.NotNil(t, ev2)
 	assert.Equal(t, "order-2", ev2.OrderID)
 	assert.Empty(t, ev2.ExecID)
+}
+
+func TestT58LiveInvalidFilledQuantityEmitsTypedFailureOnly(t *testing.T) {
+	for _, value := range []string{"malformed", "-0.5", "1e131072"} {
+		t.Run(value, func(t *testing.T) {
+			out := make(chan *events.OrderStateEvent, 1)
+			callback := NewRealOrderStreaming(nil, zap.NewNop()).eventCallback(context.Background(), "account-a", out)
+			callback(&orders_service.OrderState{OrderId: "order-a", ExecId: "exec-a",
+				ExecutedQuantity: &decimalpb.Decimal{Value: value}})
+
+			require.Len(t, out, 1)
+			event := <-out
+			require.NotNil(t, event.QuantityFailure)
+			require.False(t, event.FilledQuantity.Present)
+			require.Equal(t, "account-a", event.QuantityFailure.AccountID)
+			require.Equal(t, "live_order_stream", event.QuantityFailure.Source)
+			require.Equal(t, "order-a", event.QuantityFailure.OrderID)
+			require.Equal(t, "exec-a", event.QuantityFailure.ExecID)
+			var failure *types.QuantityFailure
+			require.ErrorAs(t, event.QuantityFailure, &failure)
+		})
+	}
 }
 
 func TestT63OrderPayloadScope(t *testing.T) {

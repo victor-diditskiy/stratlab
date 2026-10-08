@@ -24,7 +24,7 @@ func orderEvent(positionID, side string, status orders.OrderStatus, filled int64
 		OrderID:        "o-x",
 		Comment:        "robot-1:" + positionID + ":" + side,
 		Status:         status,
-		FilledQuantity: filled,
+		FilledQuantity: observedFillInt(filled),
 	}
 }
 
@@ -284,7 +284,7 @@ func TestApplyOrderState_UnknownRobotCreatesSegmentForRealPosition(t *testing.T)
 		Comment:        "robot-1:" + p.ID + ":BUY",
 		OrderID:        "o-1",
 		Status:         orders.OrderStatus_ORDER_STATUS_FILLED,
-		FilledQuantity: 2,
+		FilledQuantity: observedFillInt(2),
 	}
 	require.NoError(t, book.ApplyOrderState(ctx, ev))
 	applied, err := book.ApplyOrderStateForCatchUp(ctx, ev)
@@ -308,7 +308,7 @@ func TestApplyOrderState_UnknownRobotIgnoredForMissingPosition(t *testing.T) {
 		Comment:        "robot-1:pos-missing:BUY",
 		OrderID:        "o-1",
 		Status:         orders.OrderStatus_ORDER_STATUS_FILLED,
-		FilledQuantity: 2,
+		FilledQuantity: observedFillInt(2),
 	}
 	require.NoError(t, book.ApplyOrderState(ctx, ev))
 	applied, err := book.ApplyOrderStateForCatchUp(ctx, ev)
@@ -339,7 +339,7 @@ func TestApplyOrderState_UnknownRobotIgnoredForForeignRobot(t *testing.T) {
 		Comment:        "robot-1:" + p.ID + ":BUY", // метка от другого робота
 		OrderID:        "o-1",
 		Status:         orders.OrderStatus_ORDER_STATUS_FILLED,
-		FilledQuantity: 2,
+		FilledQuantity: observedFillInt(2),
 	}
 	err := book.ApplyOrderState(ctx, ev)
 	require.ErrorIs(t, err, types.ErrIdentityConflict)
@@ -383,7 +383,7 @@ func TestApplyOrderState_RaceSegmentPrecreatedByFacade(t *testing.T) {
 		Comment:        "robot-1:" + p.ID + ":BUY",
 		OrderID:        "o-1",
 		Status:         orders.OrderStatus_ORDER_STATUS_FILLED,
-		FilledQuantity: 2,
+		FilledQuantity: observedFillInt(2),
 	}
 	require.NoError(t, book.ApplyOrderState(ctx, ev))
 	require.NoError(t, book.ApplyOrderState(ctx, ev)) // повторное применение (реплей/stale)

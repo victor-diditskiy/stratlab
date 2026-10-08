@@ -207,12 +207,29 @@ func (e *Executor) place(ctx context.Context, req *events.ExecutionRequest, metr
 			Reason:    err.Error(),
 		}, nil
 	}
+	filled, quantityErr := quantityFromOrderState(state, req.AccountID, "place_response", true)
+	if quantityErr != nil {
+		metrics.ExecutionFailed(req.RobotID, req.Symbol)
+		var failure *types.QuantityFailure
+		if errors.As(quantityErr, &failure) {
+			failure.RequestID = req.RequestID.String()
+			if state != nil {
+				failure.OrderID = state.GetOrderId()
+				failure.ExecID = state.GetExecId()
+			}
+		}
+		e.logger.Error("order placement returned invalid filled quantity",
+			zap.String("account", req.AccountID), zap.String("request_id", req.RequestID.String()),
+			zap.String("source", "place_response"), zap.Error(quantityErr))
+		return &events.ExecutionResult{RequestID: req.RequestID, Success: false,
+			QuantityFailure: failure, Reason: quantityErr.Error()}, nil
+	}
 
 	// (3) Вне лока — персист заявки (12b/12f): position_id из ExecutionRequest — атомарно с заявкой.
 	// Персист КРИТИЧЕН (AC-ERR.7): success возвращается только если строка заявки сохранена. Ордер
 	// уже размещён у брокера, но при сбое сохранения продолжение торговли с рассинхронизацией
 	// (ордер без записи в finam_orders) недопустимо — немедленный Critical-исход.
-	ref, err := e.persistOrder(ctx, req, order, state)
+	ref, err := e.persistOrder(ctx, req, order, state, filled)
 	if err != nil {
 		metrics.ExecutionFailed(req.RobotID, req.Symbol)
 		// K1/AC-ERR.6/7: ордер размещён у брокера, но заявка НЕ сохранена — КРИТИЧЕСКИЙ сбой
@@ -242,30 +259,31 @@ func (e *Executor) place(ctx context.Context, req *events.ExecutionRequest, metr
 		OrderID:        ref.OrderID,
 		OrderRef:       ref,
 		Success:        true,
-		FilledQuantity: gdecToInt64(state.ExecutedQuantity),
+		FilledQuantity: filled,
 	}, nil
 }
 
 // persistOrder сохраняет заявку в finam_orders по данным Order/OrderState и ExecutionRequest.
 // Возвращает ошибку при сбое CreateOrder (критично — см. Place/AC-ERR.7).
-func (e *Executor) persistOrder(ctx context.Context, req *events.ExecutionRequest, order *orders.Order, state *orders.OrderState) (types.OrderRef, error) {
+func (e *Executor) persistOrder(ctx context.Context, req *events.ExecutionRequest, order *orders.Order, state *orders.OrderState, filled types.OptionalDecimal) (types.OrderRef, error) {
 	if order == nil || state == nil || (state.OrderId == "" && state.ExecId == "") {
 		return types.OrderRef{}, &types.IdentityError{Kind: types.ErrInvalidIdentity, Reason: "broker response has no OrderId or ExecId"}
 	}
 	status := ordersStatusString(state)
 	o := &store.FinamOrder{
-		AccountID:      req.AccountID,
-		OrderID:        state.OrderId,
-		ExecID:         state.ExecId, // связка OrderId/ExecId (t-42, баг №2): атрибуция по любому ключу
-		RobotID:        strPtr(req.RobotID),
-		RunID:          strPtr(req.RunID),
-		PositionID:     req.PositionID,
-		Side:           sideString(req.Side),
-		Symbol:         req.Symbol,
-		Status:         &status,
-		Quantity:       gdecToDecimal(order.Quantity),
-		FilledQuantity: gdecToDecimal(state.ExecutedQuantity),
-		TransactAt:     tsToTimePtr(state.TransactAt),
+		AccountID:             req.AccountID,
+		OrderID:               state.OrderId,
+		ExecID:                state.ExecId, // связка OrderId/ExecId (t-42, баг №2): атрибуция по любому ключу
+		RobotID:               strPtr(req.RobotID),
+		RunID:                 strPtr(req.RunID),
+		PositionID:            req.PositionID,
+		Side:                  sideString(req.Side),
+		Symbol:                req.Symbol,
+		Status:                &status,
+		Quantity:              gdecToDecimal(order.Quantity),
+		FilledQuantity:        filled.Value,
+		FilledQuantityPresent: filled.Present,
+		TransactAt:            tsToTimePtr(state.TransactAt),
 	}
 	ref, _, err := e.orders.CreateOrderRef(ctx, req.AccountID, o)
 	if err != nil {
@@ -336,15 +354,10 @@ func gdecToDecimal(d *decimalpb.Decimal) decimal.Decimal {
 	return dec
 }
 
-// gdecToInt64 конвертирует google-type decimal (строка value) в int64 (ДЕС.часть отбрасывается).
-// Используется для ExecutionResult.FilledQuantity (int64-протокол результата размещения).
-func gdecToInt64(d *decimalpb.Decimal) int64 {
-	if d == nil || d.Value == "" {
-		return 0
+func quantityFromOrderState(state *orders.OrderState, accountID, source string, responseReceived bool) (types.OptionalDecimal, error) {
+	if state == nil || state.GetExecutedQuantity() == nil {
+		return types.ParseOptionalQuantity(nil, accountID, source, responseReceived)
 	}
-	dec, err := decimal.NewFromString(d.Value)
-	if err != nil {
-		return 0
-	}
-	return dec.IntPart()
+	raw := state.GetExecutedQuantity().GetValue()
+	return types.ParseOptionalQuantity(&raw, accountID, source, responseReceived)
 }

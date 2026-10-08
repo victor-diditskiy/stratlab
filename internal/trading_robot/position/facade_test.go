@@ -95,15 +95,16 @@ func (m *fakeMetrics) publishedCount() int {
 // Для близ-retry (t-43, T-3) — счётчики «первые N вызовов»: rejectN (отказ брокера), criticalN (критический),
 // failN (инфра-ошибка через fail); после их исчерпания — success. Place и PlaceRetry считают одни call'ы.
 type fakeExecutor struct {
-	mu        sync.Mutex
-	success   bool
-	critical  bool  // если true — каждый вызов критический (existing)
-	reject    bool  // если true — каждый вызов отказ (existing)
-	fail      error // если != nil — каждый вызов инфра-ошибка (existing)
-	rejectN   int   // первые N вызовов → отказ (retriable), далее success (t-43 retry)
-	criticalN int   // первые N вызовов → критический, далее success
-	failN     int   // первые N вызовов → инфра-ошибка (x.fail), далее success
-	calls     int
+	mu              sync.Mutex
+	success         bool
+	critical        bool  // если true — каждый вызов критический (existing)
+	reject          bool  // если true — каждый вызов отказ (existing)
+	fail            error // если != nil — каждый вызов инфра-ошибка (existing)
+	rejectN         int   // первые N вызовов → отказ (retriable), далее success (t-43 retry)
+	criticalN       int   // первые N вызовов → критический, далее success
+	failN           int   // первые N вызовов → инфра-ошибка (x.fail), далее success
+	quantityFailure *types.QuantityFailure
+	calls           int
 }
 
 func newSuccessExecutor() *fakeExecutor { return &fakeExecutor{success: true} }
@@ -120,6 +121,9 @@ func (x *fakeExecutor) outcome(req *events.ExecutionRequest) (*events.ExecutionR
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	x.calls++
+	if x.quantityFailure != nil {
+		return &events.ExecutionResult{RequestID: req.RequestID, QuantityFailure: x.quantityFailure}, nil
+	}
 
 	// Инфра-ошибка: первые failN вызовов (retriable) — либо постоянный fail при незаданных счётчиках (existing).
 	if x.fail != nil {
@@ -444,6 +448,27 @@ func TestFacade_CloseCriticalNotRetried(t *testing.T) {
 	}, time.Second, time.Millisecond, "Critical → эскалация без retry")
 
 	require.Equal(t, 1, execCalls(ex), "при !Success && Critical retry не запускается (1 вызов)")
+}
+
+func TestT58CloseQuantityFailureDoesNotRetry(t *testing.T) {
+	bus, f, _, _, ex := newTestFacade(t, "robot-a")
+	requestID := uuid.New()
+	ex.quantityFailure = &types.QuantityFailure{AccountID: "acc-1", Source: "place_response", RequestID: requestID.String(), ResponseReceived: true}
+	var mu sync.Mutex
+	var fatal error
+	f.SetFatalHandler(func(err error) { mu.Lock(); fatal = err; mu.Unlock() })
+	require.NoError(t, f.Start())
+	open := openHeldPosition(t, f.seg)
+	f.seg.markReconciled(testSymbol)
+	require.NoError(t, bus.Publish(context.Background(), robotCloseSignal("robot-a", open.ID, testSymbol, requestID)))
+	require.Eventually(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return fatal != nil
+	}, time.Second, time.Millisecond)
+	require.Equal(t, 1, execCalls(ex), "typed quantity failure must bypass PlaceRetry")
+	require.ErrorContains(t, fatal, ex.quantityFailure.RequestID)
+	require.ErrorIs(t, fatal, ex.quantityFailure)
 }
 
 // TestFacade_CloseRetry_WarnLogOnRetry — AC-EDGE.8 (t-43, T-3.4): при retriable-попытке пишется лог Warn

@@ -181,7 +181,45 @@ func TestExecutor_PlacesOrderAndPersists(t *testing.T) {
 	assert.True(t, res.Success)
 	assert.Equal(t, "o1", res.OrderID)
 	assert.Equal(t, req.RequestID, res.RequestID)
-	assert.Equal(t, int64(2), res.FilledQuantity)
+	assert.True(t, res.FilledQuantity.Present)
+	assert.True(t, res.FilledQuantity.Value.Equal(decimal.NewFromInt(2)))
+}
+
+func TestT58PlaceQuantityFailureDoesNotPersistOrder(t *testing.T) {
+	for _, value := range []string{"-0.25", "malformed", "1e131072"} {
+		t.Run(value, func(t *testing.T) {
+			placer := &fakePlacer{accountID: "account-1", order: buyOrder(1), state: filledState("quantity-O", 1)}
+			placer.state.ExecutedQuantity = &decimalpb.Decimal{Value: value}
+			ord := &fakeOrders{}
+			request := executionRequest(uuid.New())
+
+			result, err := newTestExecutor(placer, ord).Place(context.Background(), request)
+			require.NoError(t, err)
+			require.NotNil(t, result)
+			require.False(t, result.Success)
+			require.NotNil(t, result.QuantityFailure)
+			require.Empty(t, ord.records(), "validation failure must happen before persistence")
+			require.Equal(t, request.RequestID, result.RequestID)
+			require.Equal(t, request.RequestID.String(), result.QuantityFailure.RequestID)
+			require.Equal(t, request.AccountID, result.QuantityFailure.AccountID)
+			require.Equal(t, "place_response", result.QuantityFailure.Source)
+			require.True(t, result.QuantityFailure.ResponseReceived)
+			require.Equal(t, "quantity-O", result.QuantityFailure.OrderID)
+		})
+	}
+}
+
+func TestT58PlacePreservesFractionalFilledQuantity(t *testing.T) {
+	placer := &fakePlacer{accountID: "account-1", order: buyOrder(1), state: filledState("fractional-O", 1)}
+	placer.state.ExecutedQuantity = &decimalpb.Decimal{Value: "0.1234567"}
+	ord := &fakeOrders{}
+
+	result, err := newTestExecutor(placer, ord).Place(context.Background(), executionRequest(uuid.New()))
+	require.NoError(t, err)
+	require.True(t, result.Success)
+	require.True(t, result.FilledQuantity.Present)
+	require.True(t, result.FilledQuantity.Value.Equal(decimal.RequireFromString("0.1234567")))
+	require.True(t, ord.records()[0].FilledQuantity.Equal(decimal.RequireFromString("0.1234567")))
 }
 
 // TestExecutor_PlaceFailureOnPlaceOrderError покрывает AC-ERR.1: сбой размещения → result

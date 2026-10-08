@@ -62,6 +62,19 @@ func TestHandler_NilEventIgnored(t *testing.T) {
 	require.Equal(t, 0, app.count())
 }
 
+func TestT58HandlerRoutesQuantityFailureWithoutApplyingOrderEvent(t *testing.T) {
+	app := &fakeApplier{}
+	h := NewOrderStreamHandler(app, zap.NewNop())
+	var got *types.QuantityFailure
+	h.SetOnQuantityFailure(func(_ context.Context, failure *types.QuantityFailure) { got = failure })
+	failure := &types.QuantityFailure{AccountID: "account-a", Source: "live_order_stream", OrderID: "order-a", Reason: "malformed decimal"}
+
+	h.SendOrderState(context.Background(), &events.OrderStateEvent{AccountID: "account-a", OrderID: "order-a", QuantityFailure: failure})
+
+	require.Same(t, failure, got)
+	require.Zero(t, app.count(), "invalid quantity must not reach PositionBook as ordinary order state")
+}
+
 // TestHandler_ApplierErrorLoggedNotPanic — критический сбой ядра логируется, handler продолжает
 // обрабатывать последующие события (не роняет поток подписчика).
 func TestHandler_ApplierErrorLoggedNotPanic(t *testing.T) {
