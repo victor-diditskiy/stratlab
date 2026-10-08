@@ -44,6 +44,113 @@ func newBenchPositionStore() *benchPositionStore {
 	return &benchPositionStore{pos: map[string]*store.FinamPosition{}}
 }
 
+func (s *benchPositionStore) ApplyPositionCommitted(ctx context.Context, command store.PositionTransitionCommand) (store.PositionTransitionResult, error) {
+	if _, ok := store.GetTx(ctx); ok {
+		return store.PositionTransitionResult{}, store.ErrPositionAmbientTransaction
+	}
+	p := s.pos[command.PositionID]
+	if p == nil {
+		return store.PositionTransitionResult{}, store.ErrPositionNotFound
+	}
+	if command.RobotID != "" && command.RobotID != p.RobotID {
+		return store.PositionTransitionResult{}, fmt.Errorf("bench position owner mismatch")
+	}
+	checkEvidence := func(close bool, ref *types.OrderRef) bool {
+		identity, orderID := p.OpenOrderIdentityID, p.OpenOrderID
+		if close {
+			identity, orderID = p.CloseOrderIdentityID, p.CloseOrderID
+		}
+		if ref == nil {
+			return identity == nil && orderID == nil
+		}
+		if identity == nil || *identity != ref.IdentityID {
+			return false
+		}
+		if ref.OrderID == "" {
+			return orderID == nil
+		}
+		return orderID != nil && *orderID == ref.OrderID
+	}
+	setEvidence := func(close bool, ref *types.OrderRef) {
+		identity, orderID := (*uuid.UUID)(nil), (*string)(nil)
+		if ref != nil {
+			id, oid := ref.IdentityID, ref.OrderID
+			identity = &id
+			if oid != "" {
+				orderID = &oid
+			}
+		}
+		if close {
+			p.CloseOrderIdentityID, p.CloseOrderID = identity, orderID
+		} else {
+			p.OpenOrderIdentityID, p.OpenOrderID = identity, orderID
+		}
+	}
+	changed := true
+	switch command.Operation {
+	case store.PositionTransitionMarkOpening:
+		if p.Status != store.PositionStatusDraft {
+			if p.Status != store.PositionStatusOpening || !checkEvidence(false, command.OrderRef) {
+				return store.PositionTransitionResult{}, store.ErrPositionTransitionConflict
+			}
+			changed = false
+		}
+		p.Status = store.PositionStatusOpening
+		setEvidence(false, command.OrderRef)
+	case store.PositionTransitionAcceptOpen:
+		if p.Status != store.PositionStatusOpening && p.Status != store.PositionStatusOpen {
+			return store.PositionTransitionResult{}, store.ErrPositionInvalidTransition
+		}
+		if checkEvidence(false, command.OrderRef) {
+			changed = false
+		} else if p.Status == store.PositionStatusOpening && p.OpenOrderID == nil && p.OpenOrderIdentityID == nil {
+			setEvidence(false, command.OrderRef)
+		} else {
+			return store.PositionTransitionResult{}, store.ErrPositionTransitionConflict
+		}
+	case store.PositionTransitionMarkOpen:
+		p.Status, p.OpenedAt = store.PositionStatusOpen, command.At
+		setEvidence(false, command.OrderRef)
+	case store.PositionTransitionBindOpen, store.PositionTransitionBindClose:
+		closeRef := command.Operation == store.PositionTransitionBindClose
+		if checkEvidence(closeRef, command.OrderRef) {
+			changed = false
+		} else if closeRef && p.CloseOrderIdentityID == nil && p.CloseOrderID == nil {
+			setEvidence(true, command.OrderRef)
+		} else if !closeRef && p.OpenOrderIdentityID == nil && p.OpenOrderID == nil {
+			setEvidence(false, command.OrderRef)
+		} else {
+			return store.PositionTransitionResult{}, store.ErrPositionTransitionConflict
+		}
+	case store.PositionTransitionMarkFailed:
+		p.Status = store.PositionStatusFailed
+		setEvidence(false, command.OrderRef)
+	case store.PositionTransitionMarkClosing:
+		p.Status = store.PositionStatusClosing
+		setEvidence(true, command.OrderRef)
+	case store.PositionTransitionClose:
+		p.Status, p.ClosedAt = store.PositionStatusClosed, &command.At
+		setEvidence(true, command.OrderRef)
+	case store.PositionTransitionRevertClosing:
+		if p.Status != store.PositionStatusClosing || !checkEvidence(true, command.ExpectedOrderRef) {
+			return store.PositionTransitionResult{}, store.ErrPositionTransitionConflict
+		}
+		p.Status = store.PositionStatusOpen
+		setEvidence(true, nil)
+	default:
+		return store.PositionTransitionResult{}, fmt.Errorf("unknown bench position operation %q", command.Operation)
+	}
+	copy := *p
+	kind := store.PositionTransitionChanged
+	if !changed {
+		kind = store.PositionTransitionSameEffect
+		if p.Status == store.PositionStatusClosed {
+			kind = store.PositionTransitionTerminalNoop
+		}
+	}
+	return store.PositionTransitionResult{Kind: kind, Position: &copy}, nil
+}
+
 func (s *benchPositionStore) CreatePosition(ctx context.Context, p *store.FinamPosition) error {
 	if s.pos == nil {
 		s.pos = map[string]*store.FinamPosition{}

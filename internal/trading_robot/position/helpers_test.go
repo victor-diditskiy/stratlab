@@ -64,13 +64,209 @@ type fakePositions struct {
 	failGetOpen     error
 	failGetDrafts   error
 	failGetByID     error // сбой GetPositionByID (критическое чтение позиции в applyOpenResult, AC-ERR)
+	failCommitted   error
 
-	countMarkOpen int // счётчик вызовов MarkOpen (single-author: воркер их НЕ делает, AC-ERR-OPEN.2)
-	countClose    int // счётчик вызовов ClosePosition (single-author: воркер их НЕ делает, AC-ERR-OPEN.2)
+	countMarkOpen    int // счётчик вызовов MarkOpen (single-author: воркер их НЕ делает, AC-ERR-OPEN.2)
+	countClose       int // счётчик вызовов ClosePosition (single-author: воркер их НЕ делает, AC-ERR-OPEN.2)
+	committedCalls   int
+	committedBarrier <-chan struct{}
 }
 
 func newFakePositions() *fakePositions {
 	return &fakePositions{pos: map[string]*store.FinamPosition{}}
+}
+
+func cloneFakeValue[T any](value *T) *T {
+	if value == nil {
+		return nil
+	}
+	v := *value
+	return &v
+}
+
+func (f *fakePositions) ApplyPositionCommitted(ctx context.Context, command store.PositionTransitionCommand) (store.PositionTransitionResult, error) {
+	if err := rejectAmbientPositionTransaction(ctx); err != nil {
+		return store.PositionTransitionResult{}, err
+	}
+	f.mu.Lock()
+	f.committedCalls++
+	barrier, fail := f.committedBarrier, f.failCommitted
+	f.mu.Unlock()
+	if barrier != nil {
+		select {
+		case <-ctx.Done():
+			return store.PositionTransitionResult{}, ctx.Err()
+		case <-barrier:
+		}
+	}
+	if fail != nil {
+		return store.PositionTransitionResult{}, fail
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	p := f.pos[command.PositionID]
+	if p == nil {
+		return store.PositionTransitionResult{}, store.ErrPositionNotFound
+	}
+	if command.RobotID != "" && p.RobotID != command.RobotID {
+		return store.PositionTransitionResult{}, &types.OwnerMismatchError{Entity: "fake position robot"}
+	}
+	for _, ref := range []*types.OrderRef{command.OrderRef, command.ExpectedOrderRef} {
+		if ref == nil {
+			continue
+		}
+		if err := ref.Validate(); err != nil {
+			return store.PositionTransitionResult{}, err
+		}
+		if ref.AccountID != p.AccountID {
+			return store.PositionTransitionResult{}, &types.OwnerMismatchError{Entity: "fake position evidence account"}
+		}
+	}
+	changed := true
+	checkEvidence := func(identity *uuid.UUID, orderID *string, ref *types.OrderRef) bool {
+		if ref == nil {
+			return identity == nil && orderID == nil
+		}
+		if identity == nil || *identity != ref.IdentityID {
+			return false
+		}
+		if ref.OrderID == "" {
+			return orderID == nil
+		}
+		return orderID != nil && *orderID == ref.OrderID
+	}
+	setEvidence := func(identity **uuid.UUID, orderID **string, ref *types.OrderRef) {
+		if ref == nil {
+			*identity, *orderID = nil, nil
+			return
+		}
+		i, oid := ref.IdentityID, ref.OrderID
+		*identity, *orderID = &i, nil
+		if oid != "" {
+			*orderID = &oid
+		}
+	}
+	switch command.Operation {
+	case store.PositionTransitionMarkOpening:
+		if p.Status != store.PositionStatusDraft {
+			if p.Status == store.PositionStatusOpening {
+				changed = false
+				if !checkEvidence(p.OpenOrderIdentityID, p.OpenOrderID, command.OrderRef) {
+					return store.PositionTransitionResult{}, store.ErrPositionTransitionConflict
+				}
+			} else {
+				return store.PositionTransitionResult{}, store.ErrPositionInvalidTransition
+			}
+		}
+		p.Status = store.PositionStatusOpening
+		setEvidence(&p.OpenOrderIdentityID, &p.OpenOrderID, command.OrderRef)
+	case store.PositionTransitionAcceptOpen:
+		if p.Status != store.PositionStatusOpening && p.Status != store.PositionStatusOpen {
+			return store.PositionTransitionResult{}, store.ErrPositionInvalidTransition
+		}
+		if !checkEvidence(p.OpenOrderIdentityID, p.OpenOrderID, command.OrderRef) {
+			return store.PositionTransitionResult{}, store.ErrPositionTransitionConflict
+		}
+		changed = false
+	case store.PositionTransitionMarkOpen:
+		if p.Status != store.PositionStatusDraft && p.Status != store.PositionStatusOpening {
+			if p.Status == store.PositionStatusOpen {
+				changed = false
+			} else {
+				return store.PositionTransitionResult{}, store.ErrPositionInvalidTransition
+			}
+		}
+		if p.Status == store.PositionStatusOpen && !checkEvidence(p.OpenOrderIdentityID, p.OpenOrderID, command.OrderRef) {
+			return store.PositionTransitionResult{}, store.ErrPositionTransitionConflict
+		}
+		p.Status, p.OpenedAt = store.PositionStatusOpen, command.At
+		setEvidence(&p.OpenOrderIdentityID, &p.OpenOrderID, command.OrderRef)
+	case store.PositionTransitionMarkFailed:
+		if p.Status != store.PositionStatusDraft && p.Status != store.PositionStatusOpening && p.Status != store.PositionStatusOpen {
+			if p.Status == store.PositionStatusFailed {
+				changed = false
+			} else {
+				return store.PositionTransitionResult{}, store.ErrPositionInvalidTransition
+			}
+		}
+		p.Status = store.PositionStatusFailed
+	case store.PositionTransitionMarkClosing:
+		if p.Status != store.PositionStatusOpen {
+			if p.Status == store.PositionStatusClosing {
+				changed = false
+			} else {
+				return store.PositionTransitionResult{}, store.ErrPositionInvalidTransition
+			}
+		}
+		if p.Status == store.PositionStatusClosing && !checkEvidence(p.CloseOrderIdentityID, p.CloseOrderID, command.OrderRef) {
+			return store.PositionTransitionResult{}, store.ErrPositionTransitionConflict
+		}
+		p.Status = store.PositionStatusClosing
+		setEvidence(&p.CloseOrderIdentityID, &p.CloseOrderID, command.OrderRef)
+	case store.PositionTransitionClose:
+		if p.Status != store.PositionStatusDraft && p.Status != store.PositionStatusOpen && p.Status != store.PositionStatusClosing {
+			if p.Status == store.PositionStatusClosed {
+				changed = false
+			} else {
+				return store.PositionTransitionResult{}, store.ErrPositionInvalidTransition
+			}
+		}
+		if p.Status == store.PositionStatusClosed && !checkEvidence(p.CloseOrderIdentityID, p.CloseOrderID, command.OrderRef) {
+			return store.PositionTransitionResult{}, store.ErrPositionTransitionConflict
+		}
+		p.Status = store.PositionStatusClosed
+		p.ClosedAt = &command.At
+		setEvidence(&p.CloseOrderIdentityID, &p.CloseOrderID, command.OrderRef)
+	case store.PositionTransitionRevertClosing:
+		if p.Status != store.PositionStatusClosing {
+			if p.Status == store.PositionStatusOpen {
+				changed = false
+			} else {
+				return store.PositionTransitionResult{}, store.ErrPositionInvalidTransition
+			}
+		}
+		if command.ExpectedOrderRef != nil && !checkEvidence(p.CloseOrderIdentityID, p.CloseOrderID, command.ExpectedOrderRef) {
+			return store.PositionTransitionResult{}, store.ErrPositionTransitionConflict
+		}
+		p.Status = store.PositionStatusOpen
+	default:
+		return store.PositionTransitionResult{}, &types.IdentityError{Kind: types.ErrInvalidIdentity, Reason: "unknown fake transition operation"}
+	}
+	copy := cloneFakePosition(p)
+	kind := store.PositionTransitionChanged
+	if !changed {
+		kind = store.PositionTransitionSameEffect
+		if p.Status == store.PositionStatusClosed {
+			kind = store.PositionTransitionTerminalNoop
+		}
+	}
+	return store.PositionTransitionResult{Kind: kind, Position: copy}, nil
+}
+
+func cloneFakePosition(p *store.FinamPosition) *store.FinamPosition {
+	if p == nil {
+		return nil
+	}
+	c := *p
+	c.RunID = cloneFakeValue(p.RunID)
+	c.ClosedAt = cloneFakeValue(p.ClosedAt)
+	c.OpenOrderID = cloneFakeValue(p.OpenOrderID)
+	c.CloseOrderID = cloneFakeValue(p.CloseOrderID)
+	c.OpenOrderIdentityID = cloneFakeValue(p.OpenOrderIdentityID)
+	c.CloseOrderIdentityID = cloneFakeValue(p.CloseOrderIdentityID)
+	c.OpenPrice = cloneFakeValue(p.OpenPrice)
+	c.ClosePrice = cloneFakeValue(p.ClosePrice)
+	c.Commission = cloneFakeValue(p.Commission)
+	c.Pnl = cloneFakeValue(p.Pnl)
+	c.Size = cloneFakeValue(p.Size)
+	c.SignalEntryPrice = cloneFakeValue(p.SignalEntryPrice)
+	c.SignalExitPrice = cloneFakeValue(p.SignalExitPrice)
+	c.EntryFillPrice = cloneFakeValue(p.EntryFillPrice)
+	c.ExitFillPrice = cloneFakeValue(p.ExitFillPrice)
+	c.Profit = cloneFakeValue(p.Profit)
+	c.SlippageEntry = cloneFakeValue(p.SlippageEntry)
+	c.SlippageExit = cloneFakeValue(p.SlippageExit)
+	return &c
 }
 
 func (f *fakePositions) CreatePosition(_ context.Context, p *store.FinamPosition) error {

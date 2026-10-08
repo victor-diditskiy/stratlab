@@ -29,6 +29,7 @@ const defaultFatalThreshold = 3
 // positionStore — узкая персистентность позиций (слой store: PositionStore).
 // Выделена интерфейсом для юнит-тестирования без реальной БД.
 type positionStore interface {
+	ApplyPositionCommitted(context.Context, store.PositionTransitionCommand) (store.PositionTransitionResult, error)
 	// Typed API обязателен; raw методы ниже — только временный FIX-014 adapter.
 	MarkOpenRef(context.Context, string, types.OrderRef, time.Time) error
 	MarkOpeningRef(context.Context, string, *types.OrderRef) error
@@ -86,6 +87,7 @@ type tradesStore interface {
 }
 
 type scopedPositionStore interface {
+	ApplyPositionCommitted(context.Context, string, store.PositionTransitionCommand) (store.PositionTransitionResult, error)
 	// Typed API обязателен; raw методы ниже — только временный FIX-014 adapter.
 	MarkOpenRef(context.Context, string, string, types.OrderRef, time.Time) error
 	MarkOpeningRef(context.Context, string, string, *types.OrderRef) error
@@ -127,9 +129,18 @@ type boundPositionStore struct {
 func BindPositionStore(accountID string, s scopedPositionStore) positionStore {
 	return &boundPositionStore{accountID: accountID, store: s}
 }
+func rejectAmbientPositionTransaction(ctx context.Context) error {
+	if _, ok := store.GetTx(ctx); ok {
+		return store.ErrPositionAmbientTransaction
+	}
+	return nil
+}
 func (s *boundPositionStore) CreatePosition(ctx context.Context, p *store.FinamPosition) error {
 	p.AccountID = s.accountID
 	return s.store.CreatePosition(ctx, s.accountID, p)
+}
+func (s *boundPositionStore) ApplyPositionCommitted(ctx context.Context, command store.PositionTransitionCommand) (store.PositionTransitionResult, error) {
+	return s.store.ApplyPositionCommitted(ctx, s.accountID, command)
 }
 func (s *boundPositionStore) MarkOpen(ctx context.Context, id, oid string, at time.Time) error {
 	return s.store.MarkOpen(ctx, s.accountID, id, oid, at)
