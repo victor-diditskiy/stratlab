@@ -40,6 +40,20 @@ type bookSegment struct {
 `segMu` — короткая критическая секция только памяти (не поверх сети/БД). Межроботная конкуренция —
 между РАЗНЫМИ сегментами (разные segMu). Сегмент **переживает рестарт** робота (треб. 17).
 
+### Ordering и persistence transitions (T-65)
+
+- `segMu` защищает только in-memory indexes. Result, order, trade и position-specific recovery по одному
+  `positionID` используют общий ref-counted lock `PositionBook.lockPosition`, в том числе через разные
+  сегменты одного процесса. Этот lock не сериализует разные процессы.
+- Межпроцессную атомарность status/evidence обеспечивают store transactions с row locks и повторной проверкой
+  account/owner/status. Runtime применяет `ApplyPositionCommitted`, который владеет commit и публикует snapshot
+  только после успешного commit. Direct store calls в caller-owned transaction сохраняют borrowed ownership;
+  runtime entry points отвергают ambient transaction, чтобы committed outcome не оказался внутри внешней tx.
+- Не держать position lock на broker/network I/O или retry backoff. Trade retry освобождает lock на ожидание,
+  затем reacquires его и повторно читает position/owner перед новой попыткой. Recovery получает внешний snapshot
+  вне lock и revalidates candidate под lock. `LoadHeld` трактует выборку как candidate IDs и перечитывает каждую
+  позицию перед синхронизацией канона; cleanup pending всегда ограничен точным владельцем/candidate.
+
 ## Invariant v1
 **≤1 открытая позиция на (robotID, symbol).** `openOfLocked(symbol)` возвращает первую open по индексу.
 Per-(robotID,symbol) партиции — НЕ вводились (Q1): «партиция» = очередь+воркер на робота (см. [[async-bus]]).
