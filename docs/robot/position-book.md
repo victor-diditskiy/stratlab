@@ -2,10 +2,10 @@
 
 Робот-агностичный реестр **сегментов** книги позиций (один сегмент на робота, ключ `robotID`). Владеет `Bootstrap`; после рестарта сегменты создаются заново из персистентных данных. Перенесено из `architecture.md` + диаграммы `spec/t-32` (position-manager-refactoring).
 
-**Статус t-63:** [независимая проверка r4](<../../spec/t-63. account-identity-scoping/final-verification.md>) —
+**Статус t-63:** [независимая проверка r4](<../../spec/backlog/t-63. account-identity-scoping/final-verification.md>) —
 «ТРЕБУЕТ ДОРАБОТКИ». Описанные ниже требования к identity/replay/completeness задают обязательный
 контракт; их полное выполнение текущей реализацией ещё не подтверждено. Ход исправлений и проверок
-отражён в [журнале corrections и текущем status](<../../spec/t-63. account-identity-scoping/fixes-and-updates.md>).
+отражён в [журнале corrections и текущем status](<../../spec/backlog/t-63. account-identity-scoping/fixes-and-updates.md>).
 
 ## 1. Роль
 
@@ -27,14 +27,15 @@ stateDiagram-v2
     direction LR
     [*] --> draft : CreatePosition (вне лока)
     draft --> opening : MarkOpening (персист ДО размещения)
-    opening --> open   : OrderStreamHandler — завершённое исполнение, settled fill>0 (стрим FILLED/GetOrders)
+    opening --> open   : broker fill evidence, quantity>0 (стрим/GetOrders)
     opening --> failed : отказ размера / сбой MarkOpening / terminal-неисполненная при restore
     draft --> open     : restoreOpen — fill по брокеру (восстановление)
     draft --> failed   : откат «зависшего» draft (26a)
     draft --> opening  : restorePending→opening (ACTIVE, held-блок)
-    open --> closing   : MarkClosing (персист ДО размещения закрытия)
-    closing --> closed : ClosePosition (fill)
-    closing --> open   : RevertClosing (отказ закрытия — сделки нет)
+    open --> closing   : committed успешный ExecutionResult
+    closing --> closed : terminal fact закрывающей заявки (стрим/сверка)
+    open --> closed    : terminal fact пришёл раньше результата
+    closing --> open   : recovery подтвердил неисполнение
     open --> failed    : restorePhantomOpen (не подтверждён)
     closed --> [*]
     failed --> [*]
@@ -47,8 +48,8 @@ stateDiagram-v2
 ```
 
 Ключевые правила:
-- **Persist до side-эффекта** — `MarkOpening`/`MarkClosing` пишутся в БД *до* размещения заявки (иначе краш между эффектом и записью потеряет состояние).
-- **Финальный статус — только от потока счёта**: `opening→open` ставит `OrderStreamHandler` при завершённом исполнении (settled fill>0), `closing→closed` — только при *полном* fill заявки закрытия (частичное закрытие оставляет остаток в `open` по фактическому объёму).
+- Для открытия `MarkOpening` сохраняется до размещения. Для закрытия сигнал только резервирует in-memory pending: `closing` записывается после успешного `ExecutionResult` вместе с canonical order identity.
+- `opening→open` подтверждается broker fill evidence с положительным объёмом; `closing→closed` — исполненным terminal close-order fact из стрима или reconciliation. Same-effect повторный факт не создаёт второй переход; terminal состояние не регрессирует.
 
 ## 3. Reconciled-гейт
 
@@ -143,16 +144,70 @@ sequenceDiagram
     F->>F: воркер: onStrategySignal
     F->>PM: HandleStrategySignal (onCloseSignal)
     PM->>PM: гейт in_flight → ok, PositionID == открытая позиция (сверка, N5)
-    PM->>DB: MarkClosing (open→closing) — до размещения заявки закрытия
+    Note over PM: Сигнал оставляет persisted status=open; в памяти устанавливается pending
     PM-->>F: ExecutionRequest (close, PositionID)
     F->>F: Executor.Place (inline): ордер закрытия у брокера
     F-->>F: ExecutionResult{Success:true}
     F->>PM: HandleExecutionResult
-    PM->>PM: принято — закрытие не подтверждено, отказ без сделок → RevertClosing (closing→open)
-    PM->>DB: ClosePosition (closing→closed) — только при ПОЛНОМ fill закрытия (OrderStreamHandler)
-    PM->>PM: удалить из канона, снять pending
-    Note over F,PM: закрытие завершается только при полном исполнении заявки закрытия,<br/>частичное закрытие оставляет остаток в open (объём = фактический fill).
+    PM->>PM: успех фиксирует closing; отказ размещения сохраняет open и снимает matching pending
+    PM->>DB: успешный ExecutionResult: committed open→closing + canonical order identity
+    Note over F,PM: Результат может прийти после terminal stream fact; тогда проверяется persisted status/evidence,<br/>закрытая позиция остаётся terminal и снимается только matching pending.
+    PM->>DB: terminal close fact из OrderStreamHandler/reconciliation: open|closing→closed
+    PM->>PM: синхронизировать канон и удалить закрытую позицию, снять matching pending
+    Note over F,PM: Placement success не подтверждает fill. PARTIALLY_FILLED оставляет позицию в closing;<br/>FILLED/EXECUTED terminal fact закрывает её, а volume mismatch остаётся отдельным trade-catch-up warning.
 ```
+
+### 4a. Ordering, транзакции и восстановление (t-65)
+
+Результат размещения и order stream могут прийти в любом порядке. Все result, order и trade apply по позиции
+сериализуются общим process-local ref-counted position lock в `PositionBook`, общим для сегментов. Перед
+записью после ожидания владелец повторно читает актуальную scoped position/evidence. Это упорядочивает только
+goroutines одного процесса: межпроцессную атомарность и повторную проверку owner/status обеспечивает SQL
+транзакция с row locks.
+
+Runtime вызывает `ApplyPositionCommitted`: метод сам открывает и завершает транзакцию, а snapshot становится
+результатом только после успешного commit. Обычные store методы внутри caller transaction сохраняют borrowed
+ownership и подчиняются caller commit/rollback. Runtime entry points отвергают ambient transaction context,
+чтобы committed API не вложился в чужую транзакцию. Guard стоит на `HandleStrategySignal`,
+`HandleExecutionResult`, `ApplyOrderState`/`ApplyOrderStateForCatchUp`, `ApplyTrade`, order/trade catch-up и
+reconciliation (`ReconcileFromOrders`, `ReconcileFromOrdersForCatchUp`, `ReconcileFromTrades`,
+`ReconcileFromTradesForCatchUp`, `ReconcileSymbol`), а также `RestorePositions` и `LoadHeld`.
+
+`LoadHeld` использует первоначальный список только как набор candidate IDs. Для каждой позиции он берёт общий
+lock и перечитывает строку; только актуальные `open|closing|opening` синхронизируются в канон. Исчезнувшая,
+закрытая или сменившая owner/symbol позиция удаляется как candidate, без очистки другого `pendingPos`.
+Heavy recovery также получает broker snapshot вне lock, затем по одной позиции блокирует, повторно читает
+persisted state/evidence и применяет только ещё актуальный candidate. Сетевой read и retry не удерживают lock.
+
+| Текущее состояние | Результат/факт с тем же canonical evidence | Результат/факт с другим или отсутствующим evidence |
+|---|---|---|
+| `open` | Успешный close result атомарно связывает `OrderRef.IdentityID` и ставит `closing`; terminal close fact может сразу поставить `closed` | Неуспешный или active/partial факт не закрывает позицию; несовпадающий typed evidence отклоняется |
+| `closing` | Повторный result — same-effect no-op; terminal close fact переводит в `closed` | Identity conflict; статус, audit и чужой pending сохраняются |
+| `closed` | Повторный result с той же identity — terminal no-op и cleanup только matching pending; stream replay — no-op без регрессии | Conflict/no-op без регрессии статуса и без broad cleanup |
+| `draft`, `opening`, `failed` | Close transition недопустим | Без изменения persisted state и pending другого владельца |
+
+Scoped runtime подтверждает account и typed `OrderRef.IdentityID`; совпадение сырого `OrderID` с `ExecID`
+или одинаковая строка в другом account не доказывает same effect. Время доставки события не заменяет evidence.
+
+Trade insert сериализован тем же position lock вместе с последующим пересчётом агрегатов. При transient DB
+ошибке текущая попытка освобождает lock до bounded cancellable backoff; после ожидания lock берётся заново и
+позиция/owner перечитываются перед следующей попыткой. Успешная вставка удерживает lock на apply агрегатов;
+duplicate, refusal, exhaustion и cancellation выходят без удержания lock.
+
+Ordering не превращает независимые ленты в гарантированно lossless intake. Trade-before-order без известной
+attribution может быть проигнорирован и потребовать операторского разбора; durable inbox/late attribution
+принадлежат [t-53](<../../spec/backlog/t-53. commission-external-trades/proposal.md>). Неопределённый результат
+размещения сохраняет fail-safe pending до resolver [t-69](<../../spec/backlog/t-69. durable-placement-attempts/proposal.md>);
+не следует повторять placement вручную, как будто заявка точно не создана. Order-apply escalation и
+freshness/completeness resolver остаются у [t-51](<../../spec/backlog/t-51. reconciliation-protections/proposal.md>)/t-69.
+Order/status facts сами по себе не доказывают net-position consistency (t-73/t-51). Transport lifecycle и
+placement retry принадлежат [t-41](<../../spec/t-41. price-stream-staleness-closing/integration-contract-t50.md>).
+Логи conflict/recovery и reconciliation/operator review дают диагностику; они не доказывают внешнее исполнение
+и не обещают автоматическое восстановление.
+
+Изменение runtime-only: схема БД и persistent shape не меняются. Совместимый runtime/store набор выпускается
+одним релизом; rollback старого runtime не требует data rollback, но возвращает известный риск гонки status.
+Live rollout этим описанием не выполняется.
 
 ## 5. Трейд-лента (исполнения) и сериализация двух лент (t-34)
 
@@ -166,12 +221,12 @@ sequenceDiagram
 - **Пересчёт агрегатов** (`entry_fill/exit_fill` VWAP по стороне, `profit`, `slippage_entry/exit = |fill − signal|`)
   — на двух точках: переход в `closed` и сохранение трейда при **уже закрытой** позиции (догон задним числом).
   Пока позиция открыта — агрегаты NULL (норма, AC-EDGE.3).
-- **Единый автор метрик** — трейд-лента: `ClosePosition` обновляет только `status/closed_at/close_order_id`,
-  метрики (`profit`/цены`/slippage`) не пишет (треб. 8, AC-HAPPY.7).
+- **Единый автор метрик** — трейд-лента: committed close transition обновляет status/closed_at и typed
+  close-order evidence; метрики (`profit`/цены`/slippage`) не пишет (треб. 8, AC-HAPPY.7).
 - **Цены сигнала** — `signal_entry_price` (при создании `draft`), `signal_exit_price` (на `onCloseSignal`, операция
-  `SetSignalExitPrice`; **НЕ на `MarkClosing`**): `closing` ставится на размещении close-ордера.
-- **Сериализация двух лент** `ApplyOrderState`/`ApplyTrade` — per-position мьютекс `posMu` в `bookSegment`
-  (`lockPosition`, без внешних RPC под локом, единый порядок захвата: `posMu → segMu`). Две ленты по одной
+  `SetSignalExitPrice`; **НЕ на `MarkClosing`**): `closing` ставится после успешного close `ExecutionResult`.
+- **Сериализация двух лент** `ApplyOrderState`/`ApplyTrade` — общий process-local per-position lock
+  `PositionBook.lockPosition`, без внешних RPC/backoff под lock; после него кратко берётся `segMu`. Две ленты по одной
   позиции не теряют обновления друг друга (AC-ERR.5). Терминальная `closed` по статусу закрывающей заявки —
   мгновенно; объём/`profit`/`slippage`/сверка — на догонке трейдов (полнота по инварианту
   `Σ traded.size == order.filled_quantity`; рассинхрон после сходимости → ERROR + критическая эскалация).
