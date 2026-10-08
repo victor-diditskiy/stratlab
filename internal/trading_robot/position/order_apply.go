@@ -290,7 +290,7 @@ func (b *PositionBook) applyOrderState(ctx context.Context, ev events.OrderState
 		return false, nil
 	}
 	seg := b.Segment(att.robotID)
-	unlock := seg.lockPosition(p.ID)
+	unlock := b.lockPosition(p.ID)
 	defer unlock()
 	// Attribution is repeated under the shared position ordering. The first lookup only identifies
 	// the key; it is never authority for a write after waiting on that key.

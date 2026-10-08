@@ -68,9 +68,10 @@ func (nopPositionSizeMetrics) SetPositionSize(string, string, float64) {}
 func (nopPositionSizeMetrics) ClearRobot(string)                       {}
 
 type PositionBook struct {
-	accountID string
-	mu        sync.Mutex // защищает segments (короткая секция)
-	segments  map[string]*bookSegment
+	accountID     string
+	mu            sync.Mutex // защищает segments (короткая секция)
+	segments      map[string]*bookSegment
+	positionLocks map[string]*positionLockEntry
 
 	positions   positionStore
 	localOrders localOrders
@@ -338,8 +339,6 @@ type bookSegment struct {
 	pending    map[string]pendingEntry
 	pendingPos map[string]*store.FinamPosition
 	doors      map[string]int // задел на счётчик (invariant v1 сейчас гарантирует ≤1)
-	// positionLocks — bounded ref-counted per-position ordering registry shared by apply paths.
-	positionLocks map[string]*positionLockEntry
 	// reconciled per-(robotID,symbol) — гейт сведённости (t-32, Раздел 3, task-5.2):
 	// true = символ сведён (получено событие стрима по метке робота ИЛИ успешная GetOrders-сверка).
 	// НЕ персистится; сбрасывается при рестарте ПРОЦЕССА (новый сегмент — empty → гейт перевооружается,
@@ -387,28 +386,29 @@ type positionLockEntry struct {
 }
 
 // lockPosition installs its waiter reference before blocking and removes the keyed entry only when
-// its holder and every waiter have released their references.
-func (s *bookSegment) lockPosition(positionID string) func() {
-	s.segMu.Lock()
-	if s.positionLocks == nil {
-		s.positionLocks = map[string]*positionLockEntry{}
+// its holder and every waiter have released their references. The registry belongs to PositionBook,
+// so apply paths share one lock domain even before a robot segment exists.
+func (b *PositionBook) lockPosition(positionID string) func() {
+	b.mu.Lock()
+	if b.positionLocks == nil {
+		b.positionLocks = map[string]*positionLockEntry{}
 	}
-	entry, ok := s.positionLocks[positionID]
+	entry, ok := b.positionLocks[positionID]
 	if !ok {
 		entry = &positionLockEntry{}
-		s.positionLocks[positionID] = entry
+		b.positionLocks[positionID] = entry
 	}
 	entry.refs++
-	s.segMu.Unlock()
+	b.mu.Unlock()
 	entry.mu.Lock()
 	return func() {
 		entry.mu.Unlock()
-		s.segMu.Lock()
+		b.mu.Lock()
 		entry.refs--
-		if entry.refs == 0 && s.positionLocks[positionID] == entry {
-			delete(s.positionLocks, positionID)
+		if entry.refs == 0 && b.positionLocks[positionID] == entry {
+			delete(b.positionLocks, positionID)
 		}
-		s.segMu.Unlock()
+		b.mu.Unlock()
 	}
 }
 
@@ -801,7 +801,7 @@ func (s *bookSegment) HandleExecutionResult(ctx context.Context, res *events.Exe
 	if pe.positionID == "" {
 		return errors.Errorf("execution result %s has no correlated position id", res.RequestID)
 	}
-	unlock := s.lockPosition(pe.positionID)
+	unlock := s.book.lockPosition(pe.positionID)
 	defer unlock()
 	s.segMu.Lock()
 	currentSymbol, currentPending, found := s.findPending(res.RequestID)

@@ -17,6 +17,7 @@ import (
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
@@ -551,9 +552,17 @@ func (s *t63R14RetryTrades) InsertOutcome(ctx context.Context, trade *store.Fina
 	}
 	return s.tradesStore.InsertOutcome(ctx, trade)
 }
-func TestT63R11RetryWait(t *testing.T) {
-	for _, ac := range []string{"AC_ERR_010", "AC_ERR_011", "AC_ERR_012"} {
-		t.Run(ac, func(t *testing.T) {
+func TestT65_Trade_RetryCancellationExhaustionAndCallbacks(t *testing.T) {
+	cases := []struct {
+		name string
+		mode string
+	}{
+		{name: "retry-success-and-replay", mode: "success"},
+		{name: "AC-ERR-007", mode: "exhaustion"},
+		{name: "AC-ERR-006", mode: "cancel"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
 			seg, positions := newTestBook()
 			book := seg.book
 			ctx, cancel := context.WithCancel(context.Background())
@@ -562,14 +571,18 @@ func TestT63R11RetryWait(t *testing.T) {
 			raw := book.trades.(*fakeTrades)
 			reads := &t63R12DerivedReads{tradesStore: raw}
 			scripted := &t63R14RetryTrades{tradesStore: reads, failures: 1}
-			if ac == "AC_ERR_011" {
+			if tc.mode == "exhaustion" {
 				scripted.failures = 3
 			}
 			book.SetTradeStore(scripted)
 			book.SetTradeRecoveryBudget(3, 10*time.Millisecond, 15*time.Millisecond)
 			critical, fatal := 0, 0
-			book.SetOnCriticalTrade(func(error) { critical++ })
-			book.SetOnFatalPersist(func(error) { fatal++; cancel() })
+			callbackLockProbe := func() {
+				unlock := book.lockPosition(p.ID)
+				unlock()
+			}
+			book.SetOnCriticalTrade(func(error) { callbackLockProbe(); critical++ })
+			book.SetOnFatalPersist(func(error) { callbackLockProbe(); fatal++; cancel() })
 			waits := make(chan time.Duration, 1)
 			release := make(chan struct{})
 			book.tradePersistWait = func(ctx context.Context, d time.Duration) error {
@@ -591,11 +604,11 @@ func TestT63R11RetryWait(t *testing.T) {
 				t.Fatal("не достигнут retry wait")
 			}
 			require.Equal(t, 1, scripted.attempts)
-			if ac == "AC_ERR_012" {
+			if tc.mode == "cancel" {
 				cancel()
 			} else {
 				release <- struct{}{}
-				if ac == "AC_ERR_011" {
+				if tc.mode == "exhaustion" {
 					select {
 					case d := <-waits:
 						require.Equal(t, 15*time.Millisecond, d)
@@ -612,8 +625,8 @@ func TestT63R11RetryWait(t *testing.T) {
 			case <-time.After(time.Second):
 				t.Fatal("ApplyTrade не завершён")
 			}
-			switch ac {
-			case "AC_ERR_010":
+			switch tc.mode {
+			case "success":
 				require.NoError(t, err)
 				require.Equal(t, 2, scripted.attempts)
 				require.Len(t, raw.trades, 1)
@@ -626,7 +639,7 @@ func TestT63R11RetryWait(t *testing.T) {
 				require.NoError(t, ctx.Err())
 				require.Zero(t, critical)
 				require.Zero(t, fatal)
-			case "AC_ERR_011":
+			case "exhaustion":
 				require.Error(t, err)
 				require.Equal(t, 3, scripted.attempts)
 				require.Empty(t, raw.trades)
@@ -634,7 +647,7 @@ func TestT63R11RetryWait(t *testing.T) {
 				require.Equal(t, 1, critical)
 				require.Equal(t, 1, fatal)
 				require.ErrorIs(t, ctx.Err(), context.Canceled)
-			case "AC_ERR_012":
+			case "cancel":
 				require.ErrorIs(t, err, context.Canceled)
 				require.Equal(t, 1, scripted.attempts)
 				require.Empty(t, raw.trades)
@@ -644,4 +657,134 @@ func TestT63R11RetryWait(t *testing.T) {
 			}
 		})
 	}
+}
+
+type t65RefusalTrades struct {
+	tradesStore
+	err   error
+	calls int
+}
+
+func (s *t65RefusalTrades) InsertOutcome(context.Context, *store.FinamTrade) (store.TradeInsertOutcome, error) {
+	s.calls++
+	return 0, s.err
+}
+
+func TestT65_Trade_NonRetriableRefusalsDoNotEscalateOrCreateSegment(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+	}{
+		{name: "content", err: &types.ContentConflictError{Entity: "trade"}},
+		{name: "identity", err: &types.IdentityError{Kind: types.ErrIdentityConflict, Reason: "trade identity differs"}},
+		{name: "legacy", err: types.ErrLegacyIdentityUnresolved},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			positions := newFakePositions()
+			localOrders := newFakeLocalOrders()
+			book := NewPositionBook("account-1", positions, localOrders, newFakeOrders(), testRisk(), nil, zap.NewNop())
+			baseTrades := newFakeTrades()
+			refusal := &t65RefusalTrades{tradesStore: baseTrades, err: tc.err}
+			book.SetTradeStore(refusal)
+			book.SetTradeRecoveryBudget(3, time.Nanosecond, time.Nanosecond)
+			p := &store.FinamPosition{RobotID: "robot-1", Symbol: testSymbol, Side: "BUY", Status: store.PositionStatusOpen, Exchange: "finam"}
+			require.NoError(t, positions.CreatePosition(context.Background(), p))
+			localOrders.addAttrOrder(p.ID, "o-open", "BUY", p.RobotID, 5)
+			waits, critical, fatal := 0, 0, 0
+			book.tradePersistWait = func(context.Context, time.Duration) error { waits++; return nil }
+			book.SetOnCriticalTrade(func(error) { critical++ })
+			book.SetOnFatalPersist(func(error) { fatal++ })
+
+			err := book.ApplyTrade(context.Background(), tradeEvent("t65-refusal", "o-open", "", 100, 1, v1.Side_SIDE_BUY))
+			require.ErrorIs(t, err, tc.err)
+			require.Equal(t, 1, refusal.calls)
+			require.Zero(t, waits)
+			require.Zero(t, critical)
+			require.Zero(t, fatal)
+			require.Nil(t, baseTrades.byID("t65-refusal"))
+			book.mu.Lock()
+			segmentCount := len(book.segments)
+			book.mu.Unlock()
+			require.Zero(t, segmentCount, "identity refusal must not create a segment")
+		})
+	}
+}
+
+func TestT65_Trade_CloseProgressesDuringRetryAndRetryReadsClosedPosition(t *testing.T) {
+	seg, positions := newTestBook()
+	book := seg.book
+	lo := book.localOrders.(*fakeLocalOrders)
+	p := seedOpenPosition(t, positions, lo)
+	size := decimal.NewFromInt(5)
+	positions.mu.Lock()
+	positions.pos[p.ID].Size = &size
+	positions.mu.Unlock()
+	lo.addOrderFilled(p.ID, "o-open", "BUY", 5)
+	lo.addOrder(p.ID, "o-x", "SELL")
+
+	raw := book.trades.(*fakeTrades)
+	_, err := raw.InsertOutcome(context.Background(), &store.FinamTrade{
+		AccountID: "account-1", TradeID: "t65-exit", OrderID: "o-x", PositionID: p.ID,
+		RobotID: ptrStr(p.RobotID), Symbol: p.Symbol, Side: "SELL", Price: 200,
+		Size: decimal.NewFromInt(5), TransactAt: time.Now().UTC(),
+	})
+	require.NoError(t, err)
+	scripted := &t63R14RetryTrades{tradesStore: raw, failures: 1}
+	book.SetTradeStore(scripted)
+	book.SetTradeRecoveryBudget(2, time.Millisecond, time.Millisecond)
+	waiting := make(chan struct{})
+	release := make(chan struct{})
+	book.tradePersistWait = func(ctx context.Context, _ time.Duration) error {
+		close(waiting)
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+
+	tradeDone := make(chan error, 1)
+	go func() {
+		tradeDone <- book.ApplyTrade(context.Background(), tradeEvent("t65-retry", "o-open", "robot-1:"+p.ID+":BUY", 100, 5, v1.Side_SIDE_BUY))
+	}()
+	select {
+	case <-waiting:
+	case <-time.After(time.Second):
+		t.Fatal("trade apply did not reach retry wait")
+	}
+
+	closeDone := make(chan error, 1)
+	go func() {
+		closeDone <- book.ApplyOrderState(context.Background(), orderEvent(p.ID, "SELL", orders.OrderStatus_ORDER_STATUS_FILLED, 5))
+	}()
+	select {
+	case err := <-closeDone:
+		require.NoError(t, err)
+	case <-time.After(time.Second):
+		close(release)
+		t.Fatal("live close was blocked by trade retry backoff")
+	}
+	closed, err := positions.GetPositionByID(context.Background(), p.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.PositionStatusClosed, closed.Status)
+
+	close(release)
+	select {
+	case err := <-tradeDone:
+		require.NoError(t, err)
+	case <-time.After(time.Second):
+		t.Fatal("trade retry did not finish after backoff release")
+	}
+	require.Equal(t, 2, scripted.attempts)
+	require.NotNil(t, raw.byID("t65-retry"))
+	finalPosition := positions.get(p.ID)
+	require.Equal(t, store.PositionStatusClosed, finalPosition.Status)
+	require.NotNil(t, finalPosition.EntryFillPrice)
+	require.Equal(t, 100.0, *finalPosition.EntryFillPrice)
+	require.NotNil(t, finalPosition.ExitFillPrice)
+	require.Equal(t, 200.0, *finalPosition.ExitFillPrice)
+	require.NotNil(t, finalPosition.Profit)
+	require.Equal(t, 500.0, *finalPosition.Profit)
 }

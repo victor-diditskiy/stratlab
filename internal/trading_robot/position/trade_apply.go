@@ -35,12 +35,18 @@ const syncTolerance = "0.0001"
 // Ошибки lookup/refusal возвращаются без fallback; broker symbol/side сохраняются из события.
 // Только новый committed trade создаёт сегмент и запускает пересчёт. Replay остаётся no-op.
 func (b *PositionBook) ApplyTrade(ctx context.Context, ev *events.TradeEvent) error {
+	if err := rejectAmbientPositionTransaction(ctx); err != nil {
+		return err
+	}
 	_, err := b.applyTradeOutcome(ctx, ev)
 	return err
 }
 
 // applyTradeOutcome отличает новое исполнение от replay и стороннего события для recovery.
 func (b *PositionBook) applyTradeOutcome(ctx context.Context, ev *events.TradeEvent) (applied bool, outcomeErr error) {
+	if err := rejectAmbientPositionTransaction(ctx); err != nil {
+		return false, err
+	}
 	applied, _, outcomeErr = b.applyTradeOutcomeClassified(ctx, ev)
 	return applied, outcomeErr
 }
@@ -49,6 +55,9 @@ func (b *PositionBook) applyTradeOutcome(ctx context.Context, ev *events.TradeEv
 // атрибутировать позиции. Live-путь сохраняет прежнее поведение игнорирования
 // сторонних сделок; account catch-up обязан сообщить такой факт как неполный.
 func (b *PositionBook) applyTradeOutcomeClassified(ctx context.Context, ev *events.TradeEvent) (applied, unattributed bool, outcomeErr error) {
+	if err := rejectAmbientPositionTransaction(ctx); err != nil {
+		return false, false, err
+	}
 	var attributedPosition *store.FinamPosition
 	defer func() {
 		if ev == nil || outcomeErr == nil || b.logger == nil {
@@ -97,6 +106,12 @@ func (b *PositionBook) applyTradeOutcomeClassified(ctx context.Context, ev *even
 		return false, false, err
 	}
 	orphanInserted := false
+	var unlockPosition func()
+	defer func() {
+		if unlockPosition != nil {
+			unlockPosition()
+		}
+	}()
 	if p == nil {
 		// Existing exact orphan replay must be recognized before the missing-position parent check.
 		// A new fact still cannot be inserted without a present, fully attributed position.
@@ -108,8 +123,13 @@ func (b *PositionBook) applyTradeOutcomeClassified(ctx context.Context, ev *even
 			OrderIdentityID: &att.identityID, PositionID: att.positionID, Comment: ev.Comment,
 			RobotID: ptrStr(att.robotID), RunID: att.runID, Symbol: ev.Symbol, Side: sideString(ev.Side), Price: ev.Price,
 			Size: ev.Size, TransactAt: ev.TransactAt}
+		// Exact orphan replay must be checked before a parent read or segment creation, but it
+		// still participates in the same per-position order as stream/result applies.
+		unlockPosition = b.lockPosition(att.positionID)
 		outcome, replayErr := trades.InsertOutcome(ctx, t)
 		if replayErr != nil {
+			unlockPosition()
+			unlockPosition = nil
 			if errors.Is(replayErr, store.ErrPositionNotFound) || errors.Is(replayErr, types.ErrNotFound) {
 				b.tradeLensOrNil().TradeRejectedExternal("unknown", 1)
 				return false, true, nil
@@ -120,12 +140,16 @@ func (b *PositionBook) applyTradeOutcomeClassified(ctx context.Context, ev *even
 			return false, false, errors.Wrapf(replayErr, "inspect orphan trade replay %s", ev.TradeID)
 		}
 		if outcome != store.TradeInserted {
+			unlockPosition()
+			unlockPosition = nil
 			b.tradeLensOrNil().TradeReplayed()
 			return false, false, nil
 		}
 		orphanInserted = true
 		p, err = b.positions.GetPositionByID(ctx, att.positionID)
 		if err != nil || p == nil {
+			unlockPosition()
+			unlockPosition = nil
 			if err == nil {
 				err = types.ErrIdentityConflict
 			}
@@ -145,7 +169,8 @@ func (b *PositionBook) applyTradeOutcomeClassified(ctx context.Context, ev *even
 	inserted := orphanInserted
 	if !inserted {
 		attempts, base, cap := b.tradeRecoveryBudgetOrDef()
-		inserted, err = insertTradeWithRetryWait(ctx, trades, t, attempts, base, cap, b.tradePersistWait)
+		inserted, p, unlockPosition, err = b.insertTradeWithPositionLock(ctx, trades, t, att.positionID, att.robotID,
+			attempts, base, cap, b.tradePersistWait)
 		if err != nil {
 			if ctx.Err() != nil {
 				return false, false, errors.Wrap(ctx.Err(), "trade persist aborted during shutdown")
@@ -166,8 +191,6 @@ func (b *PositionBook) applyTradeOutcomeClassified(ctx context.Context, ev *even
 	}
 	// Только committed новый факт разрешает создание сегмента и финансовый apply.
 	seg := b.Segment(att.robotID)
-	unlock := seg.lockPosition(p.ID)
-	defer unlock()
 	b.tradeLensOrNil().TradeLagObserve(att.robotID, time.Since(ev.TransactAt).Seconds())
 	_, err = seg.recalcPosition(ctx, p.ID, true)
 	return true, false, err
@@ -187,6 +210,62 @@ type tradeIdentity struct {
 // возвращает (false, nil), что для нас корректный дедуп, его не ретраируем.
 func insertTradeWithRetry(ctx context.Context, trades tradesStore, t *store.FinamTrade, attempts int, base, cap time.Duration) (bool, error) {
 	return insertTradeWithRetryWait(ctx, trades, t, attempts, base, cap, nil)
+}
+
+// insertTradeWithPositionLock owns one attempt at a time. On retry it releases the shared
+// position lock before waiting, then reacquires and rereads the scoped position before inserting.
+// A successful insert returns with the lock held so the caller can apply aggregates atomically
+// with respect to order/result transitions. Duplicate and error outcomes return unlocked.
+func (b *PositionBook) insertTradeWithPositionLock(ctx context.Context, trades tradesStore, trade *store.FinamTrade,
+	positionID, robotID string, attempts int, base, cap time.Duration,
+	wait func(context.Context, time.Duration) error) (bool, *store.FinamPosition, func(), error) {
+	if wait == nil {
+		wait = waitTradePersistRetry
+	}
+	if attempts <= 0 {
+		attempts = 3
+	}
+	backoff := base
+	unlock := b.lockPosition(positionID)
+	for attempt := 1; attempt <= attempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			unlock()
+			return false, nil, nil, err
+		}
+		current, err := b.positions.GetPositionByID(ctx, positionID)
+		if err != nil {
+			unlock()
+			return false, nil, nil, errors.Wrapf(err, "reread position %s before trade attempt", positionID)
+		}
+		if current == nil || current.ID != positionID || current.RobotID != robotID || current.AccountID != b.accountID {
+			unlock()
+			return false, nil, nil, &types.IdentityError{Kind: types.ErrIdentityConflict,
+				Reason: "trade position owner changed before insert attempt"}
+		}
+		outcome, insertErr := trades.InsertOutcome(ctx, trade)
+		if insertErr == nil {
+			if outcome != store.TradeInserted {
+				unlock()
+				return false, current, nil, nil
+			}
+			return true, current, unlock, nil
+		}
+		if isIdentityRefusal(insertErr) || attempt == attempts {
+			unlock()
+			return false, nil, nil, insertErr
+		}
+		unlock()
+		if waitErr := wait(ctx, backoff); waitErr != nil {
+			return false, nil, nil, waitErr
+		}
+		backoff *= 2
+		if backoff > cap {
+			backoff = cap
+		}
+		unlock = b.lockPosition(positionID)
+	}
+	unlock()
+	return false, nil, nil, errors.New("unreachable: insertTradeWithPositionLock loop exhausted")
 }
 
 func waitTradePersistRetry(ctx context.Context, delay time.Duration) error {
