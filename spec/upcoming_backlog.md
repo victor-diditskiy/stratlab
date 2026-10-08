@@ -1,6 +1,6 @@
 # Upcoming backlog — приоритетный реестр задач
 
-Актуализировано: 2026-10-06 по текущим постановкам, архивным результатам и
+Актуализировано: 2026-10-08 по текущим постановкам, архивным результатам и
 [архитектурному ревью](../ARCHTECTURE_REVIEW.md).
 
 Задачи расположены в едином порядке **P0 → P1 → P2 → P3**, независимо от размещения в `spec/`
@@ -126,6 +126,7 @@ T-41, T-50, T-58, T-59, T-62 и T-53 разделены на отдельно п
 
 ```mermaid
 flowchart TD
+    T67["T-67 · DONE<br/>TradingSystem report metrics correctness"]
     T65["T-65 · P0<br/>Ordering закрытия и terminal cleanup"]
     T63["T-63 · P0<br/>Account identity и scoped orders/trades"]
     T41T["T-41 · P0<br/>Транспорт и managed streams"]
@@ -214,7 +215,7 @@ flowchart TD
     class T50C,T50N,T51,T53A,T53B,T61,T57,T54 p1
     class T52,T55,T56 p2
     classDef done fill:#dcfce7,stroke:#15803d,color:#14532d,stroke-width:3px
-    class T71 done
+    class T71,T67 done
 ```
 
 Пояснения к последовательности:
@@ -289,6 +290,7 @@ T-51 пока сохраняется самостоятельной задаче
 
 | Задача / прежний пункт | Статус | Что закрыто | Что осталось отдельно |
 |---|---|---|---|
+| [t-67 — корректность метрик отчётов ТС](t-67.%20report-metrics-correctness/final-verification.md) | DONE | Канонический расчёт и provenance метрик, атомарная публикация, nullable API/store контракт, CSV/UI единицы и shared fixture от publisher до frontend; все 50 AC отображены на evidence, COR-002/FIX-010 закрыты. | Race-вариант нового cross-surface fixture теста отдельно не запускался; прежнее publisher/API/store race evidence сохранено в status. |
 | [t-25 — multi-symbol price provider](archive/t-25.%20multi-symbol-price-provider/final-verification.md) | DONE | Per-symbol streams, routing через конкретный stream, reconnect и изоляция символов; старый пункт t-24 о cross-delivery закрыт в принятой модели `symbol=TICKER@MIC`. | Полная canonical instrument identity для persistence/metrics остаётся P2 совместно с t-62. |
 | [t-26 — robot metrics](archive/t-26.%20robot-metrics/final-verification.md) | DONE | `HealthRegistry`, `/healthz`, `/readyz`, per-robot health, panic metrics, robot/account labels и dashboards. | TradingGate как синхронный запрет open относится к t-36/t-50, а не readiness. |
 | [t-28 — instance lease](archive/t-28.%20instance-lease/final-verification.md) | DONE | Lease/takeover и stuck-sweep истёкших runs. Старый пункт t-24 о perpetual running-run закрыт. | В архивной верификации не выполнялись DB/goose integration tests без `TEST_DATABASE_URL`; это ограничение проверки, не новая feature-задача. |

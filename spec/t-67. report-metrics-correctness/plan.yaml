@@ -1,0 +1,242 @@
+plan:
+  name: "Корректность и воспроизводимость метрик отчётов ТС"
+  jira_id: "t-67"
+  service: "finam-downloader API и включённый в репозиторий frontend consumer"
+  spec_dir: "spec/t-67. report-metrics-correctness"
+  source_revisions:
+    requirements: 3
+    acceptance_criteria: 4
+    constraints: 5
+    verification: 4
+  baseline: "8b33c2a919ace850ff9c8b3f11db318e8d4e3ffb"
+  assumptions:
+    - "Requirements rev 3, AC rev 4 и constraints rev 5 — текущая спецификация; старый plan.yml является историческим draft."
+    - "Verification §9 содержит независимый PASS дельты GenerateKey (T67-SPEC-003); реализация подтверждается назначенными task/phase checks."
+    - "Все path ниже указаны относительно корня finam-downloader, включая spec artifact."
+    - "Канонические относительные величины остаются долями; умножение на 100 выполняется только в CSV/UI formatting boundary."
+    - "Undefined/unknown остаются NULL с причиной; NULL не смешивается с определённым нулём."
+    - "Все migration/integration проверки используют только shares_analyzer_test или выделенную *_test БД через internal/testdb.URL(t); production data не читаются и не изменяются."
+    - "Существующие risk formulas, units, aliases и identity заменяются только в пределах t-67 REQ/AC; сигналы, economics сделок и live/broker state не меняются."
+  phases:
+    - id: phase-1
+      name: "Общий metric context, nullable contract и schema"
+      description: "Подготовить типы контекста/метаданных, config adapters, совместимые nullable модели и forward schema до изменения writers."
+      tasks:
+        - id: task-1.1
+          name: "Добавить типизированные report context и unavailable metadata"
+          description: "Определить общий execution/report metric context, поле version, rate/calendar snapshot, причины недоступности и nullable scalar types; сохранить раздельность unknown и 0. Обновить модели и mapper signatures без включения нового поведения writers."
+          artifact: "internal/store/report.go; internal/store/execution.go; internal/store/metrics_contract.go; internal/trading_system/report_context.go; internal/trading_system/report_context_test.go; internal/store/metrics_contract_test.go"
+          depends_on: []
+          skills_to_load: ["core/code-style", "domain/reports", "domain/store"]
+          context_budget: medium
+          ac_coverage: ["AC-DATA-001", "AC-OBS-001", "AC-EDGE-001", "AC-EDGE-006"]
+          validation: "Unit/serialization tests доказывают NULL vs 0 и round-trip context/version/reasons; без DB изменений."
+        - id: task-1.2
+          name: "Адаптировать и валидировать все execution config types"
+          description: "Добавить общий typed adapter и явную validation annual risk_free_rate для всех 12 supported config types, включая MultiStrategy. Каждый тип реализует GenerateKey; executor вызывает его до cache lookup/TS и лишь затем дополняет params rate/version, не обходя метод и не меняя пользовательский key. Сохранять missing отдельно от 0; валидировать finite, rate > -1 и bounds остальных параметров; обновить aliases, Clone и config examples."
+          artifact: "internal/trading_system/ts_config.go; internal/trading_system/backtests/multi_strategy/multi_strategy_config.go; internal/trading_system/metrics_config.go; internal/trading_system/metrics_config_test.go; internal/trading_system/report_context.go; internal/trading_system/report_context_test.go; internal/trading_system/executor.go; internal/trading_system/executor_test.go; internal/trading_system/backtests/multi_strategy/multi_strategy_test.go"
+          depends_on: ["task-1.1"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/reports"]
+          context_budget: high
+          ac_coverage: ["AC-CONF-001", "AC-CONF-002", "AC-CONF-003", "AC-ERR-003", "AC-DATA-001"]
+          validation: "Table-driven tests покрывают все config types, missing/0/valid/-1/non-finite rates, alias/Clone round-trip и вызов GenerateKey перед cache/TS при nil params; не запускать live-команды."
+        - id: task-1.3
+          name: "Добавить nullable schema и contract migrations"
+          description: "Создать три новые forward goose migrations согласно CON-DATA-006: metric context/identity/provenance/ordinals; nullable report fields, bars/neutral/payoff rename/math_expectation removal; canonical views для unknown. Сохранить raw legacy snapshot/provenance и preflight DOWN; существующие migrations не редактировать."
+          artifact: "migrations/20261003000101_t67_metric_context_identity.sql; migrations/20261003000102_t67_report_fields.sql; migrations/20261003000103_t67_canonical_views.sql; internal/store/metrics_migration_test.go"
+          depends_on: ["task-1.1"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/store"]
+          context_budget: high
+          ac_coverage: ["AC-DATA-005", "AC-DATA-006", "AC-HAPPY-001", "AC-SEC-001"]
+          validation: "Migration up/down, preflight refusal, precision, constraints/index replacement и data-preservation fixtures на shares_analyzer_test; production DB запрещена."
+        - id: task-1.4
+          name: "Ввести полную result identity и persisted lookup"
+          description: "Реализовать детерминированный fingerprint из effective config, context/version и input execution identities; для MultiStrategy заранее разрешать и удерживать snapshot всех input IDs до cache lookup/любого вложенного выполнения; добавить lookup/unique arbitration по (ts_name, idempotency_key, fingerprint), legacy identity и conflict-safe semantics. Не менять пользовательские idempotency keys/labels."
+          artifact: "internal/store/execution.go; internal/store/execution_store.go; internal/trading_system/executor.go; internal/trading_system/metrics_config.go; internal/trading_system/backtests/multi_strategy/multi_strategy.go; internal/trading_system/metrics_config_test.go; internal/trading_system/executor_test.go; internal/trading_system/backtests/multi_strategy/multi_strategy_test.go; internal/store/execution_test.go; internal/store/execution_identity_test.go; internal/trading_system/backtests/multi_strategy/preflight_executor_test.go"
+          depends_on: ["task-1.2", "task-1.3"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/store"]
+          context_budget: high
+          ac_coverage: ["AC-DATA-002", "AC-DATA-007", "AC-CONC-001", "AC-CONC-002", "AC-REC-001", "AC-HAPPY-010", "AC-ERR-004"]
+          validation: "Unit/store tests проверяют стабильный fingerprint, различие rate/version/context/input IDs, legacy lookup ambiguity и конкурентный unique conflict на *_test БД; MultiStrategy preflight выполняется до cache hit, отсутствующий ID не запускает частичный источник, успешный preflight передаёт тот же snapshot без повторных lookups."
+      checkpoint:
+        description: "Новые модели и schema поддерживают context, nullable provenance и повторяемую result identity."
+        criteria:
+          - "Все supported config types имеют общий валидируемый context; явная 0 допустима, отсутствующая/invalid ставка отвергается до execution."
+          - "Migrations forward-only, обратимые только при отсутствии irreversible current writes; прежние migration files не изменены."
+          - "Идентичность результата включает effective context и не переписывает пользовательские keys/labels."
+
+    - id: phase-2
+      name: "Воспроизводимая математика отчётов"
+      description: "Реализовать pure calculations для daily equity/risk/drawdown и deal-derived metrics с unit tests в тех же задачах."
+      tasks:
+        - id: task-2.1
+          name: "Исправить daily returns, risk ratios и drawdown formulas"
+          description: "Рассчитывать календарный daily equity ряд включая первый день от StartCapital; применять effective annual rate → daily effective q, sample SD, annualized Sharpe/Sortino, downside deviation по всем наблюдениям, undefined NULL; исправить annual/monthly compounding, drawdown percentages и Calmar по relative DD."
+          artifact: "internal/trading_system/statistic/metric_results.go; internal/trading_system/statistic/metric_results_test.go; internal/trading_system/statistic/capital_curve.go; internal/trading_system/statistic/drawdown_results.go; internal/trading_system/statistic/drawdown_results_test.go"
+          depends_on: ["task-1.1"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/reports"]
+          context_budget: high
+          ac_coverage: ["AC-HAPPY-002", "AC-HAPPY-003", "AC-HAPPY-004", "AC-HAPPY-005", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-TIME-002"]
+          validation: "Unit tests используют числовые oracle AC, boundary dates и scale invariance; NULL/0 проверяются раздельно."
+        - id: task-2.2
+          name: "Реализовать payoff, break-even, bars и series metrics"
+          description: "Ввести payoff_ratio, отдельную break-even категорию, полное распределение holding bars из календаря и reproducible ordering OutDate+ordinal; рассчитывать худшую денежную losing series и её drag по утверждённому denominator; убрать sentinel и исправить все пустые выборки/ratio nulls."
+          artifact: "internal/trading_system/statistic/deal_metric_results.go; internal/trading_system/statistic/deal_metric_results_test.go; internal/store/deal.go"
+          depends_on: ["task-1.1"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/reports"]
+          context_budget: high
+          ac_coverage: ["AC-HAPPY-006", "AC-HAPPY-007", "AC-HAPPY-008", "AC-HAPPY-009", "AC-EDGE-006", "AC-EDGE-007", "AC-EDGE-008", "AC-CONC-003"]
+          validation: "Table-driven unit tests повторяют AC oracle для neutral/win/loss, empty samples, ties, one-day bars, даже медианы и серии с разными maxima."
+      checkpoint:
+        description: "Формулы pure functions покрывают все числовые и temporal oracles спецификации."
+        criteria:
+          - "Sharpe/Sortino использует 252 и effective daily MAR; первый день не пропускается."
+          - "NULL применяется для undefined, а определённый ноль сохраняется числом."
+          - "Drawdown money/relative maxima независимы; series ordering воспроизводим после чтения из store."
+
+    - id: phase-3
+      name: "Сквозной context, publication и legacy recovery"
+      description: "Подключить math/context к каждому report writer и обеспечить атомарный publish, сохранение полного result context и ограниченную normalizer обработку."
+      tasks:
+        - id: task-3.1
+          name: "Подключить общий context к generator и всем writers"
+          description: "Подключить canonical calculators phase-2 к nullable GeneralReportData совместно с mapping task-3.2. Передавать один validated context/calendar/facts через executor, Simple, Momentum, DivFarmingMomentum, batch и MultiStrategy; MultiStrategy использует разрешённый task-1.4 snapshot input execution без повторных lookup; включать context в report generation, capture ordinal до сортировки, не публиковать дважды при managed Execute, обеспечить прямой invocation через общего publisher и корректную error propagation."
+          artifact: "internal/trading_system/report/general_report.go; internal/trading_system/executor.go; internal/trading_system/report/generator.go; internal/trading_system/report/general_batch_report.go; internal/trading_system/report/publisher.go; internal/trading_system/report/managed_context.go; internal/trading_system/simple_ts.go; internal/trading_system/momentum.go; internal/trading_system/div_farming_momentum.go; internal/trading_system/div_farming_v2.go; internal/trading_system/div_farming_long.go; internal/trading_system/backtests/multi_strategy/multi_strategy.go; internal/scenario/executor.go; internal/di/factory.go; cmd/app/trading_system/momentum/main.go; internal/trading_system/report/publisher_test.go; internal/trading_system/executor_test.go; internal/trading_system/momentum_test.go; internal/trading_system/simple_ts_test.go; internal/trading_system/div_farming_test.go; internal/trading_system/futures_simple_test.go; internal/trading_system/factory/factory_test.go; internal/trading_system/backtests/multi_strategy/multi_strategy_test.go; internal/scenario/executor_test.go; internal/scenario/executor_race_test.go"
+          depends_on: ["task-1.4", "task-2.1", "task-2.2"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/reports", "domain/store"]
+          context_budget: high
+          ac_coverage: ["AC-HAPPY-010", "AC-DATA-002", "AC-CONC-001", "AC-CONC-002", "AC-REC-001", "AC-ERR-001", "AC-ERR-002", "AC-ERR-003", "AC-TIME-001", "AC-TIME-002"]
+          validation: "Injected fakes/barriers test direct and managed report calls, reuse of preflighted MultiStrategy inputs without lookup-after-execute, one transaction, one publication, cancellation/write failures and context isolation."
+        - id: task-3.2
+          name: "Согласовать store read/write mapping и exact precision"
+          description: "Сделать полный nullable scan/insert/update/JSON mapper для всех report/execution fields, context/provenance и ordinal; исправить scan order, JSON tags, ordering, list/detail projections и не терять numeric precision или NULL state."
+          artifact: "internal/store/report.go; internal/store/report_store.go; internal/store/metrics_contract.go; internal/store/metrics_normalization_store.go; internal/store/execution.go; internal/store/execution_store.go; internal/store/deal.go; internal/store/deal_store.go; internal/store/report_test.go; internal/store/execution_test.go; internal/store/deal_test.go; internal/store/metrics_contract_test.go; internal/store/deal_ordinal_test.go"
+          depends_on: ["task-1.3", "task-2.2"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/store"]
+          context_budget: high
+          ac_coverage: ["AC-HAPPY-001", "AC-DATA-001", "AC-DATA-006", "AC-OBS-001", "AC-CONC-003", "AC-EDGE-001", "AC-EDGE-006"]
+          validation: "Store integration tests round-trip 0/fraction/NULL/metadata/ordinal at declared scale and verify list/detail order against fixtures on shares_analyzer_test."
+        - id: task-3.3
+          name: "Добавить evidence-based legacy normalizer"
+          description: "Реализовать bounded offline normalization из manifest/исходных фактов с общей math library; подтверждённые points/fractions пересчитать или конвертировать ровно один раз, неизвестное оставить unknown/NULL, писать per-field provenance атомарно, поддержать continuation/restart и не добавлять production CLI/worker."
+          artifact: "internal/trading_system/report/normalizer.go; internal/trading_system/report/normalizer_test.go; internal/store/metrics_normalization_store.go; internal/store/metrics_contract_test.go; internal/store/report_test.go"
+          depends_on: ["task-2.1", "task-2.2", "task-3.2"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/reports", "domain/store"]
+          context_budget: high
+          ac_coverage: ["AC-DATA-003", "AC-DATA-004", "AC-REC-002", "AC-NFR-001", "AC-HAPPY-001", "AC-SEC-001"]
+          validation: "Migration fixtures cover known points/fraction/unknown, repeat normalization, interrupted batches and maximum batch size; testdb.URL(t) only."
+      checkpoint:
+        description: "Все writers сохраняют одну воспроизводимую metric context identity, а legacy recovery остаётся явной и ограниченной."
+        criteria:
+          - "Direct и managed paths используют один publication owner и одинаковые transaction/error semantics."
+          - "API/store не запускают normalization и не запрашивают календарь на чтение."
+          - "Повтор normalization идемпотентен; отсутствие evidence даёт NULL и reason, не эвристику по величине."
+
+    - id: phase-4
+      name: "Canonical API, аналитика и CSV"
+      description: "Выдать canonical nullable projections на всех API surfaces, сохранить переходные aliases и привести CSV к одному presentation conversion."
+      tasks:
+        - id: task-4.1
+          name: "Обновить API DTO и все report/execution surfaces"
+          description: "Добавить canonical units/version/effective rate/unavailable reasons, nullable JSON fields, payoff_ratio и profit_fraction; оставить aliases только по объявленной compatibility policy; согласовать list/detail/raw, execution enrichment, filtering и unsupported math_expectation error. Обновить schema/swagger examples."
+          artifact: "internal/api/metrics_contract.go; internal/api/get_general_reports_v2.go; internal/api/get_general_reports.go; internal/api/get_reports.go; internal/api/get_executions.go; internal/api/get_deals.go; internal/api/get_metric_distribution.go; internal/api/get_general_reports_v2_test.go; internal/api/get_reports_test.go; internal/api/get_executions_test.go"
+          depends_on: ["task-3.2", "task-3.3"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/store"]
+          context_budget: high
+          ac_coverage: ["AC-COMP-001", "AC-COMP-004", "AC-DATA-001", "AC-OBS-001", "AC-EDGE-001"]
+          validation: "httptest contract tests verify canonical/alias values, absent-vs-NULL-vs-zero, all response surfaces and explicit 400 unsupported metric."
+        - id: task-4.2
+          name: "Исправить canonical filtering, distributions и aggregation"
+          description: "Направить SQL list/filter/sort/distribution/cubes через canonical projection; unknown не включать в numeric predicates/extrema/counts, nullable scans сохраняют NULL при empty distributions; win_rate legacy key отображать на payoff_ratio."
+          artifact: "internal/store/report_store.go; internal/store/report.go; internal/store/metrics_filter_test.go; internal/store/report_test.go; internal/api/get_metric_distribution_test.go; internal/api/get_general_reports_v2.go; internal/api/get_general_reports_v2_test.go"
+          depends_on: ["task-3.2", "task-4.1"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/store"]
+          context_budget: high
+          ac_coverage: ["AC-COMP-001", "AC-COMP-003", "AC-COMP-004", "AC-EDGE-001"]
+          validation: "DB/API tests cover NULL exclusion, empty distribution, extrema/percentiles, canonical and legacy filter names, sorting and pagination."
+        - id: task-4.3
+          name: "Унифицировать CSV conversion и report field mapping"
+          description: "Перевести general/batch/capital/deal CSV на единый field catalog и formatter: доли хранятся как fractions, conversion ×100 ровно один раз на display boundary; включить требуемые bars/neutral/drag/Calmar и избежать двойной конверсии daily excursions."
+          artifact: "internal/trading_system/report/generator.go; internal/trading_system/report/capital_report.go; internal/trading_system/report/deal_list_report.go; internal/trading_system/report/general_batch_report.go; internal/trading_system/report/generator_test.go; internal/trading_system/report/general_batch_report_test.go"
+          depends_on: ["task-2.1", "task-2.2", "task-3.2"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/reports"]
+          context_budget: medium
+          ac_coverage: ["AC-COMP-005", "AC-HAPPY-001", "AC-HAPPY-007", "AC-HAPPY-009"]
+          validation: "Golden CSV tests prove fraction 0.5 displays 50%, null displays N/A, money fields stay money, and every required field maps once."
+      checkpoint:
+        description: "API analytics and CSV имеют единый contract; compatibility aliases не теряют canonical NULL/0."
+        criteria:
+          - "Canonical API отдаёт fractions/version/reasons на всех перечисленных surfaces; legacy aliases не являются отдельными stored values."
+          - "Unknown отсутствует в числовых выборках и не притворяется нулём."
+          - "CSV output multiplies fractional percent values ровно один раз."
+
+    - id: phase-5
+      name: "Frontend consumers и compatibility"
+      description: "Восстановить отсутствующие report modules и перевести весь frontend на presence-aware canonical adapter, nullable values и доли."
+      tasks:
+        - id: task-5.1
+          name: "Восстановить report modules и добавить metric contract adapter"
+          description: "Восстановить точные семь frontend/src/components/reports files из основного checkout; добавить exact gitignore re-include; реализовать canonical/alias normalization через own-property semantics, единый type/catalog, NULL-aware formatting и migration сохранённых win_rate preferences."
+          artifact: ".gitignore; frontend/src/types.ts; frontend/src/utils/metricContract.ts; frontend/src/utils/metricContract.test.ts; frontend/src/utils/metrics.ts; frontend/src/utils/formatting.ts; frontend/src/utils/savedFilters.ts; frontend/src/utils/savedFilters.test.ts; frontend/src/utils/api.ts; frontend/src/api/hooks.ts; frontend/src/components/reports/GeneralReportModal.tsx; frontend/src/components/reports/CapitalReportModal.tsx; frontend/src/components/reports/DealsReportModal.tsx; frontend/src/components/reports/index.ts; frontend/src/components/reports/GeneralReportModal.test.tsx; frontend/src/components/reports/CapitalReportModal.test.tsx; frontend/src/components/reports/DealsReportModal.test.tsx"
+          depends_on: ["task-4.1"]
+          skills_to_load: ["core/testing"]
+          context_budget: high
+          ac_coverage: ["AC-COMP-002", "AC-COMP-006", "AC-COMP-001", "AC-OBS-001"]
+          validation: "Vitest/RTL tests distinguish canonical absent/null/0, fallback conversion exactly once, preference migration and restored production modules; npm run build."
+        - id: task-5.2
+          name: "Перевести execution, report и analytics pages на nullable canonical data"
+          description: "Обновить executions/reports/comparison/cube/scatter/heatmap/charts/deal/config consumers; исправить percent and drawdown labels, NULL aggregation and sorting, payoff naming, profit_fraction, bars, neutral and metadata presentation; сохранить URL/localStorage preferences."
+          artifact: "frontend/src/pages/ExecutionsPage.tsx; frontend/src/pages/ReportsPage.tsx; frontend/src/pages/ComparisonPage.tsx; frontend/src/pages/CubePage.tsx; frontend/src/pages/Scatter3DPage.tsx; frontend/src/utils/heatmap.ts; frontend/src/components/DealsModal.tsx; frontend/src/components/ConfigModal.tsx; frontend/src/components/charts/CapitalChart.tsx; frontend/src/components/charts/ScatterChart3D.tsx; frontend/src/pages/ExecutionsPage.test.tsx; frontend/src/pages/ReportsPage.test.tsx; frontend/src/pages/ComparisonPage.test.tsx; frontend/src/pages/CubePage.test.tsx; frontend/src/pages/Scatter3DPage.test.tsx; frontend/src/utils/heatmap.test.ts; frontend/src/utils/api.test.ts; frontend/src/api/hooks.test.tsx"
+          depends_on: ["task-5.1", "task-4.2"]
+          skills_to_load: ["core/testing"]
+          context_budget: high
+          ac_coverage: ["AC-COMP-002", "AC-COMP-003", "AC-COMP-004", "AC-COMP-006", "AC-HAPPY-001", "AC-HAPPY-007", "AC-OBS-001"]
+          validation: "Component tests verify 0.5→50%, 0→0%, NULL→—, no unknown values in aggregates, relative vs monetary DD labels, aliases/preferences and metadata."
+        - id: task-5.3
+          name: "Провести frontend end-to-end contract regression"
+          description: "На одной synthetic response fixture пройти API hooks → normalizer → report/execution components для fractions, NULLs, aliases, bars and metadata; исправить реальные consumer regressions, не подменяя production adapters mock-only components."
+          artifact: "frontend/src/api/hooks.test.tsx; frontend/src/utils/api.test.ts; frontend/src/utils/formatting.test.ts; frontend/src/pages/ExecutionsPage.test.tsx; frontend/src/components/reports/GeneralReportModal.test.tsx"
+          depends_on: ["task-5.2"]
+          skills_to_load: ["core/testing"]
+          context_budget: medium
+          ac_coverage: ["AC-HAPPY-001", "AC-COMP-001", "AC-COMP-002", "AC-COMP-004", "AC-COMP-005", "AC-COMP-006"]
+          validation: "Run targeted frontend Vitest suite and npm run build; shared fixture must retain value/null/alias semantics through actual adapters."
+      checkpoint:
+        description: "Frontend consumers and restored report modals display the canonical contract and preserve saved choices."
+        criteria:
+          - "All seven report modules are tracked and buildable in CI."
+          - "No consumer uses Number(null), truthiness for numeric zero, or magnitude heuristics for legacy units."
+          - "NULL, 0, relative drawdown, ratios, bars and deprecated aliases have correct presentation semantics."
+
+    - id: phase-6
+      name: "Операционная документация и завершающая проверка"
+      description: "Синхронизировать контракт/runbook/knowledge, затем провести ограниченный regression по полному набору acceptance criteria на test-only данных."
+      tasks:
+        - id: task-6.1
+          name: "Обновить contract, examples, rollout runbook и skills"
+          description: "Документировать каждое поле (unit/formula/nullability/consumer/legacy policy), canonical/alias API/CSV/UI examples, rate/version, realised equity, bars/neutral/drag; описать writer stop, schema→writer/API→normalization→frontend rollout, restart/repeat, DOWN и math_expectation loss. После реализации обновить затронутые reports/store/testing skills по knowledge flow."
+          artifact: "docs/trading_system/report-metrics-contract.md; docs/trading_system/report-metrics-rollout.md; docs/trading_system/report-metrics-config-examples.yaml; docs/swagger.yaml; docs/swagger.json; docs/docs.go; frontend/docs/README.md; config/trading_systems/momentum.yaml; config/trading_systems/simple.yaml; config/trading_systems/div_farming.yaml; config/trading_systems/div_farming_long.yaml; config/trading_systems/div_farming_momentum.yaml; config/trading_systems/futures_simple.yaml; config/trading_systems/futures_rtc.yaml; config/trading_systems/trend_check.yaml; config/trading_systems/simple_trend.yaml; config/trading_systems/filtered_trend_v1.yaml; config/trading_systems/multi_strategy.yaml; .claude/skills/domain/reports.md; .claude/skills/domain/store.md"
+          depends_on: ["task-4.3", "task-5.3"]
+          skills_to_load: ["domain/reports", "domain/store", "core/testing"]
+          context_budget: high
+          ac_coverage: ["AC-DOC-001", "AC-DOC-002", "AC-COMP-004"]
+          validation: "Static field-by-field cross-check against requirements §7.1 and all DTO/CSV/UI; rollout and DOWN steps must explicitly prohibit production execution by t-67."
+        - id: task-6.2
+          name: "Проверить backend cross-surface contract и test safety"
+          description: "Использовать независимый synthetic fixture через report generation → test store/migrations → API filters/serialization → frontend presentation; провести acceptance mapping coverage, testdb guard review, targeted unit/integration tests и build по constraints. Не обращаться к shares_analyzer и не запускать live commands."
+          artifact: "internal/trading_system/report/general_report_test.go; internal/store/report_test.go; internal/store/execution_test.go; internal/api/get_general_reports_v2_test.go; internal/api/get_executions_test.go; frontend/src/api/hooks.test.tsx; frontend/src/utils/formatting.test.ts"
+          depends_on: ["task-3.3", "task-4.2", "task-5.3", "task-6.1"]
+          skills_to_load: ["core/testing", "domain/reports", "domain/store"]
+          context_budget: high
+          ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-010", "AC-DATA-005", "AC-DATA-006", "AC-COMP-003", "AC-COMP-004", "AC-SEC-001", "AC-NFR-001"]
+          validation: "Targeted Go unit/API tests, migration/store integration against shares_analyzer_test only, targeted frontend tests and build; record PASS/SKIP with exact command/evidence."
+      checkpoint:
+        description: "Поставляемый контракт документирован; все end-to-end guarantees проверены только на synthetic/test fixtures."
+        criteria:
+          - "Runbook описывает maintenance boundary, миграции, normalization resume и rollback restrictions; live rollout не выполнялся."
+          - "Изменения skills отражают только подтверждённые новые domain learnings после реализации."
+          - "Каждый AC из acceptance_criteria.md имеет связанный implementation/test artifact в плане и итоговую evidence запись."
+  final_constraints:
+    - "Максимум 6 фаз; не создавать status.md на planning stage."
+    - "Все backend artifacts относятся только к finam-downloader; production SQL/backfill и live/broker execution исключены."
+    - "Если frontend в дальнейшем работает в отдельном worktree, writable workspace должен включать корень finam-downloader для backend/migrations/docs/skills."

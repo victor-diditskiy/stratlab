@@ -1,0 +1,128 @@
+# Предварительный черновик, созданный до requirements/AC/constraints/verification.
+# Не использовать для реализации; пересобрать по task_flow.md после решений из proposal_review.md.
+plan:
+  name: "Корректность и воспроизводимость метрик отчётов ТС"
+  jira_id: "t-67"
+  service: "finam-downloader API + explicitly requested in-repository frontend/ consumer"
+  spec_dir: "spec/t-67. report-metrics-correctness"
+  assumptions:
+    - "Каноническое представление процентных величин в расчётах, хранении и API — доля: 0.5 означает 50%; умножение на 100 допустимо только при форматировании для человека."
+    - "Sharpe/Sortino — годовые коэффициенты из дневных торговых наблюдений с N=252; Sortino MAR равен дневной эффективной безрисковой ставке."
+    - "Каждый новый execution обязан иметь явно заданную annual risk_free_rate; отсутствующее значение — ошибка до создания execution, explicit 0 допустим, неявного default нет. Ставка и metrics_contract_version входят в результатный idempotency fingerprint."
+    - "Математически неопределённые ratio-поля передаются как NULL, а не как нулевое значение; API/frontend должны отличать undefined от 0."
+    - "Legacy unit conversion делается только по классифицированному contract version или пересчётом из исходных фактов; значения с неизвестными единицами не угадываются по величине."
+    - "По решению пользователя math_expectation удаляется как дублирующее avg_profit поле; его колонка удаляется отдельной новой goose-миграцией, исторические миграции не редактируются."
+  phases:
+    - id: phase-1
+      name: "Контракт метрик и единицы"
+      description: "Инвентаризация полей общего отчёта и фиксация семантики, единиц и формул до изменения расчётов."
+      tasks:
+        - id: task-1.1
+          name: "Зафиксировать контракт полей отчёта"
+          description: "Зафиксировать инвентаризацию полей и контракт: доли (0.5 = 50%) для execution/report/API, annualized Sharpe/Sortino, relative drawdown/Calmar, payoff_ratio; перечислить каждого consumer и legacy transition. math_expectation пометить к удалению."
+          artifact: "docs/trading_system/report-metrics-contract.md; internal/store/report.go; internal/store/execution.go; internal/api/get_general_reports_v2.go; frontend/src/types.ts; frontend/src/utils/metrics.ts"
+          depends_on: []
+          skills_to_load: ["core/code-style", "domain/reports", "domain/store"]
+          context_budget: high
+          ac_coverage: ["AC-CONTRACT.1", "AC-CONTRACT.2"]
+          validation: "Для каждого экспортируемого поля зафиксированы смысл и единица; согласованы проценты-доли между генератором, хранилищем и API."
+      checkpoint:
+        description: "Контракт метрик установлен, двусмысленности выявлены до кодовых исправлений."
+        criteria:
+          - "Процентная шкала однозначно задаёт 0.5 как 50%."
+          - "Поля с неверным или вводящим в заблуждение названием выделены для переименования либо документирования с оценкой совместимости."
+
+    - id: phase-2
+      name: "Корректные формулы риска и доходности"
+      description: "Исправить расчёты Sharpe, Sortino, downside deviation и Calmar, включая передачу параметров execution."
+      tasks:
+        - id: task-2.1
+          name: "Определить и реализовать воспроизводимые Sharpe и Sortino"
+          description: "Считать дневные торговые excess-return и годовые Sharpe/Sortino с sqrt(252). Преобразовать annual effective rate r в daily rate (1+r)^(1/252)-1; Sharpe использует выборочное SD дневных excess returns, Sortino — sqrt(mean(min(r_i-MAR,0)^2)) по всем дневным наблюдениям, MAR=daily risk-free. Гарантировать включение первого дня equity return (start capital → первая daily point). Требовать rate из общего execution config: missing отклонять до создания execution, explicit 0 принимать, неявный default не использовать. Валидировать finite и r > -1; сохранять effective rate и metrics_contract_version независимо от GenerateKey params и включать оба значения в результатный idempotency fingerprint либо выдавать conflict при несовпадении."
+          artifact: "internal/trading_system/executor.go; internal/trading_system/ts_config.go; internal/trading_system/report/general_report.go; internal/trading_system/statistic/returns.go; internal/trading_system/statistic/risk_ratios.go; internal/trading_system/statistic/semivariance.go; internal/trading_system/statistic/statistics.go; internal/trading_system/statistic/returns_test.go; internal/trading_system/report/general_report_test.go"
+          depends_on: ["task-1.1"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/reports"]
+          context_budget: high
+          ac_coverage: ["AC-RISK.1", "AC-RISK.2", "AC-RISK.3"]
+          validation: "Unit-тесты на вручную вычисленных рядах подтверждают 252 annualization, rate conversion, Sortino MAR, первый интервал и undefined cases; config tests покрывают каждый execution config type, rejection missing/invalid rate, explicit zero и persistence effective rate/version; idempotency tests проверяют одинаковый и различающийся rate/version."
+        - id: task-2.2
+          name: "Исправить Calmar на относительной просадке"
+          description: "Считать maximum relative drawdown независимо от максимальной денежной просадки: для каждого наблюдения вычислять (previous_high_watermark-current_equity)/previous_high_watermark и брать максимум. Считать Calmar = annualized_return / max_relative_drawdown; сохранять monetary MaxDrawdown отдельно. При нулевом denominator Calmar — NULL."
+          artifact: "internal/trading_system/statistic/drawdown.go; internal/trading_system/statistic/drawdown_test.go; internal/trading_system/report/general_report.go; internal/trading_system/report/general_report_test.go; internal/store/report.go; internal/api/get_general_reports_v2.go; migrations/20261003000004_t67_nullable_risk_ratios.sql"
+          depends_on: ["task-1.1"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/reports"]
+          context_budget: medium
+          ac_coverage: ["AC-RISK.4", "AC-EDGE.1"]
+          validation: "Table-driven tests prove relative maximum drawdown on a curve where absolute and relative maxima differ, scale invariance, and NULL Calmar at zero denominator."
+      checkpoint:
+        description: "Риск-метрики имеют размерностно корректные и воспроизводимые формулы."
+        criteria:
+          - "Sharpe и Sortino используют согласованный контракт периодичности и риск-параметров."
+          - "Calmar использует относительную максимальную просадку."
+
+    - id: phase-3
+      name: "Согласованность полей и представлений отчёта"
+      description: "Устранить ошибки семантики полей и согласовать доли между БД, API и CSV."
+      tasks:
+        - id: task-3.1
+          name: "Согласовать проценты и CSV-форматирование"
+          description: "Сохранить процентные показатели как доли; CSV-преобразователь умножает долю на 100 ровно на display boundary. Все response percent fields передаются как 0.5 = 50%, frontend formatter отображает 50%, без повторной конверсии."
+          artifact: "internal/trading_system/report/generator.go; internal/trading_system/report/capital_report.go; internal/trading_system/report/deal_list_report.go; internal/trading_system/report/generator_test.go; frontend/src/utils/formatting.ts; frontend/src/components/reports/CapitalReportModal.tsx; frontend/src/components/DealsModal.tsx; frontend/src/pages/ExecutionsPage.tsx; frontend/src/utils/formatting.test.ts"
+          depends_on: ["task-1.1"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/reports", "domain/store"]
+          context_budget: high
+          ac_coverage: ["AC-UNITS.1", "AC-UNITS.2"]
+          validation: "Golden tests prove input/stored/API fraction=0.5 and exactly one presentation conversion to 50% in CSV/UI, including capital and execution rows."
+        - id: task-3.2
+          name: "Исправить семантику и сохранение полей общего отчёта"
+          description: "Переименовать payoff ratio как payoff_ratio в модели, DB и canonical API. На переходе оставить win_rate как deprecated response alias и принимать его как legacy filter alias к canonical колонке. Удалить math_expectation из модели/фильтров/schema новой миграцией."
+          artifact: "internal/store/report.go; internal/store/report_store.go; internal/api/get_general_reports_v2.go; migrations/20261003000001_t67_remove_math_expectation.sql; migrations/20261003000002_t67_rename_win_rate_to_payoff_ratio.sql; internal/store/report_test.go; internal/api/get_general_reports_v2_test.go"
+          depends_on: ["task-1.1"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/reports", "domain/store"]
+          context_budget: high
+          ac_coverage: ["AC-FIELDS.1", "AC-FIELDS.2"]
+          validation: "Store/API tests verify payoff_ratio formula/value, deprecated win_rate alias, legacy filter mapping and migration round-trip; math_expectation absent from code and schema after migration. Run migration tests only on shares_analyzer_test."
+        - id: task-3.3
+          name: "Нормализовать percent-unit legacy данные"
+          description: "Добавить metrics_contract_version к execution и выставлять его атомарно с execution/general/capital reports. Мигрировать execution.profit_rel из percentage points в fraction и известные capital report JSON значения fraction. Для reports_general классифицировать поколения по доказуемому writer contract; пересчитать из сделок/parameters при доступности; для неизвестных единиц сохранять legacy marker и возвращать canonical percentage values как NULL, а не угадывать. Добавить canonical profit_fraction в API, оставить profit_rel points как deprecated compatibility alias на переходном API."
+          artifact: "internal/store/execution.go; internal/store/execution_store.go; internal/api/get_executions.go; internal/store/report_store.go; migrations/20261003000003_t67_fractional_metrics_contract.sql; internal/store/execution_test.go; internal/store/report_test.go; internal/api/get_executions_test.go"
+          depends_on: ["task-1.1"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/store"]
+          context_budget: high
+          ac_coverage: ["AC-UNITS.3", "AC-LEGACY.1", "AC-LEGACY.2"]
+          validation: "Migration fixture contains known legacy points, fraction rows and unknown provenance; tests prove deterministic convert/recompute/NULL behavior, version marker and backward-compatible alias. No production database access."
+      checkpoint:
+        description: "Метрики имеют согласованные значения в общем отчёте, хранилище, API и CSV."
+        criteria:
+          - "Доли не превращаются в процентные пункты при сохранении или API-выдаче."
+          - "Семантика и знак показателей совпадают с их названием или названию соответствует явный контракт."
+          - "Поля не теряются на пути generator → store → API; legacy units are versioned and never guessed."
+
+    - id: phase-4
+      name: "Frontend и compatibility transition"
+      description: "Перевести frontend на fractional API contract и новое payoff_ratio поле, сохранив чтение legacy responses на время перехода."
+      tasks:
+        - id: task-4.1
+          name: "Поддержать payoff_ratio и единицы в frontend"
+          description: "Обновить API types/metric catalog/report modal для payoff_ratio с корректной подписью; frontend предпочитает payoff_ratio и временно читает win_rate fallback. Перевести execution table на canonical profit_fraction и форматировать 0.5 как 50%; обновить сохранённые metric-key preferences либо обеспечить alias migration."
+          artifact: "frontend/src/types.ts; frontend/src/utils/metrics.ts; frontend/src/pages/ExecutionsPage.tsx; frontend/src/components/reports/GeneralReportModal.tsx; frontend/src/utils/savedFilters.ts; frontend/src/pages/ReportsPage.test.tsx; frontend/src/pages/ExecutionsPage.test.tsx; frontend/src/components/reports/GeneralReportModal.test.tsx; frontend/docs/README.md"
+          depends_on: ["task-3.1", "task-3.2", "task-3.3"]
+          skills_to_load: ["core/testing"]
+          context_budget: medium
+          ac_coverage: ["AC-API.1", "AC-API.2", "AC-FRONTEND.1", "AC-FRONTEND.2"]
+          validation: "Frontend unit tests prove 0.5 renders as 50%, payoff_ratio displays as payoff (not win frequency), and old payload win_rate/profit_rel remains readable during deprecation."
+        - id: task-4.2
+          name: "Регрессионная проверка сквозного report contract"
+          description: "Проверить генерацию, сохранение/чтение тестовым store, API serialization/filtering и frontend presentation на одних синтетических fixture значениях; production DB не использовать."
+          artifact: "internal/trading_system/report/general_report_test.go; internal/store/report_test.go; internal/api/get_general_reports_v2_test.go; internal/api/get_executions_test.go; frontend/src/api/hooks.test.tsx; frontend/src/utils/formatting.test.ts"
+          depends_on: ["task-2.1", "task-2.2", "task-3.1", "task-3.2", "task-3.3", "task-4.1"]
+          skills_to_load: ["core/testing", "domain/reports", "domain/store"]
+          context_budget: high
+          ac_coverage: ["AC-E2E.1", "AC-E2E.2", "AC-REGRESSION.1"]
+          validation: "Unit tests and DB integration tests against shares_analyzer_test prove formulas/migrations/store/API; frontend tests prove display; no production reads/writes."
+      checkpoint:
+        description: "API and frontend use the new metric contract; old API shape remains compatible during transition."
+        criteria:
+          - "Canonical values stay fractional from calculation through API; only presentation multiplies by 100."
+          - "payoff_ratio is visible end-to-end while legacy win_rate remains a deprecated alias."
+          - "No tests require production shares_analyzer."

@@ -6,6 +6,30 @@
 
 ## Оглавление
 
+- [t-67 report-metrics-correctness](#t-67)
+  - [Фаза 1 — Context, configs и schema](#t-67-1)
+    - [task-1.1 · Nullable context и provenance](#t-67-1-1)
+    - [task-1.2 · Metric config validation](#t-67-1-2)
+    - [task-1.3 · Schema migrations](#t-67-1-3)
+    - [task-1.4 · Result identity](#t-67-1-4)
+  - [Фаза 2 — Формулы метрик](#t-67-2)
+    - [task-2.1 · Risk и drawdown](#t-67-2-1)
+    - [task-2.2 · Deal metrics](#t-67-2-2)
+  - [Фаза 3 — Publication и persistence](#t-67-3)
+    - [task-3.1 · Общий publisher](#t-67-3-1)
+    - [task-3.2 · Nullable store mapping](#t-67-3-2)
+    - [task-3.3 · Legacy normalizer](#t-67-3-3)
+  - [Фаза 4 — API и CSV](#t-67-4)
+    - [task-4.1 · Canonical API contract](#t-67-4-1)
+    - [task-4.2 · Filtering и distributions](#t-67-4-2)
+    - [task-4.3 · CSV formatting](#t-67-4-3)
+  - [Фаза 5 — Frontend](#t-67-5)
+    - [task-5.1 · Metric adapter](#t-67-5-1)
+    - [task-5.2 · Consumers](#t-67-5-2)
+    - [task-5.3 · Frontend contract regression](#t-67-5-3)
+  - [Фаза 6 — Docs и итоговая проверка](#t-67-6)
+    - [task-6.1 · Contract и rollout docs](#t-67-6-1)
+    - [task-6.2 · Cross-surface verification](#t-67-6-2)
 - [t-70 position-recovery-log-noise](#t-70)
   - [Фаза 1 — Дедупликация recovery WARN](#t-70-1)
     - [task-1.1 · Эпизоды WARN и точный fill](#t-70-1-1)
@@ -635,6 +659,99 @@
 
 
 ---
+
+<a id="t-67"></a>
+## [t-67] report-metrics-correctness
+
+Согласовать единицы, формулы, nullability и происхождение отчётных метрик TradingSystem от writer до UI.
+Требования, реализация и итоговые evidence: [spec/t-67. report-metrics-correctness](spec/t-67.%20report-metrics-correctness/).
+
+<a id="t-67-1"></a>
+### Фаза 1 — Context, configs и schema
+
+<a id="t-67-1-1"></a>
+#### task-1.1 · Nullable context и provenance
+- Добавить типизированный metrics context, provenance и nullable scalar contract для execution/report (AC-DATA-001, AC-OBS-001).
+
+<a id="t-67-1-2"></a>
+#### task-1.2 · Metric config validation
+- Проверять явные rate/capital параметры всех execution configs и готовить result identity до cache/TS (AC-CONF-001…003).
+
+<a id="t-67-1-3"></a>
+#### task-1.3 · Schema migrations
+- Добавить обратимые при отсутствии irreversible writes migrations для context, nullable report fields, ordinals и canonical views (AC-DATA-005/006).
+
+<a id="t-67-1-4"></a>
+#### task-1.4 · Result identity
+- Сохранять fingerprint полного effective context и разрешать конфликтующие/повторные публикации по identity (AC-DATA-002/007, AC-CONC-001/002).
+
+<a id="t-67-2"></a>
+### Фаза 2 — Формулы метрик
+
+<a id="t-67-2-1"></a>
+#### task-2.1 · Risk и drawdown
+- Рассчитывать canonical daily returns, annualized ratios, equity и независимые денежные/относительные drawdown (AC-HAPPY-002…005).
+
+<a id="t-67-2-2"></a>
+#### task-2.2 · Deal metrics
+- Добавить payoff, break-even, календарные bars и воспроизводимое упорядочивание deal series (AC-HAPPY-006…009).
+
+<a id="t-67-3"></a>
+### Фаза 3 — Publication и persistence
+
+<a id="t-67-3-1"></a>
+#### task-3.1 · Общий publisher
+- Публиковать execution, deals, general и capital reports атомарно из общего validated context; проверены rollback и replay (AC-ERR, AC-REC, AC-TIME).
+
+<a id="t-67-3-2"></a>
+#### task-3.2 · Nullable store mapping
+- Сохранять NULL/zero, provenance, ordinals и точность в store и read projections (AC-DATA, AC-OBS).
+
+<a id="t-67-3-3"></a>
+#### task-3.3 · Legacy normalizer
+- Выполнять bounded, evidence-based normalization с continuation/restart; неизвестные значения остаются NULL с причиной (AC-DATA-003/004, AC-REC-002).
+
+<a id="t-67-4"></a>
+### Фаза 4 — API и CSV
+
+<a id="t-67-4-1"></a>
+#### task-4.1 · Canonical API contract
+- Выдавать nullable canonical values, version/context/provenance и совместимые aliases на report/execution surfaces (AC-COMP-001/004).
+
+<a id="t-67-4-2"></a>
+#### task-4.2 · Filtering и distributions
+- Исключать unknown из числовых фильтров и распределений; свести payoff alias к одной canonical колонке (AC-COMP-003/004).
+
+<a id="t-67-4-3"></a>
+#### task-4.3 · CSV formatting
+- Выполнять percent conversion один раз на display boundary и показывать unavailable значения как `N/A` (AC-COMP-005).
+
+<a id="t-67-5"></a>
+### Фаза 5 — Frontend
+
+<a id="t-67-5-1"></a>
+#### task-5.1 · Metric adapter
+- Восстановить report modules и добавить presence-aware normalization/formatting с сохранением NULL и zero (AC-COMP-001/002/006).
+
+<a id="t-67-5-2"></a>
+#### task-5.2 · Consumers
+- Перевести execution, report и analytics consumers на canonical nullable metrics и единый presentation contract (AC-COMP-002/003/006).
+
+<a id="t-67-5-3"></a>
+#### task-5.3 · Frontend contract regression
+- Проверить реальные hooks, normalizers и report/execution components на synthetic API responses (AC-HAPPY-001, AC-COMP-001…006).
+
+<a id="t-67-6"></a>
+### Фаза 6 — Docs и итоговая проверка
+
+<a id="t-67-6-1"></a>
+#### task-6.1 · Contract и rollout docs
+- Опубликовать field/unit contract, examples, rollout/restart/rollback runbook и синхронизировать domain knowledge (AC-DOC-001/002).
+
+<a id="t-67-6-2"></a>
+#### task-6.2 · Cross-surface verification
+- Пройти shared fixture через publisher, disposable store, API и frontend; 15 frontend suites/146 tests, API/report/store checks и build прошли.
+- Итоговый отчёт: [финальная проверка](spec/t-67.%20report-metrics-correctness/final-verification.md); COR-002/FIX-010 закрыты.
 
 <a id="t-70"></a>
 ## [t-70] position-recovery-log-noise
