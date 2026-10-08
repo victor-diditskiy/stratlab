@@ -9,6 +9,8 @@ package position
 import (
 	"context"
 	"fmt"
+	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -21,10 +23,37 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
+	"github.com/victor-diditskiy/finam-downloader/internal/monitoring"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/risk_management"
 	"github.com/victor-diditskiy/finam-downloader/internal/types"
 )
+
+// newT65IsolatedMetrics builds the existing metrics contract on a private registry.
+// It keeps descriptor assertions independent from process-global Prometheus state.
+func newT65IsolatedMetrics(t *testing.T) (string, *monitoring.TradingRecorder) {
+	t.Helper()
+	metrics := monitoring.NewMetrics(nil, nil, "account-safe")
+	recorder := metrics.NewTradingRecorder("account-safe")
+	recorder.SignalRejected("robot-safe", "T65@TEST", "already_closed")
+	response := httptest.NewRecorder()
+	metrics.Handler().ServeHTTP(response, httptest.NewRequest("GET", "/metrics", nil))
+	require.Equal(t, 200, response.Code)
+	return response.Body.String(), recorder
+}
+
+func assertT65MetricLabelsAreBounded(t *testing.T, exposition string) {
+	t.Helper()
+	line := "trading_signal_rejected_total{account=\"account-safe\",reason=\"already_closed\",robot=\"robot-safe\",symbol=\"T65@TEST\"} 1"
+	require.Contains(t, exposition, line)
+	for _, forbidden := range []string{"request-id-secret", "position-id-secret", "order-id-secret", "exec-id-secret", "identity-id-secret"} {
+		require.NotContains(t, exposition, forbidden)
+	}
+	require.NotContains(t, exposition, "trading_fast_fill")
+	for _, descriptor := range strings.Fields(exposition) {
+		require.NotContains(t, descriptor, "IdentityID=")
+	}
+}
 
 const testSymbol = "CRU6@RTSX"
 

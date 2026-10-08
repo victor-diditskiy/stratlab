@@ -53,6 +53,11 @@ func TestT65_Recovery_AC_CONC_009(t *testing.T) {
 	}
 }
 
+func TestT65_Contract_ObservabilityDescriptors(t *testing.T) {
+	exposition, _ := newT65IsolatedMetrics(t)
+	assertT65MetricLabelsAreBounded(t, exposition)
+}
+
 func TestT65_Recovery_AC_CONC_010(t *testing.T) {
 	positions := newFakePositions()
 	positions.pos["p-draft-stale"] = &store.FinamPosition{ID: "p-draft-stale", AccountID: "account-1", RobotID: "robot-1", Symbol: testSymbol, Side: "BUY", Status: store.PositionStatusDraft}

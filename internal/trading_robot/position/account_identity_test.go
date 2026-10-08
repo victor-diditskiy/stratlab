@@ -51,6 +51,99 @@ func assertOrderRefContract(t *testing.T) {
 
 func TestOrderRefPrimitiveContract(t *testing.T) { assertOrderRefContract(t) }
 
+// t65BaselineEvidenceProfile моделирует только старый persisted raw-ID контракт.
+// Это compatibility fixture и не подключается к production PositionBook/store API.
+type t65BaselineEvidenceProfile struct {
+	persistedCloseOrderID string
+}
+
+func (p t65BaselineEvidenceProfile) sameEffect(incomingRawOrderID string) bool {
+	return p.persistedCloseOrderID != "" && p.persistedCloseOrderID == incomingRawOrderID
+}
+
+type t65BaselineCloseFixture struct {
+	status       string
+	closeOrderID string
+	auditWrites  int
+	pending      bool
+}
+
+func (f *t65BaselineCloseFixture) applyCloseEvidence(orderID string) {
+	if f.status == store.PositionStatusClosed && (t65BaselineEvidenceProfile{persistedCloseOrderID: f.closeOrderID}).sameEffect(orderID) {
+		f.pending = false
+		return
+	}
+	if f.status != store.PositionStatusOpen && f.status != store.PositionStatusClosing {
+		return
+	}
+	f.status = store.PositionStatusClosed
+	f.closeOrderID = orderID
+	f.auditWrites++
+	f.pending = false
+}
+
+func (f *t65BaselineCloseFixture) applyResult(orderID string) { f.applyCloseEvidence(orderID) }
+func (f *t65BaselineCloseFixture) applyStream(orderID string) { f.applyCloseEvidence(orderID) }
+
+func t65ScopedSameEffect(accountID string, persisted, incoming types.OrderRef) bool {
+	return accountID != "" && persisted.AccountID == accountID && incoming.AccountID == accountID &&
+		persisted.IdentityID != uuid.Nil && persisted.IdentityID == incoming.IdentityID
+}
+
+func TestT65_Contract_EvidenceProfiles(t *testing.T) {
+	t.Run("baseline_fixture_accepts_nonempty_exact_raw_id", func(t *testing.T) {
+		profile := t65BaselineEvidenceProfile{persistedCloseOrderID: "baseline-order"}
+		require.True(t, profile.sameEffect("baseline-order"))
+		require.False(t, profile.sameEffect(""), "empty raw IDs never prove same effect")
+	})
+
+	t.Run("baseline_result_and_stream_orders_share_state_oracle", func(t *testing.T) {
+		for _, schedule := range []struct {
+			name   string
+			first  func(*t65BaselineCloseFixture, string)
+			second func(*t65BaselineCloseFixture, string)
+		}{
+			{name: "result-first", first: (*t65BaselineCloseFixture).applyResult, second: (*t65BaselineCloseFixture).applyStream},
+			{name: "stream-first", first: (*t65BaselineCloseFixture).applyStream, second: (*t65BaselineCloseFixture).applyResult},
+		} {
+			t.Run(schedule.name, func(t *testing.T) {
+				fixture := &t65BaselineCloseFixture{status: store.PositionStatusClosing, closeOrderID: "baseline-order", pending: true}
+				schedule.first(fixture, "baseline-order")
+				schedule.second(fixture, "baseline-order")
+				require.Equal(t, store.PositionStatusClosed, fixture.status)
+				require.Equal(t, 1, fixture.auditWrites, "same persisted raw evidence is applied once")
+				require.False(t, fixture.pending, "terminal same-effect result permits exact pending cleanup")
+			})
+		}
+	})
+
+	t.Run("scoped_identity_accepts_alias_variation", func(t *testing.T) {
+		identity := uuid.MustParse("00000000-0000-4000-8000-000000000065")
+		persisted, err := types.NewOrderRef("account-A", identity, "order-alias", "")
+		require.NoError(t, err)
+		incoming, err := types.NewOrderRef("account-A", identity, "", "exec-alias")
+		require.NoError(t, err)
+		require.True(t, t65ScopedSameEffect("account-A", persisted, incoming), "same identity remains authoritative across partial aliases")
+	})
+
+	t.Run("raw_order_exec_collision_is_not_identity", func(t *testing.T) {
+		persisted, err := types.NewOrderRef("account-A", uuid.MustParse("00000000-0000-4000-8000-000000000066"), "shared-raw", "")
+		require.NoError(t, err)
+		incoming, err := types.NewOrderRef("account-A", uuid.MustParse("00000000-0000-4000-8000-000000000067"), "", "shared-raw")
+		require.NoError(t, err)
+		require.False(t, t65ScopedSameEffect("account-A", persisted, incoming))
+	})
+
+	t.Run("foreign_account_does_not_match", func(t *testing.T) {
+		identity := uuid.MustParse("00000000-0000-4000-8000-000000000068")
+		persisted, err := types.NewOrderRef("account-A", identity, "order-A", "")
+		require.NoError(t, err)
+		incoming, err := types.NewOrderRef("account-B", identity, "order-B", "")
+		require.NoError(t, err)
+		require.False(t, t65ScopedSameEffect("account-A", persisted, incoming))
+	})
+}
+
 func TestT63_AC_EDGE_005_Unit(t *testing.T) {
 	orders := newFakeLocalOrders()
 	got, err := orders.GetOrderByID(context.Background(), "", "")
