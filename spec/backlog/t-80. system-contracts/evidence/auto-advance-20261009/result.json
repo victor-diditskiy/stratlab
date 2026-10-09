@@ -1,0 +1,23 @@
+{
+  "change": "Автоматическое продолжение этапов T-80 по прямому запросу пользователя",
+  "scope": "Уточнение исполнения разрешённого плана; общие flow не менялись",
+  "syntax": "YAML parsed; auto_advance present",
+  "files": [
+    {
+      "path": "spec/backlog/t-80. system-contracts/requirements.md",
+      "sha256": "a0f5f7f6628ea0e4b6033e4012f38b69a331aa6483b5b5df5018db173a67d2c3"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/migration_flow.md",
+      "sha256": "8966fd928a15709fc7373b5b8c6a777d26df11d3b391e4b717cf649508ff0460"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/plan.yaml",
+      "sha256": "9bb2c8ea6a7fa3fbbc6ea398a1f21ddadaaef6451b9293f67f85881c82f2b251"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/status.md",
+      "sha256": "4a2671db393d31cc189a412a7300047dfef896ad8099bbdd67add73805bfbf78"
+    }
+  ]
+}

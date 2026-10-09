@@ -1,0 +1,149 @@
+{
+  "VAL-ISOLATION": "PASS",
+  "VAL-COMMON": "PASS",
+  "VAL-MODEL-RECOVERY": "PASS",
+  "B": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+  "checked_text": "common-checked.zip",
+  "sha256": {
+    "spec/contracts/README.md": "c624359500c47dfc9d187249600078ca41e9e62169b82dfa879e203c619258df",
+    "spec/contracts/maintenance.md": "b8967de43b8c64461d3433039822f6d8e09408ee4478d85cd9afdc17a5d1e140",
+    "spec/backlog/t-80. system-contracts/migration-map.md": "5fcf1cd11c268f084a0936236eef9299a38461bd8892ca894c570918a188141e"
+  },
+  "file_scenarios": [
+    {
+      "case": "REGISTERED без источников",
+      "expected": "REGISTERED",
+      "actual": "REGISTERED",
+      "result": "PASS"
+    },
+    {
+      "case": "crash после sources",
+      "expected": "SOURCES_FIXED",
+      "actual": "SOURCES_FIXED",
+      "result": "PASS"
+    },
+    {
+      "case": "crash после analysis",
+      "expected": "CODE_ANALYZED",
+      "actual": "CODE_ANALYZED",
+      "result": "PASS"
+    },
+    {
+      "case": "crash после map",
+      "expected": "MAPPED",
+      "actual": "MAPPED",
+      "result": "PASS"
+    },
+    {
+      "case": "crash после candidate",
+      "expected": "DRAFTED",
+      "actual": "DRAFTED",
+      "result": "PASS"
+    },
+    {
+      "case": "crash после evidence",
+      "expected": "VERIFIED",
+      "actual": "VERIFIED",
+      "result": "PASS"
+    },
+    {
+      "case": "crash после index",
+      "expected": "COMPLETE",
+      "actual": "COMPLETE",
+      "result": "PASS"
+    },
+    {
+      "case": "прежний evidence сохраняет текст",
+      "expected": "REQ scope: live; result: accepted once",
+      "actual": "REQ scope: live; result: accepted once",
+      "result": "PASS"
+    },
+    {
+      "case": "digest без текста не VERIFIED",
+      "expected": "DRAFTED",
+      "actual": "DRAFTED",
+      "result": "PASS"
+    },
+    {
+      "case": "восстановление из доступного текста",
+      "expected": "COMPLETE",
+      "actual": "COMPLETE",
+      "result": "PASS"
+    },
+    {
+      "case": "утрата источника адресно блокирует единицу",
+      "expected": "REGISTERED",
+      "actual": "REGISTERED",
+      "result": "PASS"
+    },
+    {
+      "case": "повтор GAP после crash",
+      "expected": 1,
+      "actual": 1,
+      "result": "PASS"
+    },
+    {
+      "case": "revert сохраняет GAP и подтверждение устранения",
+      "expected": [
+        "GAP-X-001",
+        "RECORDED",
+        2
+      ],
+      "actual": [
+        "GAP-X-001",
+        "RECORDED",
+        2
+      ],
+      "result": "PASS"
+    },
+    {
+      "case": "split/merge не меняют опубликованное",
+      "expected": "A-REQ-001 r1: one obligation",
+      "actual": "A-REQ-001 r1: one obligation",
+      "result": "PASS"
+    },
+    {
+      "case": "split и merge адресуемы",
+      "expected": [
+        2,
+        true
+      ],
+      "actual": [
+        2,
+        true
+      ],
+      "result": "PASS"
+    },
+    {
+      "case": "смена oracle требует сверки, AC неизменен",
+      "expected": "Условия: 100 и 10; действие: отношение; результат: 0.1; запись запрещена",
+      "actual": "Условия: 100 и 10; действие: отношение; результат: 0.1; запись запрещена",
+      "result": "PASS"
+    },
+    {
+      "case": "WIP и движение ref не меняют B",
+      "expected": "committed",
+      "actual": "committed",
+      "result": "PASS"
+    },
+    {
+      "case": "альтернативный legacy не скрыт за REQ",
+      "expected": [
+        "recovery",
+        "legacy"
+      ],
+      "actual": [
+        "recovery",
+        "legacy"
+      ],
+      "result": "PASS"
+    },
+    {
+      "case": "деталь не создаёт фиктивную норму",
+      "expected": 1,
+      "actual": 1,
+      "result": "PASS"
+    }
+  ],
+  "limits": "Начальная карта и файловая модель; доменные/runtime гарантии, PROCESS_ACTIVE, Git-поставка не проверены. Смысловые разборы REQ/AC/CON — common-cases.md."
+}

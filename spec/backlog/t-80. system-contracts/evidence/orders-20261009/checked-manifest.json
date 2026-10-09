@@ -1,0 +1,53 @@
+{
+  "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+  "files": [
+    {
+      "path": "spec/contracts/order-management/r01.md",
+      "sha256": "d9c658fce1596bc639b86c8dea8aaaf0447b8c2bcbd529123daec4b880b12ec6"
+    },
+    {
+      "path": "spec/contracts/README.md",
+      "sha256": "d613fc510c4ba3a486c8181b3b78d5e0fccde2e6f71b97b2390a97974dab3ba0"
+    },
+    {
+      "path": "spec/upcoming_backlog.md",
+      "sha256": "e93ab55b6e1d29fa96f6dceb3d7d1aece44c76aa18b52b742096abc15ea5e37c"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/status.md",
+      "sha256": "dd3935b3f26049f1cb3d24201887237fd51042b7e65f8b3e5dc0a63f74b32541"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/migration-map.md",
+      "sha256": "e5ebbdcd6124a1ac4507cb57dbafd7f2faf6800b502a19263809d7ef7ca47b8e"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/requirements_discrepancies.md",
+      "sha256": "0089270faeb9688dd794eeb89c44ea6022982589e9d3f79545083b9da5d2b097"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/checkpoint_phase-9.md",
+      "sha256": "ba533ff5b78073c0f6aef1fb7476128da6a0a3209a08176d92bbbe71e247f3f1"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/orders-20261009/semantic-review.md",
+      "sha256": "ba6895f47375829da9376dfe48a93031f09c3787e08eb29fbcd550716c302a8a"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/orders-20261009/validation.md",
+      "sha256": "d6a1b72dc8a19521231f290fd8970fb9432e6784f885bb53da38ba9e8ca11cbc"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/orders-20261009/check_orders.py",
+      "sha256": "9db3c04ee807583673ea2bfaa3d4c33f7a88711a5d555786e6060bd3c459d010"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/orders-20261009/structure-result.json",
+      "sha256": "b41af2068bd14a26984827c0ccb93b7f7a31686313842734fcabd87ba01d63e1"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/orders-20261009/sources-B.json",
+      "sha256": "c8ba2be96094e308c25b02d234c1c7ac580a7fa328d915d49394aa6ff323db5b"
+    }
+  ]
+}

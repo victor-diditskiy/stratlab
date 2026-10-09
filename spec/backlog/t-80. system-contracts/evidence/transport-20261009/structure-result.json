@@ -1,0 +1,14 @@
+{
+  "check": "TRANSPORT-STRUCTURE",
+  "result": "PASS",
+  "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+  "sources_verified": 63,
+  "requirements": 7,
+  "acceptance_criteria": 7,
+  "constraints": 1,
+  "limitations": 8,
+  "gaps": 6,
+  "runtime": "NOT_RUN",
+  "semantic_validation": "separate manual review; see validation.md",
+  "candidate_sha256": "00cf7ae419f892f6fe08dc04e7d9594fbcfb659304508674c0977ce948ef7444"
+}

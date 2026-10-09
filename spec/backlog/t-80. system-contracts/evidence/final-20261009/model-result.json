@@ -1,0 +1,225 @@
+{
+  "evidence_id": "EV-RECONCILE-MODEL-001",
+  "result": "PASS",
+  "existing_merge": "2f66d2d41f7fd96efc268ff63bddfa08fc8ea3d1",
+  "parents": [
+    "d4a4ad6006a03742a6befbcdfac775c90832eb40",
+    "08e679c397ca379c2b3c4dee48f415ae1809d177"
+  ],
+  "cases": [
+    {
+      "case": "existing merge has both parents",
+      "result": "PASS",
+      "actual": 2
+    },
+    {
+      "case": "full traversal includes side commits",
+      "result": "PASS",
+      "actual": true
+    },
+    {
+      "case": "merge result separately inventoried",
+      "result": "PASS",
+      "actual": true
+    },
+    {
+      "case": "rewritten branches have disjoint added/removed",
+      "result": "PASS",
+      "actual": true
+    },
+    {
+      "case": "empty range still needs package",
+      "result": "PASS",
+      "actual": ""
+    },
+    {
+      "case": "add/change/revert all accounted",
+      "result": "PASS",
+      "actual": [
+        "add",
+        "code-only",
+        "spec-only",
+        "revert"
+      ]
+    },
+    {
+      "case": "removed domain absent in final tree",
+      "result": "PASS",
+      "actual": false
+    },
+    {
+      "case": "reverted code not new norm",
+      "result": "PASS",
+      "actual": "guard v1"
+    },
+    {
+      "case": "spec-only remains discrepancy",
+      "result": "PASS",
+      "actual": true
+    },
+    {
+      "case": "merge resolution cannot inherit parent verdict",
+      "result": "PASS",
+      "actual": true
+    },
+    {
+      "case": "partial impact keeps L",
+      "result": "PASS",
+      "actual": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8"
+    },
+    {
+      "case": "target fixed while master moves",
+      "result": "PASS",
+      "actual": "c13fd5ea230c6e2404ee330573c98f847769ed2e"
+    },
+    {
+      "case": "advance only after all consumers",
+      "result": "PASS",
+      "actual": "c13fd5ea230c6e2404ee330573c98f847769ed2e"
+    },
+    {
+      "case": "partial integration rejected",
+      "result": "PASS",
+      "actual": false
+    },
+    {
+      "case": "historical full package recognized despite stale status",
+      "result": "PASS",
+      "actual": true
+    },
+    {
+      "case": "recovery preserves newer owner",
+      "result": "PASS",
+      "actual": "r02"
+    },
+    {
+      "case": "full/candidate ownership",
+      "result": "PASS",
+      "actual": [
+        "code/spec",
+        true
+      ]
+    },
+    {
+      "case": "full/published ownership",
+      "result": "PASS",
+      "actual": [
+        "r01",
+        false
+      ]
+    },
+    {
+      "case": "full/partial ownership",
+      "result": "PASS",
+      "actual": [
+        "r01",
+        true
+      ]
+    },
+    {
+      "case": "full/none ownership",
+      "result": "PASS",
+      "actual": [
+        "code/spec",
+        true
+      ]
+    },
+    {
+      "case": "short/candidate ownership",
+      "result": "PASS",
+      "actual": [
+        "code/spec",
+        true
+      ]
+    },
+    {
+      "case": "short/published ownership",
+      "result": "PASS",
+      "actual": [
+        "r01",
+        false
+      ]
+    },
+    {
+      "case": "short/partial ownership",
+      "result": "PASS",
+      "actual": [
+        "r01",
+        true
+      ]
+    },
+    {
+      "case": "short/none ownership",
+      "result": "PASS",
+      "actual": [
+        "code/spec",
+        true
+      ]
+    },
+    {
+      "case": "review/candidate ownership",
+      "result": "PASS",
+      "actual": [
+        "code/spec",
+        true
+      ]
+    },
+    {
+      "case": "review/published ownership",
+      "result": "PASS",
+      "actual": [
+        "r01",
+        false
+      ]
+    },
+    {
+      "case": "review/partial ownership",
+      "result": "PASS",
+      "actual": [
+        "r01",
+        true
+      ]
+    },
+    {
+      "case": "review/none ownership",
+      "result": "PASS",
+      "actual": [
+        "code/spec",
+        true
+      ]
+    },
+    {
+      "case": "skill-builder/candidate ownership",
+      "result": "PASS",
+      "actual": [
+        "code/spec",
+        true
+      ]
+    },
+    {
+      "case": "skill-builder/published ownership",
+      "result": "PASS",
+      "actual": [
+        "r01",
+        false
+      ]
+    },
+    {
+      "case": "skill-builder/partial ownership",
+      "result": "PASS",
+      "actual": [
+        "r01",
+        true
+      ]
+    },
+    {
+      "case": "skill-builder/none ownership",
+      "result": "PASS",
+      "actual": [
+        "code/spec",
+        true
+      ]
+    }
+  ],
+  "limits": "Git DAG прочитан без изменения refs. Семантика merge/add/revert и публикации моделируется на изолированных данных, не реальная интеграция/runtime."
+}

@@ -1,0 +1,57 @@
+{
+  "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+  "files": [
+    {
+      "path": "spec/contracts/risk-admission/r01.md",
+      "sha256": "2062bd5fbd23ad0c83d2fb0d5b6cac896092ed6cc9273574d36153d4f8360fa3"
+    },
+    {
+      "path": "spec/contracts/README.md",
+      "sha256": "9e5a3dba41601e3446d6ba85a90be1ebb8f0ce49e8ea1b14e0035c22477bae92"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/status.md",
+      "sha256": "b0751b229caa6e2b594432a434b34ca821f1f11354dc353396acb6586350dd09"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/migration-map.md",
+      "sha256": "50e53ab9cc4eec7c74f3fe7235d80fb197568ed35cdd9b2da642a34ca39a66f6"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/requirements_discrepancies.md",
+      "sha256": "85ba5135341a7966be805fcab5987f2349be9e4154384a737ba06833a2450051"
+    },
+    {
+      "path": "spec/upcoming_backlog.md",
+      "sha256": "a11fea09f62383944eb052322c721025a300257bd4d574e0cc36f789b9a6c51c"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/checkpoint_phase-13.md",
+      "sha256": "c8d40aec59c3c806570c1b4611eea128149cef07a4df6a3b406bce1d57ab2775"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/risk-20261009/semantic-review.md",
+      "sha256": "2b0477f01aabbb1039d2e303e36db89d0cb3f6fc127c3d616208c21d27afd56b"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/risk-20261009/validation.md",
+      "sha256": "a94782cbed2bbdf372b46b5d36454d3bcd91e19b2659b3648c9b5fe78eaa5010"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/risk-20261009/check_risk.py",
+      "sha256": "a376035e7a51d20642bfb64b1a60a14717301b82cbde0498be637f5ac9ef2dfd"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/risk-20261009/structure-result.json",
+      "sha256": "40fceeeaf4d0a61e7f932cb8aa94d72b9b5851bc099c1774f9863a66b02c1628"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/risk-20261009/sources-B.json",
+      "sha256": "b02f5d7d03442adcc3d8e3093ead2d4d34158263d2891e7ddca0dc3355259940"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/risk-20261009/caller-search.json",
+      "sha256": "366dd04276b25b08d927f6f0ecd870e99d751c3155a160ca8d8103131fdbd726"
+    }
+  ]
+}

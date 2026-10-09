@@ -1,0 +1,14 @@
+{
+  "check": "RISK-STRUCTURE",
+  "result": "PASS",
+  "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+  "sources_verified": 66,
+  "requirements": 3,
+  "acceptance_criteria": 3,
+  "constraints": 1,
+  "limitations": 3,
+  "gaps": 2,
+  "runtime": "NOT_RUN",
+  "semantic_validation": "separate manual review; validation.md",
+  "candidate_sha256": "2062bd5fbd23ad0c83d2fb0d5b6cac896092ed6cc9273574d36153d4f8360fa3"
+}

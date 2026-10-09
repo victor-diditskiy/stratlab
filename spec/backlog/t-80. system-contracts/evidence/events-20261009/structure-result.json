@@ -1,0 +1,14 @@
+{
+  "check": "EVENTS-STRUCTURE",
+  "result": "PASS",
+  "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+  "sources_verified": 27,
+  "requirements": 6,
+  "acceptance_criteria": 6,
+  "constraints": 1,
+  "limitations": 6,
+  "gaps": 4,
+  "runtime": "NOT_RUN",
+  "semantic_validation": "separate manual review; validation.md",
+  "candidate_sha256": "a34d50bb5df67e8face55ce7e84dfc7f37b484122e74ff80b1ddc9285b4f6773"
+}

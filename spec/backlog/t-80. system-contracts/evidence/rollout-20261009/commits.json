@@ -1,0 +1,11 @@
+{
+  "base": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+  "candidate_P": "c13fd5ea230c6e2404ee330573c98f847769ed2e",
+  "commits": [
+    "a862ecd3b59db7307d545f351e916c62b78b0967 [infra][t-80. system-contracts][phase-1][task-1.2] добавить методику и карту контрактов",
+    "3720b4ba3b543b359a3bba50a8849f3f7233e41b [infra][t-80. system-contracts][phase-2][task-2.1] встроить методику во входы процесса",
+    "c13fd5ea230c6e2404ee330573c98f847769ed2e [docs][t-80. system-contracts][phase-2][checkpoint] описать раннюю поставку процесса"
+  ],
+  "result": "PASS",
+  "master_updated": false
+}

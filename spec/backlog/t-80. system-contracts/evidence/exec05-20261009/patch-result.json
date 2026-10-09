@@ -1,0 +1,26 @@
+{
+  "result": "PASS",
+  "base": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+  "results": [
+    "полный process.patch применился на B и совпал с 23 проверенными текстами",
+    "пересекающиеся WIP инструкции сохранены; трёхстороннее восстановление прошло без конфликтов"
+  ],
+  "overlaps": [
+    {
+      "path": ".claude/promts/task_flow.md",
+      "mode": "трёхстороннее наложение без конфликта; текст сохранён в wip-overlay"
+    },
+    {
+      "path": ".claude/promts/short-task-flow.md",
+      "mode": "трёхстороннее наложение без конфликта; текст сохранён в wip-overlay"
+    },
+    {
+      "path": ".claude/skills/core/task-analysis.md",
+      "mode": "трёхстороннее наложение без конфликта; текст сохранён в wip-overlay"
+    },
+    {
+      "path": ".agents/skills/upcoming-backlog/SKILL.md",
+      "mode": "сохранён исходный untracked skill как явно указанный вход процесса"
+    }
+  ]
+}

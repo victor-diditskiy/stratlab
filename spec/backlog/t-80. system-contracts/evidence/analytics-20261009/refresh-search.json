@@ -1,0 +1,17 @@
+{
+  "command": [
+    "git",
+    "grep",
+    "-n",
+    "-E",
+    "RefreshViews|refresh materialized",
+    "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+    "--",
+    "internal",
+    "cmd",
+    "migrations",
+    ":(exclude)*_test.go",
+    ":(exclude)**/mocks/**"
+  ],
+  "output": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8:internal/store/securities.go:17:\tRefreshViews(ctx context.Context, viewName string) error\n1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8:internal/store/securities.go:98:func (s *SecuritiesStore) RefreshViews(ctx context.Context, viewName string) error {\n1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8:internal/store/securities.go:99:\tquery := fmt.Sprintf(\"refresh materialized view %s\", viewName)\n"
+}

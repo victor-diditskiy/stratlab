@@ -1,0 +1,15 @@
+{
+  "command": [
+    "git",
+    "grep",
+    "-n",
+    "-E",
+    "NewFuturesUniversalClassic|\\.WarmUp\\(|\\.HandleCandle\\(|engine.New\\(",
+    "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+    "--",
+    "internal",
+    "cmd",
+    ":(exclude)*_test.go"
+  ],
+  "output": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8:cmd/strategy_comparison_tests/futures_simple/main.go:135:\tstrategy, err := universal_classic.NewFuturesUniversalClassic(bus, securities, alwaysTradingSched{}, config, \"robot-1\", \"robot-1\", \"run-1\", logger)\n1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8:cmd/strategy_comparison_tests/futures_simple/main.go:159:\t\t_ = strategy.HandleCandle(ctx, hist, candle, pos, false)\n1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8:internal/trading_robot/engine/engine.go:286:\t\tif err := e.strategy.WarmUp(ctx, priceHistory, brokerTime); err != nil {\n1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8:internal/trading_robot/engine/engine.go:383:\t\t\terr := e.strategy.HandleCandle(ctx, priceHistory, price, position, cachedCandle)\n1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8:internal/trading_robot/strategies/futures/universal_classic/universal_classic.go:80:// NewFuturesUniversalClassic создаёт стратегию поверх шины событий (треб. 13). securities — источник\n1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8:internal/trading_robot/strategies/futures/universal_classic/universal_classic.go:88:func NewFuturesUniversalClassic(bus bus, securities securitiesStore, assets scheduleProvider, config *trading_system.FuturesSimpleConfig, robotID, robotName, runID string, logger *zap.Logger) (*FuturesUniversalClassic, error) {\n1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8:internal/trading_robot/supervisor/runner.go:116:\t// BuildEngine строит движок поверх фасада и стратегии (прод: обёртка над engine.New(...)).\n1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8:internal/trading_robot/supervisor/runner_wiring.go:78:\t\t\teng, err := engine.New(pd.Securities, pd.Asset, pd.Latest, strategy, pm, logger)\n1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8:internal/trading_robot/supervisor/runner_wiring.go:117:\t\tstrategy, err := universal_classic.NewFuturesUniversalClassic(pd.Bus, pd.Securities, pd.Asset, cfg, robot.ID, robot.Name, runID, pd.Logger)\n"
+}

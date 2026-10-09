@@ -1,0 +1,329 @@
+{
+  "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+  "sources": [
+    {
+      "path": ".claude/skills/trading_system_backtest.md",
+      "sha256": "bf0eb595745a9847b9812f110f521e30904cc7ca491de062661aa7857617ac5b"
+    },
+    {
+      "path": "cmd/app/feature_importance/malaschitz/main.go",
+      "sha256": "81d7ba598b1c069000cc01c2e6e4a84a66765e93b2ec7bc9ec4d346146f81a5d"
+    },
+    {
+      "path": "cmd/app/feature_importance/plan.md",
+      "sha256": "151c6974f7d6cb12a10f781fb5ac5be6f5f8c405cf36efc625d481b8af860236"
+    },
+    {
+      "path": "cmd/app/feature_importance/wlattner/main.go",
+      "sha256": "30e63e1b925cc6a6940e2e07b101f8a743b9c1c8ef7babb8450517821cd6b35c"
+    },
+    {
+      "path": "cmd/app/scenario/main.go",
+      "sha256": "3294778aab8bb46c10dcdbea8f04609a40101c62db801a1bd57b74a121e1c783"
+    },
+    {
+      "path": "cmd/execution_statistic_research/main.go",
+      "sha256": "4488ca2197bfa1ac3e0ef1e1249203721920e8f45976a25add7ae1e833210b78"
+    },
+    {
+      "path": "cmd/momentum/classic/main.go",
+      "sha256": "e2a13f69b60b38ea8079d12aaea43b929c6b6cb0c421b34de69db9961dc06372"
+    },
+    {
+      "path": "cmd/strategy_comparison_tests/filtered_trend_v1/main.go",
+      "sha256": "b15b72dcda353167acd42f2ded22bd32d01bf0bc421028a4024d216e599ffe34"
+    },
+    {
+      "path": "cmd/strategy_comparison_tests/filtered_trend_v1/main_test.go",
+      "sha256": "c204626af176681dbdd328f46d60aef185eaecce1b3a7296a4a71d37984ee6b3"
+    },
+    {
+      "path": "cmd/strategy_comparison_tests/futures_simple/main.go",
+      "sha256": "ea1b034206a4256c3ddc71957002ef071df63042ed8dad9c8542a7ab0e1012ba"
+    },
+    {
+      "path": "cmd/strategy_comparison_tests/futures_simple/main_test.go",
+      "sha256": "10092c01135a55a54c4e147b42e7ea635bc4bef9c04ec5f54d139db27fdc14a3"
+    },
+    {
+      "path": "cmd/strategy_comparison_tests/futures_simple/zz_debug_test.go",
+      "sha256": "62198a12be4b4153bdd3d947afbbda0e339c90e92b2e665c48794aca8c70e1a6"
+    },
+    {
+      "path": "config/scenario/div_farming_01.23_06.26.yaml",
+      "sha256": "f6763d781ff2001ed9ac32ff0f27a122d6bd11da610d57def5722068c2f7ad24"
+    },
+    {
+      "path": "config/scenario/div_farming_01.25_06.26.yaml",
+      "sha256": "f427b794421c4bc3136607f26bd4eaacb5cd4437dd90a5c1014ee1c4399c43fb"
+    },
+    {
+      "path": "config/scenario/div_farming_div_size.yaml",
+      "sha256": "b2549af3b2e6859bfb93ce464c847e6f7d7170bd75086eab10e8781ba64eb08d"
+    },
+    {
+      "path": "config/scenario/div_farming_long_allocation_to_keep_period.yaml",
+      "sha256": "5a09fea4a0c7863bd0eecf916e5e7ce41e1b7c86dd8dfc4784266c7e9ecf7b73"
+    },
+    {
+      "path": "config/scenario/div_farming_momentum_allocation_to_keep_period.yaml",
+      "sha256": "9fe22b94f32158ccd089539d333dd8b822eadf5f5a2a075f9906b7220cc0eeda"
+    },
+    {
+      "path": "config/scenario/filtered_trend_v1_cny.yaml",
+      "sha256": "89ae28e274743a4da0dfc32403540c57b7b7332f65b3c07779de6608f12663a9"
+    },
+    {
+      "path": "config/scenario/filtered_trend_v1_with_skipping.yaml",
+      "sha256": "c273480805c16b7a64ded2fdb520e8a6263013e05da54bcc3ea00df1ed259d22"
+    },
+    {
+      "path": "config/scenario/future_simple_cny.yaml",
+      "sha256": "04eb1332eb27a223cd17fbbeb936f0d55aed9669726805ee10db9bb5e2f741b0"
+    },
+    {
+      "path": "config/scenario/future_simple_cny_2022_2026.yaml",
+      "sha256": "5bad7fb1d10c6a1af4ae3b6a4ed3ffffc0dd259591e2c6e6d2d12e575a300f78"
+    },
+    {
+      "path": "config/scenario/future_simple_cny_batches_22_25_and_25+.yaml",
+      "sha256": "cab407ee412d96b1a519e930476c7b4c4db78fc99ee860190d1fe6f840309ce7"
+    },
+    {
+      "path": "config/scenario/futures_simple_history.yaml",
+      "sha256": "3bdab697c1ad10ad98e54067de92141b6d24c96f4b0c5f0a36632e4788be25a7"
+    },
+    {
+      "path": "config/scenario/futures_simple_many_instruments.yaml",
+      "sha256": "bc18e7e816acb5217ce73dc006a12203603c160de86a8394abd5dee74a7dea09"
+    },
+    {
+      "path": "config/scenario/test_both.yaml",
+      "sha256": "ee82b23d40b23e66be9108db4ffa01f6b7ad76deb246de5123ca35f1e5525c3c"
+    },
+    {
+      "path": "config/scenario/test_or.yaml",
+      "sha256": "79570745cca874809a7ec8c5e7aeade15a665d31029e70357933d16f321bda73"
+    },
+    {
+      "path": "config/scenario/trend_check_cny.yaml",
+      "sha256": "5c86292641759f334935d375861739cfb5f20164b5ab094ad30919c12432a57c"
+    },
+    {
+      "path": "config/scenario/tst.json",
+      "sha256": "d42814490cdc8f3d047d99a4d7506dcd3d405c8eb3f66ec0f98760580dc44262"
+    },
+    {
+      "path": "internal/di/factory.go",
+      "sha256": "392f49b5cf9c106d24bf8c19368f9954305b41d32c6f3f49626463cc695784e0"
+    },
+    {
+      "path": "internal/scenario/combinator.go",
+      "sha256": "bc07335ac06c80e37580ba54545805f39f22bb7aaa93760dd2a4717a09cd3c70"
+    },
+    {
+      "path": "internal/scenario/combinator_test.go",
+      "sha256": "00dd5873cdac133b13043ee6d95459b4d639ba14357c25073557ce9448ed2508"
+    },
+    {
+      "path": "internal/scenario/config.go",
+      "sha256": "14533c67bb3365bbc3d3a25534232357e8cb941a9244fdc813147dd8e196b997"
+    },
+    {
+      "path": "internal/scenario/config_test.go",
+      "sha256": "a331068e6293f49111831fb2cad5c6bce968aa6d355339e1958d209911508b3d"
+    },
+    {
+      "path": "internal/scenario/executor.go",
+      "sha256": "c72e415d28aa39a4967bd3b5e582e1b6fee40f3099887fd0f0a40e350f140449"
+    },
+    {
+      "path": "internal/scenario/executor_race_test.go",
+      "sha256": "e617cae7dadc42508ad3e517ca54a54ef75e44ef808bde69bd8c375effadf89b"
+    },
+    {
+      "path": "internal/scenario/executor_test.go",
+      "sha256": "210c931614dc31b325a80159d394fb325b7e7db552cc77b77da722467eb2a931"
+    },
+    {
+      "path": "internal/scenario/modifier.go",
+      "sha256": "4007b73ccd190d0d80e8a90b968c7587b857855009a4e62c23ee620f80c43733"
+    },
+    {
+      "path": "internal/scenario/modifier_test.go",
+      "sha256": "171ad940efce14e36737eddfd2deb9d81f159e89b9f23ee8fc16b532de2c46f2"
+    },
+    {
+      "path": "internal/scenario/variator.go",
+      "sha256": "edb74583d40fdb5a9d31fb3968bfeca3a8b108cdb585f57637ee1760846ba30b"
+    },
+    {
+      "path": "internal/scenario/variator_test.go",
+      "sha256": "30e745c444f2110e63cdcdcae599347ee7a9198a6060fc928b68a71baf08bdf3"
+    },
+    {
+      "path": "internal/store/execution_label_store.go",
+      "sha256": "68af65c992a8ccd23f907378ecd43ec4eb6d0007afa8f5da86a3b24cc1623078"
+    },
+    {
+      "path": "internal/store/feature_importance.go",
+      "sha256": "bb41e0e27728f4a8ad65c0f47af0db90221ebea7d74c3db4db485ebfae9ca12d"
+    },
+    {
+      "path": "internal/store/feature_importance_store.go",
+      "sha256": "b06c659be852c6d4a4a86551ee3c726d2a463cff4be59615f263b1a783232de3"
+    },
+    {
+      "path": "internal/store/report_store.go",
+      "sha256": "152a06a7142579b0165c9cfb6ddba1ee05fcbd29325e9b2e1c3ab52afc9227a3"
+    },
+    {
+      "path": "internal/store/store.go",
+      "sha256": "b24e994e1e69f2bb7299f6fcdbd22d8409f182421c38f780b1903683aca33de8"
+    },
+    {
+      "path": "internal/trading_system/strategies/filtered_trend_v1/strategy.go",
+      "sha256": "14562d49bf0882aac1ea2269a1aa3c0fe8a4c576dfa1f225d42004ac7720c9a7"
+    },
+    {
+      "path": "migrations/20260713000001_create_feature_importance.sql",
+      "sha256": "bbccda300f9b0728661ac0d06549ea957d4723fb3b796f371e57a9f089d6d3a8"
+    },
+    {
+      "path": "migrations/20260714000001_add_distribution_to_feature_importance.sql",
+      "sha256": "446df39d5d53d40b9452f0cfd7ce7309d0bc15f0711a5ad06de4030393c7ceb2"
+    },
+    {
+      "path": "spec/archive/t-15. scenarios/acceptance_criteria.md",
+      "sha256": "05b3fbd9e60d5b8b847fa723845e125c3a81b1f36d0f6bdf9576baa6df877746"
+    },
+    {
+      "path": "spec/archive/t-15. scenarios/constraints.md",
+      "sha256": "535d7dba5fa0aeca44afef989b1ad251c8dacf99e9c4040f3737d06e5e042893"
+    },
+    {
+      "path": "spec/archive/t-15. scenarios/fixes-and-updates.md",
+      "sha256": "1a70cecc5f54b8e3d20a3063a364d6ec08980150a5851accfca5b9895ab1b7f3"
+    },
+    {
+      "path": "spec/archive/t-15. scenarios/plan.yaml",
+      "sha256": "9110f5af19b6a9d54ea8650eb1c854099ebdb1de095f8901c92b2afbb25244a8"
+    },
+    {
+      "path": "spec/archive/t-15. scenarios/proposal.md",
+      "sha256": "24ec3aec2908b8538f4367500e3f41e4654074909d13c00a87a5bebb452e20ba"
+    },
+    {
+      "path": "spec/archive/t-15. scenarios/requirements.md",
+      "sha256": "e62b6bcd6e9a682dc2d75560efc65c62c912bf06c75ba8e5e8b23248fea8a7fe"
+    },
+    {
+      "path": "spec/archive/t-15. scenarios/stage_changelog.md",
+      "sha256": "445c8c155f03586c525569c5058cb6825e26af8e3a20533ae93170cf44c84a0a"
+    },
+    {
+      "path": "spec/archive/t-15. scenarios/verification.md",
+      "sha256": "c2a6e9589f310222f6c12dd6f8d5b02586671a0d8c29e0e21b3e299b5adc0895"
+    },
+    {
+      "path": "spec/archive/t-19. execution-labels/acceptance_criteria.md",
+      "sha256": "2a99a24b1c3f9fcedd70d4dd2194d8675bf90edf6aadf0eb84a5426042f4d5f2"
+    },
+    {
+      "path": "spec/archive/t-19. execution-labels/constraints.md",
+      "sha256": "33ef35109e83b3e8b2964d7ba08e323f29e7bd6445c6014cd101e68af736dc9d"
+    },
+    {
+      "path": "spec/archive/t-19. execution-labels/plan.yaml",
+      "sha256": "81223169e9d324cc2ae6be8ac10d8acc450014bd403cef29512989b3d42208d5"
+    },
+    {
+      "path": "spec/archive/t-19. execution-labels/proposal.md",
+      "sha256": "0dbf4188a3178b26bbff24699cda10aba661f43e7b3fdb7fcee7362c9c7e44f1"
+    },
+    {
+      "path": "spec/archive/t-19. execution-labels/requirements.md",
+      "sha256": "f06a2f4dd67d34ffc39f363a700be710679f0cf490fa886d02ce131365eed864"
+    },
+    {
+      "path": "spec/archive/t-19. execution-labels/stage_changelog.md",
+      "sha256": "7c39cb9b31414841c2edd4df8f3bdcf9f9fc4ed46d103b237de7957283a81726"
+    },
+    {
+      "path": "spec/archive/t-19. execution-labels/verification.md",
+      "sha256": "c332aaf3d3de558bf97e5b79d5d2fbc3f5557cd15d48c0f5ac8f58c4a18e7ead"
+    },
+    {
+      "path": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "sha256": "3df2329edcd27e332a34969419760e4c1a2fb7335d07c4422b4d2eab4bf0983e"
+    },
+    {
+      "path": "spec/t-67. report-metrics-correctness/checkpoint_phase-1.md",
+      "sha256": "2c548aae7575cb0b156f9431e6d1fc91246bb24fd37f32c4887d84bff3a259e0"
+    },
+    {
+      "path": "spec/t-67. report-metrics-correctness/checkpoint_phase-2.md",
+      "sha256": "9dc59dc9a2b898bdbb9bcbc84736cd84542db73851820bff5f8b2d0db09f24a7"
+    },
+    {
+      "path": "spec/t-67. report-metrics-correctness/checkpoint_phase-3.md",
+      "sha256": "ea14969a9b05176cc119848b2cd3943c6aebba1c701f32e75ed8153f46012dce"
+    },
+    {
+      "path": "spec/t-67. report-metrics-correctness/checkpoint_phase-4.md",
+      "sha256": "e71dbb635daaa5842514b5355ae87dc7b9879a7bfdedbe69b9623a91aff245d0"
+    },
+    {
+      "path": "spec/t-67. report-metrics-correctness/checkpoint_phase-5.md",
+      "sha256": "0126475d48488b6d6e7d3f9efec3424ff949efb64b1ca9677d7d4b4e3b42080d"
+    },
+    {
+      "path": "spec/t-67. report-metrics-correctness/checkpoint_phase-6.md",
+      "sha256": "e21aaaaffc7f1e625c2485f5af2d1533e0b771d8ef952d045b0a5a88750a9a12"
+    },
+    {
+      "path": "spec/t-67. report-metrics-correctness/constraints.md",
+      "sha256": "0d0e8799b7139f637611406689e8c0883238c92c05f4d8deac5c9f79f1b7552d"
+    },
+    {
+      "path": "spec/t-67. report-metrics-correctness/final-verification.md",
+      "sha256": "23fa7a6dd3aed83f323972d4eee995f7de1842bf3f7fb4788359ee047c0b7148"
+    },
+    {
+      "path": "spec/t-67. report-metrics-correctness/fixes-and-updates.md",
+      "sha256": "deab8c4c552be368ee0af471374fb5af70f0cfa4ab19b35c32a7dce66ae091ab"
+    },
+    {
+      "path": "spec/t-67. report-metrics-correctness/plan.yaml",
+      "sha256": "05272016c7560d5ee035f146f7669d6e02cacb88eac65f7dc4df0fe999d55ec5"
+    },
+    {
+      "path": "spec/t-67. report-metrics-correctness/plan.yml",
+      "sha256": "8a6f0cd3d55fb7f28e50cced37d3bf1ae12a7f006ff574bfcfdf97bfa6c211dc"
+    },
+    {
+      "path": "spec/t-67. report-metrics-correctness/proposal.md",
+      "sha256": "6b06d0938127849f7b6c7f6dfd52a3e0bb81d8fee5950230bec4d3bf2df06a1c"
+    },
+    {
+      "path": "spec/t-67. report-metrics-correctness/proposal_review.md",
+      "sha256": "8e7f5957b35a265ff5a73bf8d775b5ebd1e25779037b598b4f65619de6bb9bf8"
+    },
+    {
+      "path": "spec/t-67. report-metrics-correctness/requirements.md",
+      "sha256": "1e9fc9b5010db9e2ba0cb7487684b716c9e0bc4efba2c6b8f9c822e3975276ea"
+    },
+    {
+      "path": "spec/t-67. report-metrics-correctness/status.md",
+      "sha256": "9a475b2ff8f383ba6afdf354b2ae81461120eb2654feef15b83ecea904ce6fa5"
+    },
+    {
+      "path": "spec/t-67. report-metrics-correctness/task.md",
+      "sha256": "8f619f2d287466fa65a8d537e32da3a17ff87686e5bb437b30bb15cc3b732e23"
+    },
+    {
+      "path": "spec/t-67. report-metrics-correctness/verification.md",
+      "sha256": "d89a70d30c3a9bcce4b683a2f8c845052cfb0902905afeb2a32083fd79b4fc7e"
+    }
+  ]
+}

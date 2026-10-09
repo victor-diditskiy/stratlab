@@ -1,0 +1,54 @@
+[
+  {
+    "path": "spec/contracts/robot-lifecycle/r01.md",
+    "sha256": "2b36921f842ada13e32db3d936177df99cbb3022082ac659b31751e43b17a39c"
+  },
+  {
+    "path": "spec/contracts/README.md",
+    "sha256": "c8c16c00e661eb5ed4136ea1bbf5de6582a5b9834a9fce8c0bfa8a3b1279d98c"
+  },
+  {
+    "path": "spec/upcoming_backlog.md",
+    "sha256": "f7bb15c65eea0b84f3d710fbcf75986fe79ec6d051b8c156097687ef793f7f1b"
+  },
+  {
+    "path": "spec/backlog/t-80. system-contracts/status.md",
+    "sha256": "f5214f6aad7092bd81c119b42e51213b6d62cc8b22f04a58b194bf43554d40b9"
+  },
+  {
+    "path": "spec/backlog/t-80. system-contracts/migration-map.md",
+    "sha256": "a6f6dcbf20036c04b6b7a414ee7be9945d61a40c2af9656198c3d5c377b8b36f"
+  },
+  {
+    "path": "spec/backlog/t-80. system-contracts/requirements_discrepancies.md",
+    "sha256": "aa7e542ed38a1d20742cb6c7252412300aeda26ce4be2443eff8b716c5134d98"
+  },
+  {
+    "path": "spec/backlog/t-80. system-contracts/checkpoint_phase-14.md",
+    "sha256": "0ade733456f5620c573cb46d3446828ce0efcc7638aba59b1ea773e20483d18d"
+  },
+  {
+    "path": "spec/backlog/t-80. system-contracts/evidence/lifecycle-20261009/sources-B.json",
+    "sha256": "e5db9547884042334a81c60c04a8d8946484cf9c1e8f12ba4ca5f719c52bc816"
+  },
+  {
+    "path": "spec/backlog/t-80. system-contracts/evidence/lifecycle-20261009/semantic-review.md",
+    "sha256": "cfa4c47b62acea8b31bc9cb9973ab1a6c19431b0563c9816a127a71750263192"
+  },
+  {
+    "path": "spec/backlog/t-80. system-contracts/evidence/lifecycle-20261009/caller-search.json",
+    "sha256": "1ff186fd3622cdc368c42c0c4ac97a3fa3fadbdc2f176b9a9c16ecc6372956d4"
+  },
+  {
+    "path": "spec/backlog/t-80. system-contracts/evidence/lifecycle-20261009/validation.md",
+    "sha256": "f1f49e6236caeb74cba9e175d38cff5d926575c2068a3088f5f0786ee6fa9eea"
+  },
+  {
+    "path": "spec/backlog/t-80. system-contracts/evidence/lifecycle-20261009/check_lifecycle.py",
+    "sha256": "c8dd368f7785ff37448e595ebb8fdb0c76f190edb296975efdf34d5dedd02024"
+  },
+  {
+    "path": "spec/backlog/t-80. system-contracts/evidence/lifecycle-20261009/structure-result.json",
+    "sha256": "14fcf4f5f97f93113790f84360d70af6437452bb180ce91053da62dcbb548eaa"
+  }
+]

@@ -1,0 +1,433 @@
+{
+  "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+  "sources": [
+    {
+      "path": ".claude/skills/core/logger.md",
+      "sha256": "51f2515ad0acb91302b3cfccb5d683d71da2445b9c79114c9d436c99ef14b583"
+    },
+    {
+      "path": ".claude/skills/domain/observability.md",
+      "sha256": "ae2dee5311c9720ae5633f135d01fc412bffe54aa38aee7cf24100dcf39b4711"
+    },
+    {
+      "path": ".claude/skills/domain/robot-metrics.md",
+      "sha256": "6483d81cc1cb5085947cebf50ababf35e1e0a80f51157586784f3d06faf66ae9"
+    },
+    {
+      "path": "cmd/trading_robot/main.go",
+      "sha256": "28787b000952160b303cb8e8eebad9c78ab69198d20a152915418ffe21e4b6e2"
+    },
+    {
+      "path": "cmd/trading_robot/main_test.go",
+      "sha256": "ea47024e75260893a5cd6ea6a08d7646e9d4807667d9c4655de9ec2f65f697b9"
+    },
+    {
+      "path": "deploy/observability/METRICS.md",
+      "sha256": "5faaaf1e02087b9d3af583dae4545abd56679c7f7323f133440cc9ee4870ee16"
+    },
+    {
+      "path": "deploy/observability/docker-compose.yml",
+      "sha256": "e408dde5380c0490229e24e018adf42b15c48f24636d943dc366fc0ce1086cbc"
+    },
+    {
+      "path": "deploy/observability/grafana/dashboards/capital.json",
+      "sha256": "0ff78d1e69e95e9d213532a7a4d8e78c135eac0c748dc35155a079aede487703"
+    },
+    {
+      "path": "deploy/observability/grafana/dashboards/overview.json",
+      "sha256": "060261f12f1058698914b55e01f040720c9dc2fd6e90b8ce704bfd603a15a354"
+    },
+    {
+      "path": "deploy/observability/grafana/dashboards/positions-utilization.json",
+      "sha256": "36c76353e331afa13ee2a67bdf1120a27f9062afb052dd57ffae0315da288ed8"
+    },
+    {
+      "path": "deploy/observability/grafana/dashboards/robots-health.json",
+      "sha256": "6cd1e67b9a69e452da9e2e7e5a47a3316b5b41b60cb33c0eb75f0d6c093ca56e"
+    },
+    {
+      "path": "deploy/observability/grafana/dashboards/robots-overview.json",
+      "sha256": "6983af8ee8942b84ad512fb517a815a2f3e454349064ef24b726c98d1400006b"
+    },
+    {
+      "path": "deploy/observability/grafana/dashboards/t-34-trade-stream-metrics.json",
+      "sha256": "179a5d50de099863352eda8065fe5c35faae934f20329e5dabc3e169337bc5ea"
+    },
+    {
+      "path": "deploy/observability/grafana/dashboards/t-35-account-stream.json",
+      "sha256": "451b9c8c934bc541ad3eb206c6b94b8e7b7fb9947efb32542f4f86e7e05a3823"
+    },
+    {
+      "path": "deploy/observability/grafana/provisioning/dashboards/dashboards.yml",
+      "sha256": "9fc167adefa39e7eed9a34ee8d0c7531312625758e85563775c04a4726cf393b"
+    },
+    {
+      "path": "deploy/observability/grafana/provisioning/datasources/datasources.yml",
+      "sha256": "036b96e2cdbdfcafaafe39e103c88b6a72822478b596c2634790203a00b0d7d9"
+    },
+    {
+      "path": "deploy/observability/prometheus/alerts.yml",
+      "sha256": "adcf30ab0d1675d24d2ea4f747156a6f7478a11040aae6a6053841fa4aecff91"
+    },
+    {
+      "path": "deploy/observability/prometheus/prometheus.yml",
+      "sha256": "b4a0542bfce13e2a06aba956a50a40918fb0594e3840f1c2e2f07d23f805eefe"
+    },
+    {
+      "path": "docs/robot/observability.md",
+      "sha256": "cbab4e51855b09b986ba11ab3e64c33a9f261ff613f85a9062d1dfc44ac075fc"
+    },
+    {
+      "path": "internal/api/health.go",
+      "sha256": "f19199a88779aad6fba9bc2425168bd28a7861aa8dfcc75b8e49987f61085b91"
+    },
+    {
+      "path": "internal/api/health_test.go",
+      "sha256": "807b58ed8bf26ca52df2d4f8f292e703de9a04879e16c20cebb1137decfef728"
+    },
+    {
+      "path": "internal/config/health.go",
+      "sha256": "8e8d87604d68fcaf02403d1ab18dfc7ab1e6ae6733bde2c83654496e8c80eeac"
+    },
+    {
+      "path": "internal/config/health_test.go",
+      "sha256": "fe2c3820ea542d61636746650471153d1f27747c7f801257b99dd3ab8bb298c8"
+    },
+    {
+      "path": "internal/debug/debug.go",
+      "sha256": "9e0365fb1ec1a357bcc75777891eff2085fc845c64b61a5d90c8c66933451476"
+    },
+    {
+      "path": "internal/di/robot_process.go",
+      "sha256": "2cbd0107be1c72ba34a66300d4b3a7564fba95c337dba6607603548a65d2fd3e"
+    },
+    {
+      "path": "internal/monitoring/account_state_metrics.go",
+      "sha256": "4fe931b12a3a6d58415e815a682dc8ea78b3af6dbc38191d2466f8b05a72b2c7"
+    },
+    {
+      "path": "internal/monitoring/account_state_metrics_test.go",
+      "sha256": "1784184156c1d7036e77ac77a4b1e36e6f45e287162751acf4dd8636be035ece"
+    },
+    {
+      "path": "internal/monitoring/account_stream_metrics.go",
+      "sha256": "e2013a45ad517592da7d3a4872f6e94f7dae3f255efc5899732b52888a480f44"
+    },
+    {
+      "path": "internal/monitoring/account_stream_metrics_test.go",
+      "sha256": "13c16f5b75b6c011835b70adb31f2976b088eb23de6a17d7a48e217b109a74b4"
+    },
+    {
+      "path": "internal/monitoring/health_registry.go",
+      "sha256": "65b365fd267021ba2dd10947c7891bad3e7f615e1b00a032b6a037dc3843a1c8"
+    },
+    {
+      "path": "internal/monitoring/health_registry_test.go",
+      "sha256": "e229633e607504a513927d26aafb1ec7973a36c5da837c3ced0ecd3c08a63dfe"
+    },
+    {
+      "path": "internal/monitoring/metrics.go",
+      "sha256": "abd5a8669751ed34bc1f3a1c1c38878c5a67d902cedf1ae876843d354f501b89"
+    },
+    {
+      "path": "internal/monitoring/metrics_test.go",
+      "sha256": "ea16744ee4d9f1256938a57ac63d2c52490f42d0ee7ab3370855f98f8e27b083"
+    },
+    {
+      "path": "internal/monitoring/order_stream_metrics.go",
+      "sha256": "4ec532f0683880dd2c980642d9dfd947b557fe11e58b51f6643df2f372332de5"
+    },
+    {
+      "path": "internal/monitoring/order_stream_metrics_test.go",
+      "sha256": "75e4cf43f203361dea777281fda028b2dadd95d99f8af7563b91e4383c373d4c"
+    },
+    {
+      "path": "internal/monitoring/panic_metrics.go",
+      "sha256": "22b7b2d6025177a91672446cd1a6566dc0ffb7c75a3d7a6c1f0e5fac729b2542"
+    },
+    {
+      "path": "internal/monitoring/panic_metrics_test.go",
+      "sha256": "e47c82a588d71b5eeebe705c2042b1bbaa94670a947f193f20e9fcc93d63c0a2"
+    },
+    {
+      "path": "internal/monitoring/position_metrics.go",
+      "sha256": "8661a751f4a3665a757dc260cba0bb97b5343836c3112442305a1eefddbe92c5"
+    },
+    {
+      "path": "internal/monitoring/position_metrics_test.go",
+      "sha256": "c85340da72656430a13ead993f1b74456aa18556aea2ab96c3eafc1858f8731a"
+    },
+    {
+      "path": "internal/monitoring/price_stream_metrics.go",
+      "sha256": "a2cd3e40118181433a7ddd6afa5a39081021a56d94b0395f7f378ac18d526002"
+    },
+    {
+      "path": "internal/monitoring/price_stream_metrics_test.go",
+      "sha256": "7db55de6f68f1336c5e044f52909272c2ceca5fd0dea77156fa469ea34250243"
+    },
+    {
+      "path": "internal/monitoring/run_metrics.go",
+      "sha256": "cd9c1d293e39ad5ae2053bba7950d3af59140c5c8a298dcb34aa65c98e54ed8b"
+    },
+    {
+      "path": "internal/monitoring/run_metrics_test.go",
+      "sha256": "155f1311d44550e3514623e3cb843d9d08355ec1b50dfbe7b610f862c655f389"
+    },
+    {
+      "path": "internal/monitoring/supervisor_metrics.go",
+      "sha256": "2e0e58a8fd290006f2a0cca9eaf05ae8307a6a757df78bf16c2c93fbfb6adcd6"
+    },
+    {
+      "path": "internal/monitoring/supervisor_metrics_test.go",
+      "sha256": "bdd48fa22f7dbd3d71e4b7b05536dcbecd20d352447bf03c3b5f3ce20251b5e4"
+    },
+    {
+      "path": "internal/monitoring/trade_lens_metrics.go",
+      "sha256": "ec88cfc34ff1c5b845db14fc6f57778ad4efc0dad15864ac987df36d1bf96aa8"
+    },
+    {
+      "path": "internal/monitoring/trade_lens_metrics_test.go",
+      "sha256": "cdae4e9eff95f511c10c2dced64af754131ed2ce730ab48c854cdc068017df8c"
+    },
+    {
+      "path": "internal/monitoring/trade_stream_metrics.go",
+      "sha256": "45c0241ec713a2cd30ac6e7bf870105973dc35ec1f67f92531766472cb7b99b2"
+    },
+    {
+      "path": "internal/trading_robot/helper/log.go",
+      "sha256": "372c8e1bf734b3aa0cff076ef97261983e5baccc7eb061201b133265125ee698"
+    },
+    {
+      "path": "internal/trading_robot/helper/ordered_core.go",
+      "sha256": "a9336043a1b8909482729fd8a53917984549475837a684d7fc6ff62c3f547047"
+    },
+    {
+      "path": "internal/trading_robot/helper/rotating_logger.go",
+      "sha256": "98ea56aadb5cc55aa3dba08e765357e938a85723dc15d4c0a4b1f2a707c9249f"
+    },
+    {
+      "path": "internal/trading_robot/helper/rotating_logger_test.go",
+      "sha256": "93c1c91ff89b6190d1edeaa25fa5f37cbc02cf7d643144c2ab74c47888ff837e"
+    },
+    {
+      "path": "internal/trading_robot/helper/symbol.go",
+      "sha256": "224e5dff6d86afff0a414d6e52b3ccafa9746e5f8bcb9e644ed0ea046c23d078"
+    },
+    {
+      "path": "internal/trading_robot/helper/time.go",
+      "sha256": "7f63326703ef26ac37c8f9657a089284b7ab447b04ff08356a4e8dcd6b482e2d"
+    },
+    {
+      "path": "internal/trading_robot/position/book.go",
+      "sha256": "ede37023971b3222383df7a34915a83f848d84376b6122c791f3789e20ef17be"
+    },
+    {
+      "path": "internal/trading_robot/position/book_recovery.go",
+      "sha256": "6078e26f0fe9886346a03cf1c39af5e682f5c01428d92903e7b6e93eeb4f6ab2"
+    },
+    {
+      "path": "internal/trading_robot/position/book_recovery_closing_test.go",
+      "sha256": "5b9a674fcc66f4e7d49ebb01f3f148f369e32040e133f150f28422f5b2110f97"
+    },
+    {
+      "path": "internal/trading_robot/position/book_recovery_confirm_test.go",
+      "sha256": "0418eb839567a8c4911f2bf0a74f5d2a51e569560877980b9848b5dbaa15b629"
+    },
+    {
+      "path": "internal/trading_robot/position/book_recovery_fallback_test.go",
+      "sha256": "9ea9480c86d541813c7eed661cf3eb942285bbd4d922c35836af7b66bb943aed"
+    },
+    {
+      "path": "internal/trading_robot/position/book_recovery_retry_test.go",
+      "sha256": "fb3b95e35d3e6bb26ea000ab2e0db571c7db387743dc93bf3016efaeb2af1950"
+    },
+    {
+      "path": "internal/trading_robot/position/shared.go",
+      "sha256": "901f29fca55a0cdea4850a6076a0da077e911c7739ede43ef6bc09e3d678b905"
+    },
+    {
+      "path": "internal/trading_robot/position/trade_apply.go",
+      "sha256": "342c4263af9e8501fe31d2aec246a16d029977f613d2ac42970c1c582a3f6c0b"
+    },
+    {
+      "path": "internal/trading_robot/position/trade_recovery.go",
+      "sha256": "6bdb52ab09634370e33966224633eb8ebbbe19ebab370db4c8fee1edc3c87701"
+    },
+    {
+      "path": "internal/trading_robot/supervisor/health.go",
+      "sha256": "2a59b494a488cab95e6f9e2cc5c7704f105d296df9ce7031390b08120c7d58a6"
+    },
+    {
+      "path": "internal/trading_robot/supervisor/health_test.go",
+      "sha256": "6eb17e92fc7f553c5c515c994d0d565079416e833f24460a9567bf6b88672b4f"
+    },
+    {
+      "path": "internal/trading_robot/supervisor/supervisor.go",
+      "sha256": "5fc7e915ef8b2fe9add2b73283fb249cd1973ab449b64769449df542d2a684e0"
+    },
+    {
+      "path": "spec/archive/t-26. robot-metrics/acceptance_criteria.md",
+      "sha256": "913600f5de8e47e9d78a6f56f4d49a2a21cae283f94f76a51be0c9e5de462beb"
+    },
+    {
+      "path": "spec/archive/t-26. robot-metrics/checkpoint_phase-1.yaml",
+      "sha256": "4f85e68548cb2a1679de543f7602bce83a16c08138882c8f562dd2f8228dafb5"
+    },
+    {
+      "path": "spec/archive/t-26. robot-metrics/checkpoint_phase-2.yaml",
+      "sha256": "092fb3246e74d63707edbaeeee9574b774515285a0dca61dd7513072322ca826"
+    },
+    {
+      "path": "spec/archive/t-26. robot-metrics/checkpoint_phase-3.yaml",
+      "sha256": "7eb7a774e8477c42c3ab5ce135ab53ef0f11e5770d6f7426fb50145d1697d6d9"
+    },
+    {
+      "path": "spec/archive/t-26. robot-metrics/checkpoint_phase-4.yaml",
+      "sha256": "399c8bc02c14048bb58a93820d8327080aa21598dcbf2687a39ab081d2394d45"
+    },
+    {
+      "path": "spec/archive/t-26. robot-metrics/checkpoint_phase-5.yaml",
+      "sha256": "4d83a1a85ea572daf4730c2c113b00c45ddf2a7353d9c5e0754d08341df715ac"
+    },
+    {
+      "path": "spec/archive/t-26. robot-metrics/checkpoint_phase-6.yaml",
+      "sha256": "25ad0d7cd0bc9143f1c79a758f3ce313daf382f23faff914a086c2a3466ec6e0"
+    },
+    {
+      "path": "spec/archive/t-26. robot-metrics/checkpoint_phase-7.yaml",
+      "sha256": "f80c9e9f3815f0940e3ea425fd1208b2fe80643bc01be8fa1609b028f9ec421f"
+    },
+    {
+      "path": "spec/archive/t-26. robot-metrics/checkpoint_phase-8.yaml",
+      "sha256": "9e9216c150a137cdbcce46616a1ebaabd0eb1c045c3b3e409e2614e586478240"
+    },
+    {
+      "path": "spec/archive/t-26. robot-metrics/checkpoint_phase-9.yaml",
+      "sha256": "6ab29c8933524b7317cb6667aca04926e413317db938946f5f4f3b3c3c87417c"
+    },
+    {
+      "path": "spec/archive/t-26. robot-metrics/constraints.md",
+      "sha256": "15ccf187de3e1afe2557cb0969520375aa49933870a6bc59475a2c67cd5c51dc"
+    },
+    {
+      "path": "spec/archive/t-26. robot-metrics/final-verification.md",
+      "sha256": "2c2539ef552ed484b874f603e9216c645a5d461e0ce4abae4880a2f67cbe9529"
+    },
+    {
+      "path": "spec/archive/t-26. robot-metrics/plan.yaml",
+      "sha256": "fdcf354a4df69d97a4c636d72d1b75b2fa71a0086d5cced7a586ff1e2c54bc88"
+    },
+    {
+      "path": "spec/archive/t-26. robot-metrics/proposal.md",
+      "sha256": "0662363a4f468aea0a1c82938735adc37ec5cc77f0fda59b326935a257adf850"
+    },
+    {
+      "path": "spec/archive/t-26. robot-metrics/requirements.md",
+      "sha256": "64b62750b19bf73882dbec1f857ae118f90d93cf08fbb962aa5604edfda4e34a"
+    },
+    {
+      "path": "spec/archive/t-26. robot-metrics/stage_chengelog.md",
+      "sha256": "0f93e46454b2638005f019b92b2b6ca38082942a5771f01358119b5a1184794b"
+    },
+    {
+      "path": "spec/archive/t-26. robot-metrics/verification.md",
+      "sha256": "63a765f290d3c0fb0741fc95ca134af9583623a28a6e1c7208c9a601428e5713"
+    },
+    {
+      "path": "spec/archive/t-42. bugfix-stream-closing-reconcile/acceptance_criteria.md",
+      "sha256": "65eeef2f76ca1291309cce4e31ec0b59fd7e6eca00ed39ce0e0b91cc0b0a48ab"
+    },
+    {
+      "path": "spec/archive/t-42. bugfix-stream-closing-reconcile/checkpoint_phase-1.yaml",
+      "sha256": "24142478b0668f6065c9a8256e9a243bb49398c038271eccca56eb64bbfc2a08"
+    },
+    {
+      "path": "spec/archive/t-42. bugfix-stream-closing-reconcile/checkpoint_phase-2.yaml",
+      "sha256": "1c8c51558b8b0e6eabbff073aa8fdbc36f9c025eb1e97c8dd669009e1e1cd951"
+    },
+    {
+      "path": "spec/archive/t-42. bugfix-stream-closing-reconcile/checkpoint_phase-3.yaml",
+      "sha256": "6220395844958aa67fa68dacd220975cf664ef59693b43aee6f5937e0132208d"
+    },
+    {
+      "path": "spec/archive/t-42. bugfix-stream-closing-reconcile/constraints.md",
+      "sha256": "edb7bb3bd6eb8bf0c20438d4afea07cc7b5e615f0a30312d55bd63aad3397505"
+    },
+    {
+      "path": "spec/archive/t-42. bugfix-stream-closing-reconcile/final-verification.md",
+      "sha256": "323128a400923250b4296e55e783af48e659d3b3d30f24eac0a8917e9089d841"
+    },
+    {
+      "path": "spec/archive/t-42. bugfix-stream-closing-reconcile/plan.yaml",
+      "sha256": "b899bf0849f68df3cc259376ce288e5ed747f25cf3855358eb63c5ede875fb28"
+    },
+    {
+      "path": "spec/archive/t-42. bugfix-stream-closing-reconcile/proposal.md",
+      "sha256": "9897541972657a2d2959b9695084cca046e0e7bded20d28cc88a9dcef2557c2b"
+    },
+    {
+      "path": "spec/archive/t-42. bugfix-stream-closing-reconcile/requirements.md",
+      "sha256": "df761a7f50909aa2f666f866a0f8e4e943d7da9fda3b66b71c8e52978a045fc5"
+    },
+    {
+      "path": "spec/archive/t-42. bugfix-stream-closing-reconcile/stage_changelog.md",
+      "sha256": "8f8c0dbbcd2675f6e44f8f14c33fc6d08a91d53f2159aaa91d4340ecabec9124"
+    },
+    {
+      "path": "spec/archive/t-42. bugfix-stream-closing-reconcile/stage_chengelog.md",
+      "sha256": "a33c1eec23ffa4387f48cb80de811054776398d83a0222b83e8a3f99dcd86d09"
+    },
+    {
+      "path": "spec/archive/t-42. bugfix-stream-closing-reconcile/verification.md",
+      "sha256": "357f99254d0d5454517eef571945a4c99baeb2fa6d6b35e2cae268b2e13ced9e"
+    },
+    {
+      "path": "spec/t-70. position-recovery-log-noise/acceptance_criteria.md",
+      "sha256": "de309e97dd597ba431c31b0d223805a34d8b2617c56825ef9f7c621343e32b97"
+    },
+    {
+      "path": "spec/t-70. position-recovery-log-noise/checkpoint_phase-1.md",
+      "sha256": "ce66519fd2b4b7b5cf3988e50fa913430574ca0acaf08a100d3476a21e51d46f"
+    },
+    {
+      "path": "spec/t-70. position-recovery-log-noise/constraints.md",
+      "sha256": "3607e5a76ccbc0bc5924f0856e78e05ca3ec3b3e46927686fd8e03b6d8d30bb8"
+    },
+    {
+      "path": "spec/t-70. position-recovery-log-noise/final-verification.md",
+      "sha256": "eefb7d97bc6302890715492bb3f5094ad5692628e35eff2349c8888886a919b2"
+    },
+    {
+      "path": "spec/t-70. position-recovery-log-noise/fixes-and-updates.md",
+      "sha256": "6fa9504104240d54b20c02b021cfebcf9090fa8dd91debb848b92f0321a658e0"
+    },
+    {
+      "path": "spec/t-70. position-recovery-log-noise/plan.yaml",
+      "sha256": "7785f7240198e54adf0e45ed60aa434ecf1755b3861f3a3f88cd5a3e90e77e35"
+    },
+    {
+      "path": "spec/t-70. position-recovery-log-noise/proposal.md",
+      "sha256": "39d16066788c44a4dc4ae75b5c024996ad65bf061541842d5423451f8fad3716"
+    },
+    {
+      "path": "spec/t-70. position-recovery-log-noise/proposal_review.md",
+      "sha256": "e69fa109eefcdfe8ca8b1305d57aada96cbeb23102b0904faba62a88a733e438"
+    },
+    {
+      "path": "spec/t-70. position-recovery-log-noise/requirements.md",
+      "sha256": "6ec534bd82be40294d09b64894a90558ca0cd7641a468da68fb93b758adb38dc"
+    },
+    {
+      "path": "spec/t-70. position-recovery-log-noise/status.md",
+      "sha256": "2a3150a0964b289767a28ba99eac8e5fe8275bfb1f899f7be74cde02eb6708bf"
+    },
+    {
+      "path": "spec/t-70. position-recovery-log-noise/task.md",
+      "sha256": "f1e1cb57bc79d55fa108ca14b26e9fb05aa6d72007a1a10257e66728cabd233f"
+    },
+    {
+      "path": "spec/t-70. position-recovery-log-noise/verification.md",
+      "sha256": "b5f0cbef6e25454451da7a1b61d180d1102ee6b11ad231dc513e8d2101ec1893"
+    }
+  ]
+}

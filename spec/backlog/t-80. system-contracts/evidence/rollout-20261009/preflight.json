@@ -1,0 +1,6 @@
+{
+  "base": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+  "authorization": "2026-10-09: да, действуй — коммиты раннего пакета, локальный master, без push; короткий интервал разрешён",
+  "package_digest": "c57d110a291204b6c9467df0e61b2e41d531c84dda548d655ab137bff91e1f63",
+  "changelog_digest": "e303813c0c19530aea1b7a8a37ef9a1b0358042daf966141b0e0c09108337e9e"
+}

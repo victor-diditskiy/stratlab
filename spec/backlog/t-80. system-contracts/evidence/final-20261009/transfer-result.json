@@ -1,0 +1,10 @@
+{
+  "evidence_id": "EV-TRANSFER-002",
+  "validation_id": "VAL-STAGE-TRANSFER",
+  "result": "PASS",
+  "files": 343,
+  "wip_separated_files": 6,
+  "method": "Побайтовая сверка сохранённого пакета с основным checkout; overlay bodies с T; REQ-010a, старая копия worktree не накладывалась.",
+  "runtime": "NOT_RUN",
+  "git_integration": "NOT_PERFORMED"
+}

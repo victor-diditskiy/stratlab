@@ -1,0 +1,38 @@
+{
+  "base": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+  "files": [
+    "spec/contracts/README.md",
+    "spec/contracts/maintenance.md",
+    ".claude/promts/task_flow.md",
+    ".claude/promts/00-proposal-to-requirements.md",
+    ".claude/promts/01-requirements-to-acceptance-criteria.md",
+    ".claude/promts/02-architect-constraints.md",
+    ".claude/promts/03-verification.md",
+    ".claude/promts/04-task-list.md",
+    ".claude/promts/05-task-execution.md",
+    ".claude/promts/06-final-verification.md",
+    ".claude/promts/07-fixes-and-updates.md",
+    ".claude/promts/short-task-flow.md",
+    "AGENTS.md",
+    "CLAUDE.md",
+    ".agents/skills/spec-code-review/SKILL.md",
+    ".claude/skills/core/task-analysis.md",
+    ".agents/skills/upcoming-backlog/SKILL.md",
+    ".claude/skills/core/git-commit.md",
+    ".claude/promts/skill-builder/sb-domain.md",
+    ".claude/promts/skill-builder/sb-update.md",
+    ".claude/memory/always-read-relevant-skills.md",
+    ".claude/memory/assess-feature-impl-by-flow-inventory.md",
+    ".claude/memory/MEMORY.md"
+  ],
+  "imported_process_input": {
+    "path": ".agents/skills/upcoming-backlog/SKILL.md",
+    "origin": "before.zip: исходный untracked skill, сохраняемый как инструкция процесса; не источник поведения B"
+  },
+  "unchanged_memory_reviewed": [
+    "task-execution-phases.md",
+    "task-flow-stop-after-each-stage.md",
+    "feedback_fixes-and-updates-stops.md"
+  ],
+  "domain_skills": "Нормативные разделы сохранены; методика доступна через CLAUDE/flow, отдельные изменения не нужны."
+}

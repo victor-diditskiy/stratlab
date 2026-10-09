@@ -1,0 +1,56 @@
+{
+  "files": [
+    {
+      "path": "spec/contracts/scenario-research/r01.md",
+      "sha256": "e3a28906787b8bd8386e6ee3d261011262f75f8f915713ab176c44e6ca0384c9"
+    },
+    {
+      "path": "spec/contracts/README.md",
+      "sha256": "296d624c9fbe2de57bbdfc4336c764ced5b9b92e857bcdfba02905a71b0c20cd"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/migration-map.md",
+      "sha256": "44cc1dd797c87f145001ae97e1ec0c7dc4d1573694862daa46211e782dde0e57"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/requirements_discrepancies.md",
+      "sha256": "6020e8f0f823ee0e6204ee9913bf6fbf9759db34ff5a84f70534651d5607a082"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/status.md",
+      "sha256": "e87c1581caefe43b4ec2233cd4a8c38acaa9d6aca8650b2832cb5a1977f832b0"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/checkpoint_phase-18.md",
+      "sha256": "547485f18e605258d1450c135d1629f22178706c343839447b218afc01134842"
+    },
+    {
+      "path": "spec/upcoming_backlog.md",
+      "sha256": "8eab796a6522a48de2f0a08e83a51f26142852666eea38dfa75e6ff5ff46c941"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/scenarios-20261009/check_scenarios.py",
+      "sha256": "a9f183708525ae1046161ca4e01590434e699e0b4c7fedb536a9eeafe1db6eb0"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/scenarios-20261009/validation.md",
+      "sha256": "2b5ab1a5ce4328aea29473e253c0f6b344ddbe8d26c9fdc716a9a650fcd9e467"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/scenarios-20261009/caller-search.json",
+      "sha256": "c452cc6041e38d17f71825ea52be09d8275c515a273eb5c6f3a64f50f2a456b9"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/scenarios-20261009/structure-result.json",
+      "sha256": "8fa43df446436f21187f22497bfc50e24463b68539f297ae2760880a1f0d0f84"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/scenarios-20261009/semantic-review.md",
+      "sha256": "f2f3684c1c7349e27f1d9a96dc6da2355c474836e96c99a7ea4510cc0ed08d51"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/scenarios-20261009/sources-B.json",
+      "sha256": "8402fc93f2335c94660039ec8c1691fd7a7c7e62d7fb8e8d2db8ff66fe91e595"
+    }
+  ]
+}

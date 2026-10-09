@@ -1,0 +1,329 @@
+{
+  "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+  "sources": [
+    {
+      "path": ".claude/skills/domain/dividends.md",
+      "sha256": "bdad241de80ff4ce36450b8f0e49c24502843d39155eafa254aff21ebfd5cc33"
+    },
+    {
+      "path": ".claude/skills/domain/momentum.md",
+      "sha256": "68ac7c7c19d9036232f5dd50ea0e16bb80ce6b539e195f25050642ff75b674bc"
+    },
+    {
+      "path": ".claude/skills/domain/sma.md",
+      "sha256": "436b2ee6fc982f2529d182ef002807b20ceb5bd76393c86f13b7e6447a57bc79"
+    },
+    {
+      "path": "cmd/momentum/classic/main.go",
+      "sha256": "e2a13f69b60b38ea8079d12aaea43b929c6b6cb0c421b34de69db9961dc06372"
+    },
+    {
+      "path": "config/dividends.yaml",
+      "sha256": "d72d50757455f3d02a88122b520a495dc2aaa44e15d14970f77e22622ef3c739"
+    },
+    {
+      "path": "internal/console/dividends/screen.go",
+      "sha256": "5bc632e081159048b15b91333601bd50273278af6cf114fa87fd29b746b9a7b8"
+    },
+    {
+      "path": "internal/console/matador/model.go",
+      "sha256": "17cab1766e041a3592559815f5a24cfd279d48cfa8344e7c33638dddc7be5fc8"
+    },
+    {
+      "path": "internal/console/matador/sma_screen.go",
+      "sha256": "01fe3f9f797ae0104597be2edd7d0008af6afecdd789b2968800e8995b09fb22"
+    },
+    {
+      "path": "internal/console/momentum/screen.go",
+      "sha256": "df404ace816336bd909966bf02e397d01a3334883d067a163cfbbdfcb2f6f075"
+    },
+    {
+      "path": "internal/di/container.go",
+      "sha256": "fa8d33a67574c868acde8bdc9ac2c14818bc78f59319ad02a6de338b7871791e"
+    },
+    {
+      "path": "internal/di/factory.go",
+      "sha256": "392f49b5cf9c106d24bf8c19368f9954305b41d32c6f3f49626463cc695784e0"
+    },
+    {
+      "path": "internal/dividend/planner/loader.go",
+      "sha256": "bd838c32ba8e33c2ed3245278f428ed02bf7130530faf093ccca5b3ae483cfc2"
+    },
+    {
+      "path": "internal/dividend/planner/loader_test.go",
+      "sha256": "da655c78bec262ea6a0f05d3101dc6788688e90de638b60aaa2bc72954b52280"
+    },
+    {
+      "path": "internal/dividend/planner/mocks/loader_mock.go",
+      "sha256": "84475c1bc5e55eaedd4cc41f5daddedd238457886b9d6942458032e2cfb19f61"
+    },
+    {
+      "path": "internal/dividend/planner/mocks/parser_mock.go",
+      "sha256": "bceea10c598e84c830709f73712fbc97e265bb4c21aaccb8ed8fa5cd65c0d6dd"
+    },
+    {
+      "path": "internal/dividend/planner/parser.go",
+      "sha256": "e6da710a5ae38b360937179aaf617a1199d8c5c53ab820bbd3137646c8f78ed9"
+    },
+    {
+      "path": "internal/dividend/planner/parser_test.go",
+      "sha256": "e66c40a26039c7fcb59433dc2d71203898a2710d024d11d34d300f7472b53a51"
+    },
+    {
+      "path": "internal/dividend/planner/planner.go",
+      "sha256": "79f512ff30cae49781185a6aa1ec20c226b2c908c341a397d08afed2b86df801"
+    },
+    {
+      "path": "internal/dividend/planner/planner_test.go",
+      "sha256": "ea4ada44e6f2127cd0b8c7ba99d9c854cd028746a5b73ace44694a021f7025c4"
+    },
+    {
+      "path": "internal/dividend/planner/testdata/dividends.html",
+      "sha256": "8351bcefd282a242c85584a6f69569e8a727369294d86973568c28b8a022e0a8"
+    },
+    {
+      "path": "internal/momentum/calculator.go",
+      "sha256": "552e9525585599778f34c69e29f90a5917bd14f9527c36ec98c41adbb32706b5"
+    },
+    {
+      "path": "internal/momentum/calculator_test.go",
+      "sha256": "91663a5cce4280b18895b862a81104f8c430bdb7e9f9208dc04be3dd1a4a2dde"
+    },
+    {
+      "path": "internal/momentum/config.go",
+      "sha256": "997467acb4e8e7ec25973694f9f7a852f7025c10cc2e6046db2a16f57c6fb4b9"
+    },
+    {
+      "path": "internal/momentum/mocks/momentum_calculator_mock.go",
+      "sha256": "8b909488893440f9b15a2eaf2f83798ae30f2452ee9f92f55003c40a5bef1d21"
+    },
+    {
+      "path": "internal/sma/calculator.go",
+      "sha256": "1cc373f211954fe400cfa372434d25b4551cdf8f0dbe279726b95645c0c66f86"
+    },
+    {
+      "path": "internal/sma/calculator_test.go",
+      "sha256": "10fdbf707bbe49ecbde516bfbe91549e7d225630cdbf8399c3590114709f985a"
+    },
+    {
+      "path": "internal/store/dividend.go",
+      "sha256": "7b06a74ce46deb163103ffcf0e1ece6b33f53b73c11c07dc3916d8a473e4bc2d"
+    },
+    {
+      "path": "internal/store/dividend_store.go",
+      "sha256": "e35e7e409e8cfa8eb70def739c692f10c5a7894c74dd52f84d6c61bb1b09cac4"
+    },
+    {
+      "path": "internal/store/dividend_store_test.go",
+      "sha256": "5314174e51da26ec36ae9e1fdf17feeda95c2ceee28f0f2cf11a4caaa5f019f9"
+    },
+    {
+      "path": "internal/store/momentum.go",
+      "sha256": "9ba4a89760cba1ae776bc601f13cddc3f3911f40ebb58044ddb4e62708e4a19a"
+    },
+    {
+      "path": "internal/store/momentum_filter_test.go",
+      "sha256": "2ee3ec140bdbc5074c92a55a7d7f2176294bec0be31b99486764b59a29a74b8d"
+    },
+    {
+      "path": "internal/store/momentum_store.go",
+      "sha256": "0259c88440f7fa42035076bdb3df27ca421af3fa890a1cdb649ffca12b74a57f"
+    },
+    {
+      "path": "internal/store/momentum_store_test.go",
+      "sha256": "980f383cdba7cf46dff48abb0b5d6293e2cf1cf67e9a7684f66a853115e50a7c"
+    },
+    {
+      "path": "internal/store/price_candle_store.go",
+      "sha256": "5490dd15f7e7df4925ce1d9258ec791735d477d9d9cf541e0b63694b673d1f91"
+    },
+    {
+      "path": "internal/store/securities.go",
+      "sha256": "3200f1cd70e7389d737f7289995db39f2c3bc0998ffc2c50d1b13a79a0330424"
+    },
+    {
+      "path": "internal/store/sma.go",
+      "sha256": "84749ed0583f113bcf509cf8ae451227fd181b15398eb753de429f7e4ed62b2d"
+    },
+    {
+      "path": "internal/store/sma_store.go",
+      "sha256": "73352cc14170b18a0e1ee40a737dcb8252ad6eada33f303daf94380be5d9af65"
+    },
+    {
+      "path": "internal/store/sma_store_test.go",
+      "sha256": "56a67b642dc5584bb0eff8f856c0626e8d0362080a18319648379fa376497283"
+    },
+    {
+      "path": "internal/store/store.go",
+      "sha256": "b24e994e1e69f2bb7299f6fcdbd22d8409f182421c38f780b1903683aca33de8"
+    },
+    {
+      "path": "internal/store/struct.go",
+      "sha256": "3ae3d7302a8eeae6753c7e90e0298c1be60c28c709347db1255f0f1bd3a1972b"
+    },
+    {
+      "path": "internal/trading_system/div_farming.go",
+      "sha256": "4324ee927997abdd04cfa75e19b09d9453d64fd2902c5fa797f29723b9608a81"
+    },
+    {
+      "path": "internal/trading_system/div_farming_long.go",
+      "sha256": "3a199264bb13813d51aae92f5da02be0a17471bfdcf0bbaf847a2173a48c9a2a"
+    },
+    {
+      "path": "internal/trading_system/div_farming_momentum.go",
+      "sha256": "a32ce0c3f2c91ab091245dd6b726371332ab9cfd3d76a981726d6d8bb7bc477d"
+    },
+    {
+      "path": "internal/trading_system/div_farming_v2.go",
+      "sha256": "d40b19ada568fbf62b0ebc7fa186bdb3382e208995cf573952a9ed7c23fb7684"
+    },
+    {
+      "path": "internal/trading_system/fixture.go",
+      "sha256": "9bbccceb2fd1d2410281be8eea8a3d028184c5abf1bac335698f8757e20b132d"
+    },
+    {
+      "path": "internal/trading_system/futures_simple.go",
+      "sha256": "e1ce12a78263254e73da128aee52a5959651ece45f0c048a792b2085828ba0e6"
+    },
+    {
+      "path": "internal/trading_system/indicators/sma.go",
+      "sha256": "8931090a63243c3d6e0044e24bdcb9a09180e96a78c166b060d3a94cf73025bd"
+    },
+    {
+      "path": "internal/trading_system/momentum.go",
+      "sha256": "94cd38acb63a5ea145b7e296fc2cdfa2f9b571263ff749b94551fabf3aca5a6d"
+    },
+    {
+      "path": "migrations/20251021100049_prices_sma_view.sql",
+      "sha256": "4eb359a307bdc3281dd96c54443cc2e5555e8e891a03faf3d224c1aef6e3cb61"
+    },
+    {
+      "path": "migrations/20251022075139_momentum.sql",
+      "sha256": "c71d64a77175039859cfea78d4df4d2bbb9b3456a3eab0ad66eff1aae1a02cf6"
+    },
+    {
+      "path": "migrations/20251101200038_momentum_prices.sql",
+      "sha256": "06a2d159c6fa570c8f10ed269a4c1e0c2f475f176fc597c87b237bbf2175067f"
+    },
+    {
+      "path": "migrations/20260426090809_sma_table.sql",
+      "sha256": "1c181fe1e2ad463ed81cd6c487b69b9dea12aad5e3d3b58d6f68aec6f319d0b5"
+    },
+    {
+      "path": "migrations/20260428103000_momentums_table.sql",
+      "sha256": "6f159fa643e1beea9435c2fd51b05fef5ce89ed1d87dbbae47e7bedb87fa4969"
+    },
+    {
+      "path": "migrations/20260501000001_drop_old_dividends.sql",
+      "sha256": "53c31c3a20f23b55d85823a19a4c56ffc7c5487438037978b4d9ce570bc28248"
+    },
+    {
+      "path": "migrations/20260501000002_planned_dividends.sql",
+      "sha256": "59ec9e9af4cc6a57bd0ae1a6606478604cb1cbb4b0043e1509a53b05c9cb57a4"
+    },
+    {
+      "path": "migrations/20260508091458_add_profit_to_planned_dividents.sql",
+      "sha256": "ed2effedee024f62740142e9b260c87cfcb735b3d72dc2e26de52797575c7069"
+    },
+    {
+      "path": "spec/archive/t-10. dividend-parser/acceptance_criteria.md",
+      "sha256": "c6bfeedc438b2c09066a612e307f726eb3540a6eb83a353abf5267a72dc83343"
+    },
+    {
+      "path": "spec/archive/t-10. dividend-parser/constraints.md",
+      "sha256": "bca62c4418b6b5c8ad5a96656bfc094aa905a3891a9277be7c5d0710c08eca4e"
+    },
+    {
+      "path": "spec/archive/t-10. dividend-parser/plan.yaml",
+      "sha256": "00c5944c64c67ff6562a075a6cbdce6089d57b5deb08754fc670d4938df372c2"
+    },
+    {
+      "path": "spec/archive/t-10. dividend-parser/proposal.md",
+      "sha256": "b5cf8aff013ccd3cb90738ac88e179ada1724ca6baa3d1f6b6bfa743290e85b7"
+    },
+    {
+      "path": "spec/archive/t-10. dividend-parser/requirements.md",
+      "sha256": "4bfb3b93b444987d24a3d7ab324487d150b0ea75208ef51b21b6099e66c80357"
+    },
+    {
+      "path": "spec/archive/t-10. dividend-parser/stage_changelog.md",
+      "sha256": "5a5fa974165620e6325af613ca367c755f5c5cc420079480e7882a3dece25c37"
+    },
+    {
+      "path": "spec/archive/t-10. dividend-parser/verification.md",
+      "sha256": "304677c85486bd78a5dde3463c8b29eff0e3e42fe901dc770551c68731872d3e"
+    },
+    {
+      "path": "spec/archive/t-7. sma/acceptance_criteria.md",
+      "sha256": "f1b6712edcc21e609fc3a69de740b402e222f64f1e8e69ab4d8d706dcf0bfb11"
+    },
+    {
+      "path": "spec/archive/t-7. sma/checkpoint_phase-1.md",
+      "sha256": "69c873d25bfd3e2bbb705b427453c7e94c5647758e93c3a3226fe81db22e92d5"
+    },
+    {
+      "path": "spec/archive/t-7. sma/checkpoint_phase-2.md",
+      "sha256": "c458ea38eac38ba0b7234b115e4339d7a102b551f2f9545046a02b1bb151fa03"
+    },
+    {
+      "path": "spec/archive/t-7. sma/checkpoint_phase-3.md",
+      "sha256": "e046827e5221fc925f74e77a323b43ca5fba84cc48116fc88d03cec0d325ee05"
+    },
+    {
+      "path": "spec/archive/t-7. sma/checkpoint_phase-4.md",
+      "sha256": "936f2c497d3bb1bbfa4e5f2f6f534aba766cc05d1e98f66b5e82bac876d700c3"
+    },
+    {
+      "path": "spec/archive/t-7. sma/constraints.md",
+      "sha256": "71e6f2847ea7bd6c57fb01adc03cebc9bf63c93bc090ce8df25a7306d6481a47"
+    },
+    {
+      "path": "spec/archive/t-7. sma/plan.yaml",
+      "sha256": "a677384717cfa55c7809c3ee6eea256d12d69778af61fe361a025efb6a8f64a3"
+    },
+    {
+      "path": "spec/archive/t-7. sma/proposal.md",
+      "sha256": "fe41125072081e28607f91c98dfebeb5eec0f0aa253e9fce98d7d09c186a85c5"
+    },
+    {
+      "path": "spec/archive/t-7. sma/requirements.md",
+      "sha256": "e5bb9dd982cd2e20721a28cb0ef98b46f321cd7a527d9bf6c093be6d85ba007b"
+    },
+    {
+      "path": "spec/archive/t-7. sma/stage_changelog.md",
+      "sha256": "ae36bafb3395f61da0f19263e231e4629412fd77f3d4d28b55aecfacf77003f6"
+    },
+    {
+      "path": "spec/archive/t-7. sma/verification.md",
+      "sha256": "bbd1c845e554b05403916be40b4c9c6c45e13b506f662c75463878dad3922888"
+    },
+    {
+      "path": "spec/archive/t-9. momentum/acceptance_criteria.md",
+      "sha256": "ba371fc5893d385e8138159e7c2a3edbbeadd757dc9a9a2951891dbb28e4191c"
+    },
+    {
+      "path": "spec/archive/t-9. momentum/constraints.md",
+      "sha256": "38074fa8477050ee9af404a761d794bb387ea1136e00954160e02709555fe0d3"
+    },
+    {
+      "path": "spec/archive/t-9. momentum/plan.yaml",
+      "sha256": "608bf3dd93ea6d392c9778ba91a9d16c16ed3b83fe1593446a6f4c95d8310395"
+    },
+    {
+      "path": "spec/archive/t-9. momentum/proposal.md",
+      "sha256": "83762fbc0e834005a49a9fa361383b5c740929ff8d3b884ec375b5fd14ea752e"
+    },
+    {
+      "path": "spec/archive/t-9. momentum/requirements.md",
+      "sha256": "a74e2fed9cc35fc37f75ac9ffc600f20230eb32d5b38f1da7b970bdfe175bd90"
+    },
+    {
+      "path": "spec/archive/t-9. momentum/stage_changelog.md",
+      "sha256": "8b72b5e0475c0266a84708c0debbf101648dbca45282ece382b93c1a4f4f6cd7"
+    },
+    {
+      "path": "spec/archive/t-9. momentum/verification.md",
+      "sha256": "c0ed080b1e9284e6e9fe755be1cfa4a1698c2128f5573e3aa5eb9f4893f30574"
+    }
+  ]
+}

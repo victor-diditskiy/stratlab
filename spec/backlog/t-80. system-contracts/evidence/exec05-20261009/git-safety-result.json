@@ -1,0 +1,104 @@
+{
+  "validation_id": "VAL-GIT-SAFETY",
+  "result": "PASS",
+  "existing_objects": [
+    "ea21c11024ba96560f727d7bde6b6bb4a84180f9",
+    "4e33773962f79a8b22afb7076a43cd202750f95e",
+    "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+    "8b33c2a919ace850ff9c8b3f11db318e8d4e3ffb",
+    "97281fb8c167227b2de24ee12eadbc2cc244d0ac"
+  ],
+  "cases": [
+    {
+      "case": "stale CAS действительно отклонён",
+      "expected": true,
+      "actual": true,
+      "result": "PASS"
+    },
+    {
+      "case": "отказ сохранил новую базу",
+      "expected": "4e33773962f79a8b22afb7076a43cd202750f95e",
+      "actual": "4e33773962f79a8b22afb7076a43cd202750f95e",
+      "result": "PASS"
+    },
+    {
+      "case": "один CAS включает многокоммитный пакет",
+      "expected": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+      "actual": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+      "result": "PASS"
+    },
+    {
+      "case": "в пакете несколько исходных коммитов",
+      "expected": true,
+      "actual": true,
+      "result": "PASS"
+    },
+    {
+      "case": "local ref не публикует remote",
+      "expected": "ea21c11024ba96560f727d7bde6b6bb4a84180f9",
+      "actual": "ea21c11024ba96560f727d7bde6b6bb4a84180f9",
+      "result": "PASS"
+    },
+    {
+      "case": "повтор с прежней базой отклонён",
+      "expected": true,
+      "actual": true,
+      "result": "PASS"
+    },
+    {
+      "case": "ff-only с пересекающимся WIP отказывает",
+      "expected": true,
+      "actual": true,
+      "result": "PASS"
+    },
+    {
+      "case": "WIP сохранён при отказе",
+      "expected": true,
+      "actual": true,
+      "result": "PASS"
+    },
+    {
+      "case": "обслуживаемый ref при отказе не продвинут",
+      "expected": "8b33c2a919ace850ff9c8b3f11db318e8d4e3ffb",
+      "actual": "8b33c2a919ace850ff9c8b3f11db318e8d4e3ffb",
+      "result": "PASS"
+    },
+    {
+      "case": "ff-only обновил и индекс и worktree",
+      "expected": "97281fb8c167227b2de24ee12eadbc2cc244d0ac",
+      "actual": "97281fb8c167227b2de24ee12eadbc2cc244d0ac",
+      "result": "PASS"
+    },
+    {
+      "case": "WIP наложен поверх новой версии",
+      "expected": true,
+      "actual": true,
+      "result": "PASS"
+    },
+    {
+      "case": "исходный WIP доступен отдельно",
+      "expected": true,
+      "actual": true,
+      "result": "PASS"
+    },
+    {
+      "case": "историческая поставка найдена среди предков",
+      "expected": true,
+      "actual": true,
+      "result": "PASS"
+    },
+    {
+      "case": "исторический текст доступен после новой версии",
+      "expected": true,
+      "actual": true,
+      "result": "PASS"
+    },
+    {
+      "case": "восстановление факта не откатывает новый ref",
+      "expected": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+      "actual": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+      "result": "PASS"
+    }
+  ],
+  "limits": "Изолированные refs/checkout; actual master не менялся, новые коммиты не создавались. Для обслуживаемого master выбран ff-only в отдельно согласуемом окне без движения ref/пересекающегося WIP; прямой CAS master в обход worktree не применяется."
+}

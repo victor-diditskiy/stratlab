@@ -1,0 +1,1888 @@
+{
+  "domain": "report-metrics",
+  "unit": "MIG-003",
+  "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+  "groups": [
+    {
+      "id": "R01",
+      "path": "internal/store/metrics_contract.go",
+      "symbols": [
+        "MetricsContext",
+        "MetricProvenance"
+      ],
+      "scope": "Canonical units, NULL/zero, reasons; consumers всех поверхностей",
+      "targets": [
+        "REPORTS-REQ-001",
+        "REPORTS-AC-001"
+      ],
+      "result": "обязательство",
+      "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8"
+    },
+    {
+      "id": "R02",
+      "path": "internal/trading_system/metrics_config.go",
+      "symbols": [
+        "AdaptMetricsConfig",
+        "ComputeResultFingerprint"
+      ],
+      "scope": "Context/full result identity; executor/cache/replay",
+      "targets": [
+        "REPORTS-REQ-002",
+        "REPORTS-AC-002"
+      ],
+      "result": "обязательство",
+      "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8"
+    },
+    {
+      "id": "R03",
+      "path": "internal/trading_system/statistic/capital_curve.go",
+      "symbols": [
+        "BuildCanonicalCapitalCurve",
+        "CanonicalTradingDays"
+      ],
+      "scope": "Daily calendar/realised equity; report/capital/risk",
+      "targets": [
+        "REPORTS-REQ-003",
+        "REPORTS-AC-003"
+      ],
+      "result": "обязательство",
+      "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8"
+    },
+    {
+      "id": "R04",
+      "path": "internal/trading_system/statistic/metric_results.go",
+      "symbols": [
+        "CalculateRiskMetrics",
+        "RiskMetricsFromCapital"
+      ],
+      "scope": "Risk math, insufficient samples/zero denominators",
+      "targets": [
+        "REPORTS-REQ-004",
+        "REPORTS-AC-004",
+        "REPORTS-CON-001"
+      ],
+      "result": "обязательство",
+      "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8"
+    },
+    {
+      "id": "R05",
+      "path": "internal/trading_system/statistic/drawdown_results.go",
+      "symbols": [
+        "CalculateDrawdowns",
+        "CalmarRatio"
+      ],
+      "scope": "Independent DD, periods, annualization; consumers ratios",
+      "targets": [
+        "REPORTS-REQ-005",
+        "REPORTS-AC-005"
+      ],
+      "result": "обязательство",
+      "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8"
+    },
+    {
+      "id": "R06",
+      "path": "internal/trading_system/statistic/deal_metric_results.go",
+      "symbols": [
+        "CalculateDealMetrics"
+      ],
+      "scope": "Counts/sums/means/payoff, invariance of deal economics",
+      "targets": [
+        "REPORTS-REQ-006",
+        "REPORTS-AC-006"
+      ],
+      "result": "обязательство",
+      "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8"
+    },
+    {
+      "id": "R07",
+      "path": "internal/trading_system/statistic/deal_metric_results.go",
+      "symbols": [
+        "CalculateDealMetrics"
+      ],
+      "scope": "Bars per unique UTC calendar, inclusive boundaries",
+      "targets": [
+        "REPORTS-REQ-007",
+        "REPORTS-AC-007"
+      ],
+      "result": "обязательство",
+      "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8"
+    },
+    {
+      "id": "R08",
+      "path": "internal/trading_system/statistic/deal_metric_results.go",
+      "symbols": [
+        "CalculateDealMetrics"
+      ],
+      "scope": "Series/ordinal/ties and monetary drag",
+      "targets": [
+        "REPORTS-REQ-008",
+        "REPORTS-AC-008"
+      ],
+      "result": "обязательство",
+      "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8"
+    },
+    {
+      "id": "R09",
+      "path": "internal/trading_system/report/publisher.go",
+      "symbols": [
+        "Publish"
+      ],
+      "scope": "Atomic execution/context/facts/reports, rollback/replay, batch context",
+      "targets": [
+        "REPORTS-REQ-009",
+        "REPORTS-AC-009",
+        "REPORTS-CON-002"
+      ],
+      "result": "обязательство",
+      "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8"
+    },
+    {
+      "id": "R10",
+      "path": "internal/trading_system/report/normalizer.go",
+      "symbols": [
+        "NormalizeBatchWithContext",
+        "convertLegacyNumber"
+      ],
+      "scope": "Explicit evidence/recompute, cursor; per-execution atomicity",
+      "targets": [
+        "REPORTS-REQ-010",
+        "REPORTS-AC-010"
+      ],
+      "result": "обязательство",
+      "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8"
+    },
+    {
+      "id": "R11",
+      "path": "internal/store/report_projection.go",
+      "symbols": [
+        "scanCanonicalReport",
+        "projectReportJSON"
+      ],
+      "scope": "Canonical SQL/JSONB reads, aliases/filter/distribution",
+      "targets": [
+        "REPORTS-REQ-011",
+        "REPORTS-AC-011"
+      ],
+      "result": "обязательство",
+      "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8"
+    },
+    {
+      "id": "R12",
+      "path": "frontend/src/utils/metricContract.ts",
+      "symbols": [
+        "canonicalMetricValue",
+        "normalizeMetricRecord"
+      ],
+      "scope": "Wire compatibility/presence and display; CSV/UI/preferences",
+      "targets": [
+        "REPORTS-REQ-012",
+        "REPORTS-AC-012"
+      ],
+      "result": "обязательство",
+      "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8"
+    },
+    {
+      "id": "R13",
+      "path": "internal/trading_system/report/div_dispersion_report.go",
+      "symbols": [
+        "GenerateDividendProfitDispersionReport"
+      ],
+      "scope": "Dividend binning and ready strings; CODE_ONLY/L-006",
+      "targets": [
+        "REPORTS-REQ-013",
+        "REPORTS-AC-013"
+      ],
+      "result": "обязательство",
+      "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8"
+    }
+  ],
+  "historical_ac": [
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-HAPPY-001",
+      "title": "Сквозные fractions",
+      "targets": [
+        "REPORTS-AC-001",
+        "REPORTS-AC-012"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-DATA-007",
+      "title": "Переиспользование snapshot входных executions",
+      "targets": [
+        "REPORTS-AC-002"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-HAPPY-002",
+      "title": "Sharpe/Sortino на независимом ряде",
+      "targets": [
+        "REPORTS-AC-003",
+        "REPORTS-AC-004"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-HAPPY-003",
+      "title": "Effective annual rate",
+      "targets": [
+        "REPORTS-AC-004"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-HAPPY-004",
+      "title": "Разные денежный и относительный максимумы",
+      "targets": [
+        "REPORTS-AC-005"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-HAPPY-005",
+      "title": "Compounding и точный период",
+      "targets": [
+        "REPORTS-AC-005"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-HAPPY-006",
+      "title": "Break-even и payoff",
+      "targets": [
+        "REPORTS-AC-006"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-HAPPY-007",
+      "title": "Полный набор bars",
+      "targets": [
+        "REPORTS-AC-007"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-HAPPY-008",
+      "title": "Худшая серия отличается от самой длинной",
+      "targets": [
+        "REPORTS-AC-008"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-HAPPY-009",
+      "title": "Остальные поля и период просадки",
+      "targets": [
+        "REPORTS-AC-005",
+        "REPORTS-AC-006"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-HAPPY-010",
+      "title": "Единый context во всех генераторах",
+      "targets": [
+        "REPORTS-AC-009"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-DATA-001",
+      "title": "Context независимо от GenerateKey",
+      "targets": [
+        "REPORTS-AC-002",
+        "REPORTS-AC-009"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-DATA-002",
+      "title": "Атомарный успешный результат",
+      "targets": [
+        "REPORTS-AC-009"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-DATA-003",
+      "title": "Доказательная legacy conversion",
+      "targets": [
+        "REPORTS-AC-010"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-DATA-004",
+      "title": "Unknown и достаточный пересчёт",
+      "targets": [
+        "REPORTS-AC-010"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-DATA-005",
+      "title": "Schema transition и DOWN",
+      "targets": [],
+      "result": "историческое/ограничение",
+      "reason": "Исторический schema transition/rehearsal; действующая guarded DOWN граница L-004, aliases REQ-011. Не запускать миграции в T-80."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-DATA-006",
+      "title": "Точность fractional persistence",
+      "targets": [
+        "REPORTS-AC-001"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-EDGE-001",
+      "title": "Пустой набор наблюдений",
+      "targets": [
+        "REPORTS-AC-001",
+        "REPORTS-AC-003",
+        "REPORTS-AC-004",
+        "REPORTS-AC-006",
+        "REPORTS-AC-007"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-EDGE-002",
+      "title": "Одно наблюдение и один bar",
+      "targets": [
+        "REPORTS-AC-004",
+        "REPORTS-AC-007"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-EDGE-003",
+      "title": "Постоянные отрицательные доходности",
+      "targets": [
+        "REPORTS-AC-004"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-EDGE-004",
+      "title": "Нет downside и определённый ноль",
+      "targets": [
+        "REPORTS-AC-004"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-EDGE-005",
+      "title": "Неположительный equity",
+      "targets": [
+        "REPORTS-AC-003",
+        "REPORTS-AC-005"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-EDGE-006",
+      "title": "Пустые подвыборки и знаменатели",
+      "targets": [
+        "REPORTS-AC-006"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-EDGE-007",
+      "title": "Drag: нулевая и отрицательная прибыль",
+      "targets": [
+        "REPORTS-AC-008"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-EDGE-008",
+      "title": "Пустая категория bars и чётная медиана",
+      "targets": [
+        "REPORTS-AC-007"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-CONC-001",
+      "title": "Одновременные повторы identity",
+      "targets": [
+        "REPORTS-AC-009"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-CONC-002",
+      "title": "Изоляция двух contexts",
+      "targets": [
+        "REPORTS-AC-002",
+        "REPORTS-AC-009"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-CONC-003",
+      "title": "Равные OutDate и SQL-перестановка",
+      "targets": [
+        "REPORTS-AC-008"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-REC-001",
+      "title": "Restart по обе стороны commit",
+      "targets": [
+        "REPORTS-AC-009"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-REC-002",
+      "title": "Прерванная normalization",
+      "targets": [
+        "REPORTS-AC-010"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-ERR-001",
+      "title": "Сбой записи зависимого отчёта",
+      "targets": [
+        "REPORTS-AC-009"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-ERR-002",
+      "title": "Cancellation до commit",
+      "targets": [
+        "REPORTS-AC-009"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-ERR-003",
+      "title": "Недоступный необходимый календарь",
+      "targets": [
+        "REPORTS-AC-003"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-ERR-004",
+      "title": "Отсутствующий execution ID в MultiStrategy",
+      "targets": [
+        "REPORTS-AC-002"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-CONF-001",
+      "title": "Missing/invalid rate у каждого config type",
+      "targets": [
+        "REPORTS-AC-002"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-CONF-002",
+      "title": "Допустимая rate и остальные bounds",
+      "targets": [
+        "REPORTS-AC-002",
+        "REPORTS-AC-006",
+        "REPORTS-AC-012"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-CONF-003",
+      "title": "Обязательный вызов GenerateKey",
+      "targets": [
+        "REPORTS-AC-002"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-TIME-001",
+      "title": "UTC и inclusive торговые даты",
+      "targets": [
+        "REPORTS-AC-003",
+        "REPORTS-AC-007"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-TIME-002",
+      "title": "Точные временные границы",
+      "targets": [
+        "REPORTS-AC-005"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-OBS-001",
+      "title": "Metadata и причины NULL",
+      "targets": [
+        "REPORTS-AC-001",
+        "REPORTS-AC-011"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-COMP-001",
+      "title": "Aliases и удалённый фильтр",
+      "targets": [
+        "REPORTS-AC-011"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-COMP-002",
+      "title": "Fallback различает отсутствие/NULL/0",
+      "targets": [
+        "REPORTS-AC-012"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-COMP-003",
+      "title": "Числовая аналитика без unknown",
+      "targets": [
+        "REPORTS-AC-011",
+        "REPORTS-AC-012"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-COMP-004",
+      "title": "Все API surfaces одного result",
+      "targets": [
+        "REPORTS-AC-011"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-COMP-005",
+      "title": "CSV и daily excursions",
+      "targets": [
+        "REPORTS-AC-012",
+        "REPORTS-AC-013"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-COMP-006",
+      "title": "Сохранённые предпочтения",
+      "targets": [
+        "REPORTS-AC-012"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-SEC-001",
+      "title": "Безопасная среда проверки",
+      "targets": [],
+      "result": "историческое/ограничение",
+      "reason": "Безопасность среды исходной разработки; правила AGENTS/testdb сохраняются, это не runtime норма отчёта."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-NFR-001",
+      "title": "Bounded normalization и чистое чтение",
+      "targets": [
+        "REPORTS-AC-010"
+      ],
+      "result": "объединено",
+      "reason": "Сохранены условия и exact oracle; связанные источники кода принадлежат соответствующей группе R."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-DOC-001",
+      "title": "Полнота описания полей и examples",
+      "targets": [],
+      "result": "историческое/ограничение",
+      "reason": "Историческая полнота docs; формулы/units/nullability находятся в REQ-001…013 и MIG-003, не отдельная функция."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+      "source_id": "AC-DOC-002",
+      "title": "Rollout, DOWN и knowledge",
+      "targets": [],
+      "result": "историческое/ограничение",
+      "reason": "Операторский rollout/knowledge; runbook сохраняется, atomicity расхождение GAP-REPORTS-001 и L-002; guards L-004."
+    }
+  ],
+  "historical_con": [
+    {
+      "source": "spec/t-67. report-metrics-correctness/constraints.md",
+      "source_id": "CON-OWN-001",
+      "title": "Owner расчёта",
+      "targets": [
+        "REPORTS-CON-001"
+      ],
+      "result": "объединено",
+      "reason": "Существенная boundary сохранена; точная структура файлов/тестовые seams и scope исходной разработки не отдельная runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/constraints.md",
+      "source_id": "CON-OWN-002",
+      "title": "Owner публикации",
+      "targets": [
+        "REPORTS-REQ-009",
+        "REPORTS-CON-002"
+      ],
+      "result": "объединено",
+      "reason": "Существенная boundary сохранена; точная структура файлов/тестовые seams и scope исходной разработки не отдельная runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/constraints.md",
+      "source_id": "CON-ARCH-001",
+      "title": "Nullable model и полный mapper",
+      "targets": [
+        "REPORTS-REQ-001",
+        "REPORTS-REQ-011",
+        "REPORTS-CON-001"
+      ],
+      "result": "объединено",
+      "reason": "Существенная boundary сохранена; точная структура файлов/тестовые seams и scope исходной разработки не отдельная runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/constraints.md",
+      "source_id": "CON-DATA-001",
+      "title": "Context и schema",
+      "targets": [
+        "REPORTS-REQ-002",
+        "REPORTS-REQ-008",
+        "REPORTS-REQ-009",
+        "REPORTS-REQ-010"
+      ],
+      "result": "объединено",
+      "reason": "Существенная boundary сохранена; точная структура файлов/тестовые seams и scope исходной разработки не отдельная runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/constraints.md",
+      "source_id": "CON-DATA-002",
+      "title": "Precision и optional scan",
+      "targets": [
+        "REPORTS-REQ-001",
+        "REPORTS-REQ-011"
+      ],
+      "result": "объединено",
+      "reason": "Существенная boundary сохранена; точная структура файлов/тестовые seams и scope исходной разработки не отдельная runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/constraints.md",
+      "source_id": "CON-DATA-003",
+      "title": "Полный result lookup",
+      "targets": [
+        "REPORTS-REQ-002",
+        "REPORTS-CON-002"
+      ],
+      "result": "объединено",
+      "reason": "Существенная boundary сохранена; точная структура файлов/тестовые seams и scope исходной разработки не отдельная runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/constraints.md",
+      "source_id": "CON-DATA-004",
+      "title": "Publication transaction",
+      "targets": [
+        "REPORTS-REQ-009",
+        "REPORTS-CON-002"
+      ],
+      "result": "объединено",
+      "reason": "Существенная boundary сохранена; точная структура файлов/тестовые seams и scope исходной разработки не отдельная runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/constraints.md",
+      "source_id": "CON-DATA-005",
+      "title": "Canonical projection и normalization",
+      "targets": [
+        "REPORTS-REQ-010",
+        "REPORTS-REQ-011",
+        "REPORTS-CON-002"
+      ],
+      "result": "объединено",
+      "reason": "Существенная boundary сохранена; точная структура файлов/тестовые seams и scope исходной разработки не отдельная runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/constraints.md",
+      "source_id": "CON-DATA-006",
+      "title": "Три forward migrations и DOWN",
+      "targets": [
+        "L-004"
+      ],
+      "result": "объединено",
+      "reason": "Существенная boundary сохранена; точная структура файлов/тестовые seams и scope исходной разработки не отдельная runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/constraints.md",
+      "source_id": "CON-CONC-001",
+      "title": "Cross-process гарантия",
+      "targets": [
+        "REPORTS-CON-002"
+      ],
+      "result": "объединено",
+      "reason": "Существенная boundary сохранена; точная структура файлов/тестовые seams и scope исходной разработки не отдельная runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/constraints.md",
+      "source_id": "CON-CONC-002",
+      "title": "Ordinal и сортировка",
+      "targets": [
+        "REPORTS-REQ-008"
+      ],
+      "result": "объединено",
+      "reason": "Существенная boundary сохранена; точная структура файлов/тестовые seams и scope исходной разработки не отдельная runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/constraints.md",
+      "source_id": "CON-LIFE-001",
+      "title": "Wiring и result context",
+      "targets": [
+        "REPORTS-REQ-009",
+        "REPORTS-CON-001"
+      ],
+      "result": "объединено",
+      "reason": "Существенная boundary сохранена; точная структура файлов/тестовые seams и scope исходной разработки не отдельная runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/constraints.md",
+      "source_id": "CON-ERR-001",
+      "title": "Ошибка до внешнего успеха",
+      "targets": [
+        "REPORTS-REQ-002",
+        "REPORTS-REQ-003",
+        "REPORTS-REQ-009",
+        "REPORTS-REQ-011"
+      ],
+      "result": "объединено",
+      "reason": "Существенная boundary сохранена; точная структура файлов/тестовые seams и scope исходной разработки не отдельная runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/constraints.md",
+      "source_id": "CON-CONF-001",
+      "title": "Typed config adapters",
+      "targets": [
+        "REPORTS-REQ-002"
+      ],
+      "result": "объединено",
+      "reason": "Существенная boundary сохранена; точная структура файлов/тестовые seams и scope исходной разработки не отдельная runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/constraints.md",
+      "source_id": "CON-TIME-001",
+      "title": "Calendar snapshot",
+      "targets": [
+        "REPORTS-REQ-003",
+        "REPORTS-REQ-007"
+      ],
+      "result": "объединено",
+      "reason": "Существенная boundary сохранена; точная структура файлов/тестовые seams и scope исходной разработки не отдельная runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/constraints.md",
+      "source_id": "CON-OBS-001",
+      "title": "Public provenance",
+      "targets": [
+        "REPORTS-REQ-001",
+        "REPORTS-REQ-011"
+      ],
+      "result": "объединено",
+      "reason": "Существенная boundary сохранена; точная структура файлов/тестовые seams и scope исходной разработки не отдельная runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/constraints.md",
+      "source_id": "CON-COMP-001",
+      "title": "Alias boundary",
+      "targets": [
+        "REPORTS-REQ-011",
+        "REPORTS-REQ-012"
+      ],
+      "result": "объединено",
+      "reason": "Существенная boundary сохранена; точная структура файлов/тестовые seams и scope исходной разработки не отдельная runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/constraints.md",
+      "source_id": "CON-COMP-002",
+      "title": "Полный frontend consumer surface",
+      "targets": [
+        "REPORTS-REQ-012"
+      ],
+      "result": "объединено",
+      "reason": "Существенная boundary сохранена; точная структура файлов/тестовые seams и scope исходной разработки не отдельная runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/constraints.md",
+      "source_id": "CON-COMP-003",
+      "title": "CSV adapter",
+      "targets": [
+        "REPORTS-REQ-012",
+        "REPORTS-REQ-013"
+      ],
+      "result": "объединено",
+      "reason": "Существенная boundary сохранена; точная структура файлов/тестовые seams и scope исходной разработки не отдельная runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/constraints.md",
+      "source_id": "CON-COMP-004",
+      "title": "Deployment boundary",
+      "targets": [
+        "L-004"
+      ],
+      "result": "объединено",
+      "reason": "Существенная boundary сохранена; точная структура файлов/тестовые seams и scope исходной разработки не отдельная runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/constraints.md",
+      "source_id": "CON-SEC-001",
+      "title": "Offline seams",
+      "targets": [],
+      "result": "историческое",
+      "reason": "Существенная boundary сохранена; точная структура файлов/тестовые seams и scope исходной разработки не отдельная runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/constraints.md",
+      "source_id": "CON-PERF-001",
+      "title": "Ограниченный normalizer",
+      "targets": [
+        "REPORTS-REQ-010",
+        "REPORTS-CON-002"
+      ],
+      "result": "объединено",
+      "reason": "Существенная boundary сохранена; точная структура файлов/тестовые seams и scope исходной разработки не отдельная runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/constraints.md",
+      "source_id": "CON-TEST-001",
+      "title": "Узкие проверочные seams",
+      "targets": [],
+      "result": "историческое",
+      "reason": "Существенная boundary сохранена; точная структура файлов/тестовые seams и scope исходной разработки не отдельная runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/constraints.md",
+      "source_id": "CON-DOC-001",
+      "title": "Сопровождение",
+      "targets": [],
+      "result": "историческое",
+      "reason": "Существенная boundary сохранена; точная структура файлов/тестовые seams и scope исходной разработки не отдельная runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/constraints.md",
+      "source_id": "CON-SCOPE-001",
+      "title": "Граница задачи",
+      "targets": [],
+      "result": "историческое",
+      "reason": "Существенная boundary сохранена; точная структура файлов/тестовые seams и scope исходной разработки не отдельная runtime обязанность."
+    }
+  ],
+  "supporting_sources": [
+    ".claude/skills/domain/reports.md",
+    "cmd/app/trading_system/momentum/main.go",
+    "docs/trading_system/report-metrics-contract.md",
+    "docs/trading_system/report-metrics-rollout.md",
+    "frontend/src/api/hooks.ts",
+    "frontend/src/components/DealsModal.tsx",
+    "frontend/src/components/charts/CapitalChart.tsx",
+    "frontend/src/components/charts/LightweightChart.tsx",
+    "frontend/src/components/charts/ScatterChart3D.tsx",
+    "frontend/src/components/reports/CapitalReportModal.test.tsx",
+    "frontend/src/components/reports/CapitalReportModal.tsx",
+    "frontend/src/components/reports/DealsReportModal.test.tsx",
+    "frontend/src/components/reports/DealsReportModal.tsx",
+    "frontend/src/components/reports/GeneralReportModal.test.tsx",
+    "frontend/src/components/reports/GeneralReportModal.tsx",
+    "frontend/src/components/reports/index.ts",
+    "frontend/src/pages/ComparisonPage.tsx",
+    "frontend/src/pages/CubePage.tsx",
+    "frontend/src/pages/ExecutionsPage.tsx",
+    "frontend/src/pages/Scatter3DPage.tsx",
+    "frontend/src/types.ts",
+    "frontend/src/utils/api.test.ts",
+    "frontend/src/utils/api.ts",
+    "frontend/src/utils/formatting.test.ts",
+    "frontend/src/utils/formatting.ts",
+    "frontend/src/utils/heatmap.test.ts",
+    "frontend/src/utils/heatmap.ts",
+    "frontend/src/utils/index.ts",
+    "frontend/src/utils/metricContract.test.ts",
+    "frontend/src/utils/metricContract.ts",
+    "frontend/src/utils/metrics.test.ts",
+    "frontend/src/utils/metrics.ts",
+    "frontend/src/utils/multiFilterHelpers.test.ts",
+    "frontend/src/utils/multiFilterHelpers.ts",
+    "frontend/src/utils/savedFilters.test.ts",
+    "frontend/src/utils/savedFilters.ts",
+    "internal/api/get_executions.go",
+    "internal/api/get_general_reports.go",
+    "internal/api/get_general_reports_v2.go",
+    "internal/api/get_metric_distribution.go",
+    "internal/api/get_reports.go",
+    "internal/api/server.go",
+    "internal/console/matador/model.go",
+    "internal/console/matador/result.go",
+    "internal/console/trading_systems/confirm_screen.go",
+    "internal/console/trading_systems/screen.go",
+    "internal/scenario/executor.go",
+    "internal/store/execution.go",
+    "internal/store/execution_store.go",
+    "internal/store/metrics_contract.go",
+    "internal/store/metrics_normalization_store.go",
+    "internal/store/report.go",
+    "internal/store/report_mapping.go",
+    "internal/store/report_projection.go",
+    "internal/store/report_store.go",
+    "internal/trading_system/direct_execution.go",
+    "internal/trading_system/executor.go",
+    "internal/trading_system/metrics_config.go",
+    "internal/trading_system/report/canonical_report_test.go",
+    "internal/trading_system/report/capital_report.go",
+    "internal/trading_system/report/deal_list_report.go",
+    "internal/trading_system/report/div_dispersion_report.go",
+    "internal/trading_system/report/general_batch_report.go",
+    "internal/trading_system/report/general_batch_report_test.go",
+    "internal/trading_system/report/general_report.go",
+    "internal/trading_system/report/generator.go",
+    "internal/trading_system/report/generator_test.go",
+    "internal/trading_system/report/managed_context.go",
+    "internal/trading_system/report/normalizer.go",
+    "internal/trading_system/report/normalizer_test.go",
+    "internal/trading_system/report/publisher.go",
+    "internal/trading_system/report/publisher_test.go",
+    "internal/trading_system/report_context.go",
+    "internal/trading_system/statistic/aggregate.go",
+    "internal/trading_system/statistic/aggregate_test.go",
+    "internal/trading_system/statistic/bars.go",
+    "internal/trading_system/statistic/bars_test.go",
+    "internal/trading_system/statistic/capital_curve.go",
+    "internal/trading_system/statistic/capital_curve_test.go",
+    "internal/trading_system/statistic/consecutive.go",
+    "internal/trading_system/statistic/consecutive_test.go",
+    "internal/trading_system/statistic/deal_metric_results.go",
+    "internal/trading_system/statistic/deal_metric_results_test.go",
+    "internal/trading_system/statistic/drawdown.go",
+    "internal/trading_system/statistic/drawdown_results.go",
+    "internal/trading_system/statistic/drawdown_results_test.go",
+    "internal/trading_system/statistic/drawdown_test.go",
+    "internal/trading_system/statistic/filter.go",
+    "internal/trading_system/statistic/filter_test.go",
+    "internal/trading_system/statistic/helpers_test.go",
+    "internal/trading_system/statistic/metric_results.go",
+    "internal/trading_system/statistic/metric_results_test.go",
+    "internal/trading_system/statistic/returns.go",
+    "internal/trading_system/statistic/returns_test.go",
+    "internal/trading_system/statistic/risk_ratios.go",
+    "internal/trading_system/statistic/semivariance.go",
+    "internal/trading_system/statistic/semivariance_test.go",
+    "internal/trading_system/statistic/statistics.go",
+    "internal/trading_system/statistic/statistics_test.go",
+    "internal/trading_system/statistic/types.go",
+    "migrations/20261003000101_t67_metric_context_identity.sql",
+    "migrations/20261003000102_t67_report_fields.sql",
+    "migrations/20261003000103_t67_canonical_views.sql",
+    "spec/archive/t-13. trading-system-reports/acceptance_criteria.md",
+    "spec/archive/t-13. trading-system-reports/constraints.md",
+    "spec/archive/t-13. trading-system-reports/requirements.md",
+    "spec/archive/t-13. trading-system-reports/stage_changelog.md",
+    "spec/archive/t-15. scenarios/proposal.md",
+    "spec/archive/t-16. save-deals/acceptance_criteria.md",
+    "spec/archive/t-16. save-deals/constraints.md",
+    "spec/archive/t-16. save-deals/fixes-and-updates.md",
+    "spec/archive/t-16. save-deals/requirements.md",
+    "spec/archive/t-16. save-deals/stage_changelog.md",
+    "spec/t-67. report-metrics-correctness/acceptance_criteria.md",
+    "spec/t-67. report-metrics-correctness/constraints.md",
+    "spec/t-67. report-metrics-correctness/final-verification.md",
+    "spec/t-67. report-metrics-correctness/requirements.md",
+    "spec/t-67. report-metrics-correctness/status.md",
+    "testdata/t67_report_contract.json"
+  ],
+  "limits": [
+    "Классификация и авторский static review; runtime NOT_RUN",
+    "TUI launch/навигация переданы user-interfaces; собственного canonical math/display в просмотренном TS TUI пути нет",
+    "Offline/scenario/reference ответственность ожидает своих доменных validations"
+  ],
+  "historical_req": [
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-INV-001",
+      "title": "Единицы",
+      "source_ac": [
+        "AC-HAPPY-001",
+        "AC-HAPPY-009",
+        "AC-COMP-004",
+        "AC-COMP-005"
+      ],
+      "targets": [
+        "REPORTS-REQ-001",
+        "REPORTS-REQ-005",
+        "REPORTS-REQ-006",
+        "REPORTS-REQ-011",
+        "REPORTS-REQ-012",
+        "REPORTS-REQ-013"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-INV-002",
+      "title": "Неопределённость",
+      "source_ac": [
+        "AC-HAPPY-002",
+        "AC-EDGE-001",
+        "AC-EDGE-003",
+        "AC-EDGE-004",
+        "AC-EDGE-005",
+        "AC-EDGE-006",
+        "AC-EDGE-007",
+        "AC-OBS-001"
+      ],
+      "targets": [
+        "REPORTS-REQ-001",
+        "REPORTS-REQ-003",
+        "REPORTS-REQ-004",
+        "REPORTS-REQ-005",
+        "REPORTS-REQ-006",
+        "REPORTS-REQ-007",
+        "REPORTS-REQ-008",
+        "REPORTS-REQ-011"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-INV-003",
+      "title": "Воспроизводимость",
+      "source_ac": [
+        "AC-HAPPY-001",
+        "AC-HAPPY-010",
+        "AC-CONC-002"
+      ],
+      "targets": [
+        "REPORTS-REQ-001",
+        "REPORTS-REQ-002",
+        "REPORTS-REQ-009",
+        "REPORTS-REQ-012"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-INV-004",
+      "title": "Сохранение экономических фактов",
+      "source_ac": [
+        "AC-HAPPY-008",
+        "AC-DATA-002",
+        "AC-CONC-003"
+      ],
+      "targets": [
+        "REPORTS-REQ-008",
+        "REPORTS-REQ-009"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-FUNC-001",
+      "title": "Дневной ряд",
+      "source_ac": [
+        "AC-HAPPY-002",
+        "AC-EDGE-005",
+        "AC-TIME-001"
+      ],
+      "targets": [
+        "REPORTS-REQ-003",
+        "REPORTS-REQ-004",
+        "REPORTS-REQ-005",
+        "REPORTS-REQ-007"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-FUNC-002",
+      "title": "Sharpe",
+      "source_ac": [
+        "AC-HAPPY-002",
+        "AC-HAPPY-003",
+        "AC-EDGE-001",
+        "AC-EDGE-002",
+        "AC-EDGE-003",
+        "AC-EDGE-004"
+      ],
+      "targets": [
+        "REPORTS-REQ-001",
+        "REPORTS-REQ-003",
+        "REPORTS-REQ-004",
+        "REPORTS-REQ-006",
+        "REPORTS-REQ-007"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-FUNC-003",
+      "title": "Sortino и downside",
+      "source_ac": [
+        "AC-HAPPY-002",
+        "AC-HAPPY-003",
+        "AC-EDGE-001",
+        "AC-EDGE-002",
+        "AC-EDGE-003",
+        "AC-EDGE-004"
+      ],
+      "targets": [
+        "REPORTS-REQ-001",
+        "REPORTS-REQ-003",
+        "REPORTS-REQ-004",
+        "REPORTS-REQ-006",
+        "REPORTS-REQ-007"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-FUNC-004",
+      "title": "Прочие отклонения",
+      "source_ac": [
+        "AC-HAPPY-002",
+        "AC-EDGE-001"
+      ],
+      "targets": [
+        "REPORTS-REQ-001",
+        "REPORTS-REQ-003",
+        "REPORTS-REQ-004",
+        "REPORTS-REQ-006",
+        "REPORTS-REQ-007"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-FUNC-005",
+      "title": "Просадка",
+      "source_ac": [
+        "AC-HAPPY-004"
+      ],
+      "targets": [
+        "REPORTS-REQ-005"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-FUNC-006",
+      "title": "Annual/monthly return и Calmar",
+      "source_ac": [
+        "AC-HAPPY-004",
+        "AC-HAPPY-005",
+        "AC-EDGE-005",
+        "AC-TIME-002"
+      ],
+      "targets": [
+        "REPORTS-REQ-003",
+        "REPORTS-REQ-005"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-FUNC-007",
+      "title": "Payoff и коэффициенты",
+      "source_ac": [
+        "AC-HAPPY-006",
+        "AC-EDGE-006"
+      ],
+      "targets": [
+        "REPORTS-REQ-006"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-FUNC-008",
+      "title": "Break-even",
+      "source_ac": [
+        "AC-HAPPY-006",
+        "AC-EDGE-001",
+        "AC-EDGE-006"
+      ],
+      "targets": [
+        "REPORTS-REQ-001",
+        "REPORTS-REQ-003",
+        "REPORTS-REQ-004",
+        "REPORTS-REQ-006",
+        "REPORTS-REQ-007"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-FUNC-009",
+      "title": "Bars",
+      "source_ac": [
+        "AC-HAPPY-007",
+        "AC-EDGE-001",
+        "AC-EDGE-002",
+        "AC-EDGE-006",
+        "AC-EDGE-008",
+        "AC-ERR-003",
+        "AC-TIME-001"
+      ],
+      "targets": [
+        "REPORTS-REQ-001",
+        "REPORTS-REQ-003",
+        "REPORTS-REQ-004",
+        "REPORTS-REQ-006",
+        "REPORTS-REQ-007"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-FUNC-010",
+      "title": "Серии",
+      "source_ac": [
+        "AC-HAPPY-008",
+        "AC-EDGE-007",
+        "AC-CONC-003"
+      ],
+      "targets": [
+        "REPORTS-REQ-008"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-FUNC-011",
+      "title": "Consecutive loss drag",
+      "source_ac": [
+        "AC-HAPPY-008",
+        "AC-EDGE-007"
+      ],
+      "targets": [
+        "REPORTS-REQ-008"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-FUNC-012",
+      "title": "Остальная статистика",
+      "source_ac": [
+        "AC-HAPPY-006",
+        "AC-HAPPY-009",
+        "AC-EDGE-006",
+        "AC-TIME-002"
+      ],
+      "targets": [
+        "REPORTS-REQ-005",
+        "REPORTS-REQ-006"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-FUNC-013",
+      "title": "Общий контекст генерации",
+      "source_ac": [
+        "AC-HAPPY-010",
+        "AC-EDGE-001",
+        "AC-ERR-003"
+      ],
+      "targets": [
+        "REPORTS-REQ-001",
+        "REPORTS-REQ-003",
+        "REPORTS-REQ-004",
+        "REPORTS-REQ-006",
+        "REPORTS-REQ-007",
+        "REPORTS-REQ-009"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-FUNC-014",
+      "title": "Полнота представлений",
+      "source_ac": [
+        "AC-HAPPY-001",
+        "AC-HAPPY-007",
+        "AC-COMP-004",
+        "AC-COMP-005"
+      ],
+      "targets": [
+        "REPORTS-REQ-001",
+        "REPORTS-REQ-007",
+        "REPORTS-REQ-011",
+        "REPORTS-REQ-012",
+        "REPORTS-REQ-013"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-STATE-001",
+      "title": "Классификация legacy",
+      "source_ac": [
+        "AC-DATA-003",
+        "AC-DATA-004",
+        "AC-REC-002"
+      ],
+      "targets": [
+        "REPORTS-REQ-010"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-CONC-001",
+      "title": "Изоляция результатов",
+      "source_ac": [
+        "AC-CONC-001",
+        "AC-CONC-002"
+      ],
+      "targets": [
+        "REPORTS-REQ-002",
+        "REPORTS-REQ-009"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-CONC-002",
+      "title": "Порядок сделок",
+      "source_ac": [
+        "AC-DATA-004",
+        "AC-CONC-003"
+      ],
+      "targets": [
+        "REPORTS-REQ-008",
+        "REPORTS-REQ-010"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-DATA-001",
+      "title": "Metric provenance",
+      "source_ac": [
+        "AC-DATA-001",
+        "AC-OBS-001"
+      ],
+      "targets": [
+        "REPORTS-REQ-001",
+        "REPORTS-REQ-002",
+        "REPORTS-REQ-009",
+        "REPORTS-REQ-011"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-DATA-002",
+      "title": "Result identity",
+      "source_ac": [
+        "AC-DATA-001",
+        "AC-DATA-007",
+        "AC-CONC-001",
+        "AC-CONC-002",
+        "AC-REC-001",
+        "AC-CONF-001"
+      ],
+      "targets": [
+        "REPORTS-REQ-002",
+        "REPORTS-REQ-009"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-DATA-003",
+      "title": "Атомарная публикация",
+      "source_ac": [
+        "AC-DATA-002",
+        "AC-CONC-001",
+        "AC-REC-001",
+        "AC-ERR-001",
+        "AC-ERR-002"
+      ],
+      "targets": [
+        "REPORTS-REQ-009"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-DATA-004",
+      "title": "Legacy normalization",
+      "source_ac": [
+        "AC-DATA-003",
+        "AC-DATA-004"
+      ],
+      "targets": [
+        "REPORTS-REQ-010"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-DATA-005",
+      "title": "Precision и повторная конверсия",
+      "source_ac": [
+        "AC-HAPPY-001",
+        "AC-DATA-003",
+        "AC-DATA-006",
+        "AC-REC-002"
+      ],
+      "targets": [
+        "REPORTS-REQ-001",
+        "REPORTS-REQ-010",
+        "REPORTS-REQ-012"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-DATA-006",
+      "title": "Миграции и удаление поля",
+      "source_ac": [
+        "AC-DATA-005",
+        "AC-COMP-001",
+        "AC-DOC-002"
+      ],
+      "targets": [
+        "REPORTS-REQ-011"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-REC-001",
+      "title": "Перезапуск",
+      "source_ac": [
+        "AC-REC-001"
+      ],
+      "targets": [
+        "REPORTS-REQ-009"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-REC-002",
+      "title": "Восстановление пересчёта",
+      "source_ac": [
+        "AC-DATA-003",
+        "AC-REC-002",
+        "AC-NFR-001"
+      ],
+      "targets": [
+        "REPORTS-REQ-010"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-ERR-001",
+      "title": "Невалидный новый контекст",
+      "source_ac": [
+        "AC-ERR-003",
+        "AC-CONF-001",
+        "AC-CONF-002"
+      ],
+      "targets": [
+        "REPORTS-REQ-002",
+        "REPORTS-REQ-003",
+        "REPORTS-REQ-006",
+        "REPORTS-REQ-012"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-ERR-002",
+      "title": "Ошибка сохранения и отмена",
+      "source_ac": [
+        "AC-ERR-001",
+        "AC-ERR-002"
+      ],
+      "targets": [
+        "REPORTS-REQ-009"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-ERR-003",
+      "title": "Undefined не является сбоем всего отчёта",
+      "source_ac": [
+        "AC-DATA-004",
+        "AC-EDGE-005"
+      ],
+      "targets": [
+        "REPORTS-REQ-003",
+        "REPORTS-REQ-005",
+        "REPORTS-REQ-010"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-ERR-004",
+      "title": "Отсутствующий вход MultiStrategy",
+      "source_ac": [
+        "AC-ERR-004",
+        "AC-DATA-007"
+      ],
+      "targets": [
+        "REPORTS-REQ-002"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-CONF-001",
+      "title": "Ставка",
+      "source_ac": [
+        "AC-HAPPY-003",
+        "AC-CONF-001",
+        "AC-CONF-002"
+      ],
+      "targets": [
+        "REPORTS-REQ-002",
+        "REPORTS-REQ-004",
+        "REPORTS-REQ-006",
+        "REPORTS-REQ-012"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-CONF-002",
+      "title": "Остальные входы",
+      "source_ac": [
+        "AC-CONF-002"
+      ],
+      "targets": [
+        "REPORTS-REQ-002",
+        "REPORTS-REQ-006",
+        "REPORTS-REQ-012"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-CONF-003",
+      "title": "Генератор пользовательского ключа",
+      "source_ac": [
+        "AC-CONF-003"
+      ],
+      "targets": [
+        "REPORTS-REQ-002"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-TIME-001",
+      "title": "Календарь и границы",
+      "source_ac": [
+        "AC-ERR-003",
+        "AC-TIME-001"
+      ],
+      "targets": [
+        "REPORTS-REQ-003",
+        "REPORTS-REQ-007"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-TIME-002",
+      "title": "Границы выборки",
+      "source_ac": [
+        "AC-HAPPY-005",
+        "AC-EDGE-001",
+        "AC-EDGE-002",
+        "AC-TIME-002"
+      ],
+      "targets": [
+        "REPORTS-REQ-001",
+        "REPORTS-REQ-003",
+        "REPORTS-REQ-004",
+        "REPORTS-REQ-005",
+        "REPORTS-REQ-006",
+        "REPORTS-REQ-007"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-OBS-001",
+      "title": "Понятная provenance",
+      "source_ac": [
+        "AC-DATA-001",
+        "AC-OBS-001"
+      ],
+      "targets": [
+        "REPORTS-REQ-001",
+        "REPORTS-REQ-002",
+        "REPORTS-REQ-009",
+        "REPORTS-REQ-011"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-SEC-001",
+      "title": "Offline-граница",
+      "source_ac": [
+        "AC-SEC-001"
+      ],
+      "targets": [],
+      "result": "историческое/ограничение",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-NFR-001",
+      "title": "Ограниченная работа запроса",
+      "source_ac": [
+        "AC-NFR-001"
+      ],
+      "targets": [
+        "REPORTS-REQ-010"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-COMP-001",
+      "title": "Переходные aliases",
+      "source_ac": [
+        "AC-DATA-005",
+        "AC-COMP-001"
+      ],
+      "targets": [
+        "REPORTS-REQ-011"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-COMP-002",
+      "title": "Frontend fallback",
+      "source_ac": [
+        "AC-COMP-002",
+        "AC-COMP-006"
+      ],
+      "targets": [
+        "REPORTS-REQ-012"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-COMP-003",
+      "title": "Фильтрация и аналитика",
+      "source_ac": [
+        "AC-COMP-003"
+      ],
+      "targets": [
+        "REPORTS-REQ-011",
+        "REPORTS-REQ-012"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-COMP-004",
+      "title": "Устаревшие контракты и потребители",
+      "source_ac": [
+        "AC-COMP-004",
+        "AC-DOC-001"
+      ],
+      "targets": [
+        "REPORTS-REQ-011"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-COMP-005",
+      "title": "Представление без ложных процентов",
+      "source_ac": [
+        "AC-COMP-002",
+        "AC-COMP-005",
+        "AC-COMP-006"
+      ],
+      "targets": [
+        "REPORTS-REQ-012",
+        "REPORTS-REQ-013"
+      ],
+      "result": "объединено",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-DOC-001",
+      "title": "Контракт полей",
+      "source_ac": [
+        "AC-DOC-001"
+      ],
+      "targets": [],
+      "result": "историческое/ограничение",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    },
+    {
+      "source": "spec/t-67. report-metrics-correctness/requirements.md",
+      "source_id": "REQ-DOC-002",
+      "title": "Переход и знания",
+      "source_ac": [
+        "AC-DOC-002"
+      ],
+      "targets": [],
+      "result": "историческое/ограничение",
+      "reason": "Смысловой результат в MIG-003; процедура исходной разработки не выдаётся за runtime обязанность."
+    }
+  ]
+}

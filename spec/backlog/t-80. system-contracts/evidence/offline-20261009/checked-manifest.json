@@ -1,0 +1,60 @@
+{
+  "files": [
+    {
+      "path": "spec/contracts/offline-trading/r01.md",
+      "sha256": "e6b1cb1071f4fc36571863daca40cec535c4cfc1180ca62524b80577003d80d4"
+    },
+    {
+      "path": "spec/contracts/README.md",
+      "sha256": "525c9d8176d0890e60cc00af74e33a65e8d978999b153a1311e58421c7022826"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/migration-map.md",
+      "sha256": "50edbf58b0e7fa9ca998b7b727e02a9525a49cd07430a4a54f97a872c7f502f2"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/requirements_discrepancies.md",
+      "sha256": "8a0019cc6fdcc6b49edc10bba65b4b67a94a1cd20dcfa8db09e8d6c350200a19"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/status.md",
+      "sha256": "713e01b0503860288c893409acfff356f832a44d32eba352c54fdab55b3e4e51"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/checkpoint_phase-17.md",
+      "sha256": "75262691d36c120dad5d956d5ef8aa42367fbcd1b615a72044f4baeed66ec8ff"
+    },
+    {
+      "path": "spec/upcoming_backlog.md",
+      "sha256": "8eab796a6522a48de2f0a08e83a51f26142852666eea38dfa75e6ff5ff46c941"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/offline-20261009/semantic-review.md",
+      "sha256": "99cfc29d39587b2d80c74bc96a36810c8b9f47e01a327cd6b1a639486d5032f8"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/offline-20261009/validation.md",
+      "sha256": "91e30802978c65f4327d99ab3caa1d4ba27f57e0e76cf4d1810eeb748e0fb862"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/offline-20261009/sources-B.json",
+      "sha256": "dff8cf5580d86768567c859b799bc4c451e214e7583b1510c6fa63563af271ea"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/offline-20261009/caller-search.json",
+      "sha256": "66596237d05772fe4deef1f0ff397c71051b7e92cbedf6ee961d71e58c6f85b1"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/offline-20261009/spec-search.json",
+      "sha256": "faf113ef756b69765bd2fbda07af015eac67f1edea062d0dd372c127ac6cb36b"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/offline-20261009/check_offline.py",
+      "sha256": "7a1a386eb6fc938bcb41b5b71489e0e170f0768f2fbf6bcc41efe6f6575f69ef"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/offline-20261009/structure-result.json",
+      "sha256": "5bbb68fb74bc1c870369a5bbcbaae8522bf619cce65db03f2a69d71a80bcffc4"
+    }
+  ]
+}

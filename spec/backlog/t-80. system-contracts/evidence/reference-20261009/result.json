@@ -1,0 +1,24 @@
+{
+  "validation_id": "VAL-DOMAIN-REFERENCE",
+  "result": "PASS",
+  "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+  "checked_archive": "spec/backlog/t-80. system-contracts/evidence/reference-20261009/checked.zip",
+  "checked_archive_sha256": "b2ea17c98612bdf36ea7ae45460803924b432dcfcc0604352009e5fbd44de2e7",
+  "files_sha256": {
+    "spec/contracts/reference-data/r01.md": "1f7fc42cb8f96ec598cee56fb50580250aefe6b8c37ef2ce91ecd24b49655c1b",
+    "spec/contracts/README.md": "38c73e76200809b80767f235c71b175a22e428275716b0b8edc394bd18b8c455",
+    "spec/backlog/t-80. system-contracts/migration-map.md": "048257062243fcf8ffccaa866ff68b64fbcf226a72e9728a289c10203d4c6217",
+    "spec/backlog/t-80. system-contracts/requirements_discrepancies.md": "ea722fa4ae15de9e79a1a40d955a2fc3f5a231c4b3b11bdc7b54a5bab58df6b3",
+    "spec/backlog/t-80. system-contracts/checkpoint_phase-5.md": "7c74733ea5979e8505ad811e55acd146230910bba9b7d9935860bec57ffd4b2c",
+    "spec/upcoming_backlog.md": "cefddef8a108c49e59e4fdf0a9be6d125eee51a3c2e9ed6b065b0f0524a8ac7b",
+    "spec/backlog/t-80. system-contracts/evidence/reference-20261009/semantic-review.md": "9a241092143477769c4292252660c1e9de411cb68dc70f33cf88a431df2a3ae3",
+    "spec/backlog/t-80. system-contracts/evidence/reference-20261009/coverage.json": "aaa6e2c1a1df96c2576215df165ecb1ca72446781db115019885a218b447abc5",
+    "spec/backlog/t-80. system-contracts/evidence/reference-20261009/check_reference.py": "725061739ea0563c9e717198ea98ba8cb07472c86233141a4a49ca091bafd08a"
+  },
+  "limitations": [
+    "Static analysis only",
+    "No tests rerun",
+    "No DB access or migration",
+    "No live broker/robot"
+  ]
+}

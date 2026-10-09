@@ -1,0 +1,417 @@
+[
+  {
+    "name": "trading_account_equity",
+    "path": "internal/monitoring/account_state_metrics.go",
+    "line": 36
+  },
+  {
+    "name": "trading_account_unrealized",
+    "path": "internal/monitoring/account_state_metrics.go",
+    "line": 40
+  },
+  {
+    "name": "trading_account_available_cash",
+    "path": "internal/monitoring/account_state_metrics.go",
+    "line": 44
+  },
+  {
+    "name": "trading_account_margin_used",
+    "path": "internal/monitoring/account_state_metrics.go",
+    "line": 48
+  },
+  {
+    "name": "trading_account_maintenance_margin",
+    "path": "internal/monitoring/account_state_metrics.go",
+    "line": 52
+  },
+  {
+    "name": "trading_account_state_timestamp_seconds",
+    "path": "internal/monitoring/account_state_metrics.go",
+    "line": 56
+  },
+  {
+    "name": "trading_position_notional",
+    "path": "internal/monitoring/account_state_metrics.go",
+    "line": 60
+  },
+  {
+    "name": "trading_account_stream_lost_total",
+    "path": "internal/monitoring/account_stream_metrics.go",
+    "line": 25
+  },
+  {
+    "name": "trading_account_stream_reconnected_total",
+    "path": "internal/monitoring/account_stream_metrics.go",
+    "line": 29
+  },
+  {
+    "name": "trading_account_stream_reconnect_exhausted_total",
+    "path": "internal/monitoring/account_stream_metrics.go",
+    "line": 33
+  },
+  {
+    "name": "trading_account_events_saved_total",
+    "path": "internal/monitoring/account_stream_metrics.go",
+    "line": 37
+  },
+  {
+    "name": "trading_account_events_deduped_total",
+    "path": "internal/monitoring/account_stream_metrics.go",
+    "line": 41
+  },
+  {
+    "name": "trading_robot_up",
+    "path": "internal/monitoring/health_registry.go",
+    "line": 71
+  },
+  {
+    "name": "trading_robot_ready",
+    "path": "internal/monitoring/health_registry.go",
+    "line": 75
+  },
+  {
+    "name": "trading_robot_price_staleness_seconds",
+    "path": "internal/monitoring/health_registry.go",
+    "line": 79
+  },
+  {
+    "name": "trading_robots_status",
+    "path": "internal/monitoring/metrics.go",
+    "line": 50
+  },
+  {
+    "name": "trading_robots",
+    "path": "internal/monitoring/metrics.go",
+    "line": 54
+  },
+  {
+    "name": "trading_runs_status",
+    "path": "internal/monitoring/metrics.go",
+    "line": 58
+  },
+  {
+    "name": "trading_runs_errored",
+    "path": "internal/monitoring/metrics.go",
+    "line": 62
+  },
+  {
+    "name": "trading_robots_open_positions",
+    "path": "internal/monitoring/metrics.go",
+    "line": 66
+  },
+  {
+    "name": "trading_robots_closed_positions",
+    "path": "internal/monitoring/metrics.go",
+    "line": 70
+  },
+  {
+    "name": "trading_db_up",
+    "path": "internal/monitoring/metrics.go",
+    "line": 74
+  },
+  {
+    "name": "trading_collect_errors_total",
+    "path": "internal/monitoring/metrics.go",
+    "line": 78
+  },
+  {
+    "name": "trading_signal_published_total",
+    "path": "internal/monitoring/metrics.go",
+    "line": 327
+  },
+  {
+    "name": "trading_signal_rejected_total",
+    "path": "internal/monitoring/metrics.go",
+    "line": 331
+  },
+  {
+    "name": "trading_execution_requests_total",
+    "path": "internal/monitoring/metrics.go",
+    "line": 335
+  },
+  {
+    "name": "trading_execution_success_total",
+    "path": "internal/monitoring/metrics.go",
+    "line": 339
+  },
+  {
+    "name": "trading_execution_failure_total",
+    "path": "internal/monitoring/metrics.go",
+    "line": 343
+  },
+  {
+    "name": "trading_position_restore_duration_seconds",
+    "path": "internal/monitoring/metrics.go",
+    "line": 347
+  },
+  {
+    "name": "trading_order_place_duration_seconds",
+    "path": "internal/monitoring/metrics.go",
+    "line": 352
+  },
+  {
+    "name": "trading_async_queue_depth",
+    "path": "internal/monitoring/metrics.go",
+    "line": 357
+  },
+  {
+    "name": "trading_async_in_flight",
+    "path": "internal/monitoring/metrics.go",
+    "line": 361
+  },
+  {
+    "name": "trading_async_hold",
+    "path": "internal/monitoring/metrics.go",
+    "line": 365
+  },
+  {
+    "name": "trading_async_applied_total",
+    "path": "internal/monitoring/metrics.go",
+    "line": 369
+  },
+  {
+    "name": "trading_async_worker_duration_seconds",
+    "path": "internal/monitoring/metrics.go",
+    "line": 373
+  },
+  {
+    "name": "trading_robot_errored_total",
+    "path": "internal/monitoring/metrics.go",
+    "line": 378
+  },
+  {
+    "name": "trading_trade_recovery_total",
+    "path": "internal/monitoring/metrics.go",
+    "line": 382
+  },
+  {
+    "name": "trading_trade_recovery_errors_total",
+    "path": "internal/monitoring/metrics.go",
+    "line": 386
+  },
+  {
+    "name": "trading_trade_recovery_replayed_total",
+    "path": "internal/monitoring/metrics.go",
+    "line": 390
+  },
+  {
+    "name": "trading_trade_recovery_retried_total",
+    "path": "internal/monitoring/metrics.go",
+    "line": 394
+  },
+  {
+    "name": "trading_trade_recovery_duration_seconds",
+    "path": "internal/monitoring/metrics.go",
+    "line": 398
+  },
+  {
+    "name": "trading_order_stream_lost_total",
+    "path": "internal/monitoring/order_stream_metrics.go",
+    "line": 22
+  },
+  {
+    "name": "trading_order_stream_reconnected_total",
+    "path": "internal/monitoring/order_stream_metrics.go",
+    "line": 26
+  },
+  {
+    "name": "trading_order_stream_reconnect_exhausted_total",
+    "path": "internal/monitoring/order_stream_metrics.go",
+    "line": 30
+  },
+  {
+    "name": "trading_robot_panic_total",
+    "path": "internal/monitoring/panic_metrics.go",
+    "line": 30
+  },
+  {
+    "name": "trading_shared_panic_total",
+    "path": "internal/monitoring/panic_metrics.go",
+    "line": 34
+  },
+  {
+    "name": "trading_position_size",
+    "path": "internal/monitoring/position_metrics.go",
+    "line": 22
+  },
+  {
+    "name": "trading_price_stream_lost_total",
+    "path": "internal/monitoring/price_stream_metrics.go",
+    "line": 25
+  },
+  {
+    "name": "trading_price_stream_reconnected_total",
+    "path": "internal/monitoring/price_stream_metrics.go",
+    "line": 29
+  },
+  {
+    "name": "trading_price_stream_reconnect_exhausted_total",
+    "path": "internal/monitoring/price_stream_metrics.go",
+    "line": 33
+  },
+  {
+    "name": "trading_runs_active",
+    "path": "internal/monitoring/run_metrics.go",
+    "line": 27
+  },
+  {
+    "name": "trading_runs_finished_total",
+    "path": "internal/monitoring/run_metrics.go",
+    "line": 31
+  },
+  {
+    "name": "trading_reconcile_runs_total",
+    "path": "internal/monitoring/supervisor_metrics.go",
+    "line": 37
+  },
+  {
+    "name": "trading_reconcile_duration_seconds",
+    "path": "internal/monitoring/supervisor_metrics.go",
+    "line": 41
+  },
+  {
+    "name": "trading_reconcile_errors_total",
+    "path": "internal/monitoring/supervisor_metrics.go",
+    "line": 46
+  },
+  {
+    "name": "trading_robot_active",
+    "path": "internal/monitoring/supervisor_metrics.go",
+    "line": 50
+  },
+  {
+    "name": "trading_robot_desired_running",
+    "path": "internal/monitoring/supervisor_metrics.go",
+    "line": 54
+  },
+  {
+    "name": "trading_robot_start_attempts_total",
+    "path": "internal/monitoring/supervisor_metrics.go",
+    "line": 58
+  },
+  {
+    "name": "trading_robot_start_errors_total",
+    "path": "internal/monitoring/supervisor_metrics.go",
+    "line": 62
+  },
+  {
+    "name": "trading_robot_stop_total",
+    "path": "internal/monitoring/supervisor_metrics.go",
+    "line": 66
+  },
+  {
+    "name": "trading_robot_crash_total",
+    "path": "internal/monitoring/supervisor_metrics.go",
+    "line": 70
+  },
+  {
+    "name": "trading_robot_restart_total",
+    "path": "internal/monitoring/supervisor_metrics.go",
+    "line": 74
+  },
+  {
+    "name": "trading_robot_restart_backoff_seconds",
+    "path": "internal/monitoring/supervisor_metrics.go",
+    "line": 78
+  },
+  {
+    "name": "trading_robot_in_retry",
+    "path": "internal/monitoring/supervisor_metrics.go",
+    "line": 82
+  },
+  {
+    "name": "trading_robot_retry_budget_remaining",
+    "path": "internal/monitoring/supervisor_metrics.go",
+    "line": 86
+  },
+  {
+    "name": "trading_robot_c4_rejected_total",
+    "path": "internal/monitoring/supervisor_metrics.go",
+    "line": 90
+  },
+  {
+    "name": "trading_slippage_entry",
+    "path": "internal/monitoring/trade_lens_metrics.go",
+    "line": 66
+  },
+  {
+    "name": "trading_slippage_exit",
+    "path": "internal/monitoring/trade_lens_metrics.go",
+    "line": 71
+  },
+  {
+    "name": "trading_profit",
+    "path": "internal/monitoring/trade_lens_metrics.go",
+    "line": 76
+  },
+  {
+    "name": "trading_trade_lag_seconds",
+    "path": "internal/monitoring/trade_lens_metrics.go",
+    "line": 81
+  },
+  {
+    "name": "trading_trades_attributed_total",
+    "path": "internal/monitoring/trade_lens_metrics.go",
+    "line": 86
+  },
+  {
+    "name": "trading_trades_rejected_external_total",
+    "path": "internal/monitoring/trade_lens_metrics.go",
+    "line": 90
+  },
+  {
+    "name": "trading_trades_unclassified",
+    "path": "internal/monitoring/trade_lens_metrics.go",
+    "line": 94
+  },
+  {
+    "name": "trading_trades_replayed_total",
+    "path": "internal/monitoring/trade_lens_metrics.go",
+    "line": 98
+  },
+  {
+    "name": "trading_trade_persist_fail_total",
+    "path": "internal/monitoring/trade_lens_metrics.go",
+    "line": 102
+  },
+  {
+    "name": "trading_volume_mismatch_total",
+    "path": "internal/monitoring/trade_lens_metrics.go",
+    "line": 106
+  },
+  {
+    "name": "trading_partial_entry_total",
+    "path": "internal/monitoring/trade_lens_metrics.go",
+    "line": 110
+  },
+  {
+    "name": "trading_positions_partial_entry",
+    "path": "internal/monitoring/trade_lens_metrics.go",
+    "line": 114
+  },
+  {
+    "name": "trading_positions_unconverged",
+    "path": "internal/monitoring/trade_lens_metrics.go",
+    "line": 118
+  },
+  {
+    "name": "trading_position_event_queue_depth",
+    "path": "internal/monitoring/trade_lens_metrics.go",
+    "line": 122
+  },
+  {
+    "name": "trading_trade_stream_lost_total",
+    "path": "internal/monitoring/trade_stream_metrics.go",
+    "line": 23
+  },
+  {
+    "name": "trading_trade_stream_reconnected_total",
+    "path": "internal/monitoring/trade_stream_metrics.go",
+    "line": 27
+  },
+  {
+    "name": "trading_trade_stream_reconnect_exhausted_total",
+    "path": "internal/monitoring/trade_stream_metrics.go",
+    "line": 31
+  }
+]

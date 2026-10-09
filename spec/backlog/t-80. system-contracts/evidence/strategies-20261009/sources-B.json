@@ -1,0 +1,397 @@
+{
+  "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+  "sources": [
+    {
+      "path": ".claude/skills/domain/price-provider.md",
+      "sha256": "901c877d47ec92d8bcdcbd0c471475830321f7dd3a0182cccaf8f06787f1bab8"
+    },
+    {
+      "path": ".claude/skills/domain/trading-strategy.md",
+      "sha256": "ca7e6acdef30b2c30e81d4ad732656966aefbef8ffdf366a797338cb857a3bc3"
+    },
+    {
+      "path": "cmd/strategy_comparison_tests/futures_simple/main.go",
+      "sha256": "ea1b034206a4256c3ddc71957002ef071df63042ed8dad9c8542a7ab0e1012ba"
+    },
+    {
+      "path": "docs/robot/engine.md",
+      "sha256": "52066ed74e9669f98e3d728050dfe56476e86b4f5c3282c45ab2dabdc2caa100"
+    },
+    {
+      "path": "docs/robot/strategy.md",
+      "sha256": "e5921de75f20a61d22c803cd3565a65a56ddc2681788ede9160e630e3b682b7f"
+    },
+    {
+      "path": "internal/events/types.go",
+      "sha256": "71a4431ab3e09306942189ca915d704512346bf48a3678806c809425792a8fba"
+    },
+    {
+      "path": "internal/price/provider/adapter.go",
+      "sha256": "7817f312868ebe97f82bcfb87c79a251f70f420b4c8a4a7f1ebd3c881e73753a"
+    },
+    {
+      "path": "internal/trading_robot/brokerretry/brokerretry.go",
+      "sha256": "2ac4e2b9a39022308bd1eb3cb9c6f0c5657fc376cedd54c9189752e1b91185f0"
+    },
+    {
+      "path": "internal/trading_robot/brokerretry/brokerretry_test.go",
+      "sha256": "eda782606e2287d8d374cef5310870bdf0a2e6f94012cab124d6cdb4d36d46c0"
+    },
+    {
+      "path": "internal/trading_robot/engine/bizstop.go",
+      "sha256": "167e02f83e85db28f7b2568eadb899da6f9ea35ebe6a547100f41d406abf33fb"
+    },
+    {
+      "path": "internal/trading_robot/engine/bizstop_test.go",
+      "sha256": "e99a51a845ba939f79a1b2c32ad4b9fcc57ecd3edf419e817b09bdd91de0ae9c"
+    },
+    {
+      "path": "internal/trading_robot/engine/engine.go",
+      "sha256": "b53c50bcce6511af360a5214616909b9392d4839722afa880c67b7ab3538e874"
+    },
+    {
+      "path": "internal/trading_robot/engine/engine_test.go",
+      "sha256": "02be9f30a1371a0e04e4a11d35cfba9735bc5019c99a510325c4cc2395719002"
+    },
+    {
+      "path": "internal/trading_robot/engine/price_history.go",
+      "sha256": "7fe6e1ac7682a7dba9a842a5c16755966a64f9d9939e14f89701d0cba9a0ffd5"
+    },
+    {
+      "path": "internal/trading_robot/engine/price_history_test.go",
+      "sha256": "2b73eaebdc11cb2f302b1c690b5875f3b401764119bb41554ef0d386ad3ef9aa"
+    },
+    {
+      "path": "internal/trading_robot/engine/startup_retry.go",
+      "sha256": "4d5c8c908e4c5371c556460f14652cab6dace17f69764858597b38903a3bacbb"
+    },
+    {
+      "path": "internal/trading_robot/engine/startup_retry_test.go",
+      "sha256": "2a3aba4285c1757b0f7c3bba8188600a062b4d3200d5a3029a6275e11aa51cf5"
+    },
+    {
+      "path": "internal/trading_robot/engine/strategy.go",
+      "sha256": "94df8b9dca6c32d9d32df50f5d39d9689e90ddced07783cc4a89aa7794604bb1"
+    },
+    {
+      "path": "internal/trading_robot/helper/symbol.go",
+      "sha256": "224e5dff6d86afff0a414d6e52b3ccafa9746e5f8bcb9e644ed0ea046c23d078"
+    },
+    {
+      "path": "internal/trading_robot/helper/time.go",
+      "sha256": "7f63326703ef26ac37c8f9657a089284b7ab447b04ff08356a4e8dcd6b482e2d"
+    },
+    {
+      "path": "internal/trading_robot/robot_config.go",
+      "sha256": "f88f390a0362aedd20103c58a2610446117f8eaa90a0ca38fee0b2d976c3b946"
+    },
+    {
+      "path": "internal/trading_robot/strategies/futures/universal_classic/universal_classic.go",
+      "sha256": "0f551cde950abba547733de0ec3599e9b2942c4746ff8eb2737b2c72e230337a"
+    },
+    {
+      "path": "internal/trading_robot/strategies/futures/universal_classic/universal_classic_events_test.go",
+      "sha256": "85781ecf25e405cb10cc3bc46457714e5749a36b2769f5468d8203d1376a5b41"
+    },
+    {
+      "path": "internal/trading_robot/strategies/futures/universal_classic/universal_classic_test.go",
+      "sha256": "6ef61cde8ce3c46d914a1c5273aa37762e81ea9c70c022aba44fa299303d79f1"
+    },
+    {
+      "path": "internal/trading_robot/supervisor/runner_wiring.go",
+      "sha256": "87a893035c6a90f9db5280e3cf036dd7c56829c79c8382b30163477a299efd06"
+    },
+    {
+      "path": "internal/trading_robot/supervisor/strategy_factory.go",
+      "sha256": "9f61c080cace845ef0f790940ac1afd2c37d6090308cc30fdff33c1de222e657"
+    },
+    {
+      "path": "internal/trading_system/indicators/sma.go",
+      "sha256": "8931090a63243c3d6e0044e24bdcb9a09180e96a78c166b060d3a94cf73025bd"
+    },
+    {
+      "path": "internal/trading_system/ts_config.go",
+      "sha256": "ff42eb7370c8f6ca0ea328837cc1f57e2f3ae866fa36478cfcaf09a404ce456a"
+    },
+    {
+      "path": "spec/archive/t-20. trading-robot/acceptance_criteria.md",
+      "sha256": "167b559d5af08885ad0b46a3a1470103d714a070293c758b2af1cb52cc13923e"
+    },
+    {
+      "path": "spec/archive/t-20. trading-robot/checkpoint_phase-1.yaml",
+      "sha256": "7ba16b6f8dafe4800ee2c06312a205dbe6060d5487ecbaabe79a12163100577c"
+    },
+    {
+      "path": "spec/archive/t-20. trading-robot/checkpoint_phase-2.yaml",
+      "sha256": "ece4ec8b86fdfb6a386bb4eb7a2e4a9003ad8e4f4eacb7f5625fac8f81fcbcef"
+    },
+    {
+      "path": "spec/archive/t-20. trading-robot/checkpoint_phase-3.yaml",
+      "sha256": "3c3f9df80a992e25457673e8c935f957fd5a8ce6668359fabc989f68bb076653"
+    },
+    {
+      "path": "spec/archive/t-20. trading-robot/checkpoint_phase-4.yaml",
+      "sha256": "42ef21001daa4ae9f033a03df139a415bf7d1dc42c0581aa009aa4f86e96c524"
+    },
+    {
+      "path": "spec/archive/t-20. trading-robot/checkpoint_phase-5.yaml",
+      "sha256": "92e96ae686f78a9b5bc8992e21eef23387267a6f16edcc336de4caf28ee1d454"
+    },
+    {
+      "path": "spec/archive/t-20. trading-robot/checkpoint_phase-6.yaml",
+      "sha256": "cff9a85381f55e0a6556858b96ceaf3f8cfad40d75b18b0858f5846ae7466545"
+    },
+    {
+      "path": "spec/archive/t-20. trading-robot/checkpoint_phase-7.yaml",
+      "sha256": "c1752a2cb1560b62ad8e52f2eb0510e82d913ea88e81db451a1e3c2db4aeecf0"
+    },
+    {
+      "path": "spec/archive/t-20. trading-robot/constraints.md",
+      "sha256": "ac73efac2e527d57db2c7283866bc44f6251c85312ac837b9d574fff7400ce2c"
+    },
+    {
+      "path": "spec/archive/t-20. trading-robot/fixes-and-update.md",
+      "sha256": "33ecf3076abfb027604e138e2bede5e05fec80be1d50ea5d6b07668ddce14686"
+    },
+    {
+      "path": "spec/archive/t-20. trading-robot/plan.yaml",
+      "sha256": "053bff2a2f8df070be777f4b1a45f48d0b2591d69fcd0ef464fc2f3f203c3e8a"
+    },
+    {
+      "path": "spec/archive/t-20. trading-robot/proposal.md",
+      "sha256": "3f62ccf5df02f0363ed361b97c0377cfea6d12e19f566b984f29724bc115a545"
+    },
+    {
+      "path": "spec/archive/t-20. trading-robot/proposal_depr.md",
+      "sha256": "912fd2b5bd81089f6b5dc60ae86049f28cfbd1c6fc8e3f0738cf3671af722933"
+    },
+    {
+      "path": "spec/archive/t-20. trading-robot/requirements.md",
+      "sha256": "cbec605f235ef16e47ffac3deecb114ccdbad7fa7bd4e576df9689af2285bc9a"
+    },
+    {
+      "path": "spec/archive/t-20. trading-robot/stage_changelog.md",
+      "sha256": "ab7fe62b6cfd94fa0729d883b40d8ac4da16913cd5b6a35d604c4b75cc296460"
+    },
+    {
+      "path": "spec/archive/t-20. trading-robot/verification.md",
+      "sha256": "85011fadf649ffc3929277e8f185dbe1e0d374a5ab5e26ad16f1790c9b8382fe"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/acceptance_criteria.md",
+      "sha256": "767c02bc7e72a1cc3aaebe1ed9b00804a915d507fac2f15a625ee35dc18ae803"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/checkpoint_phase-0.yaml",
+      "sha256": "45e499c73cbdca73173417438243df3c74b42062dc4d8e4d3634151ddbcadc89"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/checkpoint_phase-1.yaml",
+      "sha256": "cc0c77603456738f915cf4ff8b230efc15c4ba91b1bd4a592627afee25a190e7"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/checkpoint_phase-10.yaml",
+      "sha256": "75dfae9928cba68d5fe2e0f00661d1c9a4abe25fa5410c4b1e7a235c648eed9b"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/checkpoint_phase-2.yaml",
+      "sha256": "e8267a85fc77d68f47f94348cb33417fa76fd1563e5087bda352e4a670760f1d"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/checkpoint_phase-3.yaml",
+      "sha256": "9defe89d35d9e545551525447a51070bbb3e04b7e65df76c04f1a7fdf1e861c0"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/checkpoint_phase-4.yaml",
+      "sha256": "edc5073d64cedd70db953381f570c6163c3c80558fb6d1b58025c8b65f373ad1"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/checkpoint_phase-5.yaml",
+      "sha256": "f610ffae0a65562c66230cef152b520a76daa2a45f8264e05c7d7d5c53c3fa2b"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/checkpoint_phase-6.yaml",
+      "sha256": "2d2f3500b8b022642f44940ae553bdbed8707229ada97d4e69a1fad13c02ac0f"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/checkpoint_phase-7.yaml",
+      "sha256": "6f5804d2ade4be9dc51e4110de0aeccc905dd5d698055fb272fd1917e8931304"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/checkpoint_phase-8.yaml",
+      "sha256": "f71d0f6e4fabf91a86531747d20174a8cd2cd7c2f519b3550a6ba473d2988b79"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/checkpoint_phase-9.yaml",
+      "sha256": "4ca2c896214971b5246534b87fa77f66af9390ef3ae8b9db1dd45abd66276926"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/constraints.md",
+      "sha256": "f6c316a12c3544a8ce4fe7007c0781e0ea0899e7b3911449a9019c4584dbcb26"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/draft.yaml",
+      "sha256": "681fef833752268f44e4574e39a1fddaefe5939d8d1ac5b00f8e7b60efe1dfab"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/fixes-and-updates.md",
+      "sha256": "9e178e8444c68b587510552d71b321efa75b9c125cad4f98a6ebbada95786505"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/plan.yaml",
+      "sha256": "73f9fb273aed1fb6425a7da9a283a5ed1904999d606f6fec6fa560d824c29947"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/proposal.md",
+      "sha256": "4bf043a86426b4331c09e98cc071d6f2645d756fdb2926cfac4ff622eb1f5174"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/requirements.md",
+      "sha256": "8633d02deda132662f838795dc3413aa12fa8b53ff6a2aa52c285aff7833ad0d"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/stage_changelog.md",
+      "sha256": "d0f0ea7189a5ca9b809454a5e646bc9dfbff3d20e6f96ddb307edec6fb66df00"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/verification.md",
+      "sha256": "03eb49b8950a9f4b24d72cad7a73fca0ca70f5b215927fab249ba960ee49feb8"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/acceptance_criteria.md",
+      "sha256": "be0ddca8bdafea21648a8b99562d06b2eb23538865099d7aa4615df645f44ccd"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/checkpoint_phase-0.yaml",
+      "sha256": "eae72db2ebda9ed523f8e3fe8d9490e9898f9fb8391f431a511573ac75853be5"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/checkpoint_phase-2.yaml",
+      "sha256": "e4d674966c112d055ce1b3cdb94a7cf32adfb7ba331fc07cf2610aabd40f3fb8"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/checkpoint_phase-3.yaml",
+      "sha256": "9812472fc9651cc4a7a470f5f1bedf61be2734adf1643bd1ceca1b13853baa72"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/checkpoint_phase-4.yaml",
+      "sha256": "896dcb63e56c356367bff45fa5922dea083ccaf6982535afda2922d780c09890"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/checkpoint_phase-5.yaml",
+      "sha256": "3938cb3f7273f80d15ba38bd2d19e825a6671582e22449320ba4b59f7e5d63c7"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/checkpoint_phase-6.yaml",
+      "sha256": "f7b898722d84d009baa3cca6ac53567d1958bb4ed2b24db8b2100e6688f1d825"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/checkpoint_phase-7.yaml",
+      "sha256": "f0e5e6e5f2a0b97dfb4bdb8e2b9b6f80a7c589e6a630eedeae3129402440e196"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/checkpoint_phase-8.yaml",
+      "sha256": "9fa0be4a487543d956ef2c34077b2ccbca3f508f842772e500137ff47f612f03"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/checkpoint_phase-9.yaml",
+      "sha256": "c6621a7a3a5ecdad68becc28d9cfc071e63efc04df90dd1575d29e2fc28af002"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/constraints.md",
+      "sha256": "a13d942c94b8b793c6716aec5c786c5abb8df649b58ec5a0dfda5ba4646e7ed9"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/final-verification.md",
+      "sha256": "282c6c6b461cfaea89a459857dce33515205a5db210c3dc43f6fbce3ad8f9f41"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/fixes-and-updates.md",
+      "sha256": "851294bbf55d63992a4c01017a7bf6874ec1679b9d7434bb97e77c8d00992e42"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/plan.yaml",
+      "sha256": "9132a21b2946a17291571f2b0c434b3a9d5a2611c4b1037c7be2b9702839783d"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/proposal.md",
+      "sha256": "155414f850b47a385f279b2def692183ee438968789c14793e76a50b3de60957"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/requirements.md",
+      "sha256": "d8bc4a7fc75c5fcd4251dbf343ba22dbbe186cdcee4a5721fb96c070abef7a60"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/stage_changelog.md",
+      "sha256": "4c9e1408bd019ff01dabfed4ceb342bc1e65b33ce04e167f9ff6af07550a449d"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/status.md",
+      "sha256": "8b39894dfe201e8104006262cac6be5e3dbb0136414ed5fb5982030c78b187f3"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/t46-impact.md",
+      "sha256": "3ba88112867a6e27c21f4088a2866fb84b03487c8af5ffc4b6d5f887ab8d64c0"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/verification.md",
+      "sha256": "1463cad4f9f49abbc8def7f1667bbfd5d8823afe3d0db26f981ed37c4ee23651"
+    },
+    {
+      "path": "spec/archive/t-41. strategy-warmup/acceptance_criteria.md",
+      "sha256": "7b02fad5254a00d60f6612852ab3b8fdcbe293d76cfd31451ae18ef238856a1a"
+    },
+    {
+      "path": "spec/archive/t-41. strategy-warmup/checkpoint_phase-1.yaml",
+      "sha256": "48cc6df8d67198b801829ae28eabf288006828c4e1893253cdbefd7d79ea3f83"
+    },
+    {
+      "path": "spec/archive/t-41. strategy-warmup/checkpoint_phase-2.yaml",
+      "sha256": "3b7224d1b11632ad748e1099ebbd61953781d402efddba7447438beac9125eae"
+    },
+    {
+      "path": "spec/archive/t-41. strategy-warmup/checkpoint_phase-3.yaml",
+      "sha256": "307188f7b68dc5fa2304eaa1e0a4f80f0eb5faebe9d9ae2473661b0c64147f81"
+    },
+    {
+      "path": "spec/archive/t-41. strategy-warmup/checkpoint_phase-4.yaml",
+      "sha256": "054b0b3149182ffa5fd542e0fccef2b68a1726a4e74bf95048db1c799b9b2395"
+    },
+    {
+      "path": "spec/archive/t-41. strategy-warmup/constraints.md",
+      "sha256": "83d45ba71d6bfa953f854a9c7b6f7f7742e9fad7ce1d53c056de80c9e7cfec9b"
+    },
+    {
+      "path": "spec/archive/t-41. strategy-warmup/final-verification.md",
+      "sha256": "a4a78a7403551bf95ab6477474eedcde7990e32cb19a00180a22c8967d7d117b"
+    },
+    {
+      "path": "spec/archive/t-41. strategy-warmup/plan.yaml",
+      "sha256": "8df82cdd47008132e54714961d34c6456c19898c2efedf20c375705148db79de"
+    },
+    {
+      "path": "spec/archive/t-41. strategy-warmup/proposal.md",
+      "sha256": "df17726e9a797d20c51ab64215c090686b6b4606a69785eb14ffb2cd7138bb63"
+    },
+    {
+      "path": "spec/archive/t-41. strategy-warmup/requirements.md",
+      "sha256": "b9f2b691cdaaaf10d9b96b579363fcac779368859779b50bc7011722ffad784f"
+    },
+    {
+      "path": "spec/archive/t-41. strategy-warmup/stage_changelog.md",
+      "sha256": "3d4b391c75c05c6e69a6c0a0f2a76f88452fd69abc8305e48fa5956ccba59975"
+    },
+    {
+      "path": "spec/archive/t-41. strategy-warmup/verification.md",
+      "sha256": "46148f3ea4f52e222b789296f4d301feaa0d136e56b29dc984239b30f8d50499"
+    },
+    {
+      "path": "spec/backlog/t-48. independent-close-deadline-guard/proposal.md",
+      "sha256": "a2fa11b40f302d192501ff2e98fe0fa6d6002a6a87867f336b36d1da2607dfdc"
+    },
+    {
+      "path": "spec/t-xx. trading-system-deduplication/proposal.md",
+      "sha256": "12ec642ed6a98952532f9d302cfca0306e3ebb1ff3e37a70d82f6709c98deec9"
+    }
+  ]
+}

@@ -1,0 +1,172 @@
+{
+  "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+  "groups": [
+    {
+      "id": "01",
+      "path": "internal/types/account_identity.go",
+      "symbols": [
+        "ValidateAccountID",
+        "ValidateName"
+      ],
+      "targets": [
+        "IDENTITY-REQ-001",
+        "IDENTITY-AC-001"
+      ]
+    },
+    {
+      "id": "02",
+      "path": "internal/store/robot_store.go",
+      "symbols": [
+        "CreateOrGetByName",
+        "GetByID",
+        "Update",
+        "Delete"
+      ],
+      "targets": [
+        "IDENTITY-REQ-002",
+        "IDENTITY-AC-002"
+      ]
+    },
+    {
+      "id": "03",
+      "path": "internal/store/order_identity_store.go",
+      "symbols": [
+        "LookupOrderIdentity",
+        "RecordEvidence",
+        "LookupKnownOrder"
+      ],
+      "targets": [
+        "IDENTITY-REQ-003",
+        "IDENTITY-AC-003"
+      ]
+    },
+    {
+      "id": "04",
+      "path": "internal/store/position_store.go",
+      "symbols": [
+        "withPositionRef",
+        "withRawOrderRef"
+      ],
+      "targets": [
+        "IDENTITY-REQ-004",
+        "IDENTITY-AC-004"
+      ]
+    },
+    {
+      "id": "05",
+      "path": "internal/trading_robot/executor/executor.go",
+      "symbols": [
+        "persistOrder",
+        "Place",
+        "PlaceRetry"
+      ],
+      "targets": [
+        "IDENTITY-REQ-005",
+        "IDENTITY-AC-005",
+        "IDENTITY-REQ-010",
+        "IDENTITY-AC-010"
+      ]
+    },
+    {
+      "id": "06",
+      "path": "internal/di/robot_process.go",
+      "symbols": [
+        "BuildRobotProcessWithDependencies",
+        "brokerOrderReader",
+        "brokerTradesReader"
+      ],
+      "targets": [
+        "IDENTITY-REQ-006",
+        "IDENTITY-AC-006"
+      ]
+    },
+    {
+      "id": "07",
+      "path": "internal/trading_robot/position/order_apply.go",
+      "symbols": [
+        "applyOrderState",
+        "resolveAttribution"
+      ],
+      "targets": [
+        "IDENTITY-REQ-007",
+        "IDENTITY-AC-007"
+      ]
+    },
+    {
+      "id": "08",
+      "path": "internal/trading_robot/position/book_recovery.go",
+      "symbols": [
+        "orderRefForPosition",
+        "RestorePositions"
+      ],
+      "targets": [
+        "IDENTITY-REQ-008",
+        "IDENTITY-AC-008"
+      ]
+    },
+    {
+      "id": "09",
+      "path": "internal/store/finam_trade.go",
+      "symbols": [
+        "InsertOutcome",
+        "readTradeReplay",
+        "tradeReplayOutcome"
+      ],
+      "targets": [
+        "IDENTITY-REQ-009",
+        "IDENTITY-AC-009"
+      ]
+    },
+    {
+      "id": "10",
+      "path": "internal/store/order_identity_store.go",
+      "symbols": [
+        "advisoryKey",
+        "lockIdentityKeys",
+        "inTx"
+      ],
+      "targets": [
+        "IDENTITY-CON-001"
+      ]
+    }
+  ],
+  "supporting_sources": [
+    "internal/types/order_ref.go",
+    "internal/types/account_identity_test.go",
+    "internal/types/order_ref_test.go",
+    "internal/store/account_scope.go",
+    "internal/store/robot_run_store.go",
+    "internal/store/order_store.go",
+    "internal/store/order_identity_store_test.go",
+    "internal/trading_robot/position/shared.go",
+    "internal/trading_robot/position/book.go",
+    "internal/trading_robot/position/trade_apply.go",
+    "internal/trading_robot/position/trade_recovery.go",
+    "internal/trading_robot/position/order_apply_test.go",
+    "internal/trading_robot/order_management/order_placer.go",
+    "internal/trading_robot/order_stream/real_order_streaming.go",
+    "internal/trading_robot/order_stream/real_order_streaming_test.go",
+    "internal/trading_robot/order_stream/real_trade_streaming.go",
+    "internal/trading_robot/robot_config.go",
+    "internal/trading_robot/robot_config_set.go",
+    "internal/trading_system/strategies/filtered_trend_v1/strategy.go",
+    "migrations/20261001000001_t63_account_identity.sql",
+    "migrations/20261001000002_t63_broker_identity.sql",
+    "migrations/20261001000003_t58_decimal_filled.sql",
+    "docs/robot/broker-id-contract.md",
+    "docs/robot/store.md",
+    "docs/robot/executor.md",
+    "docs/robot/order-management.md",
+    "docs/robot/position-book.md",
+    "docs/robot/account-identity-rollout.md",
+    "spec/t-74. order-identity-diagnostics/task.md",
+    "spec/archive/t-42. bugfix-stream-closing-reconcile/requirements.md",
+    "spec/archive/t-42. bugfix-stream-closing-reconcile/acceptance_criteria.md",
+    "spec/archive/t-42. bugfix-stream-closing-reconcile/final-verification.md",
+    "spec/archive/t-34. trade-stream-metrics/requirements.md",
+    "spec/archive/t-34. trade-stream-metrics/acceptance_criteria.md",
+    "spec/archive/t-34. trade-stream-metrics/final-verification.md",
+    "spec/backlog/t-69. durable-placement-attempts/task.md",
+    "spec/backlog/t-69. durable-placement-attempts/requirements.md"
+  ]
+}

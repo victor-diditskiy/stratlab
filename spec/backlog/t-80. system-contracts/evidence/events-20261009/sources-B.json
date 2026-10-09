@@ -1,0 +1,114 @@
+{
+  "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+  "sources": [
+    {
+      "path": "internal/events/async_bus.go",
+      "sha256": "ff7bcdafe88b5501fef0d21cfcaed79ffd50694bcc5f4993246b1b0b31088b2e"
+    },
+    {
+      "path": "internal/events/bus.go",
+      "sha256": "17fec8c1ca0e7916a6442ba491b08e771575c2c7eb6fabae01d705aac3fe799f"
+    },
+    {
+      "path": "internal/events/types.go",
+      "sha256": "71a4431ab3e09306942189ca915d704512346bf48a3678806c809425792a8fba"
+    },
+    {
+      "path": "internal/events/account_event.go",
+      "sha256": "b809ec806e517b286de1976e5efa7944b42a7d86042526a0935868a1e9e30180"
+    },
+    {
+      "path": "internal/events/trade_event.go",
+      "sha256": "645801c37a0c347ad352b6df2796563f507e4810ad192ecd8da97ce29c57481d"
+    },
+    {
+      "path": "internal/events/async_bus_test.go",
+      "sha256": "a42d542a0e62453f7b79c06628a6320a6914516e06f7654bb467bc207feecc3e"
+    },
+    {
+      "path": "internal/events/bus_test.go",
+      "sha256": "6ed7eda5cf5203c0c9bc996afaac7626c11959fa4de15a12f207705706d823f2"
+    },
+    {
+      "path": "internal/trading_robot/position/facade.go",
+      "sha256": "456d4ed3818595532ed24b954b7000929fead78beb3829e9defb5a7eb827d99c"
+    },
+    {
+      "path": "internal/trading_robot/position/book.go",
+      "sha256": "ede37023971b3222383df7a34915a83f848d84376b6122c791f3789e20ef17be"
+    },
+    {
+      "path": "internal/trading_robot/executor/executor.go",
+      "sha256": "de452337d4afe4c8f19bd88211673a641ed3715d43a71fb018d0a5e261600146"
+    },
+    {
+      "path": "internal/trading_robot/engine/engine.go",
+      "sha256": "b53c50bcce6511af360a5214616909b9392d4839722afa880c67b7ab3538e874"
+    },
+    {
+      "path": "internal/trading_robot/supervisor/runner.go",
+      "sha256": "7b705f06871daa37254f2ccb3e34ec2946fd11e3dac02a331339aa05aefbce87"
+    },
+    {
+      "path": "internal/trading_robot/supervisor/supervisor.go",
+      "sha256": "5fc7e915ef8b2fe9add2b73283fb249cd1973ab449b64769449df542d2a684e0"
+    },
+    {
+      "path": "internal/trading_robot/strategies/futures/universal_classic/universal_classic.go",
+      "sha256": "0f551cde950abba547733de0ec3599e9b2942c4746ff8eb2737b2c72e230337a"
+    },
+    {
+      "path": "internal/di/robot_process.go",
+      "sha256": "2cbd0107be1c72ba34a66300d4b3a7564fba95c337dba6607603548a65d2fd3e"
+    },
+    {
+      "path": "internal/account_stream/reducer.go",
+      "sha256": "8fe0812fea4d6206fb1abdefd5e8549dccfd0269b0bb0e7403199f57aeb8c83e"
+    },
+    {
+      "path": "cmd/trading_robot/main.go",
+      "sha256": "28787b000952160b303cb8e8eebad9c78ab69198d20a152915418ffe21e4b6e2"
+    },
+    {
+      "path": "docs/robot/event-bus.md",
+      "sha256": "6095bb01af581ce727213dba5d1e54514b484fb30ba4f7dc60c446ea7a1a2142"
+    },
+    {
+      "path": "spec/archive/t-26. robot-metrics/requirements.md",
+      "sha256": "64b62750b19bf73882dbec1f857ae118f90d93cf08fbb962aa5604edfda4e34a"
+    },
+    {
+      "path": "spec/archive/t-22. async-bus/requirements.md",
+      "sha256": "6a03e15047f3d1a6334de248f32dd0d1640ee3e57674a02099517346137fc941"
+    },
+    {
+      "path": "spec/archive/t-22. async-bus/acceptance_criteria.md",
+      "sha256": "0cea8bb2af987ccd375df531b3bfc3b35a1001b0fa08220664b28fe6f0f1f3de"
+    },
+    {
+      "path": "spec/archive/t-22. async-bus/constraints.md",
+      "sha256": "d0dd4aec43631d4a96a2eddd7cbc19eca329eaa0bbb8fead126ddcc480d3b6c2"
+    },
+    {
+      "path": "spec/archive/t-22. async-bus/final-verification.md",
+      "sha256": "9b34771cc1407e6c844fefdae5802efb81f9cfb6d25699873f44a549182e4d5b"
+    },
+    {
+      "path": "spec/archive/t-22. async-bus/fixes-and-updates.md",
+      "sha256": "fefc593331dab6def468ed3bc9ca1c518e4ea565dd9bf04a3eeab921c359f7e3"
+    },
+    {
+      "path": "cmd/strategy_comparison_tests/futures_simple/main.go",
+      "sha256": "ea1b034206a4256c3ddc71957002ef071df63042ed8dad9c8542a7ab0e1012ba",
+      "saved_path": "spec/backlog/t-80. system-contracts/evidence/events-20261009/sources/cmd/strategy_comparison_tests/futures_simple/main.go"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/requirements.md",
+      "sha256": "8633d02deda132662f838795dc3413aa12fa8b53ff6a2aa52c285aff7833ad0d"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/constraints.md",
+      "sha256": "f6c316a12c3544a8ce4fe7007c0781e0ea0899e7b3911449a9019c4584dbcb26"
+    }
+  ]
+}

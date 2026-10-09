@@ -1,0 +1,14 @@
+{
+  "result": "PASS",
+  "P": "c13fd5ea230c6e2404ee330573c98f847769ed2e",
+  "B": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+  "published_files": 23,
+  "staged": "empty",
+  "migration_runtime": "unchanged B",
+  "stages": {
+    "COMPLETE": 2,
+    "IN_PROGRESS": 1,
+    "NOT_STARTED": 18
+  },
+  "next_task": "task-3.1"
+}

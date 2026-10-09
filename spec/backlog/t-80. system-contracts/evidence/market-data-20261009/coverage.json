@@ -1,0 +1,17 @@
+{
+  "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+  "stage_id": "ST-MARKET-DATA",
+  "migration_id": "MIG-005",
+  "validation_id": "VAL-DOMAIN-MARKET-DATA",
+  "candidate": "spec/contracts/market-data/r01.md",
+  "review": "spec/backlog/t-80. system-contracts/evidence/market-data-20261009/semantic-review.md",
+  "inventory": [
+    {"area":"MOEX provider/export/conversion","sources":["internal/price/provider/provider.go","internal/moex/exporter/exporter.go","internal/price/provider/converter.go"],"result":["MARKET-REQ-001","MARKET-AC-001","GAP-MARKET-DATA-004"]},
+    {"area":"Finam Export alternatives","sources":["internal/collector/collector.go","internal/finam/downloader/downloader.go","internal/finam/scanner/export_file_scanner.go","internal/finam/exporter/daily_prices/daily_prices.go"],"result":["MARKET-REQ-005","MARKET-AC-005"]},
+    {"area":"loader, persistence and schema","sources":["internal/price/loader/loader.go","internal/store/price_candle_store.go","migrations/20260331211103_add_price_candles_table.sql"],"result":["MARKET-REQ-002","MARKET-AC-002","GAP-MARKET-DATA-003"]},
+    {"area":"aggregation and candle numbering","sources":["internal/price/candle_calculator/candle_calculator.go","internal/price/candle_num_calculator/calculator.go"],"result":["MARKET-REQ-003","MARKET-AC-003"]},
+    {"area":"futures gluing/cache","sources":["internal/price/gluer/gluer.go","internal/price/cache/glued_cache.go","internal/scenario/executor.go","internal/trading_system/backtests/futures"],"result":["MARKET-REQ-004","MARKET-AC-004","GAP-MARKET-DATA-001","GAP-MARKET-DATA-002"]},
+    {"area":"boundaries and consumers","sources":["internal/console/matador","internal/trading_system","internal/scenario","spec/contracts/reference-data/r01.md"],"result":["CON-MARKET-001","market-data limitations","reference-data/broker-transport ownership"]}
+  ],
+  "limitations": ["Static source analysis only", "No tests rerun", "No DB access or migrations", "No network/provider call", "No runtime/broker/robot", "External API availability and historical data completeness unknown"]
+}

@@ -1,0 +1,11 @@
+{
+  "spec/contracts/broker-transport/r01.md": "00cf7ae419f892f6fe08dc04e7d9594fbcfb659304508674c0977ce948ef7444",
+  "spec/contracts/README.md": "823949df9b4930bebfd404b18e2f9a8ddb69c7f8b82f95676993860fe49d2f2c",
+  "spec/backlog/t-80. system-contracts/migration-map.md": "436bf1cf15340a67d97e5729e5a840b4ed2027ffe7ade007fba5c7e8a36dfb31",
+  "spec/backlog/t-80. system-contracts/requirements_discrepancies.md": "c011556fc901f82d93f12fa0d3a14d7c6709f4e2a62a63c3c4b2d368f837e4e5",
+  "spec/backlog/t-80. system-contracts/evidence/transport-20261009/sources-B.md": "ca08c196b401ba003618bee15c10f20f206354d6bded18c7105205b18d46b211",
+  "spec/backlog/t-80. system-contracts/evidence/transport-20261009/semantic-review.md": "508e32c6106b48a4bb27875e80f5706bd51124add923b825aa2890f1b598a50a",
+  "spec/backlog/t-80. system-contracts/evidence/transport-20261009/validation.md": "98740c668980b98d37f43ccf2030b83aa74752f17ca8add60547d2a88e89af4c",
+  "spec/backlog/t-80. system-contracts/evidence/transport-20261009/check_transport.py": "e0c56537d6c2ae52f46f8f4b3d57ed825b8713e6aa428140c2cf0c67cfe5eab5",
+  "spec/backlog/t-80. system-contracts/evidence/transport-20261009/structure-result.json": "987781ce2ca9099247a151c5c1fb614ec5b9259cc573204f2dc7b9933486bb6f"
+}

@@ -1,0 +1,164 @@
+{
+  "evidence_id": "EV-RECONCILE-001",
+  "validation_id": "VAL-RECONCILE",
+  "B": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+  "T": "c13fd5ea230c6e2404ee330573c98f847769ed2e",
+  "ADDED": [
+    {
+      "sha": "a862ecd3b59db7307d545f351e916c62b78b0967",
+      "parents": [
+        "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8"
+      ],
+      "files": [
+        "spec/contracts/README.md",
+        "spec/contracts/maintenance.md"
+      ],
+      "state": "ACCOUNTED",
+      "impact": "Процесс и переходные владельцы; runtime/spec поведения неизменны. Общие входы full/short/review/skills проверены; B..P включён полностью."
+    },
+    {
+      "sha": "3720b4ba3b543b359a3bba50a8849f3f7233e41b",
+      "parents": [
+        "a862ecd3b59db7307d545f351e916c62b78b0967"
+      ],
+      "files": [
+        ".agents/skills/spec-code-review/SKILL.md",
+        ".agents/skills/upcoming-backlog/SKILL.md",
+        ".claude/memory/MEMORY.md",
+        ".claude/memory/always-read-relevant-skills.md",
+        ".claude/memory/assess-feature-impl-by-flow-inventory.md",
+        ".claude/promts/00-proposal-to-requirements.md",
+        ".claude/promts/01-requirements-to-acceptance-criteria.md",
+        ".claude/promts/02-architect-constraints.md",
+        ".claude/promts/03-verification.md",
+        ".claude/promts/04-task-list.md",
+        ".claude/promts/05-task-execution.md",
+        ".claude/promts/06-final-verification.md",
+        ".claude/promts/07-fixes-and-updates.md",
+        ".claude/promts/short-task-flow.md",
+        ".claude/promts/skill-builder/sb-domain.md",
+        ".claude/promts/skill-builder/sb-update.md",
+        ".claude/promts/task_flow.md",
+        ".claude/skills/core/git-commit.md",
+        ".claude/skills/core/task-analysis.md",
+        "AGENTS.md",
+        "CLAUDE.md"
+      ],
+      "state": "ACCOUNTED",
+      "impact": "Процесс и переходные владельцы; runtime/spec поведения неизменны. Общие входы full/short/review/skills проверены; B..P включён полностью."
+    },
+    {
+      "sha": "c13fd5ea230c6e2404ee330573c98f847769ed2e",
+      "parents": [
+        "3720b4ba3b543b359a3bba50a8849f3f7233e41b"
+      ],
+      "files": [
+        "CHANGELOG.md"
+      ],
+      "state": "ACCOUNTED",
+      "impact": "Процесс и переходные владельцы; runtime/spec поведения неизменны. Общие входы full/short/review/skills проверены; B..P включён полностью."
+    }
+  ],
+  "REMOVED": [],
+  "changed_files": [
+    ".agents/skills/spec-code-review/SKILL.md",
+    ".agents/skills/upcoming-backlog/SKILL.md",
+    ".claude/memory/MEMORY.md",
+    ".claude/memory/always-read-relevant-skills.md",
+    ".claude/memory/assess-feature-impl-by-flow-inventory.md",
+    ".claude/promts/00-proposal-to-requirements.md",
+    ".claude/promts/01-requirements-to-acceptance-criteria.md",
+    ".claude/promts/02-architect-constraints.md",
+    ".claude/promts/03-verification.md",
+    ".claude/promts/04-task-list.md",
+    ".claude/promts/05-task-execution.md",
+    ".claude/promts/06-final-verification.md",
+    ".claude/promts/07-fixes-and-updates.md",
+    ".claude/promts/short-task-flow.md",
+    ".claude/promts/skill-builder/sb-domain.md",
+    ".claude/promts/skill-builder/sb-update.md",
+    ".claude/promts/task_flow.md",
+    ".claude/skills/core/git-commit.md",
+    ".claude/skills/core/task-analysis.md",
+    "AGENTS.md",
+    "CHANGELOG.md",
+    "CLAUDE.md",
+    "spec/contracts/README.md",
+    "spec/contracts/maintenance.md"
+  ],
+  "unchanged_paths": 1377,
+  "sources": [
+    {
+      "archive": "evidence/analytics-20261009/sources-B.zip",
+      "same_B_T": 81,
+      "not_git_paths": []
+    },
+    {
+      "archive": "evidence/identity-20261009/sources-B.zip",
+      "same_B_T": 46,
+      "not_git_paths": []
+    },
+    {
+      "archive": "evidence/interfaces-20261009/sources-B.zip",
+      "same_B_T": 206,
+      "not_git_paths": []
+    },
+    {
+      "archive": "evidence/lifecycle-20261009/sources-B.zip",
+      "same_B_T": 120,
+      "not_git_paths": []
+    },
+    {
+      "archive": "evidence/observability-20261009/sources-B.zip",
+      "same_B_T": 107,
+      "not_git_paths": []
+    },
+    {
+      "archive": "evidence/offline-20261009/sources-B.zip",
+      "same_B_T": 188,
+      "not_git_paths": []
+    },
+    {
+      "archive": "evidence/orders-20261009/sources-B.zip",
+      "same_B_T": 278,
+      "not_git_paths": []
+    },
+    {
+      "archive": "evidence/positions-20261009/sources-B.zip",
+      "same_B_T": 326,
+      "not_git_paths": []
+    },
+    {
+      "archive": "evidence/reconciliation-20261009/sources-B.zip",
+      "same_B_T": 243,
+      "not_git_paths": []
+    },
+    {
+      "archive": "evidence/reports-20261009/sources-B.zip",
+      "same_B_T": 119,
+      "not_git_paths": []
+    },
+    {
+      "archive": "evidence/risk-20261009/sources-B.zip",
+      "same_B_T": 66,
+      "not_git_paths": []
+    },
+    {
+      "archive": "evidence/scenarios-20261009/sources-B.zip",
+      "same_B_T": 81,
+      "not_git_paths": []
+    },
+    {
+      "archive": "evidence/strategies-20261009/sources-B.zip",
+      "same_B_T": 98,
+      "not_git_paths": []
+    },
+    {
+      "archive": "evidence/trades-20261009/sources-B.zip",
+      "same_B_T": 183,
+      "not_git_paths": []
+    }
+  ],
+  "result": "PASS",
+  "limits": "Сверка Git-деревьев и документарных источников; runtime NOT_RUN."
+}

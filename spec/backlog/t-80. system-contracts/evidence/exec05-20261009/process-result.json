@@ -1,0 +1,66 @@
+{
+  "VAL-PROCESS-PATHS": "PASS",
+  "VAL-PROCESS-PACKAGE": "PASS",
+  "base": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+  "links_checked": 133,
+  "files": 23,
+  "cases": [
+    {
+      "case": "full-none",
+      "expected": "существующие ID/ревизии + task-local fallback; short один task.md",
+      "result": "PASS"
+    },
+    {
+      "case": "full-partial",
+      "expected": "существующие ID/ревизии + task-local fallback; short один task.md",
+      "result": "PASS"
+    },
+    {
+      "case": "full-full",
+      "expected": "существующие ID/ревизии + task-local fallback; short один task.md",
+      "result": "PASS"
+    },
+    {
+      "case": "short-none",
+      "expected": "существующие ID/ревизии + task-local fallback; short один task.md",
+      "result": "PASS"
+    },
+    {
+      "case": "short-partial",
+      "expected": "существующие ID/ревизии + task-local fallback; short один task.md",
+      "result": "PASS"
+    },
+    {
+      "case": "short-full",
+      "expected": "существующие ID/ревизии + task-local fallback; short один task.md",
+      "result": "PASS"
+    },
+    {
+      "case": "revision-changed",
+      "expected": "PENDING только затронутой проверки, сохранён старый текст",
+      "result": "PASS"
+    },
+    {
+      "case": "partial-package",
+      "expected": "не ACTIVE",
+      "result": "PASS"
+    },
+    {
+      "case": "marker-only",
+      "expected": "не ACTIVE",
+      "result": "PASS"
+    },
+    {
+      "case": "full-before-status",
+      "expected": "восстановить факт по полному пакету, не повторять",
+      "result": "PASS"
+    },
+    {
+      "case": "revoked-method",
+      "expected": "восстановить предпосылку до доменов",
+      "result": "PASS"
+    }
+  ],
+  "author_walkthrough": "process-cases.md",
+  "limits": "Файловые примеры/static документации; не runtime/e2e и не фактический PROCESS_ACTIVE. Публикация требует разрешения и проверки актуальной базы."
+}

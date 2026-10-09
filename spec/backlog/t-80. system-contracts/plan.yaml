@@ -1,0 +1,680 @@
+# Пути без префикса spec/, .claude/, .agents/ относятся к каталогу T-80,
+# кроме явно названных корневых AGENTS.md и CLAUDE.md. rNN — свободная редакция при исполнении.
+plan:
+  name: "Постоянная спецификация системы и миграция REQ/AC/CON"
+  task_id: t-80
+  status: "ГОТОВО К РЕАЛИЗАЦИИ"
+  revision: 3
+  based_on: "verification.md#SPEC-001"
+  procedure: migration_flow.md
+  execution:
+    auto_advance: >-
+      После успешного checkpoint автоматически начинать следующий разрешённый этап и выполнять
+      его в той же рабочей сессии. Промежуточный отчёт отправлять без завершения работы и без
+      ожидания команды «продолжай». Продолжать через ST-FINAL, ST-TRANSFER и 06 до завершения
+      задачи в утверждённом scope. Остановка — только по запросу пользователя, при завершении
+      задачи либо реальном blocker без доступной независимой работы. Не обходить обязательные
+      проверки и отдельные разрешения Git/внешних действий. Правило относится только к T-80.
+    workspace_override: >-
+      REQ-010a: по прямому запросу пользователя накопленный пакет переносится сейчас в основной
+      checkout; дальнейшие документы ведутся там. Worktree сохраняет B и резервную копию.
+      ST-TRANSFER после ST-FINAL проверяет итоговый пакет на месте без повторного наложения
+      старых файлов. Досрочный перенос не завершает доменные tasks и не публикует нормы.
+    order: >-
+      Фазы соответствуют stage_id процедуры, включая отдельный ST-TRANSFER в конце. Выполнять по порядку; после identity при адресном
+      blocker допустим следующий независимый домен по migration_flow §2. Report-metrics — второй пилот.
+      Это порядок работы одного исполнителя, не разрешение параллельным писателям документов миграции.
+    source: >-
+      На task-1.1 установить и записать точный источник/целевой ref master, B и migration-worktree.
+      Не назначать B текущим HEAD планирования. До ST-FINAL код исследуется на B; процесс после
+      активации берётся из P с последующими относящимися изменениями действующих инструкций.
+    domain_boundaries: >-
+      Границы и ориентиры доменов принадлежат migration_flow §2. Междоменная ссылка до готовности
+      соседа адресует точный источник B; его обязанность остаётся открытой до итогового покрытия.
+      Порядок доменов не требует завершения функциональных backlog-задач. Новый домен получает
+      отдельный stage/phase/task и validation перед ST-FINAL; это техническое уточнение прежнего scope.
+    evidence: >-
+      Команды, результаты, доступные тексты проверенного состояния и ограничения записывать в status.
+      Каждый validation ID имеет одного владельца. Общий check_profile дополняет локальный check,
+      а не является отдельным повторяемым suite. Вклад task в AC не означает PASS всего AC;
+      нужны все применимые проверки его области и итоговая актуальность на T.
+    checks_environment: >-
+      Static-анализ разрешённых файлов, локальные файловые fixtures и изолированные Git refs
+      с доступными объектами/историей. Не создавать fixture-коммиты без отдельной авторизации.
+      Использовать адресные Python/Git-команды, сохраняя воспроизводимый сценарий и заранее
+      заданный oracle в evidence; новый универсальный сервис/генератор не требуется.
+      Запуски доменных runtime-тестов не являются приёмкой документарной миграции.
+    completion: >-
+      ST-TRANSFER выполняется последним после завершения ST-FINAL и локальных проверок. После передачи
+      повторить затронутые проверки в основном checkout; затем выполнить 06, штатный knowledge/backlog
+      и итоговую сверку записи результата. COMPLETE подготовки относится к проверенному T; пакет —
+      READY_FOR_INTEGRATION. Финальное включение контрактов исполняется отдельно по migration_flow §5.
+      Движение master возвращает только затронутую сверку/проверки, сохраняя прежнее evidence.
+  prerequisites:
+    AUTH-PROCESS-GIT: >-
+      Отдельное явное разрешение пользователя на конкретные Git-действия ранней поставки после
+      предъявления проверенного пакета task-2.2. Утверждение этого плана не является разрешением
+      на commit/push; разрешение на commit не разрешает push. До него task-2.3 ожидает,
+      пакет остаётся READY_FOR_ROLLOUT, доменные задачи не начинаются.
+  check_profiles:
+    domain: >-
+      По доступному B (при переоткрытии — фиксированному T) сверить инвентаризацию входов/режимов
+      с достижимыми callers/DI, эффектами, ошибками и recovery. Проверить отбор, REQ/AC/CON,
+      ограничения, GAP, будущие дельты, двунаправленное покрытие, версии источников, адреса/ID
+      и междоменных владельцев. Для CODE_ONLY подтвердить поиск spec; отсутствие нормы обосновать.
+      PASS только при отсутствии существенного неразобранного поведения в назначенной области,
+      доступном тексте результата и честных пределах evidence; переданный соседу пункт не закрывается
+      одной ссылкой. Доменный checkpoint подтверждает подготовку на срезе, а не публикацию нормы.
+  work_profiles:
+    domain: >-
+      Выполнить единицы MIG по migration_flow §3–4: инвентаризировать область, исследовать код,
+      сопоставить выполненную spec и будущие дельты, сформировать контракт/ограничения, карту и GAP.
+      Проверить результат локальной validation. Переиспользовать прежние IDs и сохранять основания.
+      При отсутствии самостоятельной нормы оставить обоснованный результат разбора вместо rNN.
+      Обновить доменный раздел status и checkpoint фазы; существенное влияние T переоткрывает
+      прежнюю единицу/validation, а не создаёт фиктивно новый первоначальный анализ.
+  validation:
+    VAL-ISOLATION:
+      level: task
+      ac_coverage: [AC-HAPPY-006]
+      check: >-
+        Проверить фактические ref/B, отдельные branch/worktree, закреплённые доступные исходники,
+        чистоту runtime относительно B и явный список перенесённых инструкций. Зафиксировать
+        исходный WIP и проверить его сохранность; секреты не копировать. PASS при доказанной изоляции.
+    VAL-COMMON:
+      level: task
+      ac_coverage: [AC-HAPPY-001, AC-HAPPY-003, AC-HAPPY-010, AC-EDGE-001, AC-EDGE-007]
+      check: >-
+        Static-сверка исходной карты всего сервиса с разрешённым деревом B и точками запуска;
+        методика, шаблоны, общий кандидат и формат evidence согласованы с migration_flow.
+        Проверить реальные источники общих норм либо основание их отсутствия, 21 stage_id,
+        владельцев и порядок без циклического ожидания готовых соседних контрактов.
+        Это начальное покрытие; итоговый AC-HAPPY-001 остаётся до VAL-FINAL-COVERAGE.
+    VAL-MODEL-RECOVERY:
+      level: phase
+      requires: [task-1.1, task-1.2]
+      ac_coverage: [AC-EDGE-001, AC-EDGE-002, AC-EDGE-003, AC-EDGE-005, AC-EDGE-006, AC-ERR-003, AC-HAPPY-006, AC-HAPPY-009, AC-HAPPY-010]
+      check: >-
+        Выполнить файловые сценарии migration_flow §7: все переходы MIG, GAP и запись evidence,
+        утрата текста/исходника, WIP и движение исходного ref, классификация трёх слоёв,
+        альтернативные входы, split/merge/коллизии, GAP resolve/revert и изменение оракула.
+        Сверить полученные документы/IDs/state с заранее заданными ожиданиями; отсутствие нормы,
+        неизвестность и отсутствие подтверждения не превращаются в PASS. Сохранить fixtures/команды.
+    VAL-PROCESS-PATHS:
+      level: task
+      ac_coverage: [AC-HAPPY-004, AC-EDGE-007, AC-EDGE-008, AC-EDGE-009]
+      check: >-
+        Static и выполненный проход примеров через AGENTS/memory/full 00–07/short/review/skill-builder.
+        Проверить отсутствие, частичность и наличие контракта, несколько доменов, сохраняемый AC,
+        смену ревизии между постановкой и завершением, старую ветку/непрерывавшуюся сессию,
+        рефакторинг и новый домен. PASS при достижении одной методики без T-80, фиктивных ссылок,
+        потери проверок или новых gates; кандидат инструкции не меняет права проверяющего.
+    VAL-PROCESS-PACKAGE:
+      level: task
+      ac_coverage: [AC-HAPPY-005, AC-ERR-001, AC-EDGE-010]
+      check: >-
+        На точной актуальной базе master проверить полный ранний пакет из migration_flow §2,
+        process_release_id и доступную проверенную версию. В дельте только процесс/карта,
+        без новых доменных кандидатов и досрочного снятия владельцев; опубликованное сохранено.
+        Смоделировать частичный пакет/один маркер, полный пакет до записи status и отмену методики.
+        PASS означает READY_FOR_ROLLOUT; фактический AC-HAPPY-005 ждёт VAL-PROCESS-ACTIVE.
+    VAL-GIT-SAFETY:
+      level: task
+      ac_coverage: [AC-ERR-001, AC-EDGE-010, AC-EDGE-011]
+      check: >-
+        Проверить выбранный способ защищённого обновления ref на изолированных refs и доступных
+        Git-объектах: движение базы между чтением и записью, включение целого многокоммитного пакета,
+        отказ устаревшего ожидания, восстановление поставки до записи status и более новая редакция.
+        Проверить отличия локального/remote ref и сохранность обслуживаемого worktree/WIP.
+        PASS требует реально выполненного отказа stale update, а не одного чтения HEAD.
+        Если нужен согласованный интервал без изменений master, зафиксировать его границы перед
+        разрешённой поставкой; без подходящего механизма/условий не объявлять пакет активным.
+        Результат применим к итоговой поставке при неизменном механизме; иначе повторить адресно.
+    VAL-PROCESS-ACTIVE:
+      level: task
+      ac_coverage: [AC-HAPPY-005]
+      check: >-
+        По фактическому выбранному master/ref проверить полный состав ранней поставки, её P,
+        process_release_id и доступность методики через входы опубликованного процесса.
+        Записать evidence после действия либо восстановить состоявшийся факт при отставшем status.
+        B и runtime остаются прежними; только этот PASS подтверждает PROCESS_ACTIVE.
+    VAL-DOMAIN-IDENTITY:
+      level: task
+      check_profile: domain
+      ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-EDGE-007", "AC-HAPPY-009"]
+      check: "Пилот: account/robot ownership, OrderId и source-scoped ExecId, live/recovery без OrderId; частичная замена T-63 в T-74, будущий T-75 и независимые входы."
+    VAL-DOMAIN-REPORTS:
+      level: task
+      check_profile: domain
+      ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-EDGE-007", "AC-HAPPY-009"]
+      check: "Второй пилот: точные числовые оракулы T-67, формулы/единицы, NULL/zero, provenance, публикация и потребители API/CSV/UI. Сверить смысл AC отдельно от ссылок на fixtures."
+    VAL-DOMAIN-REFERENCE:
+      level: task
+      check_profile: domain
+      ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-EDGE-007", "AC-HAPPY-009"]
+      check: "Проверить единицы/шаги/lot/multiplier, symbol/board, сессии и календарь; решения risk/valuation остаются у потребителей."
+    VAL-DOMAIN-MARKET-DATA:
+      level: task
+      check_profile: domain
+      ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-EDGE-007", "AC-HAPPY-009"]
+      check: "Проверить Finam Export/MOEX, collector/exporter, свечи, нумерацию, склейку и cache с альтернативными загрузчиками и календарными границами."
+    VAL-DOMAIN-TRANSPORT:
+      level: task
+      check_profile: domain
+      ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-EDGE-007", "AC-HAPPY-009"]
+      check: "Проверить соединения, поколения, reconnect/backpressure, lifecycle и realtime price provider; транспортное событие не обещает freshness счёта или торговый допуск."
+    VAL-DOMAIN-EVENTS:
+      level: task
+      check_profile: domain
+      ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-EDGE-007", "AC-HAPPY-009"]
+      check: "Проверить маршрутизацию, FIFO в установленных пределах, владельцев ошибок, cancellation/shutdown и поздние события у потребителей."
+    VAL-DOMAIN-ORDERS:
+      level: task
+      check_profile: domain
+      ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-EDGE-007", "AC-HAPPY-009"]
+      check: "Проверить входы placement, неизвестный исход/ошибку persistence, order-state/recovery и decimal quantities; attempts/resolver описывать только в фактической реализации."
+    VAL-DOMAIN-TRADES:
+      level: task
+      check_profile: domain
+      ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-EDGE-007", "AC-HAPPY-009"]
+      check: "Проверить intake/attribution, dedup/replay, агрегаты, PnL/commissions и sizing; отказ между сохранением Trade и применением агрегатов ограничивает вывод об атомарности."
+    VAL-DOMAIN-RECONCILIATION:
+      level: task
+      check_profile: domain
+      ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-EDGE-007", "AC-HAPPY-009"]
+      check: "Проверить frames/reducer, catch-up/freshness, coverage/watermarks, фактическую net-сверку и protections; order/fill, net и PnL не подменяют друг друга."
+    VAL-DOMAIN-POSITIONS:
+      level: task
+      check_profile: domain
+      ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-EDGE-007", "AC-HAPPY-009"]
+      check: "Проверить transitions, pending/terminal cleanup, held/recovery, deadline close и book/store coherence; sizing и placement имеют собственных владельцев."
+    VAL-DOMAIN-RISK:
+      level: task
+      check_profile: domain
+      ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-EDGE-007", "AC-HAPPY-009"]
+      check: "Проверить policy/valuation/margin, freshness, admission и reservation accounting; гарантии будущих T-36/T-59/T-72 не выводятся из названий интерфейсов."
+    VAL-DOMAIN-ROBOT-LIFECYCLE:
+      level: task
+      check_profile: domain
+      ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-EDGE-007", "AC-HAPPY-009"]
+      check: "Проверить DI, leases/startup retry, desired/observed state, config apply/missing и управляющий API, включая отказ после частичного старта и Stop."
+    VAL-DOMAIN-LIVE-STRATEGIES:
+      level: task
+      check_profile: domain
+      ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-EDGE-007", "AC-HAPPY-009"]
+      check: "Проверить Engine/WarmUp, обработку свечей/сигналов, временные окна и состояние стратегий; различать архивную WarmUp T-41 и текущую transport T-41."
+    VAL-DOMAIN-ANALYTICS:
+      level: task
+      check_profile: domain
+      ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-EDGE-007", "AC-HAPPY-009"]
+      check: "Проверить SMA/momentum, dividend parser/planner и общие индикаторы; отличать математический расчёт от решения стратегии и метрик отчёта."
+    VAL-DOMAIN-OFFLINE:
+      level: task
+      check_profile: domain
+      ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-EDGE-007", "AC-HAPPY-009"]
+      check: "Проверить direct/managed execution, конфигурацию, offline strategies, сделки симуляции и lifecycle; отчётные метрики и массовый перебор остаются у своих владельцев."
+    VAL-DOMAIN-SCENARIOS:
+      level: task
+      check_profile: domain
+      ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-EDGE-007", "AC-HAPPY-009"]
+      check: "Проверить combinator/variator, labels/config, feature importance и команды сравнения; failure/cancel отдельного запуска и значимые исследовательские входы."
+    VAL-DOMAIN-INTERFACES:
+      level: task
+      check_profile: domain
+      ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-EDGE-007", "AC-HAPPY-009"]
+      check: "Проверить навигацию, запросы/фильтры, управление executions, форматы и альтернативные команды; отчётность и robot control ссылаются на семантических владельцев."
+    VAL-DOMAIN-OBSERVABILITY:
+      level: task
+      check_profile: domain
+      ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-EDGE-007", "AC-HAPPY-009"]
+      check: "Проверить logging, health/readiness, labels/dashboards и freshness сигналов; метрика не становится владельцем торгового gate, эксплуатационный runbook остаётся отдельно."
+    VAL-RECONCILE:
+      level: task
+      ac_coverage: [AC-HAPPY-007, AC-ERR-002, AC-EDGE-006, AC-EDGE-009, AC-EDGE-010]
+      check: >-
+        На каждом фиксированном L..T сопоставить полный rev-list --reverse --topo-order,
+        merge-родителей/результаты и итоговое дерево. При непредковом L учитывать также T..L.
+        Проследить потребителей, закрыть влияния каждого SHA во всех доменах и проверить
+        обоснования отсутствия итогового эффекта. Учесть P и B..P, не объявлять просмотр ACCOUNTED.
+        Выполнить изолированные сценарии §7: merge resolution, add/change/revert, пустой диапазон,
+        code-only/spec-only, новая/удалённая область, частичный учёт двух доменов и смена master
+        во время прохода. Использовать существующие объекты истории; явно описать пределы модели.
+        PASS только после проверенного полного списка и конечного дерева, затем продвинуть L.
+    VAL-PACKAGE:
+      level: task
+      ac_coverage: [AC-HAPPY-003, AC-HAPPY-008, AC-EDGE-005, AC-EDGE-010, AC-EDGE-011]
+      check: >-
+        Сопоставить L/кандидат/T для каждого изменяемого документа; подготовленный явный пакет
+        поверх T сохраняет чужие публикации, изменения после P, исходные spec и будущие дельты.
+        Проверить свободные адреса/редакции, integration_id, code_source_sha, владельцев,
+        отсутствие runtime/build/dependency/config/test-oracle дельты и доступность всего пакета.
+        Сверить выбранную процедуру интеграции/восстановления с VAL-GIT-SAFETY, повторив только
+        изменившиеся механизмы. Фактическая итоговая интеграция не требуется для PASS подготовки.
+    VAL-FINAL-COVERAGE:
+      level: final
+      requires: [VAL-RECONCILE, VAL-PACKAGE]
+      ac_coverage: [AC-HAPPY-001, AC-HAPPY-002, AC-HAPPY-003, AC-EDGE-001, AC-EDGE-002, AC-EDGE-003, AC-EDGE-004, AC-EDGE-005, AC-EDGE-006, AC-EDGE-007]
+      check: >-
+        Итоговая двунаправленная сверка всего сервиса на T с картой/контрактами/GAP и всеми
+        локальными доменными validations, включая вновь найденные домены. Проверить реальные
+        междоменные связи и результат переданных обязанностей; не ограничиваться перечнем REQ/diff.
+        Подтвердить актуальность каждого локального evidence; зависимые проверки повторить
+        только при изменении значимых входов. Неразобранное существенное поведение блокирует PASS.
+    VAL-FINAL-PROCESS:
+      level: final
+      requires: [VAL-PROCESS-ACTIVE, VAL-PACKAGE]
+      ac_coverage: [AC-HAPPY-004, AC-HAPPY-005, AC-EDGE-007, AC-EDGE-008, AC-EDGE-009, AC-ERR-001]
+      check: >-
+        Сверить действующий ранний процесс и итоговый пакет с покрытием VAL-PROCESS-PATHS:
+        публикация контрактов/замена указателей не разорвала full/short/review/skill-builder,
+        переходный fallback остаётся для нового/непокрытого домена, методика после P сохранена.
+        Повторить затронутые проходы по итоговым опубликованным адресам в изолированной копии
+        кандидата. Сохранить независимость 03, права и границу применения непубликованного текста.
+    VAL-FINAL-STATE:
+      level: final
+      requires: [VAL-FINAL-COVERAGE, VAL-FINAL-PROCESS, VAL-MODEL-RECOVERY, VAL-GIT-SAFETY]
+      ac_coverage: [AC-HAPPY-006, AC-HAPPY-007, AC-HAPPY-008, AC-HAPPY-009, AC-HAPPY-010, AC-ERR-002, AC-ERR-003, AC-EDGE-010, AC-EDGE-011]
+      check: >-
+        Проверить доступность B/P/L/T и проверенного пакета, учёт SHA, все закрываемые stages/units,
+        ссылки checkpoints/evidence, ограничения и next_action. Сопоставить фактические artifacts
+        и обзор status с моделями восстановления/завершения без финального коммита.
+        Проверить все обязательные AC и отсутствие скрытых FAIL/PENDING/SKIP.
+        После успешного 06 выполнить knowledge/backlog, проверить согласованность завершающей
+        записи status и final-verification; COMPLETE означает только проверенную подготовку на T,
+        READY_FOR_INTEGRATION не подменяет INTEGRATED. Зафиксировать границу актуальности.
+    VAL-STAGE-TRANSFER:
+      level: phase
+      ac_coverage: [AC-HAPPY-003, AC-HAPPY-008, AC-EDGE-005, AC-EDGE-010, AC-EDGE-011]
+      check: >-
+        Сверить полный состав результата T-80 с исходным scope и сохранённым baseline, включая
+        untracked artifacts и изменения управляющих инструкций. Применить REQ-010a: накопленная работа уже перенесена;
+        сохранить исходный WIP, разрешить пересечения по содержанию и проверить полный пакет
+        на месте в основном checkout. Старую копию worktree повторно не накладывать.
+        PASS только при совпадении пакета с проверенным снимком и успешных затронутых
+        проверках. Не создавать commit, не менять ref и не объявлять нормативную интеграцию.
+  phases:
+    - id: phase-1
+      stage_id: ST-COMMON
+      name: "Общая модель и воспроизводимые основания"
+      tasks:
+        - id: task-1.1
+          name: "Изолировать B и исходные источники миграции"
+          artifact: [status.md, migration-map.md, "отдельная migration-ветка/worktree и доступные копии по явному списку"]
+          depends_on: []
+          skills_to_load: [core/task-analysis, core/code-style, core/skeleton]
+          work: >-
+            Установить точный master/ref и сохранить WIP baseline, создать отдельный worktree/ветку
+            от B, закрепить доступность B. Перенести согласованные инструкции T-80 по списку
+            с происхождением; собрать разрешённые источники карты без импорта runtime WIP.
+          ac_coverage: [AC-HAPPY-006, AC-ERR-003]
+          validation: [VAL-ISOLATION]
+        - id: task-1.2
+          name: "Подготовить карту всего сервиса, common и общую методику"
+          artifact: [spec/contracts/README.md, spec/contracts/maintenance.md, spec/contracts/common/rNN.md, migration-map.md, requirements_discrepancies.md, status.md]
+          depends_on: [task-1.1]
+          skills_to_load: [core/task-analysis, core/testing]
+          work: >-
+            Инвентаризировать домены B до извлечения норм, назначить владельцев/потребителей;
+            исследовать общие обязательства либо обосновать их отсутствие. Подготовить шаблоны,
+            методику, переходный режим и содержание раннего пакета по migration_flow §1–2.
+            Сохранить обзор всех этапов, схемы единиц и конкретные fixtures восстановления.
+          ac_coverage: [AC-HAPPY-001, AC-HAPPY-003, AC-HAPPY-009, AC-HAPPY-010, AC-EDGE-001, AC-EDGE-002, AC-EDGE-003, AC-EDGE-005, AC-EDGE-006, AC-EDGE-007, AC-ERR-003]
+          validation: [VAL-COMMON]
+      validation: [VAL-MODEL-RECOVERY]
+    - id: phase-2
+      stage_id: ST-PROCESS
+      name: "Подготовка и раннее внедрение процесса"
+      tasks:
+        - id: task-2.1
+          name: "Встроить общую методику во все применимые входы"
+          artifact: [spec/contracts/README.md, spec/contracts/maintenance.md, .claude/promts/task_flow.md, .claude/promts/short-task-flow.md, ".claude/promts/00–07", AGENTS.md, CLAUDE.md, .agents/skills/spec-code-review/SKILL.md, .agents/skills/upcoming-backlog/SKILL.md, .claude/skills/core/task-analysis.md, .claude/skills/core/git-commit.md, .claude/promts/skill-builder/sb-domain.md, .claude/promts/skill-builder/sb-update.md, ".claude/skills/domain/ — затронутые указатели", ".claude/memory/ — перечень migration_flow §2"]
+          depends_on: [task-1.2]
+          requires: [VAL-MODEL-RECOVERY]
+          skills_to_load: [core/task-analysis, core/testing, .agents/skills/spec-code-review/SKILL.md, .agents/skills/upcoming-backlog/SKILL.md]
+          work: >-
+            Подготовить согласованные правки владельцев процесса по таблице ST-PROCESS,
+            не публикуя доменные кандидаты. Проверить обычные задачи и прямые входы на fixtures;
+            сохранить полезные domain skills/memory и прежних владельцев неперенесённых норм.
+          ac_coverage: [AC-HAPPY-004, AC-EDGE-007, AC-EDGE-008, AC-EDGE-009]
+          validation: [VAL-PROCESS-PATHS]
+        - id: task-2.2
+          name: "Собрать проверенный ранний пакет на актуальной базе master"
+          artifact: ["доступная дельта процесса поверх точного master", spec/contracts/README.md, spec/contracts/maintenance.md, status.md]
+          depends_on: [task-2.1]
+          skills_to_load: [core/testing, core/git-commit]
+          work: >-
+            Выбрать process_release_id, точный состав и способ защищённого включения; проверить
+            совместимость с текущими инструкциями/master и изоляцию WIP. Подготовить пакет целиком,
+            в том числе разделение будущих коммитов по task-N.M, и evidence его готовности.
+            Предъявить результат для отдельного разрешения Git-действий; до ответа сохранить пакет.
+          ac_coverage: [AC-HAPPY-005, AC-ERR-001, AC-EDGE-010, AC-EDGE-011]
+          validation: [VAL-PROCESS-PACKAGE, VAL-GIT-SAFETY]
+        - id: task-2.3
+          name: "Включить отдельно разрешённый ранний пакет и подтвердить P"
+          artifact: ["разрешённая ранняя поставка в выбранный master/ref", status.md]
+          depends_on: [task-2.2]
+          requires: [AUTH-PROCESS-GIT, VAL-PROCESS-PACKAGE, VAL-GIT-SAFETY]
+          skills_to_load: [core/git-commit, core/changelog]
+          work: >-
+            После отдельной авторизации проверить базу и сохранённый пакет, выполнить только
+            разрешённые действия. При движении master вернуться к task-2.2; при прерывании
+            сначала восстановить факт поставки. Подтвердить PROCESS_ACTIVE, записать P/evidence,
+            применить методику из P в migration-worktree без изменения исходного кода B.
+          ac_coverage: [AC-HAPPY-005, AC-ERR-001]
+          validation: [VAL-PROCESS-ACTIVE]
+      validation: []
+    - id: phase-3
+      stage_id: ST-IDENTITY
+      domain_id: identity
+      name: "Идентификация и изоляция"
+      tasks:
+        - id: task-3.1
+          name: "Исследовать identity и подготовить проверенный контракт"
+          work_profile: domain
+          artifact: ["spec/contracts/identity/rNN.md", spec/contracts/README.md, migration-map.md, requirements_discrepancies.md, status.md]
+          depends_on: ["task-2.3"]
+          requires: ["VAL-PROCESS-ACTIVE"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/order-management", "domain/trading-executor", "domain/trading-position", "domain/store"]
+          ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-EDGE-007", "AC-HAPPY-009"]
+          validation: [VAL-DOMAIN-IDENTITY]
+      validation: []
+    - id: phase-4
+      stage_id: ST-REPORTS
+      domain_id: report-metrics
+      name: "Метрики отчётов TradingSystem"
+      tasks:
+        - id: task-4.1
+          name: "Исследовать report-metrics и подготовить проверенный контракт"
+          work_profile: domain
+          artifact: ["spec/contracts/report-metrics/rNN.md", spec/contracts/README.md, migration-map.md, requirements_discrepancies.md, status.md]
+          depends_on: ["task-3.1"]
+          requires: ["VAL-PROCESS-ACTIVE", "VAL-DOMAIN-IDENTITY"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/reports", "domain/store", ".claude/skills/trading_system_backtest.md"]
+          ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-EDGE-007", "AC-HAPPY-009"]
+          validation: [VAL-DOMAIN-REPORTS]
+      validation: []
+    - id: phase-5
+      stage_id: ST-REFERENCE
+      domain_id: reference-data
+      name: "Инструменты и календарь"
+      tasks:
+        - id: task-5.1
+          name: "Исследовать reference-data и подготовить проверенный контракт"
+          work_profile: domain
+          artifact: ["spec/contracts/reference-data/rNN.md", spec/contracts/README.md, migration-map.md, requirements_discrepancies.md, status.md]
+          depends_on: ["task-3.1"]
+          requires: ["VAL-PROCESS-ACTIVE", "VAL-DOMAIN-IDENTITY"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/store", "domain/moex"]
+          ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-EDGE-007", "AC-HAPPY-009"]
+          validation: [VAL-DOMAIN-REFERENCE]
+      validation: []
+    - id: phase-6
+      stage_id: ST-MARKET-DATA
+      domain_id: market-data
+      name: "Исторические цены и свечи"
+      tasks:
+        - id: task-6.1
+          name: "Исследовать market-data и подготовить проверенный контракт"
+          work_profile: domain
+          artifact: ["spec/contracts/market-data/rNN.md", spec/contracts/README.md, migration-map.md, requirements_discrepancies.md, status.md]
+          depends_on: ["task-3.1"]
+          requires: ["VAL-PROCESS-ACTIVE", "VAL-DOMAIN-IDENTITY"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/finam", "domain/moex", "domain/store"]
+          ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-EDGE-007", "AC-HAPPY-009"]
+          validation: [VAL-DOMAIN-MARKET-DATA]
+      validation: []
+    - id: phase-7
+      stage_id: ST-TRANSPORT
+      domain_id: broker-transport
+      name: "Транспорт брокера"
+      tasks:
+        - id: task-7.1
+          name: "Исследовать broker-transport и подготовить проверенный контракт"
+          work_profile: domain
+          artifact: ["spec/contracts/broker-transport/rNN.md", spec/contracts/README.md, migration-map.md, requirements_discrepancies.md, status.md]
+          depends_on: ["task-3.1"]
+          requires: ["VAL-PROCESS-ACTIVE", "VAL-DOMAIN-IDENTITY"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/finam-grpc-client", "domain/price-provider"]
+          ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-EDGE-007", "AC-HAPPY-009"]
+          validation: [VAL-DOMAIN-TRANSPORT]
+      validation: []
+    - id: phase-8
+      stage_id: ST-EVENTS
+      domain_id: event-delivery
+      name: "Внутренняя доставка событий"
+      tasks:
+        - id: task-8.1
+          name: "Исследовать event-delivery и подготовить проверенный контракт"
+          work_profile: domain
+          artifact: ["spec/contracts/event-delivery/rNN.md", spec/contracts/README.md, migration-map.md, requirements_discrepancies.md, status.md]
+          depends_on: ["task-3.1"]
+          requires: ["VAL-PROCESS-ACTIVE", "VAL-DOMAIN-IDENTITY"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/async-bus"]
+          ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-EDGE-007", "AC-HAPPY-009"]
+          validation: [VAL-DOMAIN-EVENTS]
+      validation: []
+    - id: phase-9
+      stage_id: ST-ORDERS
+      domain_id: order-management
+      name: "Заявки и размещение"
+      tasks:
+        - id: task-9.1
+          name: "Исследовать order-management и подготовить проверенный контракт"
+          work_profile: domain
+          artifact: ["spec/contracts/order-management/rNN.md", spec/contracts/README.md, migration-map.md, requirements_discrepancies.md, status.md]
+          depends_on: ["task-3.1"]
+          requires: ["VAL-PROCESS-ACTIVE", "VAL-DOMAIN-IDENTITY"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/order-management", "domain/trading-executor", "domain/trading-position", "domain/store"]
+          ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-EDGE-007", "AC-HAPPY-009"]
+          validation: [VAL-DOMAIN-ORDERS]
+      validation: []
+    - id: phase-10
+      stage_id: ST-TRADES
+      domain_id: trade-accounting
+      name: "Сделки и применение фактов"
+      tasks:
+        - id: task-10.1
+          name: "Исследовать trade-accounting и подготовить проверенный контракт"
+          work_profile: domain
+          artifact: ["spec/contracts/trade-accounting/rNN.md", spec/contracts/README.md, migration-map.md, requirements_discrepancies.md, status.md]
+          depends_on: ["task-3.1"]
+          requires: ["VAL-PROCESS-ACTIVE", "VAL-DOMAIN-IDENTITY"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/trading-position", "domain/store"]
+          ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-EDGE-007", "AC-HAPPY-009"]
+          validation: [VAL-DOMAIN-TRADES]
+      validation: []
+    - id: phase-11
+      stage_id: ST-RECONCILIATION
+      domain_id: account-reconciliation
+      name: "Состояние и сверка счёта"
+      tasks:
+        - id: task-11.1
+          name: "Исследовать account-reconciliation и подготовить проверенный контракт"
+          work_profile: domain
+          artifact: ["spec/contracts/account-reconciliation/rNN.md", spec/contracts/README.md, migration-map.md, requirements_discrepancies.md, status.md]
+          depends_on: ["task-3.1"]
+          requires: ["VAL-PROCESS-ACTIVE", "VAL-DOMAIN-IDENTITY"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/order-management", "domain/trading-position", "domain/finam-grpc-client", "domain/store"]
+          ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-EDGE-007", "AC-HAPPY-009"]
+          validation: [VAL-DOMAIN-RECONCILIATION]
+      validation: []
+    - id: phase-12
+      stage_id: ST-POSITIONS
+      domain_id: position-lifecycle
+      name: "Жизненный цикл позиций"
+      tasks:
+        - id: task-12.1
+          name: "Исследовать position-lifecycle и подготовить проверенный контракт"
+          work_profile: domain
+          artifact: ["spec/contracts/position-lifecycle/rNN.md", spec/contracts/README.md, migration-map.md, requirements_discrepancies.md, status.md]
+          depends_on: ["task-3.1"]
+          requires: ["VAL-PROCESS-ACTIVE", "VAL-DOMAIN-IDENTITY"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/trading-position", "domain/trading-executor", "domain/store"]
+          ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-EDGE-007", "AC-HAPPY-009"]
+          validation: [VAL-DOMAIN-POSITIONS]
+      validation: []
+    - id: phase-13
+      stage_id: ST-RISK
+      domain_id: risk-admission
+      name: "Риск и резервирование"
+      tasks:
+        - id: task-13.1
+          name: "Исследовать risk-admission и подготовить проверенный контракт"
+          work_profile: domain
+          artifact: ["spec/contracts/risk-admission/rNN.md", spec/contracts/README.md, migration-map.md, requirements_discrepancies.md, status.md]
+          depends_on: ["task-3.1"]
+          requires: ["VAL-PROCESS-ACTIVE", "VAL-DOMAIN-IDENTITY"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/risk-manager", "domain/store"]
+          ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-EDGE-007", "AC-HAPPY-009"]
+          validation: [VAL-DOMAIN-RISK]
+      validation: []
+    - id: phase-14
+      stage_id: ST-ROBOT-LIFECYCLE
+      domain_id: robot-lifecycle
+      name: "Сборка и управление роботами"
+      tasks:
+        - id: task-14.1
+          name: "Исследовать robot-lifecycle и подготовить проверенный контракт"
+          work_profile: domain
+          artifact: ["spec/contracts/robot-lifecycle/rNN.md", spec/contracts/README.md, migration-map.md, requirements_discrepancies.md, status.md]
+          depends_on: ["task-3.1"]
+          requires: ["VAL-PROCESS-ACTIVE", "VAL-DOMAIN-IDENTITY"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/robot-supervisor", "domain/store"]
+          ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-EDGE-007", "AC-HAPPY-009"]
+          validation: [VAL-DOMAIN-ROBOT-LIFECYCLE]
+      validation: []
+    - id: phase-15
+      stage_id: ST-LIVE-STRATEGIES
+      domain_id: live-strategies
+      name: "Стратегии торгового робота"
+      tasks:
+        - id: task-15.1
+          name: "Исследовать live-strategies и подготовить проверенный контракт"
+          work_profile: domain
+          artifact: ["spec/contracts/live-strategies/rNN.md", spec/contracts/README.md, migration-map.md, requirements_discrepancies.md, status.md]
+          depends_on: ["task-3.1"]
+          requires: ["VAL-PROCESS-ACTIVE", "VAL-DOMAIN-IDENTITY"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/trading-strategy", "domain/price-provider"]
+          ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-EDGE-007", "AC-HAPPY-009"]
+          validation: [VAL-DOMAIN-LIVE-STRATEGIES]
+      validation: []
+    - id: phase-16
+      stage_id: ST-ANALYTICS
+      domain_id: market-analytics
+      name: "Индикаторы и дивиденды"
+      tasks:
+        - id: task-16.1
+          name: "Исследовать market-analytics и подготовить проверенный контракт"
+          work_profile: domain
+          artifact: ["spec/contracts/market-analytics/rNN.md", spec/contracts/README.md, migration-map.md, requirements_discrepancies.md, status.md]
+          depends_on: ["task-3.1"]
+          requires: ["VAL-PROCESS-ACTIVE", "VAL-DOMAIN-IDENTITY"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/sma", "domain/momentum", "domain/dividends"]
+          ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-EDGE-007", "AC-HAPPY-009"]
+          validation: [VAL-DOMAIN-ANALYTICS]
+      validation: []
+    - id: phase-17
+      stage_id: ST-OFFLINE
+      domain_id: offline-trading
+      name: "TradingSystem и бектесты"
+      tasks:
+        - id: task-17.1
+          name: "Исследовать offline-trading и подготовить проверенный контракт"
+          work_profile: domain
+          artifact: ["spec/contracts/offline-trading/rNN.md", spec/contracts/README.md, migration-map.md, requirements_discrepancies.md, status.md]
+          depends_on: ["task-3.1"]
+          requires: ["VAL-PROCESS-ACTIVE", "VAL-DOMAIN-IDENTITY"]
+          skills_to_load: ["core/code-style", "core/testing", ".claude/skills/trading_system_backtest.md"]
+          ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-EDGE-007", "AC-HAPPY-009"]
+          validation: [VAL-DOMAIN-OFFLINE]
+      validation: []
+    - id: phase-18
+      stage_id: ST-SCENARIOS
+      domain_id: scenario-research
+      name: "Сценарии и эксперименты"
+      tasks:
+        - id: task-18.1
+          name: "Исследовать scenario-research и подготовить проверенный контракт"
+          work_profile: domain
+          artifact: ["spec/contracts/scenario-research/rNN.md", spec/contracts/README.md, migration-map.md, requirements_discrepancies.md, status.md]
+          depends_on: ["task-3.1"]
+          requires: ["VAL-PROCESS-ACTIVE", "VAL-DOMAIN-IDENTITY"]
+          skills_to_load: ["core/code-style", "core/testing", ".claude/skills/trading_system_backtest.md"]
+          ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-EDGE-007", "AC-HAPPY-009"]
+          validation: [VAL-DOMAIN-SCENARIOS]
+      validation: []
+    - id: phase-19
+      stage_id: ST-INTERFACES
+      domain_id: user-interfaces
+      name: "API, TUI и команды"
+      tasks:
+        - id: task-19.1
+          name: "Исследовать user-interfaces и подготовить проверенный контракт"
+          work_profile: domain
+          artifact: ["spec/contracts/user-interfaces/rNN.md", spec/contracts/README.md, migration-map.md, requirements_discrepancies.md, status.md]
+          depends_on: ["task-3.1"]
+          requires: ["VAL-PROCESS-ACTIVE", "VAL-DOMAIN-IDENTITY"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/console-app"]
+          ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-EDGE-007", "AC-HAPPY-009"]
+          validation: [VAL-DOMAIN-INTERFACES]
+      validation: []
+    - id: phase-20
+      stage_id: ST-OBSERVABILITY
+      domain_id: observability
+      name: "Диагностика и сигналы"
+      tasks:
+        - id: task-20.1
+          name: "Исследовать observability и подготовить проверенный контракт"
+          work_profile: domain
+          artifact: ["spec/contracts/observability/rNN.md", spec/contracts/README.md, migration-map.md, requirements_discrepancies.md, status.md]
+          depends_on: ["task-3.1"]
+          requires: ["VAL-PROCESS-ACTIVE", "VAL-DOMAIN-IDENTITY"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/robot-metrics", "domain/observability", "core/logger"]
+          ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-003", "AC-EDGE-004", "AC-EDGE-005", "AC-EDGE-007", "AC-HAPPY-009"]
+          validation: [VAL-DOMAIN-OBSERVABILITY]
+      validation: []
+    - id: phase-21
+      stage_id: ST-FINAL
+      name: "Полная сверка и итоговый пакет на T"
+      tasks:
+        - id: task-21.1
+          name: "Учесть весь диапазон B..T и итоговые пути сервиса"
+          artifact: [migration-map.md, requirements_discrepancies.md, status.md, "затронутые spec/contracts/<domain>/rNN.md"]
+          depends_on: ["task-3.1", "task-4.1", "task-5.1", "task-6.1", "task-7.1", "task-8.1", "task-9.1", "task-10.1", "task-11.1", "task-12.1", "task-13.1", "task-14.1", "task-15.1", "task-16.1", "task-17.1", "task-18.1", "task-19.1", "task-20.1"]
+          requires: [VAL-PROCESS-ACTIVE]
+          skills_to_load: [core/task-analysis, core/testing]
+          work: >-
+            Зафиксировать T и полные списки ADDED/REMOVED по migration_flow §5; разобрать коммиты,
+            включая P/B..P и merge-разрешения, итоговый diff и неизменившихся потребителей.
+            Адресно переоткрыть доменные задачи/common, добавлять обнаруженные домены до final.
+            Сохранять target_sha текущего прохода, обновить карту/контракты/GAP и их evidence;
+            только после всех влияний продвинуть last_reconciled_sha. Не создавать merge ради сверки.
+          ac_coverage: [AC-HAPPY-001, AC-HAPPY-007, AC-EDGE-004, AC-EDGE-006, AC-EDGE-007, AC-EDGE-009, AC-EDGE-010, AC-ERR-002]
+          validation: [VAL-RECONCILE]
+        - id: task-21.2
+          name: "Подготовить общую документарную поставку поверх T"
+          artifact: [spec/contracts/README.md, spec/contracts/maintenance.md, "spec/contracts/<domain>/rNN.md", migration-map.md, requirements_discrepancies.md, "затронутые нормативные указатели docs/skills/flow/memory", status.md]
+          depends_on: [task-21.1]
+          skills_to_load: [core/task-analysis, core/testing, .agents/skills/upcoming-backlog/SKILL.md]
+          work: >-
+            Сопоставить документы L/кандидат/T и сохранить чужие изменения. Согласовать общий индекс,
+            коллизии редакций/ID, карту передачи обязанностей и указатели вместо нормативных дублей
+            в docs/skills; исходные spec artifacts сохранить. Добавить integration_id/code_source_sha,
+            подготовить доступный полный пакет на T и процедуру отдельной интеграции/восстановления.
+            Передать в 06, не переключая владельцев master и не выполняя итоговый commit.
+          ac_coverage: [AC-HAPPY-003, AC-HAPPY-004, AC-HAPPY-008, AC-HAPPY-009, AC-HAPPY-010, AC-EDGE-005, AC-EDGE-010, AC-EDGE-011]
+          validation: [VAL-PACKAGE]
+      validation: []
+    - id: phase-22
+      stage_id: ST-TRANSFER
+      name: "Завершающая передача пакета T-80 в основной checkout"
+      tasks:
+        - id: task-22.1
+          name: "Передать весь проверенный пакет T-80 и повторить затронутые проверки"
+          artifact: [status.md, final-verification.md, "полный пакет T-80 по сохранённому baseline"]
+          depends_on: [task-21.2]
+          skills_to_load: [core/task-analysis, core/testing]
+          ac_coverage: [AC-HAPPY-003, AC-HAPPY-008, AC-EDGE-005, AC-EDGE-010, AC-EDGE-011]
+          validation: [VAL-STAGE-TRANSFER]
+      validation: []
+  final_validation: [VAL-FINAL-COVERAGE, VAL-FINAL-PROCESS, VAL-FINAL-STATE]

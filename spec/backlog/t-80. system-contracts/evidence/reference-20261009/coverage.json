@@ -1,0 +1,17 @@
+{
+  "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+  "stage_id": "ST-REFERENCE",
+  "migration_id": "MIG-004",
+  "validation_id": "VAL-DOMAIN-REFERENCE",
+  "candidate": "spec/contracts/reference-data/r01.md",
+  "review": "spec/backlog/t-80. system-contracts/evidence/reference-20261009/semantic-review.md",
+  "inventory": [
+    {"area": "security projection/filter", "sources": ["internal/store/securities.go", "migrations/20251018205208_securities.sql"], "consumer_paths": ["internal/console/matador", "cmd", "internal/momentum", "internal/trading_system/backtests", "internal/account_stream/reducer.go"], "result": ["REFERENCE-REQ-001", "REFERENCE-AC-001"]},
+    {"area": "instrument fields/price step", "sources": ["internal/store/securities.go", "migrations/20260601000000_add_price_step_to_security.sql"], "consumer_paths": ["internal/account_stream/reducer.go", "internal/trading_system/backtests", "internal/trading_system/deals/deal_factory.go"], "result": ["REFERENCE-REQ-002", "REFERENCE-AC-002", "GAP-REFERENCE-003"]},
+    {"area": "trade code and qualified symbols", "sources": ["internal/tools/symbol.go", "internal/di/last_day_gate.go", "internal/account_stream/reducer.go", "internal/trading_robot/strategies/futures/universal_classic/universal_classic.go"], "result": ["REFERENCE-REQ-001", "reference-data limitations"]},
+    {"area": "expiry date", "sources": ["internal/store/securities.go", "internal/di/last_day_gate.go", "internal/trading_robot/engine/engine.go", "internal/trading_robot/strategies/futures/universal_classic/universal_classic.go", "docs/robot/engine.md", "docs/robot/position-book.md"], "result": ["REFERENCE-REQ-002", "CON-REFERENCE-001", "GAP-REFERENCE-003"]},
+    {"area": "derived calendar and persistence", "sources": ["internal/store/price_candle_store.go", "internal/trading_dates/calculator.go", "internal/store/trading_date_store.go", "migrations/20251023161455_trading_dates.sql", "migrations/20260418100000_trading_dates_string_date.sql"], "legacy_spec": ["spec/archive/t-4. calculate-trading-dates/requirements.md", "spec/archive/t-4. calculate-trading-dates/acceptance_criteria.md", "spec/archive/t-4. calculate-trading-dates/checkpoint_phase-6.md"], "result": ["REFERENCE-REQ-003", "REFERENCE-AC-003", "REFERENCE-REQ-004", "REFERENCE-AC-004", "GAP-REFERENCE-001", "GAP-REFERENCE-002"]},
+    {"area": "calendar consumers and sessions", "sources": ["internal/trading_system/momentum.go", "internal/trading_system/executor.go", "internal/trading_robot/strategies/futures/universal_classic/universal_classic.go"], "future_spec": "spec/backlog/t-62. instrument-risk-specification/proposal.md", "result": ["CON-REFERENCE-001", "reference-data limitations"]}
+  ],
+  "limitations": ["Static source analysis only", "No tests rerun", "No DB read/write", "No migration execution", "No broker/robot execution", "Price/candle data completeness and external security metadata accuracy unknown"]
+}

@@ -1,0 +1,56 @@
+{
+  "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+  "result": "PASS static",
+  "runtime": "NOT_RUN",
+  "files": [
+    {
+      "path": "spec/contracts/account-reconciliation/r01.md",
+      "sha256": "1b9d938dc9edb087bd8f960e75fc889e6e3fcf7017fba4a07f0cf894a0402c86"
+    },
+    {
+      "path": "spec/contracts/README.md",
+      "sha256": "2ea04c9a960ef18ba76de10a5759d2f7b2acbc32468826368fe6bf588a238c38"
+    },
+    {
+      "path": "spec/upcoming_backlog.md",
+      "sha256": "db89f69cb63764e9a63096140f61bf1d6f896db00750cb4c9130d9e75ce0cd6a"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/migration-map.md",
+      "sha256": "c7d943ce04ca19e986b50546a43b33c2ed04cd6101542ee847b8337a05c0cb5c"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/requirements_discrepancies.md",
+      "sha256": "9f1ece3cd0a5e017559d5306309bf6c800ee4e8a5a7199af3654a420c8b1b67e"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/status.md",
+      "sha256": "cbe1006eb53a3f54f4bf7a49d03baaed8fe66f59d122109d85b7d12ba163b7ba"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/checkpoint_phase-11.md",
+      "sha256": "dfa3394fafdc537890a5dc748ece9326b02fda6349d77487ec8909e377d6b91a"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/reconciliation-20261009/semantic-review.md",
+      "sha256": "49704979b485d0704de64f1afba635888ab1d3d1664cee6e08770537bfdf6e1c"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/reconciliation-20261009/validation.md",
+      "sha256": "2ae59dd213afc01d8e16a67312ec0043b620254f3d02342cbb8800f1c3d92474"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/reconciliation-20261009/check_reconciliation.py",
+      "sha256": "93b5b204e4e20a3e1ecd3c13270f2af5b1cbe779c37015619cfb757f3340ae51"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/reconciliation-20261009/structure-result.json",
+      "sha256": "9b0d6cdb756b7896aaaac0426d8826102570c6f7169627918975366f7eee96c7"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/reconciliation-20261009/sources-B.json",
+      "sha256": "d8363439b567f127caf4c2594a2e0107784867df7c8fb6f92d2347052bd07d1b"
+    }
+  ],
+  "archive_sha256": "a0e6b1e9034840b059a47fd863beaa36210064aaa38e565cc715b54a6c9bee4e"
+}

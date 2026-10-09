@@ -1,0 +1,757 @@
+{
+  "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+  "sources": [
+    {
+      "path": ".claude/skills/trading_system_backtest.md",
+      "sha256": "bf0eb595745a9847b9812f110f521e30904cc7ca491de062661aa7857617ac5b"
+    },
+    {
+      "path": "cmd/app/trading_system/div_farming/main.go",
+      "sha256": "f05f1581c18ab90dbf8dc68cf3443265af8ac751cb4ea8ad05e6b6356367d275"
+    },
+    {
+      "path": "cmd/app/trading_system/div_farming_long/main.go",
+      "sha256": "741a0882521f62bb843e1f6518752e7e106cb84abde1586bd5bfca841da9a496"
+    },
+    {
+      "path": "cmd/app/trading_system/div_farming_momentum/main.go",
+      "sha256": "ce8099bb35e5fddcdb80ec1cbe0969676ae6f8a9b5b4c5ec59f0625f70a446ce"
+    },
+    {
+      "path": "cmd/app/trading_system/futures/filteredtrendv1/main.go",
+      "sha256": "88514aec81d0bbb4030079971ef458d3147e62ead6b41808679d7ea671c0e77a"
+    },
+    {
+      "path": "cmd/app/trading_system/futures/futures_rtc/main.go",
+      "sha256": "0b669f26bd4e3728574ac93185f8a875c89221b2d960c526a8eb62b2d3d9bb70"
+    },
+    {
+      "path": "cmd/app/trading_system/futures/futures_simple/main.go",
+      "sha256": "58a4ab446927511eb873b8540584d15170065082f5b3719bec3eb878fb73c3c1"
+    },
+    {
+      "path": "cmd/app/trading_system/futures/simple_trend/main.go",
+      "sha256": "a7eb9ffa8d47877fbbce566c68ec810d10b7804bc4be9269e73d2d6b3e0f7c2d"
+    },
+    {
+      "path": "cmd/app/trading_system/futures/trend_check/main.go",
+      "sha256": "f31a9d0257f97e2224412adca5d689b15ff11fdcfea92684ca526701834c89a9"
+    },
+    {
+      "path": "cmd/app/trading_system/momentum/main.go",
+      "sha256": "bd146be14ea4a3aa38875876f7df849216141d55c8c1529369b2f2b6a0a98099"
+    },
+    {
+      "path": "cmd/app/trading_system/multi_strategy/main.go",
+      "sha256": "7405380e99a76381727d91203c20ec3f169c3345285176b218b603868658b31d"
+    },
+    {
+      "path": "cmd/strategy_comparison_tests/filtered_trend_v1/main.go",
+      "sha256": "b15b72dcda353167acd42f2ded22bd32d01bf0bc421028a4024d216e599ffe34"
+    },
+    {
+      "path": "cmd/strategy_comparison_tests/filtered_trend_v1/main_test.go",
+      "sha256": "c204626af176681dbdd328f46d60aef185eaecce1b3a7296a4a71d37984ee6b3"
+    },
+    {
+      "path": "cmd/strategy_comparison_tests/futures_simple/main.go",
+      "sha256": "ea1b034206a4256c3ddc71957002ef071df63042ed8dad9c8542a7ab0e1012ba"
+    },
+    {
+      "path": "cmd/strategy_comparison_tests/futures_simple/main_test.go",
+      "sha256": "10092c01135a55a54c4e147b42e7ea635bc4bef9c04ec5f54d139db27fdc14a3"
+    },
+    {
+      "path": "cmd/strategy_comparison_tests/futures_simple/zz_debug_test.go",
+      "sha256": "62198a12be4b4153bdd3d947afbbda0e339c90e92b2e665c48794aca8c70e1a6"
+    },
+    {
+      "path": "config/trading_systems/div_farming.yaml",
+      "sha256": "2dc376fa1ad3932ce7ed973d4eaeef36f8c70390fa6a857d8d25ed3472b35c54"
+    },
+    {
+      "path": "config/trading_systems/div_farming_long.yaml",
+      "sha256": "7c16c8aa66090ac2bc7e16b58d284ad1e1ddfcac09593bc1685bc5e3b7b8c3b8"
+    },
+    {
+      "path": "config/trading_systems/div_farming_momentum.yaml",
+      "sha256": "f4e0c824b4be29b77644d1d8d05ab167bac54f3192f8e16b2d364181d9239b45"
+    },
+    {
+      "path": "config/trading_systems/filtered_trend_v1.yaml",
+      "sha256": "a307dda1b393ea6e0ee3924d9e92ee3a206c133912293a7b5c871099703bacf5"
+    },
+    {
+      "path": "config/trading_systems/futures_rtc.yaml",
+      "sha256": "d720f2542c1259b0533797575609a96e0786be929001e9e23545c4b8a80f00c4"
+    },
+    {
+      "path": "config/trading_systems/futures_simple.yaml",
+      "sha256": "1bb09279f82a3b7eb6427bfefc06e70663338a2f13700663207cebd88f23e2b3"
+    },
+    {
+      "path": "config/trading_systems/momentum.yaml",
+      "sha256": "5a36528e47c22e590c470887cfa699c912d7899ed1735828b098c9c3c2a16cfa"
+    },
+    {
+      "path": "config/trading_systems/multi_strategy.yaml",
+      "sha256": "bc7a0acbe8d1efbc7d0327daf0cf4fa0c9da2199665d5091e6329c28c722afab"
+    },
+    {
+      "path": "config/trading_systems/simple.yaml",
+      "sha256": "3ff3b922d36bdfa52f5903c948e597fe5c19f8e9b45d803b3b90203d1d28b6fd"
+    },
+    {
+      "path": "config/trading_systems/simple_trend.yaml",
+      "sha256": "445013ee21887c19eae6754846bde2b8af8e65f95bb25dbda02a78a52fa53796"
+    },
+    {
+      "path": "config/trading_systems/trend_check.yaml",
+      "sha256": "f4e1e75767cb9aca105240321cc81e3c36b85ed5b73968cd2d91fb24f548266f"
+    },
+    {
+      "path": "internal/di/container.go",
+      "sha256": "fa8d33a67574c868acde8bdc9ac2c14818bc78f59319ad02a6de338b7871791e"
+    },
+    {
+      "path": "internal/di/factory.go",
+      "sha256": "392f49b5cf9c106d24bf8c19368f9954305b41d32c6f3f49626463cc695784e0"
+    },
+    {
+      "path": "internal/store/deal.go",
+      "sha256": "98c3a6a3966cc5523e47d44a4c4cd53fb25680c70adce5b990891bed7055fe12"
+    },
+    {
+      "path": "internal/store/deal_ordinal_test.go",
+      "sha256": "6322c3320e65cfe42f2515869b593574f5e246775b706b45ebf83fc45671895a"
+    },
+    {
+      "path": "internal/store/deal_store.go",
+      "sha256": "81596a94e9b9580c0307917f6c7f2c07ae3cf380d94909d6003ec44b809d17c2"
+    },
+    {
+      "path": "internal/store/deal_test.go",
+      "sha256": "f9437db4796a19f0950d57b33fe6d78b8a600c05eaee61eaeedd99a9f5232446"
+    },
+    {
+      "path": "internal/store/execution.go",
+      "sha256": "db788dd527955758bbf296b92adeb4586734865eeb0240ebc7b48c4be2862b4f"
+    },
+    {
+      "path": "internal/store/execution_identity_test.go",
+      "sha256": "5597fa1b83b32aea506af13e34819029f99ff6ce096c39a74624e5b90a035f77"
+    },
+    {
+      "path": "internal/store/execution_label.go",
+      "sha256": "ae61d065cd564f09389e1f6d9ffe51971d2b4606fa2df159161c4d2c309e208d"
+    },
+    {
+      "path": "internal/store/execution_label_parser.go",
+      "sha256": "d1b00d21365bee5e0a8f42f06f504c2ff8f5c2c23c37c35e14b338576bb11924"
+    },
+    {
+      "path": "internal/store/execution_label_store.go",
+      "sha256": "68af65c992a8ccd23f907378ecd43ec4eb6d0007afa8f5da86a3b24cc1623078"
+    },
+    {
+      "path": "internal/store/execution_label_store_test.go",
+      "sha256": "ceb7897b13f77e51872cf34c2a44a51515e3ab73a2aa080ce15f3c56dfb6bd9c"
+    },
+    {
+      "path": "internal/store/execution_store.go",
+      "sha256": "0080c60bfcf9a30cc318d6d600fb7a9cd397b11fe39951539f6d85105bc1c7aa"
+    },
+    {
+      "path": "internal/store/execution_test.go",
+      "sha256": "dcefef603ed8cbe8dc3558dac63923d65fa16d4646d38b9b2926daa31b11a608"
+    },
+    {
+      "path": "internal/tariff/margin/alfa.go",
+      "sha256": "f8ebc8c8494a9d95730779313e1a56db43a2604ab6738ad207516cc82ff2ea0f"
+    },
+    {
+      "path": "internal/tariff/margin/alfa_test.go",
+      "sha256": "d5fe82806b7df2f9360a2763d025e6a10acac70b2ce25fa15b505ad60d7c2c46"
+    },
+    {
+      "path": "internal/trading_system/anti_momentum.go",
+      "sha256": "3b748305d1d5ac851ecd46cf89eb74619cc575ff988172a4b64233200cc0cd26"
+    },
+    {
+      "path": "internal/trading_system/assert_helper.go",
+      "sha256": "810411653bb07851d39e06ea68ddec40decacdec5cf9c625f81f0a1b0502af43"
+    },
+    {
+      "path": "internal/trading_system/backtests/fund/index_outsiders/execution.go",
+      "sha256": "52cd2a024f19cc648cab2ec67e958aaebb52e06996d2175eb841852a55b26b13"
+    },
+    {
+      "path": "internal/trading_system/backtests/fund/index_outsiders/index_outsiders.go",
+      "sha256": "e741e11a4dcd920f12adc1983a13c2a0e08e5e6e1bfa4e913f7372789bc32fdb"
+    },
+    {
+      "path": "internal/trading_system/backtests/future_rtc/futures_rtc.go",
+      "sha256": "7643464b1b6f1691b59b427d69ee93a9df3fb9fdaf9ed2c3044fc168d2d839ab"
+    },
+    {
+      "path": "internal/trading_system/backtests/future_rtc/helper.go",
+      "sha256": "2aeacbead4c527f50ef6ccff2b2350d12ff578b742e3986cb245fd1e39e9950b"
+    },
+    {
+      "path": "internal/trading_system/backtests/future_rtc/position.go",
+      "sha256": "7745531f79b36af9c5fb6edf7a0102306bb86964962c4b742592e592df881a6f"
+    },
+    {
+      "path": "internal/trading_system/backtests/futures/trend_check/trend_check.go",
+      "sha256": "69b9f20a38ff58b4efba8578ac7613974eb8af51330f57df73562d5a6be1a570"
+    },
+    {
+      "path": "internal/trading_system/backtests/futures/trends/filtered_trend_v1.go",
+      "sha256": "d01edcb3b2c09b87d3307f152a6259dd3b97fa614ce46185822144b5d1b65abe"
+    },
+    {
+      "path": "internal/trading_system/backtests/futures/trends/simple_trend.go",
+      "sha256": "43cb411c967650f998fc330886d9dd388d6b8cf76cf278336ec101731de6bf5f"
+    },
+    {
+      "path": "internal/trading_system/backtests/multi_strategy/multi_strategy.go",
+      "sha256": "d31658c1f22c457afbdaeed83f0e34c82fbe4af87e43a21aa637fcb61a0b3a23"
+    },
+    {
+      "path": "internal/trading_system/backtests/multi_strategy/multi_strategy_config.go",
+      "sha256": "4c00cb5db23ae11d3933a2ff5190b4ad54e4c7a289c06d5057fb922600c07b6b"
+    },
+    {
+      "path": "internal/trading_system/backtests/multi_strategy/multi_strategy_test.go",
+      "sha256": "1eadf4d9474571bad272b7a68ccf345e00161aec72d0480538b9bff69bb15c1d"
+    },
+    {
+      "path": "internal/trading_system/backtests/multi_strategy/preflight_executor_test.go",
+      "sha256": "8611cdb89ae518050c275ecfc21fd1d95dbd4ac896311b3612dae911dfb4608a"
+    },
+    {
+      "path": "internal/trading_system/config/config.go",
+      "sha256": "e0934c3acaba4528a7cf27e26ef83ace724cf85eba2617b64d5dc9ae966d4b67"
+    },
+    {
+      "path": "internal/trading_system/deals/batch_creator.go",
+      "sha256": "866629a54ad4ab6449333f95acf55528c52ac9296c5c9df63342c8f14cf04263"
+    },
+    {
+      "path": "internal/trading_system/deals/batch_creator_test.go",
+      "sha256": "d7d018dcfb927cfbe9a02c76a707a8dea9ca89a09a4cf277b8afeb84c7cd095f"
+    },
+    {
+      "path": "internal/trading_system/deals/deal.go",
+      "sha256": "cbb65ad888b45549d48bd407e0e7a937dd97f7d5ad0643687f80b3e365b1133b"
+    },
+    {
+      "path": "internal/trading_system/deals/deal_factory.go",
+      "sha256": "5695b56bd80d17a923dfd901d8da02da76fb5896433a56d8a0858d368b35a790"
+    },
+    {
+      "path": "internal/trading_system/deals/deal_factory_test.go",
+      "sha256": "2bf6054c206b5ee24bcab3789333a8ec603084c0082301ab8b38a6225d8008c4"
+    },
+    {
+      "path": "internal/trading_system/deals/mocks/deal_factory.go",
+      "sha256": "b7bc4f985b7e2926a8930345c2d962a80100c18f975f61e100a4e131a07c42aa"
+    },
+    {
+      "path": "internal/trading_system/direct_execution.go",
+      "sha256": "eafbab5576acb9066b9fc2452f6dd760b134b3cf955f704c31637b16177cb2b6"
+    },
+    {
+      "path": "internal/trading_system/direct_execution_test.go",
+      "sha256": "60325a7c06124b888afbedf8930b7f64019477a89e4fa481862920051fcc99fa"
+    },
+    {
+      "path": "internal/trading_system/div_farming.go",
+      "sha256": "4324ee927997abdd04cfa75e19b09d9453d64fd2902c5fa797f29723b9608a81"
+    },
+    {
+      "path": "internal/trading_system/div_farming_long.go",
+      "sha256": "3a199264bb13813d51aae92f5da02be0a17471bfdcf0bbaf847a2173a48c9a2a"
+    },
+    {
+      "path": "internal/trading_system/div_farming_momentum.go",
+      "sha256": "a32ce0c3f2c91ab091245dd6b726371332ab9cfd3d76a981726d6d8bb7bc477d"
+    },
+    {
+      "path": "internal/trading_system/div_farming_test.go",
+      "sha256": "371928736cc30713a44dff6b9df3c0feac699a461534c788a78f9d2053e7ccff"
+    },
+    {
+      "path": "internal/trading_system/div_farming_v2.go",
+      "sha256": "d40b19ada568fbf62b0ebc7fa186bdb3382e208995cf573952a9ed7c23fb7684"
+    },
+    {
+      "path": "internal/trading_system/doc.go",
+      "sha256": "431f18c4cbbfcda1afadd23cca7a9ae74511227e441d554709fc166a39f7df15"
+    },
+    {
+      "path": "internal/trading_system/executor.go",
+      "sha256": "630cb3909ddd29567ebc89ed71ef9a29b5f3b42d93aa20218a0bae89a65ee8e8"
+    },
+    {
+      "path": "internal/trading_system/executor_test.go",
+      "sha256": "8e5c2a9b7c610823c7e0e8147a3cc277dd4110bab49e8e058dd8b8cf0395ec1c"
+    },
+    {
+      "path": "internal/trading_system/factory/config_loader.go",
+      "sha256": "70832859936b7aeb195f70101364060178e6d36fb506e97fec9fe204993e9be4"
+    },
+    {
+      "path": "internal/trading_system/factory/factory.go",
+      "sha256": "f890bd310ec533d883519f51e74b51730a3790faa2a0430b60da046582b86deb"
+    },
+    {
+      "path": "internal/trading_system/factory/factory_test.go",
+      "sha256": "816e3a5081081b05488bfcb67024d7f47e75613f9a954c12f59e3c8b5ed45933"
+    },
+    {
+      "path": "internal/trading_system/fixture.go",
+      "sha256": "9bbccceb2fd1d2410281be8eea8a3d028184c5abf1bac335698f8757e20b132d"
+    },
+    {
+      "path": "internal/trading_system/futures_simple.go",
+      "sha256": "e1ce12a78263254e73da128aee52a5959651ece45f0c048a792b2085828ba0e6"
+    },
+    {
+      "path": "internal/trading_system/futures_simple_test.go",
+      "sha256": "709f9e916956d6d2a1d5a9ebe0a9e2e0e0812aadfc86194b0a338c0314cb3c97"
+    },
+    {
+      "path": "internal/trading_system/indicators/sma.go",
+      "sha256": "8931090a63243c3d6e0044e24bdcb9a09180e96a78c166b060d3a94cf73025bd"
+    },
+    {
+      "path": "internal/trading_system/legacy_config_clone.go",
+      "sha256": "d6713e074c3b542eaa8161ce417d62f3145f9f12bbaa87561e3572ffe2b2dea1"
+    },
+    {
+      "path": "internal/trading_system/metrics_config.go",
+      "sha256": "89a472677938cce10b05a81f690b71cdc13e627ad8200a0880b9520e9b304294"
+    },
+    {
+      "path": "internal/trading_system/metrics_config_test.go",
+      "sha256": "86d87290b3bd3f361f88d6eedd2dcad3216e04b32406f34063f079002b8054bb"
+    },
+    {
+      "path": "internal/trading_system/mocks/trading_system.go",
+      "sha256": "0a05461c45962404223105309a46b79a8d2d2b9f446bed87a12c4e733983d156"
+    },
+    {
+      "path": "internal/trading_system/mocks/ts_executor_mock.go",
+      "sha256": "fa176c0b0f7ced4f42e045c4c0647caff74360f4053c0c4b5c0d8380ffeaa3c6"
+    },
+    {
+      "path": "internal/trading_system/momentum.go",
+      "sha256": "94cd38acb63a5ea145b7e296fc2cdfa2f9b571263ff749b94551fabf3aca5a6d"
+    },
+    {
+      "path": "internal/trading_system/momentum_test.go",
+      "sha256": "80ba620e421b7bd700b1399ca1612b7e960eca051f4d3a95bec7c2836157c038"
+    },
+    {
+      "path": "internal/trading_system/plan.md",
+      "sha256": "c70830ec3aef19ac1c8075e83d424ca2f09854efbfba09e7c337db79c81b88f3"
+    },
+    {
+      "path": "internal/trading_system/report/canonical_report_test.go",
+      "sha256": "97f5af79e1bda80bad20dedc88481dc1bd7eab6578a9bb578496fde27c54eb62"
+    },
+    {
+      "path": "internal/trading_system/report/capital_report.go",
+      "sha256": "7b143389906a87c28eebd97b788bdb9456d619f2a7fb644cfa6fc79fb8d7b5ec"
+    },
+    {
+      "path": "internal/trading_system/report/deal_list_report.go",
+      "sha256": "c1a88e5f7c96b063b0086b5a1c23e50696bf9d82c4f07f57df69e652c4ef416f"
+    },
+    {
+      "path": "internal/trading_system/report/div_dispersion_report.go",
+      "sha256": "daa634aee0755a1b07a3fbae4857a1550e91d8968b2cb9eb45661f27eab7d29a"
+    },
+    {
+      "path": "internal/trading_system/report/general_batch_report.go",
+      "sha256": "bd876f895f8a247ea16e76bc5d6eb3a74cfa4044d682202b240ff3e8a9c60d84"
+    },
+    {
+      "path": "internal/trading_system/report/general_batch_report_test.go",
+      "sha256": "eedd72aa5c3d24046e60bf7db85afafea2da66459af75af35566b4a705dd6baa"
+    },
+    {
+      "path": "internal/trading_system/report/general_report.go",
+      "sha256": "13850bb5ede7f92cdf148b109336f61b5b5c6184484aeeca98f439f6d1508c61"
+    },
+    {
+      "path": "internal/trading_system/report/generator.go",
+      "sha256": "fd14e82f15c7f3bb84bba2aa3c183d12f4cfe616956c61e1d9de81b89faf4324"
+    },
+    {
+      "path": "internal/trading_system/report/generator_test.go",
+      "sha256": "1ffdabf3134e2cfbde5114d45c764a2339c06948a227753e1f38ff46ae263c77"
+    },
+    {
+      "path": "internal/trading_system/report/managed_context.go",
+      "sha256": "effa870a8765681e66af0128525bf6f569dcc3cc845f56e4071ca75170aff94e"
+    },
+    {
+      "path": "internal/trading_system/report/normalizer.go",
+      "sha256": "c5839c30efdff7f8841518c84089f877f68c72a4485dedb0521b69830d7fe78d"
+    },
+    {
+      "path": "internal/trading_system/report/normalizer_test.go",
+      "sha256": "ae4f6efdf3558107073d46797e9a6fae87a5d7bcb670ddc523139e3d4b505366"
+    },
+    {
+      "path": "internal/trading_system/report/publisher.go",
+      "sha256": "163c8f71d53a79a7529b03d9a5679819fcdd20406998749aa27f6eb757225de6"
+    },
+    {
+      "path": "internal/trading_system/report/publisher_test.go",
+      "sha256": "0d778f0ae1b4bc84704774ef1eb697f0e56b065616a5c04ec771f4609798c0db"
+    },
+    {
+      "path": "internal/trading_system/report_context.go",
+      "sha256": "3b710bfbd16a0a8d35e111f9736f479f59b7d76fc68370ee7f4e8e412a04deb6"
+    },
+    {
+      "path": "internal/trading_system/report_context_test.go",
+      "sha256": "7fb07a37d1117d3520bb35f2c3e6f33701343ad610f1925d4c1d0d9292b89da1"
+    },
+    {
+      "path": "internal/trading_system/simple_ts.go",
+      "sha256": "a045dbb6433fc49cdca31ae6d1092b149cfb66b3f78dca0a6b0416a6dc0652d0"
+    },
+    {
+      "path": "internal/trading_system/simple_ts_test.go",
+      "sha256": "addcb0fba440ee98585884cba8a0c5c26d7608df204f160b3377067e3603771b"
+    },
+    {
+      "path": "internal/trading_system/statistic/aggregate.go",
+      "sha256": "eb60587bc9d4cbbedf26779b4fb4911523e7cb839b99b1a65f3bad8034888806"
+    },
+    {
+      "path": "internal/trading_system/statistic/aggregate_test.go",
+      "sha256": "abae535f25a47e46199ffd07f716d9efbcfef2e7538af82a0107f2387543ffef"
+    },
+    {
+      "path": "internal/trading_system/statistic/bars.go",
+      "sha256": "744d4fcda25c03fec30a09f23549f9280d26badc88a6e583978088a918d7ec17"
+    },
+    {
+      "path": "internal/trading_system/statistic/bars_test.go",
+      "sha256": "227030f19211f342dddb161d44afd7326f5add420ebe14f810ae0e73e2e6dcd7"
+    },
+    {
+      "path": "internal/trading_system/statistic/capital_curve.go",
+      "sha256": "1262b8ed0c05e60e7b504d83bef86744996fb34bc99d195b802eaa864406ffb4"
+    },
+    {
+      "path": "internal/trading_system/statistic/capital_curve_test.go",
+      "sha256": "aa7b6fdca4bdfc0418dc43352e704304c4b5a6944f6b75aaa8d5d3eb2af2f30b"
+    },
+    {
+      "path": "internal/trading_system/statistic/consecutive.go",
+      "sha256": "71198bddaa6e755c9dc7927b6ec392e1567bf6a1ddcec47eadbb0e310151b4c3"
+    },
+    {
+      "path": "internal/trading_system/statistic/consecutive_test.go",
+      "sha256": "dcff9de18240e5d5aee1d81943cffeb0b3ac589997c20e9380ba61cfabdb5bab"
+    },
+    {
+      "path": "internal/trading_system/statistic/deal_metric_results.go",
+      "sha256": "a857753a44c3a49a5dc6f276e0c2a34bc9b2967fa5ebc95c4a64a6f8c8479fbd"
+    },
+    {
+      "path": "internal/trading_system/statistic/deal_metric_results_test.go",
+      "sha256": "0550deb851df5b15a14be3ffe2c94e789b4f3b36cb9236fccb337bd07e584c81"
+    },
+    {
+      "path": "internal/trading_system/statistic/drawdown.go",
+      "sha256": "b64b5ecaaf8bee65ed06e9033fd1f9c4a03578ce300b7e8cc96ec37f4a26300d"
+    },
+    {
+      "path": "internal/trading_system/statistic/drawdown_results.go",
+      "sha256": "cde1df5f82c124e812e6891f949ed8e871998835ca447e419c344a0460289691"
+    },
+    {
+      "path": "internal/trading_system/statistic/drawdown_results_test.go",
+      "sha256": "6ff5c63a47d45338ea1a5cf39c8166829df687d9871c3306c8d39f3182261c09"
+    },
+    {
+      "path": "internal/trading_system/statistic/drawdown_test.go",
+      "sha256": "cef002230fbf693ba04b0bd534b11362b0f748e929d33d98eeef567dc024c6b2"
+    },
+    {
+      "path": "internal/trading_system/statistic/filter.go",
+      "sha256": "fa518ecc6dce2d0220cded53e38853aa8190acd1f14262e14f59e1583cbd9f95"
+    },
+    {
+      "path": "internal/trading_system/statistic/filter_test.go",
+      "sha256": "59dcf4b9248f52653b2f4f5493a0543dd947dc77516994006dfc4018c9e82482"
+    },
+    {
+      "path": "internal/trading_system/statistic/helpers_test.go",
+      "sha256": "25cef94ee92aa81d6c4d51cb9ba17500871b8452bc54379c5ddfae1564de3e5b"
+    },
+    {
+      "path": "internal/trading_system/statistic/metric_results.go",
+      "sha256": "5b42b0bfec863d814b7ef369e645d4d95978fea9a7ceb78a11997a7f8f579f70"
+    },
+    {
+      "path": "internal/trading_system/statistic/metric_results_test.go",
+      "sha256": "843633d1a2bd320a9cd33d117cb087d092200355d1028ae392cc7e75c2aa797c"
+    },
+    {
+      "path": "internal/trading_system/statistic/returns.go",
+      "sha256": "28794320beebf3329c514bd275d1fd139c9a74462ea2f19f3d5119a5459e8dce"
+    },
+    {
+      "path": "internal/trading_system/statistic/returns_test.go",
+      "sha256": "2b83fe680f82f13d6a47163d06e609fed9da9ce9111e956cf5a65b670a4dc1ed"
+    },
+    {
+      "path": "internal/trading_system/statistic/risk_ratios.go",
+      "sha256": "712174099e75003582b1478a241a1048fcecc7f585281c0ac42b38dc354b52b5"
+    },
+    {
+      "path": "internal/trading_system/statistic/semivariance.go",
+      "sha256": "d6cf341ea9f9ba71afdaa7bbf69690be06bb6ce7ebc413995297b89969f09380"
+    },
+    {
+      "path": "internal/trading_system/statistic/semivariance_test.go",
+      "sha256": "7138df668d5d934e46b5f976aaacb8e7b90364bfb53a1b949522b2cf96e1eb8d"
+    },
+    {
+      "path": "internal/trading_system/statistic/statistics.go",
+      "sha256": "5ec51d6b0433e022cc79944bfb735442628cef9db4a577549bf32d0ce7d3c6a2"
+    },
+    {
+      "path": "internal/trading_system/statistic/statistics_test.go",
+      "sha256": "3f4b9a9c16b27a78c3e4e5490b13a784ac054345be3a2a17d4547ee59c5a3615"
+    },
+    {
+      "path": "internal/trading_system/statistic/types.go",
+      "sha256": "ed65511ce746c3de437bb740afbc02c6e660563100e4499ddacf38d0604d5c23"
+    },
+    {
+      "path": "internal/trading_system/strategies/filtered_trend_v1/helper.go",
+      "sha256": "ff9d843e1424e3b7450a693642a53bc1da6a49d37934dcc1e258aa0802c2c07a"
+    },
+    {
+      "path": "internal/trading_system/strategies/filtered_trend_v1/strategy.go",
+      "sha256": "14562d49bf0882aac1ea2269a1aa3c0fe8a4c576dfa1f225d42004ac7720c9a7"
+    },
+    {
+      "path": "internal/trading_system/strategies/filtered_trend_v1/strategy_test.go",
+      "sha256": "b06140a1175c237f98c12a146b61c95c24ca9e91b61a313da06d0db7f5aab5c8"
+    },
+    {
+      "path": "internal/trading_system/test_helper.go",
+      "sha256": "0dcb96074fde963338d312844411e130cbbea05f6bbe538d3c4cc1741e721487"
+    },
+    {
+      "path": "internal/trading_system/trading_system.go",
+      "sha256": "314068446a6bc69d152e11d7e026ac941d30c71699a9a2e06334d813965f2b1c"
+    },
+    {
+      "path": "internal/trading_system/ts_config.go",
+      "sha256": "ff42eb7370c8f6ca0ea328837cc1f57e2f3ae866fa36478cfcaf09a404ce456a"
+    },
+    {
+      "path": "migrations/20260529120000_create_trading_system_executions.sql",
+      "sha256": "d12b96a74bf6dd0d0783bc9e378c5fde13e4d2c356b28790639b6bc1d390bf4a"
+    },
+    {
+      "path": "migrations/20260529120001_create_deals.sql",
+      "sha256": "43bef42290a70e37a1595afd1092501e54fa04c78f628b8160223c3f07d4c48f"
+    },
+    {
+      "path": "migrations/20260608000001_create_execution_labels.sql",
+      "sha256": "101e103eab51c94f82b98b97b9618179567c2aa227311fa48bb7abc19333feca"
+    },
+    {
+      "path": "migrations/20260608000002_create_execution_label_values.sql",
+      "sha256": "41af751b9e255210b684c4ce6acc22d34d70fe413802ccd587c454fcd4db6c3a"
+    },
+    {
+      "path": "migrations/20260608000003_create_execution_label_bindings.sql",
+      "sha256": "37272fc7eef182e89e1e538b19c0bde44a7b9a1a6f72a9e5cc0c2080e53fd48c"
+    },
+    {
+      "path": "migrations/20260709000000_add_parameters_to_executions.sql",
+      "sha256": "18da7f889f93db83486d74f00a2c213f0479ef07e0ec292dfd4faa8af321f7e4"
+    },
+    {
+      "path": "migrations/20260812101729_change_idempotency_key_constraint_at_trading_system_executions_sql.sql",
+      "sha256": "0a713a8a806799600cbf29eea916aa6bba0d55b626a9e45a4716dc86f5f355f9"
+    },
+    {
+      "path": "migrations/20261002000001_add_metadata_to_deals.sql",
+      "sha256": "bb35bc534c6cb60f18429426d673c52917ad2eaa51a476a2413f919f40670ce5"
+    },
+    {
+      "path": "migrations/20261003000101_t67_metric_context_identity.sql",
+      "sha256": "645c4964ca4523ed389a7410f92fd5c9e380975656212180e6f844b917eeb5d7"
+    },
+    {
+      "path": "migrations/20261003000102_t67_report_fields.sql",
+      "sha256": "208ca161a13bf38a370d60ed86653709bf64c1f6dec4982cd8decb5f240c12de"
+    },
+    {
+      "path": "migrations/20261003000103_t67_canonical_views.sql",
+      "sha256": "b7bac970c138abe88fed98b6798fb6e867ab3db08370c01917aaf7ce41218880"
+    },
+    {
+      "path": "spec/archive/t-11. trading-system/acceptance_criteria.md",
+      "sha256": "67f926935c7870895a909c39359cb84aeebe7ab55e9f9a2587392118c41f7b28"
+    },
+    {
+      "path": "spec/archive/t-11. trading-system/checkpoint_phase_5.yaml",
+      "sha256": "4551908edfd1914d0fa9585e74ead6b4706c5876745953bc2876727f5b726a81"
+    },
+    {
+      "path": "spec/archive/t-11. trading-system/constraints.md",
+      "sha256": "552c9f16f7e9b7ef3cbeeefa85b63b58a50644b8ccd6b3b38cf4502c098f5f45"
+    },
+    {
+      "path": "spec/archive/t-11. trading-system/fixes-and-updates.md",
+      "sha256": "e345e75c926fc3bd8c0bfae4351ee6f705e4b388b8184ac110589dbd8e538004"
+    },
+    {
+      "path": "spec/archive/t-11. trading-system/plan.yaml",
+      "sha256": "e00990fdd6a22045a78d30392dec3cd66bcd8acc55c5be387a84c37e4ce49490"
+    },
+    {
+      "path": "spec/archive/t-11. trading-system/proposal.md",
+      "sha256": "900a255ed7185d415d3971f9751a60f6f5aac3995686b6e605303806589a9d31"
+    },
+    {
+      "path": "spec/archive/t-11. trading-system/requirements.md",
+      "sha256": "ffce9e51552a0084435f776c6b78255a8257846de52967a2373c7ada679b66d5"
+    },
+    {
+      "path": "spec/archive/t-11. trading-system/stage_changelog.md",
+      "sha256": "002baa4eb0e84bfab0cd23ba9679ca3acfcf2a58b1bbd7446286dbd6b75347de"
+    },
+    {
+      "path": "spec/archive/t-11. trading-system/verification.md",
+      "sha256": "39165b10efff4a857464a6ee6632c702b92038e7e172638792d50bfa0b8e27e9"
+    },
+    {
+      "path": "spec/archive/t-14-ts-config-refactoring/acceptance_criteria.md",
+      "sha256": "47f00533d1cde0ff15bd380faf7944621e41425b989112f8ab59ab39f1cf7efc"
+    },
+    {
+      "path": "spec/archive/t-14-ts-config-refactoring/constraints.md",
+      "sha256": "d10b7965c6f7d9965f327492b01225dbd199986c762bc8c247648151b9e4c52e"
+    },
+    {
+      "path": "spec/archive/t-14-ts-config-refactoring/plan.yaml",
+      "sha256": "be137d1835a97ccb01abeb013e6d2b9c60c4ee461651a1feaf18855ea4cf7955"
+    },
+    {
+      "path": "spec/archive/t-14-ts-config-refactoring/proposal.md",
+      "sha256": "a72aa9856bc156b3682ebc7ce082d4317aba32fadc780ae465fd6240bea9ec03"
+    },
+    {
+      "path": "spec/archive/t-14-ts-config-refactoring/requirements.md",
+      "sha256": "12ba758446dd233f7330108a1e3278328c2a4d7bb838aa283ba785af267ed809"
+    },
+    {
+      "path": "spec/archive/t-14-ts-config-refactoring/stage_changelog.md",
+      "sha256": "e27793c3f3881a0373ac0834830b9282231c41567daa5e66126a39201cc65fea"
+    },
+    {
+      "path": "spec/archive/t-14-ts-config-refactoring/verification.md",
+      "sha256": "de77a338aeb4b700e7c112319df14c831d09f3a1b9472ab831c458cfbe29210b"
+    },
+    {
+      "path": "spec/archive/t-16. save-deals/acceptance_criteria.md",
+      "sha256": "5ee4db212c214437f70920c81a0828fcad87cee55341a8e6596353a00619c44b"
+    },
+    {
+      "path": "spec/archive/t-16. save-deals/constraints.md",
+      "sha256": "160d176e5c6e16b884e20d367fb7a4ed02b7e3b4de923c988f3d20eeabcd5dd7"
+    },
+    {
+      "path": "spec/archive/t-16. save-deals/fixes-and-updates.md",
+      "sha256": "02fcf6b08420f14b6489684f884f507ad5a838492cf7c87b5be60bc27a7f17c8"
+    },
+    {
+      "path": "spec/archive/t-16. save-deals/plan.yaml",
+      "sha256": "b16a7ea1477ab0b2f4f7c6d8c0d2a5203f565889743064a78adc7082b1c4c1a2"
+    },
+    {
+      "path": "spec/archive/t-16. save-deals/proposal.md",
+      "sha256": "914ae0c0022d1ee480308948bcf4d102603a16a32920d275054e1de70d84877e"
+    },
+    {
+      "path": "spec/archive/t-16. save-deals/requirements.md",
+      "sha256": "16a7fc7f75ef0ebef6aeb72f68bc3148eaeacbcddacb675b907239704e36a751"
+    },
+    {
+      "path": "spec/archive/t-16. save-deals/stage_changelog.md",
+      "sha256": "5b717669243cddec6033ad024d9c694043515aa7ffb1b7638048df9571f71d03"
+    },
+    {
+      "path": "spec/archive/t-16. save-deals/verification.md",
+      "sha256": "7c1fb37070bb83e2bde65a3850a4cce4f3a8d0ac67b0fdcc895ea03d52468cbe"
+    },
+    {
+      "path": "spec/archive/t-19. execution-labels/acceptance_criteria.md",
+      "sha256": "2a99a24b1c3f9fcedd70d4dd2194d8675bf90edf6aadf0eb84a5426042f4d5f2"
+    },
+    {
+      "path": "spec/archive/t-19. execution-labels/constraints.md",
+      "sha256": "33ef35109e83b3e8b2964d7ba08e323f29e7bd6445c6014cd101e68af736dc9d"
+    },
+    {
+      "path": "spec/archive/t-19. execution-labels/plan.yaml",
+      "sha256": "81223169e9d324cc2ae6be8ac10d8acc450014bd403cef29512989b3d42208d5"
+    },
+    {
+      "path": "spec/archive/t-19. execution-labels/proposal.md",
+      "sha256": "0dbf4188a3178b26bbff24699cda10aba661f43e7b3fdb7fcee7362c9c7e44f1"
+    },
+    {
+      "path": "spec/archive/t-19. execution-labels/requirements.md",
+      "sha256": "f06a2f4dd67d34ffc39f363a700be710679f0cf490fa886d02ce131365eed864"
+    },
+    {
+      "path": "spec/archive/t-19. execution-labels/stage_changelog.md",
+      "sha256": "7c39cb9b31414841c2edd4df8f3bdcf9f9fc4ed46d103b237de7957283a81726"
+    },
+    {
+      "path": "spec/archive/t-19. execution-labels/verification.md",
+      "sha256": "c332aaf3d3de558bf97e5b79d5d2fbc3f5557cd15d48c0f5ac8f58c4a18e7ead"
+    },
+    {
+      "path": "spec/archive/t-19./stage_changelog.md",
+      "sha256": "9883abcca7a622d2dbf8e8b654c3f54396034b949ebec8be38476893f1e996bc"
+    },
+    {
+      "path": "spec/t-66. deal-metadata/checkpoint_phase-1.yaml",
+      "sha256": "49b3bc61cc69924f3d8dddc4e7dc97f502274d096635ed8a2d961c0ccccee9e8"
+    },
+    {
+      "path": "spec/t-66. deal-metadata/plan.yaml",
+      "sha256": "b81c2113fba0edcbf56354e6fe2975675c91de14f41dfb2260fe0612c67a284e"
+    },
+    {
+      "path": "spec/t-66. deal-metadata/proposal.md",
+      "sha256": "810564ce76807e7513fbba02d9c66d91dc90b66688ffdbc6c1a57db085665bff"
+    },
+    {
+      "path": "spec/t-66. deal-metadata/status.md",
+      "sha256": "f08203b0dbb8ebe55a1f4f6dd888b44feabe954a3ab2ad1bf737b7fc4409d222"
+    },
+    {
+      "path": "spec/t-xx. trading-system-deduplication/proposal.md",
+      "sha256": "12ec642ed6a98952532f9d302cfca0306e3ebb1ff3e37a70d82f6709c98deec9"
+    }
+  ]
+}

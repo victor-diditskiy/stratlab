@@ -1,0 +1,270 @@
+{
+  "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+  "note": "Inventory, не runtime PASS",
+  "sources": [
+    {
+      "path": ".claude/skills/domain/risk-manager.md",
+      "sha256": "d7f5a8bb39a8942f129657b3a66776dfbf0cc726313e14eb6e81af7c8c7871e9"
+    },
+    {
+      "path": "docs/robot/risk-management.md",
+      "sha256": "9ae4f989bea77d8b7250691de1f8d3d2b7b7fddb950c8b42ea77103316a9dff0"
+    },
+    {
+      "path": "internal/account_stream/reducer.go",
+      "sha256": "8fe0812fea4d6206fb1abdefd5e8549dccfd0269b0bb0e7403199f57aeb8c83e"
+    },
+    {
+      "path": "internal/account_stream/state.go",
+      "sha256": "814832856930229029abfd7054d6e7c8b9e429b643814a58be5318bc742d8092"
+    },
+    {
+      "path": "internal/di/robot_process.go",
+      "sha256": "2cbd0107be1c72ba34a66300d4b3a7564fba95c337dba6607603548a65d2fd3e"
+    },
+    {
+      "path": "internal/events/types.go",
+      "sha256": "71a4431ab3e09306942189ca915d704512346bf48a3678806c809425792a8fba"
+    },
+    {
+      "path": "internal/trading_robot/executor/executor.go",
+      "sha256": "de452337d4afe4c8f19bd88211673a641ed3715d43a71fb018d0a5e261600146"
+    },
+    {
+      "path": "internal/trading_robot/position/book.go",
+      "sha256": "ede37023971b3222383df7a34915a83f848d84376b6122c791f3789e20ef17be"
+    },
+    {
+      "path": "internal/trading_robot/position/book_test.go",
+      "sha256": "8f8500b275f77f0f45822dab1cea09799edfcd4cc164e7919f0984443262b46c"
+    },
+    {
+      "path": "internal/trading_robot/position/shared.go",
+      "sha256": "901f29fca55a0cdea4850a6076a0da077e911c7739ede43ef6bc09e3d678b905"
+    },
+    {
+      "path": "internal/trading_robot/risk_management/risk.go",
+      "sha256": "14955d260905aa1bf75b0e26ed511b6ca618f77f78ac5b98610bc61db855d3a9"
+    },
+    {
+      "path": "internal/trading_robot/risk_management/risk_test.go",
+      "sha256": "5fb7122ce5673f10cf1a4dffb1fac7d9fe06b9aa43a744033e130498409bf778"
+    },
+    {
+      "path": "spec/archive/t-32. position-manager-refactoring/acceptance_criteria.md",
+      "sha256": "25b6c5d556a8fc1cc872a7e225a9360f4c4962a0533166b375c7a6ac53216a6f"
+    },
+    {
+      "path": "spec/archive/t-32. position-manager-refactoring/checkpoint_phase-1.yaml",
+      "sha256": "e212ebd62463c12c388b306ddf8e7c55dd1c26c019c12150bfb64683ea9255a7"
+    },
+    {
+      "path": "spec/archive/t-32. position-manager-refactoring/checkpoint_phase-2.yaml",
+      "sha256": "0edf328b3e5d77fca2a419f4f0d81915ced4a635220544663ace9529b7f49613"
+    },
+    {
+      "path": "spec/archive/t-32. position-manager-refactoring/checkpoint_phase-3.yaml",
+      "sha256": "0f739afc4901bfe6dfe8f98b86105ba66d02d409e04538f8a8d517d6cf6dfe05"
+    },
+    {
+      "path": "spec/archive/t-32. position-manager-refactoring/checkpoint_phase-4.yaml",
+      "sha256": "44e7787cf113a16178e588239497fae4e6218aae6ece2dbe59a885038acd81f3"
+    },
+    {
+      "path": "spec/archive/t-32. position-manager-refactoring/checkpoint_phase-5.yaml",
+      "sha256": "c182fde914b67a6f68889e4ab4e7eb22f8def9109adc4d04e47c2bdf42aef91a"
+    },
+    {
+      "path": "spec/archive/t-32. position-manager-refactoring/constraints.md",
+      "sha256": "03b1ef07bd7c78bd5a990a3fb2e81f5dd54193c6379966aad60fe86ab914a79b"
+    },
+    {
+      "path": "spec/archive/t-32. position-manager-refactoring/final-verification.md",
+      "sha256": "b6af50bc74cbd09b9f673bb8f09fe016e3b35edb7a54031f996eb0662babd1ee"
+    },
+    {
+      "path": "spec/archive/t-32. position-manager-refactoring/plan.yaml",
+      "sha256": "24b94ebd0d4cc5f2103267be9f153887dc95851a503380916605338c4abdeccb"
+    },
+    {
+      "path": "spec/archive/t-32. position-manager-refactoring/proposal.md",
+      "sha256": "3dee1a86b6d0bba5c682916f882e4b29a3f5bdff29221b3fb6266dc7d35827da"
+    },
+    {
+      "path": "spec/archive/t-32. position-manager-refactoring/requirements.md",
+      "sha256": "de692b4da23b44bbe0fdf679089baee0c5f2f73df9b3f80786c05a9269bcc515"
+    },
+    {
+      "path": "spec/archive/t-32. position-manager-refactoring/stage_changelog.md",
+      "sha256": "2fa397427bf61ac906209ac1e78ea14c77a391f3f2d5bd89d851d09c530eca6d"
+    },
+    {
+      "path": "spec/archive/t-32. position-manager-refactoring/verification.md",
+      "sha256": "197c9537b75872ed97b042dfbbe0a2e0f690626273a218ad84badb25aa0cc3bb"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/acceptance_criteria.md",
+      "sha256": "be0ddca8bdafea21648a8b99562d06b2eb23538865099d7aa4615df645f44ccd"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/checkpoint_phase-0.yaml",
+      "sha256": "eae72db2ebda9ed523f8e3fe8d9490e9898f9fb8391f431a511573ac75853be5"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/checkpoint_phase-2.yaml",
+      "sha256": "e4d674966c112d055ce1b3cdb94a7cf32adfb7ba331fc07cf2610aabd40f3fb8"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/checkpoint_phase-3.yaml",
+      "sha256": "9812472fc9651cc4a7a470f5f1bedf61be2734adf1643bd1ceca1b13853baa72"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/checkpoint_phase-4.yaml",
+      "sha256": "896dcb63e56c356367bff45fa5922dea083ccaf6982535afda2922d780c09890"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/checkpoint_phase-5.yaml",
+      "sha256": "3938cb3f7273f80d15ba38bd2d19e825a6671582e22449320ba4b59f7e5d63c7"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/checkpoint_phase-6.yaml",
+      "sha256": "f7b898722d84d009baa3cca6ac53567d1958bb4ed2b24db8b2100e6688f1d825"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/checkpoint_phase-7.yaml",
+      "sha256": "f0e5e6e5f2a0b97dfb4bdb8e2b9b6f80a7c589e6a630eedeae3129402440e196"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/checkpoint_phase-8.yaml",
+      "sha256": "9fa0be4a487543d956ef2c34077b2ccbca3f508f842772e500137ff47f612f03"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/checkpoint_phase-9.yaml",
+      "sha256": "c6621a7a3a5ecdad68becc28d9cfc071e63efc04df90dd1575d29e2fc28af002"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/constraints.md",
+      "sha256": "a13d942c94b8b793c6716aec5c786c5abb8df649b58ec5a0dfda5ba4646e7ed9"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/final-verification.md",
+      "sha256": "282c6c6b461cfaea89a459857dce33515205a5db210c3dc43f6fbce3ad8f9f41"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/fixes-and-updates.md",
+      "sha256": "851294bbf55d63992a4c01017a7bf6874ec1679b9d7434bb97e77c8d00992e42"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/plan.yaml",
+      "sha256": "9132a21b2946a17291571f2b0c434b3a9d5a2611c4b1037c7be2b9702839783d"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/proposal.md",
+      "sha256": "155414f850b47a385f279b2def692183ee438968789c14793e76a50b3de60957"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/requirements.md",
+      "sha256": "d8bc4a7fc75c5fcd4251dbf343ba22dbbe186cdcee4a5721fb96c070abef7a60"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/stage_changelog.md",
+      "sha256": "4c9e1408bd019ff01dabfed4ceb342bc1e65b33ce04e167f9ff6af07550a449d"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/status.md",
+      "sha256": "8b39894dfe201e8104006262cac6be5e3dbb0136414ed5fb5982030c78b187f3"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/t46-impact.md",
+      "sha256": "3ba88112867a6e27c21f4088a2866fb84b03487c8af5ffc4b6d5f887ab8d64c0"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/verification.md",
+      "sha256": "1463cad4f9f49abbc8def7f1667bbfd5d8823afe3d0db26f981ed37c4ee23651"
+    },
+    {
+      "path": "spec/backlog/t-33. active-risk-manager/proposal.md",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "spec/backlog/t-58. decimal-filled-quantities/acceptance_criteria.md",
+      "sha256": "0fbe2202b2947006406832e587237c6cbfbaf6bcb0f7180ef89770a2dd835b82"
+    },
+    {
+      "path": "spec/backlog/t-58. decimal-filled-quantities/checkpoint_phase-1.md",
+      "sha256": "2516bffdffcefd28fa2e0273b715d68bc48c89b84e005f4994ab0f7fc2bfe29e"
+    },
+    {
+      "path": "spec/backlog/t-58. decimal-filled-quantities/checkpoint_phase-2.md",
+      "sha256": "c2b83e7176be50add263033f480ce2632ca8df05f455fc6b34601ad80aa5f521"
+    },
+    {
+      "path": "spec/backlog/t-58. decimal-filled-quantities/checkpoint_phase-3.md",
+      "sha256": "041d4aade3244f6cf16296eeb86cc82514b76b3c6bf1f43ec0ae84caf694564f"
+    },
+    {
+      "path": "spec/backlog/t-58. decimal-filled-quantities/constraints.md",
+      "sha256": "d11b4482850f8cb17687b7acc74cc77bd61036b59e8de4b94ad8679c2b9625dd"
+    },
+    {
+      "path": "spec/backlog/t-58. decimal-filled-quantities/final-verification.md",
+      "sha256": "b938ec6dadd778495212822df107465a023af9f177fa03dc50e6232f9fbf5103"
+    },
+    {
+      "path": "spec/backlog/t-58. decimal-filled-quantities/fixes-and-updates.md",
+      "sha256": "a13e4bf29d1cb66d78a9c3ef845325774ed2d161bcdc47d4897155024dd4c7ab"
+    },
+    {
+      "path": "spec/backlog/t-58. decimal-filled-quantities/migration.md",
+      "sha256": "a669633b2079256b672c3ea30db6cc42fd44cfae38f2e66ed3214145accbd809"
+    },
+    {
+      "path": "spec/backlog/t-58. decimal-filled-quantities/plan.yaml",
+      "sha256": "daa036a9f114b211089ce18fb1c7e593ac548356c96d1262f73b905ed65805ee"
+    },
+    {
+      "path": "spec/backlog/t-58. decimal-filled-quantities/proposal.md",
+      "sha256": "b07cd48da18df3df63cd59942f09efa52a7301726a37770a9c0f327f30f016c7"
+    },
+    {
+      "path": "spec/backlog/t-58. decimal-filled-quantities/proposal_review.md",
+      "sha256": "153cd2e5f45cf61b4ac0b0256968c1302d3a2a4d369369edb5b45a4f97b90c02"
+    },
+    {
+      "path": "spec/backlog/t-58. decimal-filled-quantities/requirements.md",
+      "sha256": "c252b6953d459542330f7d0463e3e57bb3e976b8bf0c2a6c804d16580d1e06d0"
+    },
+    {
+      "path": "spec/backlog/t-58. decimal-filled-quantities/status.md",
+      "sha256": "f5fc7b238168e9f5c9656e6252ef986dc18ba87e55e8cf2149469649c41f814c"
+    },
+    {
+      "path": "spec/backlog/t-58. decimal-filled-quantities/task.md",
+      "sha256": "316af381a602aef3130add43141a3113eaa9d659cea7122a3391a8abf205572d"
+    },
+    {
+      "path": "spec/backlog/t-58. decimal-filled-quantities/verification.md",
+      "sha256": "5c6f72633ce33d2b9110ca97e91dd3cdde3f818484d04581f1659871cbff58c4"
+    },
+    {
+      "path": "spec/backlog/t-59. partial-fill-reservation-accounting/proposal.md",
+      "sha256": "d9e0ce0caf177c77e0b863150ca09c0b8a68d7672a514f34008f5439e41182db"
+    },
+    {
+      "path": "spec/backlog/t-62. instrument-risk-specification/proposal.md",
+      "sha256": "9853458bb12f963cd298de40aadc34737447ed9932ca8efffafaedd7b653574c"
+    },
+    {
+      "path": "spec/t-36. aggregate-risk-limits/proposal.md",
+      "sha256": "b0e7c125886d07326db29356dbb690b6d09a4d1792772cb7f31bb9351acd6945"
+    },
+    {
+      "path": "spec/t-36. aggregate-risk-limits/proposal_analyze.md",
+      "sha256": "7f95fef7f90ecd479936738896bf91c0b73309c75b296d88b481d21b6d3f097d"
+    },
+    {
+      "path": "spec/t-36. aggregate-risk-limits/proposal_analyze_v2.md",
+      "sha256": "3ee946c42f07715c05958d33478a0c26f2a0508284d07f8960d978afdee8558d"
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "check": "ANALYTICS-STRUCTURE",
+  "result": "PASS",
+  "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+  "sources_verified": 81,
+  "requirements": 8,
+  "acceptance_criteria": 8,
+  "constraints": 1,
+  "limitations": 8,
+  "gaps": 11,
+  "runtime": "NOT_RUN",
+  "semantic_validation": "separate manual review; validation.md",
+  "candidate_sha256": "c9176e813f77bafe188573898480d12b6d72bbb7ae71df960fd55a678fac03f6"
+}

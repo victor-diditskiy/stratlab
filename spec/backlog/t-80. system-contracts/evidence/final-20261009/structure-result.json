@@ -1,0 +1,120 @@
+{
+  "evidence_id": "EV-FINAL-STRUCTURE-001",
+  "result": "PASS",
+  "contracts": {
+    "account-reconciliation": {
+      "REQ": 7,
+      "AC": 7,
+      "CON": 1,
+      "sha256": "1b9d938dc9edb087bd8f960e75fc889e6e3fcf7017fba4a07f0cf894a0402c86"
+    },
+    "broker-transport": {
+      "REQ": 7,
+      "AC": 7,
+      "CON": 1,
+      "sha256": "00cf7ae419f892f6fe08dc04e7d9594fbcfb659304508674c0977ce948ef7444"
+    },
+    "event-delivery": {
+      "REQ": 6,
+      "AC": 6,
+      "CON": 1,
+      "sha256": "a34d50bb5df67e8face55ce7e84dfc7f37b484122e74ff80b1ddc9285b4f6773"
+    },
+    "identity": {
+      "REQ": 10,
+      "AC": 10,
+      "CON": 1,
+      "sha256": "f37146dd137f2c7bf883180a0b9de0ca8f580f7a7e66e9c7dc5879e56e000546"
+    },
+    "live-strategies": {
+      "REQ": 7,
+      "AC": 7,
+      "CON": 1,
+      "sha256": "7e9344250b0ad1bb4a6652a4cd20a38ef5928832a0b3e3c7d6444602221ab287"
+    },
+    "market-analytics": {
+      "REQ": 8,
+      "AC": 8,
+      "CON": 1,
+      "sha256": "c9176e813f77bafe188573898480d12b6d72bbb7ae71df960fd55a678fac03f6"
+    },
+    "market-data": {
+      "REQ": 5,
+      "AC": 5,
+      "CON": 1,
+      "sha256": "99729e4b83cc58d1083ae911a76f3ed07a7e608523c42b6223913bfedf5b0291"
+    },
+    "observability": {
+      "REQ": 7,
+      "AC": 7,
+      "CON": 1,
+      "sha256": "e6c7352691080fef3920710182d25539be4ac91b114935bf32c26b9e33a3d88c"
+    },
+    "offline-trading": {
+      "REQ": 11,
+      "AC": 11,
+      "CON": 1,
+      "sha256": "adee7d470c302b9e096888ff0c57befc87d5a93ea42988ba3828413ba585fb8e"
+    },
+    "order-management": {
+      "REQ": 9,
+      "AC": 9,
+      "CON": 1,
+      "sha256": "d9c658fce1596bc639b86c8dea8aaaf0447b8c2bcbd529123daec4b880b12ec6"
+    },
+    "position-lifecycle": {
+      "REQ": 8,
+      "AC": 8,
+      "CON": 2,
+      "sha256": "a6af3e99ed1f85d6ccb2db89ad79ee1231eba8600129214f815c9511927eb925"
+    },
+    "reference-data": {
+      "REQ": 4,
+      "AC": 4,
+      "CON": 1,
+      "sha256": "81c0123f54b890b6205f7efa4a318793ac43cd020caa91006f85f88d8b33abb2"
+    },
+    "report-metrics": {
+      "REQ": 13,
+      "AC": 13,
+      "CON": 2,
+      "sha256": "6b740fb92aa707a7a2eacbafb208698b46e9d3272c568a2ec6df7a7ac32ac769"
+    },
+    "risk-admission": {
+      "REQ": 3,
+      "AC": 3,
+      "CON": 1,
+      "sha256": "2062bd5fbd23ad0c83d2fb0d5b6cac896092ed6cc9273574d36153d4f8360fa3"
+    },
+    "robot-lifecycle": {
+      "REQ": 8,
+      "AC": 8,
+      "CON": 2,
+      "sha256": "2b36921f842ada13e32db3d936177df99cbb3022082ac659b31751e43b17a39c"
+    },
+    "scenario-research": {
+      "REQ": 8,
+      "AC": 8,
+      "CON": 1,
+      "sha256": "cb0a57e69b7cbf30090330f33fbe2ff368b280140062b2a91f70207958ab6e80"
+    },
+    "trade-accounting": {
+      "REQ": 9,
+      "AC": 9,
+      "CON": 1,
+      "sha256": "fff0a046a9379d6ee0ea44da0170c39806ee459f304a7fa319eb11234f1ca5ee"
+    },
+    "user-interfaces": {
+      "REQ": 9,
+      "AC": 9,
+      "CON": 1,
+      "sha256": "b2a77b951cda566441af2e42570d654182dccebb5cc1cf0e18c69e469612ad91"
+    }
+  },
+  "normative_ids": 299,
+  "gap_count": 102,
+  "pointer_files": 41,
+  "links_checked": 153,
+  "runtime": "NOT_RUN",
+  "scope": "ID/адреса, сохранение WIP, B/T/stash, завершённые checkpoint; смысловое покрытие — review.md и доменные semantic-review"
+}

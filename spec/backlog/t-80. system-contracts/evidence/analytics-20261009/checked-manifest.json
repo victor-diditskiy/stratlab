@@ -1,0 +1,60 @@
+{
+  "files": [
+    {
+      "path": "spec/contracts/market-analytics/r01.md",
+      "sha256": "c9176e813f77bafe188573898480d12b6d72bbb7ae71df960fd55a678fac03f6"
+    },
+    {
+      "path": "spec/contracts/README.md",
+      "sha256": "bb01e64926fb59839865106052de095cc9fb0dcdd59e29c3ca1ded93a1aa65c3"
+    },
+    {
+      "path": "spec/upcoming_backlog.md",
+      "sha256": "8eab796a6522a48de2f0a08e83a51f26142852666eea38dfa75e6ff5ff46c941"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/migration-map.md",
+      "sha256": "d1ac19cb6e974366285f2cb0a5c7f476b12f34cd8bc21d4dacc7c77174cd15d7"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/requirements_discrepancies.md",
+      "sha256": "35b2c2a810d7b37a92418ff7c25c3b528bdac20b9bdb2a76578440d7975cf074"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/status.md",
+      "sha256": "bec57a038920fd4cddf4154bb654d87c55b70c6346ff3b656bc4109a1e5e4105"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/checkpoint_phase-16.md",
+      "sha256": "f4f7ed52271bc1f7cf1adbb9d89d705b729d845ed6f6fadecccb95f3fc958f53"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/analytics-20261009/sources-B.json",
+      "sha256": "fd1af907028c245d19d7a49d5e76e2c62a63eb05bade60f1392549873b161658"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/analytics-20261009/caller-search.json",
+      "sha256": "1560bba0c7875e82ff69a2b711b3ceac02adbcdcb5e78cbca8200afbd7e11581"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/analytics-20261009/refresh-search.json",
+      "sha256": "c69c10dd9d6ab342aa7f4b1799640ff6508f9046001b084d2a5cbe134cc9d6f0"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/analytics-20261009/semantic-review.md",
+      "sha256": "ee1ac580e4b24aae6e209a08c23c6f268c6686441e578c34dd1716284639033f"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/analytics-20261009/validation.md",
+      "sha256": "2cdfedcaed3182fe2cd7cfdcbbdabec66a5e17e664d122bb9945c0acdb9e24f2"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/analytics-20261009/check_analytics.py",
+      "sha256": "ef7c3dd38b4ffdae4f9d2cb3d0f24d846daed906c7a2649a117d1725ba59775b"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/analytics-20261009/structure-result.json",
+      "sha256": "efb2bda55f9b141a3f0bb571be85cc713952e0619ed75ce16afb342369168525"
+    }
+  ]
+}

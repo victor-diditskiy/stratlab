@@ -1,0 +1,14 @@
+{
+  "check": "SCENARIOS-STRUCTURE",
+  "result": "PASS",
+  "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+  "sources_verified": 81,
+  "requirements": 8,
+  "acceptance_criteria": 8,
+  "constraints": 1,
+  "limitations": 8,
+  "gaps": 8,
+  "runtime": "NOT_RUN",
+  "semantic_validation": "separate manual review; validation.md",
+  "candidate_sha256": "e3a28906787b8bd8386e6ee3d261011262f75f8f915713ab176c44e6ca0384c9"
+}

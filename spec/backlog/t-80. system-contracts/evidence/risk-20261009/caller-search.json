@@ -1,0 +1,39 @@
+[
+  {
+    "command": [
+      "git",
+      "grep",
+      "-n",
+      "-E",
+      "ComputePositionSize|NewFixedAllocationRisk|RiskManager|SizeRequest",
+      "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+      "--",
+      "*.go",
+      ":!*_test.go",
+      ":!**/.idea/**"
+    ],
+    "exit_code": 0,
+    "output": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8:internal/di/robot_process.go:368:\t\tbrokerOrderReader{accountID: accountID, placer: deps.OrderPlacer}, risk_management.NewFixedAllocationRisk(),\n1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8:internal/trading_robot/position/book.go:110:\trisk             risk_management.RiskManager // риск-слой: размер открытия (Раздел 1)\n1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8:internal/trading_robot/position/book.go:123:func NewPositionBook(accountID string, positions positionStore, localOrders localOrders, orders ordersReader, risk risk_management.RiskManager, lastDay lastDayGate, logger *zap.Logger) *PositionBook {\n1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8:internal/trading_robot/position/book.go:587:\t// RiskManager, а не стратегия; StrategySignal.Size не используется (AC-EDGE-RISK.2). RiskManager видит\n1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8:internal/trading_robot/position/book.go:590:\tsize, err := s.book.risk.ComputePositionSize(ctx, &risk_management.SizeRequest{\n1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8:internal/trading_robot/risk_management/risk.go:4:// «сколько открыть» принимает RiskManager — зависимость position-ядра. Это единственный слой,\n1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8:internal/trading_robot/risk_management/risk.go:15:// SizeRequest — минимальный контекст для расчёта размера открываемой позиции.\n1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8:internal/trading_robot/risk_management/risk.go:16:type SizeRequest struct {\n1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8:internal/trading_robot/risk_management/risk.go:23:\t// брать (свой клиент Finam либо hint из ядра), см. задел в SizeRequest.\n1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8:internal/trading_robot/risk_management/risk.go:28:// RiskManager определяет размер позиции, который реально открыть по сигналу робота.\n1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8:internal/trading_robot/risk_management/risk.go:31:type RiskManager interface {\n1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8:internal/trading_robot/risk_management/risk.go:32:\t// ComputePositionSize возвращает десятичный размер открываемой позиции (t-34, R4.1/§10):\n1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8:internal/trading_robot/risk_management/risk.go:35:\tComputePositionSize(ctx context.Context, req *SizeRequest) (decimal.Decimal, error)\n1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8:internal/trading_robot/risk_management/risk.go:41:// FixedAllocationRisk — placeholder-реализация RiskManager.\n1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8:internal/trading_robot/risk_management/risk.go:50:// NewFixedAllocationRisk создаёт placeholder-риск-менеджер с размером по умолчанию.\n1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8:internal/trading_robot/risk_management/risk.go:51:func NewFixedAllocationRisk() *FixedAllocationRisk {\n1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8:internal/trading_robot/risk_management/risk.go:55:// ComputePositionSize возвращает настроенный размер открываемой позиции (AC-HAPPY-RISK.1).\n1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8:internal/trading_robot/risk_management/risk.go:60:func (r *FixedAllocationRisk) ComputePositionSize(ctx context.Context, req *SizeRequest) (decimal.Decimal, error) {\n",
+    "stderr": ""
+  },
+  {
+    "command": [
+      "git",
+      "grep",
+      "-n",
+      "-i",
+      "-E",
+      "checkandreserve|risk_reserv|reservation|riskpolicy|risk_policy|instrumentriskspec",
+      "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+      "--",
+      "internal/**/*.go",
+      "cmd/**/*.go",
+      "migrations/*.sql",
+      ":!*_test.go",
+      ":!**/.idea/**"
+    ],
+    "exit_code": 1,
+    "output": "",
+    "stderr": ""
+  }
+]

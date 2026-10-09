@@ -1,0 +1,20 @@
+{
+  "result": "PASS",
+  "status_stages": {
+    "COMPLETE": 1,
+    "BLOCKED": 1,
+    "NOT_STARTED": 19
+  },
+  "documents": [
+    "status.md",
+    "migration-map.md",
+    "checkpoint_phase-1.md",
+    "process-rollout.md"
+  ],
+  "package_files": 23,
+  "root_backlog_changed_rows": 1,
+  "root_instruction_WIP": "unchanged against before.zip",
+  "master": "unchanged",
+  "runtime_migration_delta": "empty",
+  "staged_root": "empty"
+}

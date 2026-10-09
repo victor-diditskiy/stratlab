@@ -1,0 +1,53 @@
+{
+  "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+  "files": [
+    {
+      "path": "spec/contracts/position-lifecycle/r01.md",
+      "sha256": "a6af3e99ed1f85d6ccb2db89ad79ee1231eba8600129214f815c9511927eb925"
+    },
+    {
+      "path": "spec/contracts/README.md",
+      "sha256": "f3d16e912c3f128d386e9523ca93dc6e84f7a687412da4a40b919b413d8c7e17"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/status.md",
+      "sha256": "d0afe9abe5e7f66ab92feac7ab843a58c030f3baad94e653f7d6e71c774f0272"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/migration-map.md",
+      "sha256": "4fd4d3d9c7e36c6d132f8ebd61c41857d6ff021390e68b316702911941ace62d"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/requirements_discrepancies.md",
+      "sha256": "554071ec90bbd6c9b5514328ce8bac03621e203f7636e0f1629bd15ffedfca9a"
+    },
+    {
+      "path": "spec/upcoming_backlog.md",
+      "sha256": "c12b3e9c26df69f795cf1ae89643429d9e226fa18e0b4567375741dfd2407fa0"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/checkpoint_phase-12.md",
+      "sha256": "341a3d4c426c45e8db29594760918a39c7781736c67f337c7c000a3eb18bdb4f"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/positions-20261009/semantic-review.md",
+      "sha256": "468cb2735c55bc2853e04e4a32231402c37c89bee36f6965976c0ef041493b53"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/positions-20261009/validation.md",
+      "sha256": "c18828bb39c768d28e2206f754b33a76bb6f3dba0b83b4744c458dec5df7e55a"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/positions-20261009/check_positions.py",
+      "sha256": "6c0e20bfcf89dbbc43ed46c3aeed18fe279dd8f854e68a36925a320f642bd59b"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/positions-20261009/structure-result.json",
+      "sha256": "860d5a30ece40fab3db41836b93943cebc0b104a1903c857fd8f89d7c66f4035"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/positions-20261009/sources-B.json",
+      "sha256": "7aee0f694eeec2567c6bd8792b62ad172a20029a7e75d74e637be30e3d62c317"
+    }
+  ]
+}

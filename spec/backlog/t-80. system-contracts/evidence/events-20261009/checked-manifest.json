@@ -1,0 +1,12 @@
+{
+  "spec/contracts/event-delivery/r01.md": "a34d50bb5df67e8face55ce7e84dfc7f37b484122e74ff80b1ddc9285b4f6773",
+  "spec/contracts/README.md": "6a6a3ce9e59cfc09234c71052369fc09f69021cd20705dc1f880644277e38d36",
+  "spec/backlog/t-80. system-contracts/migration-map.md": "7d1f364ff96db089987a95cfa1235244f653b37add1e55c8809e852191e2dc85",
+  "spec/backlog/t-80. system-contracts/requirements_discrepancies.md": "04fe2aecbe98905b57426bb74e22ac0abf0edfc293ec896f1cc35e7a6f1eb87c",
+  "spec/backlog/t-80. system-contracts/evidence/events-20261009/sources-B.json": "e5555c9d330fd3c5c95d2e74882f85db798c6cf420430ac96a0c384b249b3044",
+  "spec/backlog/t-80. system-contracts/evidence/events-20261009/semantic-review.md": "d40611831cfba10ea79aa157eb8186bccda6afc387de1046b9abcb77f4b78c2a",
+  "spec/backlog/t-80. system-contracts/evidence/events-20261009/validation.md": "5f5ee56fa1d8aa116ef3b59e2ebf09cc03a861aee5364147a595dac34acda59d",
+  "spec/backlog/t-80. system-contracts/evidence/events-20261009/check_events.py": "ee9afe06cd5ddf364b0d736df37c1c7e674140be8d4727a9f889f82916c87c13",
+  "spec/backlog/t-80. system-contracts/evidence/events-20261009/structure-result.json": "f9e33d2f339db74a46d4e109ac8fc82ea8d8f0bf78c36c81ecc3507eda2bbc7e",
+  "spec/backlog/t-80. system-contracts/evidence/events-20261009/sources/cmd/strategy_comparison_tests/futures_simple/main.go": "ea1b034206a4256c3ddc71957002ef071df63042ed8dad9c8542a7ab0e1012ba"
+}

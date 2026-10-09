@@ -1,0 +1,57 @@
+[
+  {
+    "path": "spec/backlog/t-80. system-contracts/migration_flow.md",
+    "role": "execution_instruction_not_behavior_B",
+    "sha256": "a325d7415921030bfab02a2072c9c493d51e7b9ffee8bc7c1b865123e9ef7125"
+  },
+  {
+    "path": "spec/backlog/t-80. system-contracts/plan.yaml",
+    "role": "execution_instruction_not_behavior_B",
+    "sha256": "73fdec11611df8e46f03eba8b991f7512ea72b74b3e59b3f44ea8d6e8f5a2db8"
+  },
+  {
+    "path": "spec/backlog/t-80. system-contracts/requirements.md",
+    "role": "execution_instruction_not_behavior_B",
+    "sha256": "400feff4a01129cf1ffb080087a22017e000ae53bd48a0b9bdba48de50f80fd9"
+  },
+  {
+    "path": "spec/backlog/t-80. system-contracts/status.md",
+    "role": "execution_instruction_not_behavior_B",
+    "sha256": "8f1c4e1303bf67670e06bbc9f19ce73902931ef967794e76015d5a11ff929cf3"
+  },
+  {
+    "path": "spec/backlog/t-80. system-contracts/constraints.md",
+    "role": "execution_instruction_not_behavior_B",
+    "sha256": "cb7c243a469721be7a8ccbe732cd3797b81a07d498ab50f1f920a3338c7739ca"
+  },
+  {
+    "path": "spec/backlog/t-80. system-contracts/proposal_review.md",
+    "role": "execution_instruction_not_behavior_B",
+    "sha256": "468259fdee788c0d1a8a0edd8b57f4215add31a8e72db61202d8ed0340642df7"
+  },
+  {
+    "path": "spec/backlog/t-80. system-contracts/requirements_discrepancies.md",
+    "role": "execution_instruction_not_behavior_B",
+    "sha256": "a75ea56bbfc4b833954deade1a6ceb46fbc3da5134ef360c690439b052310eb6"
+  },
+  {
+    "path": "spec/backlog/t-80. system-contracts/verification.md",
+    "role": "execution_instruction_not_behavior_B",
+    "sha256": "2ce35906c3d2088bfa80c63db9a21d60bf7fae8537e303497114cdf5f1b55c96"
+  },
+  {
+    "path": "spec/backlog/t-80. system-contracts/acceptance_criteria.md",
+    "role": "execution_instruction_not_behavior_B",
+    "sha256": "68684e2309b2e1d5b0496e5ca598f1c0bac89257ede1a635663f42357717881a"
+  },
+  {
+    "path": "spec/backlog/t-80. system-contracts/task.md",
+    "role": "execution_instruction_not_behavior_B",
+    "sha256": "345741813670a84846a8237e6756911028d4bfcebb8125b227600a842e67970b"
+  },
+  {
+    "path": "spec/backlog/t-80. system-contracts/proposal.md",
+    "role": "execution_instruction_not_behavior_B",
+    "sha256": "29524a2ccd501b7c644f5ba940a90f25fbbc3898e52592233de1eaa2bb203a8c"
+  }
+]

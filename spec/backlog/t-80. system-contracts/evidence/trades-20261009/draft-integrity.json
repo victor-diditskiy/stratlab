@@ -1,0 +1,11 @@
+{
+  "scope": "Сохранность входов B и уникальность ID черновика; не VAL-DOMAIN-TRADES",
+  "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+  "source_count": 176,
+  "source_archive_sha256": "33e1e95f8e0bc47f674059e3609200cbafa557eb4866a83ee51bc0a242c54395",
+  "draft_sha256": "65bfd68a39139368f194d3e5dfb5b9f7accf0026fef88385751ed1c034064ddd",
+  "source_archive_matches_git_B": true,
+  "draft_ids_unique": true,
+  "semantic_validation": "NOT_RUN",
+  "runtime": "NOT_RUN"
+}

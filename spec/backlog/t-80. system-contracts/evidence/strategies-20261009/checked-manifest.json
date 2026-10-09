@@ -1,0 +1,56 @@
+{
+  "files": [
+    {
+      "path": "spec/contracts/live-strategies/r01.md",
+      "sha256": "7e9344250b0ad1bb4a6652a4cd20a38ef5928832a0b3e3c7d6444602221ab287"
+    },
+    {
+      "path": "spec/contracts/README.md",
+      "sha256": "9fa51b9d3db59308539fa1459261db338acb4a97c8a485e6df6827cebe824383"
+    },
+    {
+      "path": "spec/upcoming_backlog.md",
+      "sha256": "bd6e7aa7c78002497c77d4b350ea3491509ae663aa2fc046b95b58eba9977aab"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/migration-map.md",
+      "sha256": "e9e9ba9bb9136ddc5cdf9b0481a6ce17b3e2845eabb6e7aa7630846c24bd675a"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/requirements_discrepancies.md",
+      "sha256": "ba7706005290171ea3cc377d63c754d3dcee5a7b53ff5ce5ac9cb899844af7d7"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/status.md",
+      "sha256": "783795c498027f691ae28994d308e8ac09fca7c0dafe10442e92c40cfffbebeb"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/checkpoint_phase-15.md",
+      "sha256": "0904e0eacb89ef16b8c0012dfbe2b9d438d548dfb3e6be84621193ac1d5f1940"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/strategies-20261009/sources-B.json",
+      "sha256": "0a39015c91cd3f75d655c45fc7009df258e65e568c2db5e48054f957c383c35f"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/strategies-20261009/caller-search.json",
+      "sha256": "f900e9d1b398a71bbb9f121be4e24bceb8a11dd022f0a72d3d699f86e611bad5"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/strategies-20261009/semantic-review.md",
+      "sha256": "1fbd906b47cc37ee0bb4d9909e45e19e794441b5e8e0432e96765d74966df136"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/strategies-20261009/validation.md",
+      "sha256": "c475fd0ac848a231276cedcc33938f12924d53bbda4572c590ba78f8dd8f2baf"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/strategies-20261009/check_strategies.py",
+      "sha256": "0601d82f0b424894414a3d4c0bf1dc0372a19ceddcabf3a4bfe0e50e9fd360ad"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/strategies-20261009/structure-result.json",
+      "sha256": "70391b0809e8fa4db65971aac93ed05d48c03d75a0ebb76bbbf1ee310f7b8faf"
+    }
+  ]
+}

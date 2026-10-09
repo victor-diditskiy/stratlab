@@ -1,0 +1,358 @@
+[
+  {
+    "path": ".claude/skills/domain/observability.md",
+    "domains": [
+      "observability"
+    ],
+    "before_sha256": "ae2dee5311c9720ae5633f135d01fc412bffe54aa38aee7cf24100dcf39b4711",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": ".claude/skills/domain/robot-supervisor.md",
+    "domains": [
+      "robot-lifecycle",
+      "observability"
+    ],
+    "before_sha256": "3ba3b185c88bdded84f876d92d3c2959411498fd7338b9345ba2304799a53b5e",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": ".claude/skills/domain/async-bus.md",
+    "domains": [
+      "event-delivery"
+    ],
+    "before_sha256": "e725c51ca797115b7317005264714fc74902f9b25bb8d9a6fd6579a96587fa66",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": ".claude/skills/domain/trading-strategy.md",
+    "domains": [
+      "live-strategies"
+    ],
+    "before_sha256": "ca7e6acdef30b2c30e81d4ad732656966aefbef8ffdf366a797338cb857a3bc3",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": ".claude/skills/domain/console-app.md",
+    "domains": [
+      "user-interfaces"
+    ],
+    "before_sha256": "96da1ec95914e07381e5e27d3a9e926cdacd9b2627bfcf20e3dcc53ee470a781",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": ".claude/skills/domain/store.md",
+    "domains": [
+      "identity",
+      "trade-accounting",
+      "account-reconciliation",
+      "offline-trading",
+      "report-metrics"
+    ],
+    "before_sha256": "e2b3eb7196476e4efc326a712ac08561433d4520b008b15e4eb9db236e14e28b",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": ".claude/skills/domain/finam.md",
+    "domains": [
+      "market-data"
+    ],
+    "before_sha256": "d1abcb0ba02a1c5132e730b8c6cf6a81e6dec74e1196cf1a54dbfa4ddd77c2d9",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": ".claude/skills/domain/trading-position.md",
+    "domains": [
+      "position-lifecycle",
+      "trade-accounting"
+    ],
+    "before_sha256": "89a1401f227da01fa9b216164f4f568ae819988e416da22461917fc986a52b12",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": ".claude/skills/domain/momentum.md",
+    "domains": [
+      "market-analytics",
+      "offline-trading"
+    ],
+    "before_sha256": "68ac7c7c19d9036232f5dd50ea0e16bb80ce6b539e195f25050642ff75b674bc",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": ".claude/skills/domain/risk-manager.md",
+    "domains": [
+      "risk-admission"
+    ],
+    "before_sha256": "d7f5a8bb39a8942f129657b3a66776dfbf0cc726313e14eb6e81af7c8c7871e9",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": ".claude/skills/domain/price-provider.md",
+    "domains": [
+      "broker-transport",
+      "market-data"
+    ],
+    "before_sha256": "901c877d47ec92d8bcdcbd0c471475830321f7dd3a0182cccaf8f06787f1bab8",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": ".claude/skills/domain/trading-executor.md",
+    "domains": [
+      "order-management",
+      "risk-admission"
+    ],
+    "before_sha256": "57fe10d58f07e1ef0f07a7b6aad404192ab4ef14c2905d9cdd934cef1d65611b",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": ".claude/skills/domain/dividends.md",
+    "domains": [
+      "market-analytics"
+    ],
+    "before_sha256": "bdad241de80ff4ce36450b8f0e49c24502843d39155eafa254aff21ebfd5cc33",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": ".claude/skills/domain/finam-grpc-client.md",
+    "domains": [
+      "broker-transport",
+      "identity"
+    ],
+    "before_sha256": "675dd21e3a5e717879030ab63462fa37ede4b7fa2b4b4d7076c00ec59a61bb9d",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": ".claude/skills/domain/order-management.md",
+    "domains": [
+      "order-management",
+      "account-reconciliation"
+    ],
+    "before_sha256": "c91a16cdb1377086bad0029bc21ac2396b86dd18db50051abcf5f0d78234ae93",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": ".claude/skills/domain/reports.md",
+    "domains": [
+      "report-metrics"
+    ],
+    "before_sha256": "ad94e2ff496e7835ad78cc4c7bb8c402217bf32a4a9211d91b599c851b60a616",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": ".claude/skills/domain/robot-metrics.md",
+    "domains": [
+      "observability"
+    ],
+    "before_sha256": "1c547e4216aa1989ac53236c13a960bedd00b1df661ad8cbac0f36fd1652597a",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": ".claude/skills/domain/moex.md",
+    "domains": [
+      "reference-data",
+      "market-data"
+    ],
+    "before_sha256": "33466a06bf2c48f316d767f42f0fa566fbacaeb8ab22d88308b3ffb55780fb28",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": ".claude/skills/domain/sma.md",
+    "domains": [
+      "market-analytics"
+    ],
+    "before_sha256": "436b2ee6fc982f2529d182ef002807b20ceb5bd76393c86f13b7e6447a57bc79",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": "docs/robot/strategy.md",
+    "domains": [
+      "live-strategies"
+    ],
+    "before_sha256": "e5921de75f20a61d22c803cd3565a65a56ddc2681788ede9160e630e3b682b7f",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": "docs/robot/observability.md",
+    "domains": [
+      "observability"
+    ],
+    "before_sha256": "cbab4e51855b09b986ba11ab3e64c33a9f261ff613f85a9062d1dfc44ac075fc",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": "docs/robot/position-book.md",
+    "domains": [
+      "position-lifecycle",
+      "trade-accounting"
+    ],
+    "before_sha256": "1b37c3f3b9431cf881f2a6d4b204f5f4bdcda4d8367f2644a2e0491588410126",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": "docs/robot/broker-id-contract.md",
+    "domains": [
+      "identity"
+    ],
+    "before_sha256": "9df399ad6434ffbdce48d163e45d664805b1a715b0e22a062c9c8a46f5af85ed",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": "docs/robot/runner.md",
+    "domains": [
+      "robot-lifecycle"
+    ],
+    "before_sha256": "9acde6d21589776945548512c63cf5d8f033eca05a8d4836c45f41e271ebffd9",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": "docs/robot/store.md",
+    "domains": [
+      "identity",
+      "position-lifecycle",
+      "trade-accounting",
+      "account-reconciliation"
+    ],
+    "before_sha256": "3f6d64c6e562a57e9dc14f63d5c08640862850f2f12c6af3d4fac62dc23121da",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": "docs/robot/event-bus.md",
+    "domains": [
+      "event-delivery"
+    ],
+    "before_sha256": "6095bb01af581ce727213dba5d1e54514b484fb30ba4f7dc60c446ea7a1a2142",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": "docs/robot/risk-management.md",
+    "domains": [
+      "risk-admission"
+    ],
+    "before_sha256": "9ae4f989bea77d8b7250691de1f8d3d2b7b7fddb950c8b42ea77103316a9dff0",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": "docs/robot/README.md",
+    "domains": [
+      "robot-lifecycle",
+      "identity",
+      "order-management",
+      "trade-accounting",
+      "position-lifecycle",
+      "observability"
+    ],
+    "before_sha256": "78319bf9531707b414f761fde86dac881e1f333314f8c79f5ec501b5fc7dbdeb",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": "docs/robot/executor.md",
+    "domains": [
+      "order-management",
+      "risk-admission"
+    ],
+    "before_sha256": "6f500ad37a28f85053c2a80a50ebc0783dadc8ad2f86c6672bba9632f4211287",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": "docs/robot/run-manager.md",
+    "domains": [
+      "robot-lifecycle"
+    ],
+    "before_sha256": "df5cee8f2e9c90c6a6ebb08001c68b733bb9be4b5b28ab666a325e17b6d6b38a",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": "docs/robot/price-provider.md",
+    "domains": [
+      "broker-transport"
+    ],
+    "before_sha256": "e22148e9ca0c897cc375b2f246f97c58cb14a8e2812fdf8644f65f803fe75872",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": "docs/robot/engine.md",
+    "domains": [
+      "live-strategies"
+    ],
+    "before_sha256": "52066ed74e9669f98e3d728050dfe56476e86b4f5c3282c45ab2dabdc2caa100",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": "docs/robot/order-management.md",
+    "domains": [
+      "order-management"
+    ],
+    "before_sha256": "c1821b4411353a6241ed95e28d02ba579bff87cdd1d0929dae519fdfdc7c46ea",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": "docs/robot/position-facade.md",
+    "domains": [
+      "position-lifecycle"
+    ],
+    "before_sha256": "e3209d10a33056082ad7594d2698e7a2d9bb0bbdfa30a56f6fd0823b175e4f2d",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": "docs/robot/architecture.md",
+    "domains": [
+      "robot-lifecycle",
+      "event-delivery",
+      "order-management",
+      "trade-accounting"
+    ],
+    "before_sha256": "ade720b7fe7f550200ebb965d99f95e6048167a230337ce33ec4df67a285aca3",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": "docs/robot/lifecycle.md",
+    "domains": [
+      "robot-lifecycle"
+    ],
+    "before_sha256": "72710b3514a371a926e6a12fd5c037f1f9aae20599edb926cab4d1cac716e19a",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": "docs/robot/robot-service.md",
+    "domains": [
+      "robot-lifecycle"
+    ],
+    "before_sha256": "c03e052b7a7d2af5f6474ebb8d8f452b8dba145cfc81a3a47f057cc9910b1a63",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": ".claude/skills/core/logger.md",
+    "domains": [
+      "observability"
+    ],
+    "before_sha256": "51f2515ad0acb91302b3cfccb5d683d71da2445b9c79114c9d436c99ef14b583",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": ".claude/skills/trading_system_backtest.md",
+    "domains": [
+      "offline-trading",
+      "scenario-research",
+      "report-metrics"
+    ],
+    "before_sha256": "bf0eb595745a9847b9812f110f521e30904cc7ca491de062661aa7857617ac5b",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": "docs/trading_system/report-metrics-contract.md",
+    "domains": [
+      "report-metrics"
+    ],
+    "before_sha256": "5b414f7f8c0b8494f83dcfd14dad07dd098708edc961bb2c7711a0dc11f54878",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  },
+  {
+    "path": "docs/3D-4D Кубы.md",
+    "domains": [
+      "user-interfaces",
+      "scenario-research"
+    ],
+    "before_sha256": "3ee1cc47d78f8699b5b62705cc23589e5b66798dc17dc654e789cc01135f3c70",
+    "operation": "insert ownership pointer after title; original body preserved byte-for-byte"
+  }
+]

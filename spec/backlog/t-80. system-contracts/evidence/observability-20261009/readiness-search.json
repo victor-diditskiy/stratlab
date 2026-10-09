@@ -1,0 +1,16 @@
+{
+  "command": [
+    "git",
+    "grep",
+    "-n",
+    "-E",
+    "DBUp[[:space:]]*[:=]|BrokerOK[[:space:]]*[:=]|AsyncAlive[[:space:]]*[:=]|BookOK[[:space:]]*[:=]|ProviderOK[[:space:]]*[:=]|SetProcess\\(",
+    "refs/t80/baseline",
+    "--",
+    "internal",
+    "cmd",
+    ":!*_test.go"
+  ],
+  "exit_code": 0,
+  "output": "refs/t80/baseline:internal/di/robot_process.go:337:\thealthReg.SetProcess(monitoring.ProcessHealth{\nrefs/t80/baseline:internal/di/robot_process.go:338:\t\tDBUp: true, BrokerOK: true, AsyncAlive: true, BookOK: true, ProviderOK: true,\nrefs/t80/baseline:internal/monitoring/health_registry.go:142:func (h *HealthRegistry) SetProcess(ph ProcessHealth) {\n"
+}

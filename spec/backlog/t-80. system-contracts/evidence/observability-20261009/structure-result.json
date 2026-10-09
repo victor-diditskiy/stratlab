@@ -1,0 +1,14 @@
+{
+  "check": "OBS-STRUCTURE",
+  "result": "PASS",
+  "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+  "sources_verified": 107,
+  "requirements": 7,
+  "acceptance_criteria": 7,
+  "constraints": 1,
+  "limitations": 6,
+  "gaps": 6,
+  "runtime": "NOT_RUN",
+  "semantic_validation": "separate manual review; validation.md",
+  "candidate_sha256": "e8801e9274ee343d83a52b7fecc2e0261f863fb371af3f3fa1edd42733d6bf3c"
+}

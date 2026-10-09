@@ -1,0 +1,36 @@
+{
+  "validation_id": "VAL-DOMAIN-MARKET-DATA",
+  "result": "PASS",
+  "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+  "checked_archive": "spec/backlog/t-80. system-contracts/evidence/market-data-20261009/checked.zip",
+  "checked_archive_sha256": "dba4a78abaf5e902684bdf64ab440ee76f9c7583f41f976990671ea2194b19f8",
+  "files_sha256": {
+    ".claude/promts/task_flow.md": "36e34e7640c1282d0aa9f80a5048ddbb1ddd76001c440bacd807ad0ef6059640",
+    ".claude/promts/short-task-flow.md": "0ef5a0a34c52ce9a7fb1573a8d94c5b581b2428dae0f4760babf5bad40e2ba80",
+    "spec/backlog/t-80. system-contracts/migration_flow.md": "04c7b07275627006382c5850bfb0e178f883311db8db6eefc0bc897929d7a3b1",
+    "spec/contracts/README.md": "d50d2cf57f315a65521ba9ce6ac52e84b30e808203894c1f98c4993af8b1148c",
+    "spec/contracts/reference-data/r01.md": "1f7fc42cb8f96ec598cee56fb50580250aefe6b8c37ef2ce91ecd24b49655c1b",
+    "spec/contracts/market-data/r01.md": "81dd9b23763bc2faa7bea9d1a7b96292c3957b0f140c6d139f75cd04efe30ea4",
+    "spec/backlog/t-80. system-contracts/migration-map.md": "c236b324df1f2314671b71d749f18f4dc17188a4ee86a0b4674df9ad395cc2ed",
+    "spec/backlog/t-80. system-contracts/requirements_discrepancies.md": "d27bdfc234ef680d2d96804d4dfe9b82bab47914f7ddfd39f8017c8f38ca5f69",
+    "spec/backlog/t-80. system-contracts/checkpoint_phase-5.md": "7c74733ea5979e8505ad811e55acd146230910bba9b7d9935860bec57ffd4b2c",
+    "spec/backlog/t-80. system-contracts/checkpoint_phase-6.md": "c259999a8459f698bf0cdeab6969983ea421d9a5a86fa090bb840d63e78542e7",
+    "spec/backlog/t-80. system-contracts/status.md": "615d7978f2e37b1bd6399cf49b33dd887486fc157fb533c3894d485ae3fafd44",
+    "spec/upcoming_backlog.md": "d23f6db072647ca86ff52785b77e14b7e73167eddd203730cee3e83ef3c7a11c",
+    "spec/backlog/t-80. system-contracts/evidence/reference-20261009/semantic-review.md": "9a241092143477769c4292252660c1e9de411cb68dc70f33cf88a431df2a3ae3",
+    "spec/backlog/t-80. system-contracts/evidence/reference-20261009/coverage.json": "aaa6e2c1a1df96c2576215df165ecb1ca72446781db115019885a218b447abc5",
+    "spec/backlog/t-80. system-contracts/evidence/reference-20261009/check_reference.py": "725061739ea0563c9e717198ea98ba8cb07472c86233141a4a49ca091bafd08a",
+    "spec/backlog/t-80. system-contracts/evidence/reference-20261009/snapshot_reference.py": "b4bb29706aa1515782233c5aadace2e99fcd69cee9c1d44bf6d78031a7cca059",
+    "spec/backlog/t-80. system-contracts/evidence/market-data-20261009/semantic-review.md": "aaf4c646fd7b4c384c53a98da6bede13af1a260a818c0b2f3d9dce80d8edbb1d",
+    "spec/backlog/t-80. system-contracts/evidence/market-data-20261009/coverage.json": "0842a2778ccaae47d061cc8460883d8f575c658ff9bcb23cb5415d818536308f",
+    "spec/backlog/t-80. system-contracts/evidence/market-data-20261009/check_market_data.py": "5e6ed9b8231ff3f3ab30c212c41397619245743cd81cb29f586aa8081a49ace7"
+  },
+  "limitations": [
+    "Static analysis only",
+    "No tests rerun",
+    "No DB access or migration",
+    "No network/provider call",
+    "No runtime/broker/robot",
+    "Flow policy documentation included; no commit or publication"
+  ]
+}

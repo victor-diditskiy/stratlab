@@ -1,0 +1,60 @@
+{
+  "files": [
+    {
+      "path": "spec/contracts/observability/r01.md",
+      "sha256": "e8801e9274ee343d83a52b7fecc2e0261f863fb371af3f3fa1edd42733d6bf3c"
+    },
+    {
+      "path": "spec/contracts/README.md",
+      "sha256": "5182d1e78e6a2e7f630c4c293c3ee41a5eff12964afbd5c6288602c6dee5ffa1"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/migration-map.md",
+      "sha256": "6c930ca9cbcda7217db04290d0c5d5c07c00c99e3b92b3fc6149ba0c848f21eb"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/requirements_discrepancies.md",
+      "sha256": "7c8294e7a14e3ad6ee709037aa1464aa5ded38ab047b542aa475ac993a69ab1d"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/status.md",
+      "sha256": "f63c53b00767ead15b98436e85bdb5fdd86459f13f59546a19d78b488f2081f4"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/checkpoint_phase-20.md",
+      "sha256": "f0f06c7e456d81555a5ad94404832e0c0fa07f61f04e34badd4ee03b2dd76925"
+    },
+    {
+      "path": "spec/upcoming_backlog.md",
+      "sha256": "8eab796a6522a48de2f0a08e83a51f26142852666eea38dfa75e6ff5ff46c941"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/observability-20261009/check_observability.py",
+      "sha256": "96b4fbef2bb1b48494fa21057c75c4897640c9a20e728e217ca98f5768182060"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/observability-20261009/metric-declarations.json",
+      "sha256": "0b73f1a4111c490eb4d041fc8e0a2fd544dcd1acfca9772a99763ef3cbebc370"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/observability-20261009/validation.md",
+      "sha256": "65431c9a20b95d317adebe997b5857d9597688cf151609879f2f5e548e95fbaa"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/observability-20261009/readiness-search.json",
+      "sha256": "108e54851e9018173fd7e1d98fa37ae76f8a08d22ce810f1c99a4a0905d5ed86"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/observability-20261009/structure-result.json",
+      "sha256": "0991d2a0026f0294289de0c4180a6074b3f9d3b192dadd83690e9b6ab7787e04"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/observability-20261009/semantic-review.md",
+      "sha256": "882bf0c4ef62ada49b40a7fa949bf03c628732e737c402c407983586e2e49f96"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/observability-20261009/sources-B.json",
+      "sha256": "971ebc95c9d412869737788e0f3c7623dc014cdb5cd8f833735f1ec1da6d4c68"
+    }
+  ]
+}

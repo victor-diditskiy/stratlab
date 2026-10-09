@@ -1,0 +1,14 @@
+{
+  "check": "RECON-STRUCTURE",
+  "result": "PASS",
+  "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+  "sources_verified": 243,
+  "requirements": 7,
+  "acceptance_criteria": 7,
+  "constraints": 1,
+  "limitations": 8,
+  "gaps": 2,
+  "runtime": "NOT_RUN",
+  "semantic_validation": "separate manual review; validation.md",
+  "candidate_sha256": "1b9d938dc9edb087bd8f960e75fc889e6e3fcf7017fba4a07f0cf894a0402c86"
+}

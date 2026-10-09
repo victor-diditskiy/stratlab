@@ -1,0 +1,1118 @@
+{
+  "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+  "sources": [
+    {
+      "path": "docs/robot/broker-id-contract.md",
+      "sha256": "9df399ad6434ffbdce48d163e45d664805b1a715b0e22a062c9c8a46f5af85ed"
+    },
+    {
+      "path": "docs/robot/executor.md",
+      "sha256": "6f500ad37a28f85053c2a80a50ebc0783dadc8ad2f86c6672bba9632f4211287"
+    },
+    {
+      "path": "docs/robot/order-management.md",
+      "sha256": "c1821b4411353a6241ed95e28d02ba579bff87cdd1d0929dae519fdfdc7c46ea"
+    },
+    {
+      "path": "docs/robot/position-book.md",
+      "sha256": "1b37c3f3b9431cf881f2a6d4b204f5f4bdcda4d8367f2644a2e0491588410126"
+    },
+    {
+      "path": "docs/robot/store.md",
+      "sha256": "3f6d64c6e562a57e9dc14f63d5c08640862850f2f12c6af3d4fac62dc23121da"
+    },
+    {
+      "path": "internal/di/factory.go",
+      "sha256": "392f49b5cf9c106d24bf8c19368f9954305b41d32c6f3f49626463cc695784e0"
+    },
+    {
+      "path": "internal/di/robot_process.go",
+      "sha256": "2cbd0107be1c72ba34a66300d4b3a7564fba95c337dba6607603548a65d2fd3e"
+    },
+    {
+      "path": "internal/di/robot_process_account_catchup_test.go",
+      "sha256": "b5412b60cf14bee449acb8c36b9c9901e8923a58021a33ff2e6fcbade51d3a43"
+    },
+    {
+      "path": "internal/di/robot_process_test.go",
+      "sha256": "8dbc7d32d220b17d6cdda9d6ca374b5ce93ce06c177c176b41533c0332f2dc70"
+    },
+    {
+      "path": "internal/events/types.go",
+      "sha256": "71a4431ab3e09306942189ca915d704512346bf48a3678806c809425792a8fba"
+    },
+    {
+      "path": "internal/finam/client/mock/services_mock.go",
+      "sha256": "c532be193d5e32f74a075377442ea305f899286fa36c619c70e40c8bdb1db4dd"
+    },
+    {
+      "path": "internal/finam/client/refresh.go",
+      "sha256": "69f976c8a0756e101c680460e2ccd2679bf0b311946ebcd67414d9de8f67fae9"
+    },
+    {
+      "path": "internal/finam/client/refresh_test.go",
+      "sha256": "37f22ce858e25f065ea445ad6f478185136e3a8cd15e772a28a36419a3355941"
+    },
+    {
+      "path": "internal/finam/client/services.go",
+      "sha256": "d3c3db76277a71f0deb0d2222b0b028e10036714321d834c38808a684b9bc180"
+    },
+    {
+      "path": "internal/store/account_scope.go",
+      "sha256": "c4a554fc1ceb4fd72c473d61e89c5e9a9880fc6bc9762e939bd4ad8f3b511833"
+    },
+    {
+      "path": "internal/store/execution.go",
+      "sha256": "db788dd527955758bbf296b92adeb4586734865eeb0240ebc7b48c4be2862b4f"
+    },
+    {
+      "path": "internal/store/execution_identity_test.go",
+      "sha256": "5597fa1b83b32aea506af13e34819029f99ff6ce096c39a74624e5b90a035f77"
+    },
+    {
+      "path": "internal/store/execution_label.go",
+      "sha256": "ae61d065cd564f09389e1f6d9ffe51971d2b4606fa2df159161c4d2c309e208d"
+    },
+    {
+      "path": "internal/store/execution_label_parser.go",
+      "sha256": "d1b00d21365bee5e0a8f42f06f504c2ff8f5c2c23c37c35e14b338576bb11924"
+    },
+    {
+      "path": "internal/store/execution_label_store.go",
+      "sha256": "68af65c992a8ccd23f907378ecd43ec4eb6d0007afa8f5da86a3b24cc1623078"
+    },
+    {
+      "path": "internal/store/execution_label_store_test.go",
+      "sha256": "ceb7897b13f77e51872cf34c2a44a51515e3ab73a2aa080ce15f3c56dfb6bd9c"
+    },
+    {
+      "path": "internal/store/execution_store.go",
+      "sha256": "0080c60bfcf9a30cc318d6d600fb7a9cd397b11fe39951539f6d85105bc1c7aa"
+    },
+    {
+      "path": "internal/store/execution_test.go",
+      "sha256": "dcefef603ed8cbe8dc3558dac63923d65fa16d4646d38b9b2926daa31b11a608"
+    },
+    {
+      "path": "internal/store/finam_order.go",
+      "sha256": "5ac8535f8c4d17cd9fae4d4b1813e43724353c0ef46b235124b4d5535eeb65eb"
+    },
+    {
+      "path": "internal/store/finam_position.go",
+      "sha256": "76beb608beac73c31cc81efb85f0531940abacd4858fd75546850d0d1250e013"
+    },
+    {
+      "path": "internal/store/order_identity_store.go",
+      "sha256": "f201586665f372d2c90e133fbe847e192e1db600e39f570b806a5451d21df559"
+    },
+    {
+      "path": "internal/store/order_identity_store_test.go",
+      "sha256": "3f09974cda89e369beff57325481644dbae9a0e5b7f9c95a6fc7b244b95189a5"
+    },
+    {
+      "path": "internal/store/order_store.go",
+      "sha256": "32a82b4dcb03ad47eef3d25493173f1f00746f6c923277d0f4405654bd74788f"
+    },
+    {
+      "path": "internal/store/order_store_exec_id_test.go",
+      "sha256": "05a7ac5328df90c82226e7014ce971cbd29e22a406a1024bc3cc28227f7e469c"
+    },
+    {
+      "path": "internal/store/order_store_filled_test.go",
+      "sha256": "bd2ab8f6eb99765b3417db43c79d1ecf524d921ddc1ff79fac709f7e7738f7c2"
+    },
+    {
+      "path": "internal/store/position_store.go",
+      "sha256": "fac7a33955cdd63ab99920ce8ffae25094571f79bd43023d8b456329b6b160ed"
+    },
+    {
+      "path": "internal/store/position_store_closing_test.go",
+      "sha256": "e3c7ca8152c7af3ce63920264092891c411b7c79d5b370075d60950e34519ab5"
+    },
+    {
+      "path": "internal/store/position_store_opening_test.go",
+      "sha256": "82fb34c29f18a83b7d907752f4590b89c084af25b793183ae4e834e910b6d1cd"
+    },
+    {
+      "path": "internal/store/position_store_scan_test.go",
+      "sha256": "5529251de05e8c6f81a275c31fd1ce41c4a218e7718c548b92416d1a60fb8c9b"
+    },
+    {
+      "path": "internal/store/position_store_transaction_test.go",
+      "sha256": "cc8f6dc466c3ac06e515bad0e57c576b7dfb621b2cd9e8068c379d85dae6081b"
+    },
+    {
+      "path": "internal/store/position_store_transition_concurrency_test.go",
+      "sha256": "8e234ac74f1d58ae6481cece63cfb5269184bceb0da171628b9ae26842d8c92d"
+    },
+    {
+      "path": "internal/store/t58_quantity_migration_test.go",
+      "sha256": "9b0a799a5457ee775940236a6a7d1d26d1054fdb3a414ba3150504e220f97d31"
+    },
+    {
+      "path": "internal/store/t58_quantity_test.go",
+      "sha256": "0db50e385dc699183111009634f07653a9bc4820e5957b612916c227958d5024"
+    },
+    {
+      "path": "internal/trading_robot/executor/executor.go",
+      "sha256": "de452337d4afe4c8f19bd88211673a641ed3715d43a71fb018d0a5e261600146"
+    },
+    {
+      "path": "internal/trading_robot/executor/executor_test.go",
+      "sha256": "6a02c109f15a7949b2a2ea3a383f1818e044330150fb56feb8c6fe5672961d27"
+    },
+    {
+      "path": "internal/trading_robot/order_management/mock/order_placer_mock.go",
+      "sha256": "f9a9383e1c0ea194ba38f1282bbad4bb299f85f4b468cfc7fa9989655431c605"
+    },
+    {
+      "path": "internal/trading_robot/order_management/order_placer.go",
+      "sha256": "8e60e44a149697413de6a0998d8545165090c33492b99ab15d6415e94742a116"
+    },
+    {
+      "path": "internal/trading_robot/order_management/order_placer_test.go",
+      "sha256": "472434d264ed55fce9f7fb8cbd27fd1e0fd86d10fbaf71961d6cdcc78a7a5a80"
+    },
+    {
+      "path": "internal/trading_robot/order_stream/order_stream_handler.go",
+      "sha256": "10ac930f15929a3c69c53009fa23f6f6b2b8e1fc1413e7010b3f9c24c64720f3"
+    },
+    {
+      "path": "internal/trading_robot/order_stream/order_stream_handler_test.go",
+      "sha256": "6b899046495d60d3e3feb68d2a26e40764e3154ee67a7a665d6af93b940850a8"
+    },
+    {
+      "path": "internal/trading_robot/order_stream/order_stream_provider.go",
+      "sha256": "2a95024c7b825d72a9eb64b6256a836fdbeaa87a225f1aabee7592c76698cdf3"
+    },
+    {
+      "path": "internal/trading_robot/order_stream/order_stream_provider_test.go",
+      "sha256": "e2bc5483ae9c55266550f681811a201a3a08481d7c1e5a838753554f49395d1b"
+    },
+    {
+      "path": "internal/trading_robot/order_stream/real_order_streaming.go",
+      "sha256": "5c242c642ab4bb9099ae873f0341a35f180857e8b60491cc4091e85d8778f9ab"
+    },
+    {
+      "path": "internal/trading_robot/order_stream/real_order_streaming_test.go",
+      "sha256": "869ca80f425c2e79842dda7b210440dc4b26f4497c57195d8135f21f4900b148"
+    },
+    {
+      "path": "internal/trading_robot/order_stream/real_trade_streaming.go",
+      "sha256": "0d0af34edab563342837ba7ed5589315ed1ce9e6d85168242af24fb228b2585b"
+    },
+    {
+      "path": "internal/trading_robot/order_stream/real_trade_streaming_test.go",
+      "sha256": "5d2aed8faa1e37afde6be0dd93080a546d1b3d7a2c7bfff5a74068efdd235342"
+    },
+    {
+      "path": "internal/trading_robot/order_stream/trade_stream_handler.go",
+      "sha256": "9baedf233220d0b366cd9dbec785e0a364e80c14fc90490a1bdd722922ea186d"
+    },
+    {
+      "path": "internal/trading_robot/order_stream/trade_stream_provider.go",
+      "sha256": "03fec5526659589723adcabfaa8e04990306f1cabff061d7fdecde4f157207c8"
+    },
+    {
+      "path": "internal/trading_robot/order_stream/trade_stream_provider_test.go",
+      "sha256": "637062c95318108be2e22c45dd51617b02236f1acbbb6a5fca6d97b599206ac7"
+    },
+    {
+      "path": "internal/trading_robot/position/account_identity_test.go",
+      "sha256": "707da8ec058c271a85644d540efc3f5a33e86e4d27c15db75ff5ac6060965385"
+    },
+    {
+      "path": "internal/trading_robot/position/async_worker_integration_test.go",
+      "sha256": "2fbfba8f76140533f09445f7859ee61a233a68fa4ea03817d3b97707061db378"
+    },
+    {
+      "path": "internal/trading_robot/position/book.go",
+      "sha256": "ede37023971b3222383df7a34915a83f848d84376b6122c791f3789e20ef17be"
+    },
+    {
+      "path": "internal/trading_robot/position/book_closing_test.go",
+      "sha256": "0665178f69a538e331f8cf28d951f4a4ec9604edb6e55fd9165f67fb6bf604b8"
+    },
+    {
+      "path": "internal/trading_robot/position/book_ordering_test.go",
+      "sha256": "c466c361e2e37c71969781b1d5ac086c97cee071e9cab3c474275b8c8b133c1e"
+    },
+    {
+      "path": "internal/trading_robot/position/book_reconciled_test.go",
+      "sha256": "5d8d25c7ef0950224703de547a7836f7b35915e7cadf6e4d66b23dceee2a00f6"
+    },
+    {
+      "path": "internal/trading_robot/position/book_recovery.go",
+      "sha256": "6078e26f0fe9886346a03cf1c39af5e682f5c01428d92903e7b6e93eeb4f6ab2"
+    },
+    {
+      "path": "internal/trading_robot/position/book_recovery_closing_test.go",
+      "sha256": "5b9a674fcc66f4e7d49ebb01f3f148f369e32040e133f150f28422f5b2110f97"
+    },
+    {
+      "path": "internal/trading_robot/position/book_recovery_confirm_test.go",
+      "sha256": "0418eb839567a8c4911f2bf0a74f5d2a51e569560877980b9848b5dbaa15b629"
+    },
+    {
+      "path": "internal/trading_robot/position/book_recovery_fallback_test.go",
+      "sha256": "9ea9480c86d541813c7eed661cf3eb942285bbd4d922c35836af7b66bb943aed"
+    },
+    {
+      "path": "internal/trading_robot/position/book_recovery_retry_test.go",
+      "sha256": "fb3b95e35d3e6bb26ea000ab2e0db571c7db387743dc93bf3016efaeb2af1950"
+    },
+    {
+      "path": "internal/trading_robot/position/book_test.go",
+      "sha256": "8f8500b275f77f0f45822dab1cea09799edfcd4cc164e7919f0984443262b46c"
+    },
+    {
+      "path": "internal/trading_robot/position/book_transaction_test.go",
+      "sha256": "3471debd9c2104e51f33066d01f9f1e56b785dbf8a4883e7384564dab1359870"
+    },
+    {
+      "path": "internal/trading_robot/position/db_integration_test.go",
+      "sha256": "3ca7bb10a222f3ff23b0b618beb13ca62e79f0b0a0b719605de29e1e8773363e"
+    },
+    {
+      "path": "internal/trading_robot/position/facade.go",
+      "sha256": "456d4ed3818595532ed24b954b7000929fead78beb3829e9defb5a7eb827d99c"
+    },
+    {
+      "path": "internal/trading_robot/position/facade_test.go",
+      "sha256": "9a100bccc09b85f390acb7f2157ca4c88fb4f13af63c65eac979f048a3640758"
+    },
+    {
+      "path": "internal/trading_robot/position/helpers_test.go",
+      "sha256": "53efd70699f298750d1ce8ab587e9db13a7d76246f87c6de2e1d74a0754ad7d0"
+    },
+    {
+      "path": "internal/trading_robot/position/order_apply.go",
+      "sha256": "dece544d01e4308a5684f15e8c10eeea8a56f5cd469c779950923be607490604"
+    },
+    {
+      "path": "internal/trading_robot/position/order_apply_test.go",
+      "sha256": "c1e6de6879957a4c598a7bd34ca9ff590e2099e0d766a5737d91ccf6b859dd06"
+    },
+    {
+      "path": "internal/trading_robot/position/reconciliation_error.go",
+      "sha256": "3a6b9e4a74268cbc203f5f9ffd5f44baa2f591139f1bf19f4a7cdf50baed3c8a"
+    },
+    {
+      "path": "internal/trading_robot/position/shared.go",
+      "sha256": "901f29fca55a0cdea4850a6076a0da077e911c7739ede43ef6bc09e3d678b905"
+    },
+    {
+      "path": "internal/trading_robot/position/signal_price_test.go",
+      "sha256": "985ac361eecd801ad8663ffd908af74cb6ba412d03254ebfe7e1f55f77180075"
+    },
+    {
+      "path": "internal/trading_robot/position/t58_quantity_test.go",
+      "sha256": "5d88e86bb9ce3960296b897eb7191272a6091e43c016b133e1b16f695b7175b6"
+    },
+    {
+      "path": "internal/trading_robot/position/trade_apply.go",
+      "sha256": "342c4263af9e8501fe31d2aec246a16d029977f613d2ac42970c1c582a3f6c0b"
+    },
+    {
+      "path": "internal/trading_robot/position/trade_apply_db_test.go",
+      "sha256": "cbff8c33a9db9df0e6054cdfdf64dc5410058e10b18503310c4696ab86b880e6"
+    },
+    {
+      "path": "internal/trading_robot/position/trade_apply_e2e_test.go",
+      "sha256": "beb29b2fa958e7341bdfa0fa41370704d89e7ad299a56a6571c6b9b2adcfff15"
+    },
+    {
+      "path": "internal/trading_robot/position/trade_apply_test.go",
+      "sha256": "af211325a537b4cf86fda068f5b7e105dd11b7bd5eb9995250c2daab97cf0756"
+    },
+    {
+      "path": "internal/trading_robot/position/trade_recovery.go",
+      "sha256": "6bdb52ab09634370e33966224633eb8ebbbe19ebab370db4c8fee1edc3c87701"
+    },
+    {
+      "path": "internal/trading_robot/position/trade_recovery_db_test.go",
+      "sha256": "d575ca07a25c46e229c4c6f9a647448b44f6611bdc6e8f43743d80b85d631c3d"
+    },
+    {
+      "path": "internal/trading_robot/position/trade_recovery_test.go",
+      "sha256": "6b8ab787af14ed9c2260a69c7045819e59e9ce2caf4f7a2f9806d84b7c5455d7"
+    },
+    {
+      "path": "internal/types/order_quantity.go",
+      "sha256": "6bdda1d70791997b308d18ff2b5f45a55a1e4d14c5ccf445993b218308d07599"
+    },
+    {
+      "path": "internal/types/order_quantity_test.go",
+      "sha256": "be383d92c1b35929c6320e7ce0510ba7e32ce0903c3f951e9b15ef46e0ee30db"
+    },
+    {
+      "path": "internal/types/order_ref.go",
+      "sha256": "72317ba77d190b1adbb52b396462353149ed2bc725e586f030e180ce2899753e"
+    },
+    {
+      "path": "internal/types/order_ref_test.go",
+      "sha256": "cda06b0f4bdce32d5330c6cd7f65a08dbd57b8f8b43afcb8c2db4c8076198630"
+    },
+    {
+      "path": "internal/types/types.go",
+      "sha256": "e075a068af06b58b810bd5b5fc0b60f2be60482c7737efb686f7818de2dd925c"
+    },
+    {
+      "path": "migrations/20260826000003_create_finam_positions.sql",
+      "sha256": "80fa4cedfd41110bf7a173bc7f96ca0363a0fa64d281dd855fa64c4bf8bae0be"
+    },
+    {
+      "path": "migrations/20260826000004_create_finam_orders.sql",
+      "sha256": "0e23b543e376f0d42a7e6b9dc3d1ec030d2f9f48ac8872c38ac1cc3540b80819"
+    },
+    {
+      "path": "migrations/20260831000001_add_position_status.sql",
+      "sha256": "430d412d0757506ca63fad55980f9adedaffec8f6c81b54539019deeebc394b1"
+    },
+    {
+      "path": "migrations/20260831000002_create_position_events.sql",
+      "sha256": "5334bfd93baea9156229180923f4bc2c9b030e97de8878e86aba30d5b702c26e"
+    },
+    {
+      "path": "migrations/20260831000003_make_finam_orders_position_id_mandatory.sql",
+      "sha256": "d9eedca85f63a4bc893fdccbceb3cdda0e43f5d0f7ace521a7765fc1516529a2"
+    },
+    {
+      "path": "migrations/20260912000001_position_pending_to_opening.sql",
+      "sha256": "84149c6de987e331391906e8fc51f40c7950124f16eef610f8a199c6227cdab4"
+    },
+    {
+      "path": "migrations/20260916000001_add_finam_orders_exec_id.sql",
+      "sha256": "eb1f9242b9510980433e543b2322d5322dfb6f0f1b550939a7e528c93121d525"
+    },
+    {
+      "path": "migrations/20260917000001_t34_trades_positions.sql",
+      "sha256": "56430f9f2f8f8ac87bf281d830434e67efe1790e056111b3e08b6712f2a58294"
+    },
+    {
+      "path": "migrations/20260925000001_position_events_request_id_text.sql",
+      "sha256": "a0515066fc4854ca49d79d297546153f5010fdaf8a79d71607360ac62a22ddba"
+    },
+    {
+      "path": "migrations/20261001000001_t63_account_identity.sql",
+      "sha256": "d68edacce6aa85033dbf51e23b530ceb906cbbdcb36e2efcb310bed60a37efa4"
+    },
+    {
+      "path": "migrations/20261001000002_t63_broker_identity.sql",
+      "sha256": "3b87dbdc12110599edb325d43c9a04c5c40f88983726f1c5062cfb7b895fecab"
+    },
+    {
+      "path": "migrations/20261001000003_t58_decimal_filled.sql",
+      "sha256": "2c739604e624518b239a0c5ff6d47d96ec8059b297f78b597d13f15b4515e70d"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/acceptance_criteria.md",
+      "sha256": "767c02bc7e72a1cc3aaebe1ed9b00804a915d507fac2f15a625ee35dc18ae803"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/checkpoint_phase-0.yaml",
+      "sha256": "45e499c73cbdca73173417438243df3c74b42062dc4d8e4d3634151ddbcadc89"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/checkpoint_phase-1.yaml",
+      "sha256": "cc0c77603456738f915cf4ff8b230efc15c4ba91b1bd4a592627afee25a190e7"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/checkpoint_phase-10.yaml",
+      "sha256": "75dfae9928cba68d5fe2e0f00661d1c9a4abe25fa5410c4b1e7a235c648eed9b"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/checkpoint_phase-2.yaml",
+      "sha256": "e8267a85fc77d68f47f94348cb33417fa76fd1563e5087bda352e4a670760f1d"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/checkpoint_phase-3.yaml",
+      "sha256": "9defe89d35d9e545551525447a51070bbb3e04b7e65df76c04f1a7fdf1e861c0"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/checkpoint_phase-4.yaml",
+      "sha256": "edc5073d64cedd70db953381f570c6163c3c80558fb6d1b58025c8b65f373ad1"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/checkpoint_phase-5.yaml",
+      "sha256": "f610ffae0a65562c66230cef152b520a76daa2a45f8264e05c7d7d5c53c3fa2b"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/checkpoint_phase-6.yaml",
+      "sha256": "2d2f3500b8b022642f44940ae553bdbed8707229ada97d4e69a1fad13c02ac0f"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/checkpoint_phase-7.yaml",
+      "sha256": "6f5804d2ade4be9dc51e4110de0aeccc905dd5d698055fb272fd1917e8931304"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/checkpoint_phase-8.yaml",
+      "sha256": "f71d0f6e4fabf91a86531747d20174a8cd2cd7c2f519b3550a6ba473d2988b79"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/checkpoint_phase-9.yaml",
+      "sha256": "4ca2c896214971b5246534b87fa77f66af9390ef3ae8b9db1dd45abd66276926"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/constraints.md",
+      "sha256": "f6c316a12c3544a8ce4fe7007c0781e0ea0899e7b3911449a9019c4584dbcb26"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/draft.yaml",
+      "sha256": "681fef833752268f44e4574e39a1fddaefe5939d8d1ac5b00f8e7b60efe1dfab"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/fixes-and-updates.md",
+      "sha256": "9e178e8444c68b587510552d71b321efa75b9c125cad4f98a6ebbada95786505"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/plan.yaml",
+      "sha256": "73f9fb273aed1fb6425a7da9a283a5ed1904999d606f6fec6fa560d824c29947"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/proposal.md",
+      "sha256": "4bf043a86426b4331c09e98cc071d6f2645d756fdb2926cfac4ff622eb1f5174"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/requirements.md",
+      "sha256": "8633d02deda132662f838795dc3413aa12fa8b53ff6a2aa52c285aff7833ad0d"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/stage_changelog.md",
+      "sha256": "d0f0ea7189a5ca9b809454a5e646bc9dfbff3d20e6f96ddb307edec6fb66df00"
+    },
+    {
+      "path": "spec/archive/t-21. robot-refactoring/verification.md",
+      "sha256": "03eb49b8950a9f4b24d72cad7a73fca0ca70f5b215927fab249ba960ee49feb8"
+    },
+    {
+      "path": "spec/archive/t-22. async-bus/acceptance_criteria.md",
+      "sha256": "0cea8bb2af987ccd375df531b3bfc3b35a1001b0fa08220664b28fe6f0f1f3de"
+    },
+    {
+      "path": "spec/archive/t-22. async-bus/checkpoint-phase-5.md",
+      "sha256": "77431fb531c656ae21839fd9fb462bbdedc9e6f96ecaeccdeea57e03e56d30b1"
+    },
+    {
+      "path": "spec/archive/t-22. async-bus/checkpoint_phase-1.yaml",
+      "sha256": "830bc24533eb66ef68ec57f507a497b1876cd50ed66781e8e64c12aeb0e6fbcc"
+    },
+    {
+      "path": "spec/archive/t-22. async-bus/checkpoint_phase-2.yaml",
+      "sha256": "97c8271800b426274dc48c6553b213557a392fc714c8fdba02c8acd44c220f7d"
+    },
+    {
+      "path": "spec/archive/t-22. async-bus/checkpoint_phase-3.yaml",
+      "sha256": "d94f44a35da2b5df5b24cfb84830f7491185ba9ece835fbd57371563949e86d6"
+    },
+    {
+      "path": "spec/archive/t-22. async-bus/checkpoint_phase-4.yaml",
+      "sha256": "d1ae59b485db47275970ef8948c121d9517d63a052a9e89a215e74a38ef76659"
+    },
+    {
+      "path": "spec/archive/t-22. async-bus/constraints.md",
+      "sha256": "d0dd4aec43631d4a96a2eddd7cbc19eca329eaa0bbb8fead126ddcc480d3b6c2"
+    },
+    {
+      "path": "spec/archive/t-22. async-bus/final-verification.md",
+      "sha256": "9b34771cc1407e6c844fefdae5802efb81f9cfb6d25699873f44a549182e4d5b"
+    },
+    {
+      "path": "spec/archive/t-22. async-bus/fixes-and-updates.md",
+      "sha256": "fefc593331dab6def468ed3bc9ca1c518e4ea565dd9bf04a3eeab921c359f7e3"
+    },
+    {
+      "path": "spec/archive/t-22. async-bus/plan.yaml",
+      "sha256": "53c978226baa17b19d673c068c9d98c6df2cc1508f7879d9dca31ab1eb0d47fd"
+    },
+    {
+      "path": "spec/archive/t-22. async-bus/proposal.md",
+      "sha256": "b63bb4aceceead90ad860fb202106e28a05879ef1082bac84d74e8f84a15c96a"
+    },
+    {
+      "path": "spec/archive/t-22. async-bus/requirements.md",
+      "sha256": "6a03e15047f3d1a6334de248f32dd0d1640ee3e57674a02099517346137fc941"
+    },
+    {
+      "path": "spec/archive/t-22. async-bus/stage_changelog.md",
+      "sha256": "61127c399647eb371f79b906c2a5a817a006caddeca33e2a8b2c327011b46971"
+    },
+    {
+      "path": "spec/archive/t-22. async-bus/verification.md",
+      "sha256": "203fc065c1f83a68a4372e36216b1a0ead4266aae9d8ee108c554254ce4d8715"
+    },
+    {
+      "path": "spec/archive/t-27. persistent-closing/acceptance_criteria.md",
+      "sha256": "fd1f39778386398c81ed0f84e65707288868db825f5bbac6b6dba35baaa81556"
+    },
+    {
+      "path": "spec/archive/t-27. persistent-closing/checkpoint_phase-1.yaml",
+      "sha256": "73f931838df9927649b675c2ce5090280ab54e5a0c34f22a6af53b05f00ecfe9"
+    },
+    {
+      "path": "spec/archive/t-27. persistent-closing/checkpoint_phase-2.yaml",
+      "sha256": "f3f1352bd5cab1d6ad8ea8298c8c55862d607c536526f4171060184062735ed4"
+    },
+    {
+      "path": "spec/archive/t-27. persistent-closing/checkpoint_phase-3.yaml",
+      "sha256": "29fae61dbff3fc73e7c072309cfca5d6a3dc251c73c001b7d03e8e4487f2d1d1"
+    },
+    {
+      "path": "spec/archive/t-27. persistent-closing/checkpoint_phase-4.yaml",
+      "sha256": "53d2c972cb4d3401049689dba644a606f9886377639ce7e13860325727148f3e"
+    },
+    {
+      "path": "spec/archive/t-27. persistent-closing/checkpoint_phase-5.yaml",
+      "sha256": "7e78a59fb5038ba12ec314627e9b4a6b1a3de47d15c2a8f1882023d72086c768"
+    },
+    {
+      "path": "spec/archive/t-27. persistent-closing/constraints.md",
+      "sha256": "e8007ee865d578d674196cc21b66f6ef8aeaf76ecfd7d208647cece3c80dc56a"
+    },
+    {
+      "path": "spec/archive/t-27. persistent-closing/plan.yaml",
+      "sha256": "c7ecb12f4491b6c0efa6641f5ef1534da64a1b15be35f4df910afcbee1c79da7"
+    },
+    {
+      "path": "spec/archive/t-27. persistent-closing/proposal.md",
+      "sha256": "b09e798e06087ef78800b623c2a2bf818ad04fe643461cb3419d84a9d1b88cb5"
+    },
+    {
+      "path": "spec/archive/t-27. persistent-closing/requirements.md",
+      "sha256": "a9989d9401d39bb8117d2f6b363232f101636daf0e79d2996c4b8de802b6b699"
+    },
+    {
+      "path": "spec/archive/t-27. persistent-closing/stage_chengelog.md",
+      "sha256": "76b09cc034fb3b404c01d6896ad1be9566d8f7c9c147071df7ab7ac96c7f1544"
+    },
+    {
+      "path": "spec/archive/t-27. persistent-closing/verification.md",
+      "sha256": "ce1555981fd9f7932a7807135b35d4e56fda2578c938754b3d24e711c82ee028"
+    },
+    {
+      "path": "spec/archive/t-30. runtime-run-fixes/acceptance_criteria.md",
+      "sha256": "046611249cfe7236a175b65f63bb5a12e3e399f05665fff0254ddf683f2439c5"
+    },
+    {
+      "path": "spec/archive/t-30. runtime-run-fixes/checkpoint_phase-1.yaml",
+      "sha256": "7065bc2deaf63858a7d5c7b1f5e6b3da7b6f967ea168b5a0b58b9605bcd8303a"
+    },
+    {
+      "path": "spec/archive/t-30. runtime-run-fixes/checkpoint_phase-2.yaml",
+      "sha256": "620e7298a7b53de58e5b5ff912ab0babdcb3b8ccccc98e75f9ab5044a7e7fa79"
+    },
+    {
+      "path": "spec/archive/t-30. runtime-run-fixes/checkpoint_phase-3.yaml",
+      "sha256": "3dd86167c40302835d5f7e14e75272c1c4043c07fb4af04ecf8068b0f324c8c3"
+    },
+    {
+      "path": "spec/archive/t-30. runtime-run-fixes/checkpoint_phase-4.yaml",
+      "sha256": "1eb36557382c26772b765d1fa63b2063a94124b0e05e0a98b06c83120ecef935"
+    },
+    {
+      "path": "spec/archive/t-30. runtime-run-fixes/checkpoint_phase-5.yaml",
+      "sha256": "76d0fea956659c98dd250b2ce10defb38a62ba4206f5c70c1da03e849633872a"
+    },
+    {
+      "path": "spec/archive/t-30. runtime-run-fixes/constraints.md",
+      "sha256": "1b4bf643418894f34e47e99f068f0846e9a686f9a1f0350c8112b986d5b28a10"
+    },
+    {
+      "path": "spec/archive/t-30. runtime-run-fixes/draft_plan.yaml",
+      "sha256": "93e02cebf81c1a46ecd978f2bd62d5162fe55f2e1d137add7c30dbbcca8b3c8e"
+    },
+    {
+      "path": "spec/archive/t-30. runtime-run-fixes/final-verification.md",
+      "sha256": "a7edc7f5e7e63afb01fbf5794abb91e431089add942e7d1ea6720b9128d0d26e"
+    },
+    {
+      "path": "spec/archive/t-30. runtime-run-fixes/plan.yaml",
+      "sha256": "106f284bc9cc61c31a82c52ec858e0541f44d73d0162df79c1c04e02bc4573c1"
+    },
+    {
+      "path": "spec/archive/t-30. runtime-run-fixes/proposal.md",
+      "sha256": "209f9860540e9942f6e6deee40fc15e49f0623159b8a4cdfb0d3dbbab9e860d0"
+    },
+    {
+      "path": "spec/archive/t-30. runtime-run-fixes/requirements.md",
+      "sha256": "4125d841387ba7318c82a6635f9bb49862d1eae7c13a81e6d15008deca808905"
+    },
+    {
+      "path": "spec/archive/t-30. runtime-run-fixes/stage_changelog.md",
+      "sha256": "feb49f42024734d481ce7bc2ffd66f91d1c9143b51aaf2dcf6a7a824552ebebc"
+    },
+    {
+      "path": "spec/archive/t-30. runtime-run-fixes/verification.md",
+      "sha256": "942a88f8f34f18c7318bde47a07a17ce8e127868590c4646fe9bb723973bc514"
+    },
+    {
+      "path": "spec/archive/t-31. order-restoration-refactoring/acceptance_criteria.md",
+      "sha256": "79513252723dbe378f4128e3f198d5404797a40926e4594f1f99408282650ea8"
+    },
+    {
+      "path": "spec/archive/t-31. order-restoration-refactoring/checkpoint_phase-1.yaml",
+      "sha256": "71608961e199aabf5ce7cd5abaad67ec2071c92a8527809b2bca1b5069ac1553"
+    },
+    {
+      "path": "spec/archive/t-31. order-restoration-refactoring/checkpoint_phase-2.yaml",
+      "sha256": "b3c9c29850abc6ccecaeaadece3dc54e6e40b9a28af38468238a228a1519cb7e"
+    },
+    {
+      "path": "spec/archive/t-31. order-restoration-refactoring/constraints.md",
+      "sha256": "df74650e3cc2c2b5404c9135fa583692b109b6edb4b697e24134db6fd9fc42a4"
+    },
+    {
+      "path": "spec/archive/t-31. order-restoration-refactoring/final-verification.md",
+      "sha256": "0f41d3bb8c2861a813cfc325c5d42b94f89ce6dc6a79f0295267e8fe7cffea10"
+    },
+    {
+      "path": "spec/archive/t-31. order-restoration-refactoring/plan.yaml",
+      "sha256": "5c38258794f417ea1a2019721c9d2842060121e798ea335356f1ceb4719b8fe5"
+    },
+    {
+      "path": "spec/archive/t-31. order-restoration-refactoring/proposal.md",
+      "sha256": "6662b9762e67ffe273ff006b396a98e1bd37e08f59d474a2e71d8ab24a650c3d"
+    },
+    {
+      "path": "spec/archive/t-31. order-restoration-refactoring/requirements.md",
+      "sha256": "72145092e6a1df508b072b3f2dfdfd6f66d8cb057e765f48a84c629c45a30ab5"
+    },
+    {
+      "path": "spec/archive/t-31. order-restoration-refactoring/stage_changelog.md",
+      "sha256": "56b04a1e7b5cc4c23bb14b9a05d8033acd008f96b6f06b4963516c4acd7948bd"
+    },
+    {
+      "path": "spec/archive/t-31. order-restoration-refactoring/stage_chengelog.md",
+      "sha256": "3ff5a038b6de4a33f069776f743b2a1e77658f887dd41e1fa5432451ae82755f"
+    },
+    {
+      "path": "spec/archive/t-31. order-restoration-refactoring/verification.md",
+      "sha256": "fbc2f9fdedffb565de533c08c6ee64fce334b177974a6361aceec39ede1eaaec"
+    },
+    {
+      "path": "spec/archive/t-32. position-manager-refactoring/acceptance_criteria.md",
+      "sha256": "25b6c5d556a8fc1cc872a7e225a9360f4c4962a0533166b375c7a6ac53216a6f"
+    },
+    {
+      "path": "spec/archive/t-32. position-manager-refactoring/checkpoint_phase-1.yaml",
+      "sha256": "e212ebd62463c12c388b306ddf8e7c55dd1c26c019c12150bfb64683ea9255a7"
+    },
+    {
+      "path": "spec/archive/t-32. position-manager-refactoring/checkpoint_phase-2.yaml",
+      "sha256": "0edf328b3e5d77fca2a419f4f0d81915ced4a635220544663ace9529b7f49613"
+    },
+    {
+      "path": "spec/archive/t-32. position-manager-refactoring/checkpoint_phase-3.yaml",
+      "sha256": "0f739afc4901bfe6dfe8f98b86105ba66d02d409e04538f8a8d517d6cf6dfe05"
+    },
+    {
+      "path": "spec/archive/t-32. position-manager-refactoring/checkpoint_phase-4.yaml",
+      "sha256": "44e7787cf113a16178e588239497fae4e6218aae6ece2dbe59a885038acd81f3"
+    },
+    {
+      "path": "spec/archive/t-32. position-manager-refactoring/checkpoint_phase-5.yaml",
+      "sha256": "c182fde914b67a6f68889e4ab4e7eb22f8def9109adc4d04e47c2bdf42aef91a"
+    },
+    {
+      "path": "spec/archive/t-32. position-manager-refactoring/constraints.md",
+      "sha256": "03b1ef07bd7c78bd5a990a3fb2e81f5dd54193c6379966aad60fe86ab914a79b"
+    },
+    {
+      "path": "spec/archive/t-32. position-manager-refactoring/final-verification.md",
+      "sha256": "b6af50bc74cbd09b9f673bb8f09fe016e3b35edb7a54031f996eb0662babd1ee"
+    },
+    {
+      "path": "spec/archive/t-32. position-manager-refactoring/plan.yaml",
+      "sha256": "24b94ebd0d4cc5f2103267be9f153887dc95851a503380916605338c4abdeccb"
+    },
+    {
+      "path": "spec/archive/t-32. position-manager-refactoring/proposal.md",
+      "sha256": "3dee1a86b6d0bba5c682916f882e4b29a3f5bdff29221b3fb6266dc7d35827da"
+    },
+    {
+      "path": "spec/archive/t-32. position-manager-refactoring/requirements.md",
+      "sha256": "de692b4da23b44bbe0fdf679089baee0c5f2f73df9b3f80786c05a9269bcc515"
+    },
+    {
+      "path": "spec/archive/t-32. position-manager-refactoring/stage_changelog.md",
+      "sha256": "2fa397427bf61ac906209ac1e78ea14c77a391f3f2d5bd89d851d09c530eca6d"
+    },
+    {
+      "path": "spec/archive/t-32. position-manager-refactoring/verification.md",
+      "sha256": "197c9537b75872ed97b042dfbbe0a2e0f690626273a218ad84badb25aa0cc3bb"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/acceptance_criteria.md",
+      "sha256": "be0ddca8bdafea21648a8b99562d06b2eb23538865099d7aa4615df645f44ccd"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/checkpoint_phase-0.yaml",
+      "sha256": "eae72db2ebda9ed523f8e3fe8d9490e9898f9fb8391f431a511573ac75853be5"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/checkpoint_phase-2.yaml",
+      "sha256": "e4d674966c112d055ce1b3cdb94a7cf32adfb7ba331fc07cf2610aabd40f3fb8"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/checkpoint_phase-3.yaml",
+      "sha256": "9812472fc9651cc4a7a470f5f1bedf61be2734adf1643bd1ceca1b13853baa72"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/checkpoint_phase-4.yaml",
+      "sha256": "896dcb63e56c356367bff45fa5922dea083ccaf6982535afda2922d780c09890"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/checkpoint_phase-5.yaml",
+      "sha256": "3938cb3f7273f80d15ba38bd2d19e825a6671582e22449320ba4b59f7e5d63c7"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/checkpoint_phase-6.yaml",
+      "sha256": "f7b898722d84d009baa3cca6ac53567d1958bb4ed2b24db8b2100e6688f1d825"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/checkpoint_phase-7.yaml",
+      "sha256": "f0e5e6e5f2a0b97dfb4bdb8e2b9b6f80a7c589e6a630eedeae3129402440e196"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/checkpoint_phase-8.yaml",
+      "sha256": "9fa0be4a487543d956ef2c34077b2ccbca3f508f842772e500137ff47f612f03"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/checkpoint_phase-9.yaml",
+      "sha256": "c6621a7a3a5ecdad68becc28d9cfc071e63efc04df90dd1575d29e2fc28af002"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/constraints.md",
+      "sha256": "a13d942c94b8b793c6716aec5c786c5abb8df649b58ec5a0dfda5ba4646e7ed9"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/final-verification.md",
+      "sha256": "282c6c6b461cfaea89a459857dce33515205a5db210c3dc43f6fbce3ad8f9f41"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/fixes-and-updates.md",
+      "sha256": "851294bbf55d63992a4c01017a7bf6874ec1679b9d7434bb97e77c8d00992e42"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/plan.yaml",
+      "sha256": "9132a21b2946a17291571f2b0c434b3a9d5a2611c4b1037c7be2b9702839783d"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/proposal.md",
+      "sha256": "155414f850b47a385f279b2def692183ee438968789c14793e76a50b3de60957"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/requirements.md",
+      "sha256": "d8bc4a7fc75c5fcd4251dbf343ba22dbbe186cdcee4a5721fb96c070abef7a60"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/stage_changelog.md",
+      "sha256": "4c9e1408bd019ff01dabfed4ceb342bc1e65b33ce04e167f9ff6af07550a449d"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/status.md",
+      "sha256": "8b39894dfe201e8104006262cac6be5e3dbb0136414ed5fb5982030c78b187f3"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/t46-impact.md",
+      "sha256": "3ba88112867a6e27c21f4088a2866fb84b03487c8af5ffc4b6d5f887ab8d64c0"
+    },
+    {
+      "path": "spec/archive/t-34. trade-stream-metrics/verification.md",
+      "sha256": "1463cad4f9f49abbc8def7f1667bbfd5d8823afe3d0db26f981ed37c4ee23651"
+    },
+    {
+      "path": "spec/archive/t-42. bugfix-stream-closing-reconcile/acceptance_criteria.md",
+      "sha256": "65eeef2f76ca1291309cce4e31ec0b59fd7e6eca00ed39ce0e0b91cc0b0a48ab"
+    },
+    {
+      "path": "spec/archive/t-42. bugfix-stream-closing-reconcile/checkpoint_phase-1.yaml",
+      "sha256": "24142478b0668f6065c9a8256e9a243bb49398c038271eccca56eb64bbfc2a08"
+    },
+    {
+      "path": "spec/archive/t-42. bugfix-stream-closing-reconcile/checkpoint_phase-2.yaml",
+      "sha256": "1c8c51558b8b0e6eabbff073aa8fdbc36f9c025eb1e97c8dd669009e1e1cd951"
+    },
+    {
+      "path": "spec/archive/t-42. bugfix-stream-closing-reconcile/checkpoint_phase-3.yaml",
+      "sha256": "6220395844958aa67fa68dacd220975cf664ef59693b43aee6f5937e0132208d"
+    },
+    {
+      "path": "spec/archive/t-42. bugfix-stream-closing-reconcile/constraints.md",
+      "sha256": "edb7bb3bd6eb8bf0c20438d4afea07cc7b5e615f0a30312d55bd63aad3397505"
+    },
+    {
+      "path": "spec/archive/t-42. bugfix-stream-closing-reconcile/final-verification.md",
+      "sha256": "323128a400923250b4296e55e783af48e659d3b3d30f24eac0a8917e9089d841"
+    },
+    {
+      "path": "spec/archive/t-42. bugfix-stream-closing-reconcile/plan.yaml",
+      "sha256": "b899bf0849f68df3cc259376ce288e5ed747f25cf3855358eb63c5ede875fb28"
+    },
+    {
+      "path": "spec/archive/t-42. bugfix-stream-closing-reconcile/proposal.md",
+      "sha256": "9897541972657a2d2959b9695084cca046e0e7bded20d28cc88a9dcef2557c2b"
+    },
+    {
+      "path": "spec/archive/t-42. bugfix-stream-closing-reconcile/requirements.md",
+      "sha256": "df761a7f50909aa2f666f866a0f8e4e943d7da9fda3b66b71c8e52978a045fc5"
+    },
+    {
+      "path": "spec/archive/t-42. bugfix-stream-closing-reconcile/stage_changelog.md",
+      "sha256": "8f8c0dbbcd2675f6e44f8f14c33fc6d08a91d53f2159aaa91d4340ecabec9124"
+    },
+    {
+      "path": "spec/archive/t-42. bugfix-stream-closing-reconcile/stage_chengelog.md",
+      "sha256": "a33c1eec23ffa4387f48cb80de811054776398d83a0222b83e8a3f99dcd86d09"
+    },
+    {
+      "path": "spec/archive/t-42. bugfix-stream-closing-reconcile/verification.md",
+      "sha256": "357f99254d0d5454517eef571945a4c99baeb2fa6d6b35e2cae268b2e13ced9e"
+    },
+    {
+      "path": "spec/archive/t-43. bugfix-fix-closing/acceptance_criteria.md",
+      "sha256": "fd1bce58e90e3fe0c4576a1b6eb5ca57a2d5b9eac59dc02ac5bccabc6af3202c"
+    },
+    {
+      "path": "spec/archive/t-43. bugfix-fix-closing/checkpoint_phase-1.yaml",
+      "sha256": "0e454372b5cb485623f1ff94ace6402b86c80b1f6e4efd5a45c7acf157b0b1f2"
+    },
+    {
+      "path": "spec/archive/t-43. bugfix-fix-closing/checkpoint_phase-2.yaml",
+      "sha256": "dabf8f4534ac2ec06f5c31659494e80f1dc1fea9022eadc042897d5aa85a61fb"
+    },
+    {
+      "path": "spec/archive/t-43. bugfix-fix-closing/checkpoint_phase-3.yaml",
+      "sha256": "c0f24487eb61e8a5acc402c01c2650c6834e9f7938744ffe338dbf038a2112db"
+    },
+    {
+      "path": "spec/archive/t-43. bugfix-fix-closing/checkpoint_phase-4.yaml",
+      "sha256": "1fa6000cd5d59b814e2a517487843f6fca48bd4b7fbee56ad7b3ba3ff8b802aa"
+    },
+    {
+      "path": "spec/archive/t-43. bugfix-fix-closing/checkpoint_phase-5.yaml",
+      "sha256": "6f89c33c387d06cb7bd29b0d8b1c84469d62e9c16772f1f5cb54013118d8209f"
+    },
+    {
+      "path": "spec/archive/t-43. bugfix-fix-closing/checkpoint_phase-6.yaml",
+      "sha256": "8de52803d7333bb64a56adbb417a6480e0e26cce1d54dbc2626728832f5472c4"
+    },
+    {
+      "path": "spec/archive/t-43. bugfix-fix-closing/checkpoint_phase-7.yaml",
+      "sha256": "56bcb97c975ee2d3bd86ace2a3509f7a45507c78e8cae11d4612a8614d8874be"
+    },
+    {
+      "path": "spec/archive/t-43. bugfix-fix-closing/constraints.md",
+      "sha256": "4ca20fc9cb4841c08b8f06612782bbe90ee29618631de354e7752f3706fe3257"
+    },
+    {
+      "path": "spec/archive/t-43. bugfix-fix-closing/final-verification.md",
+      "sha256": "96ec5885d91a49f31c41e873bbdae1058c80c350c27f1db5ae82ccd42aa6e118"
+    },
+    {
+      "path": "spec/archive/t-43. bugfix-fix-closing/fixes-and-updates.md",
+      "sha256": "63241047c9f2ef3ae6544698dca495f5456042768f8c71e394283937d000eac5"
+    },
+    {
+      "path": "spec/archive/t-43. bugfix-fix-closing/plan.yaml",
+      "sha256": "e948b8d473d3db4c22ba2922cda94f2260fcb66f9b57c18c6932aedbedc5f2ea"
+    },
+    {
+      "path": "spec/archive/t-43. bugfix-fix-closing/proposal.md",
+      "sha256": "f3d5ab4283b11a2be158e491b300209b7a24a1ce63d014235ebee7bcee0a5d15"
+    },
+    {
+      "path": "spec/archive/t-43. bugfix-fix-closing/requirements.md",
+      "sha256": "cf2f79b6416fb325e5436680e0263804562323ff3959bad4a60aee65f946dd47"
+    },
+    {
+      "path": "spec/archive/t-43. bugfix-fix-closing/stage_changelog.md",
+      "sha256": "efdf073b936d266f670e8add8b1b0880a6ac9947fef9a21edecef6d0c8b5ae7e"
+    },
+    {
+      "path": "spec/archive/t-43. bugfix-fix-closing/verification.md",
+      "sha256": "4c6f54d3ba045a7e0a27bf0080349fe0ab056da9a842382579a61242bc531b92"
+    },
+    {
+      "path": "spec/backlog/t-58. decimal-filled-quantities/acceptance_criteria.md",
+      "sha256": "0fbe2202b2947006406832e587237c6cbfbaf6bcb0f7180ef89770a2dd835b82"
+    },
+    {
+      "path": "spec/backlog/t-58. decimal-filled-quantities/checkpoint_phase-1.md",
+      "sha256": "2516bffdffcefd28fa2e0273b715d68bc48c89b84e005f4994ab0f7fc2bfe29e"
+    },
+    {
+      "path": "spec/backlog/t-58. decimal-filled-quantities/checkpoint_phase-2.md",
+      "sha256": "c2b83e7176be50add263033f480ce2632ca8df05f455fc6b34601ad80aa5f521"
+    },
+    {
+      "path": "spec/backlog/t-58. decimal-filled-quantities/checkpoint_phase-3.md",
+      "sha256": "041d4aade3244f6cf16296eeb86cc82514b76b3c6bf1f43ec0ae84caf694564f"
+    },
+    {
+      "path": "spec/backlog/t-58. decimal-filled-quantities/constraints.md",
+      "sha256": "d11b4482850f8cb17687b7acc74cc77bd61036b59e8de4b94ad8679c2b9625dd"
+    },
+    {
+      "path": "spec/backlog/t-58. decimal-filled-quantities/final-verification.md",
+      "sha256": "b938ec6dadd778495212822df107465a023af9f177fa03dc50e6232f9fbf5103"
+    },
+    {
+      "path": "spec/backlog/t-58. decimal-filled-quantities/fixes-and-updates.md",
+      "sha256": "a13e4bf29d1cb66d78a9c3ef845325774ed2d161bcdc47d4897155024dd4c7ab"
+    },
+    {
+      "path": "spec/backlog/t-58. decimal-filled-quantities/migration.md",
+      "sha256": "a669633b2079256b672c3ea30db6cc42fd44cfae38f2e66ed3214145accbd809"
+    },
+    {
+      "path": "spec/backlog/t-58. decimal-filled-quantities/plan.yaml",
+      "sha256": "daa036a9f114b211089ce18fb1c7e593ac548356c96d1262f73b905ed65805ee"
+    },
+    {
+      "path": "spec/backlog/t-58. decimal-filled-quantities/proposal.md",
+      "sha256": "b07cd48da18df3df63cd59942f09efa52a7301726a37770a9c0f327f30f016c7"
+    },
+    {
+      "path": "spec/backlog/t-58. decimal-filled-quantities/proposal_review.md",
+      "sha256": "153cd2e5f45cf61b4ac0b0256968c1302d3a2a4d369369edb5b45a4f97b90c02"
+    },
+    {
+      "path": "spec/backlog/t-58. decimal-filled-quantities/requirements.md",
+      "sha256": "c252b6953d459542330f7d0463e3e57bb3e976b8bf0c2a6c804d16580d1e06d0"
+    },
+    {
+      "path": "spec/backlog/t-58. decimal-filled-quantities/status.md",
+      "sha256": "f5fc7b238168e9f5c9656e6252ef986dc18ba87e55e8cf2149469649c41f814c"
+    },
+    {
+      "path": "spec/backlog/t-58. decimal-filled-quantities/task.md",
+      "sha256": "316af381a602aef3130add43141a3113eaa9d659cea7122a3391a8abf205572d"
+    },
+    {
+      "path": "spec/backlog/t-58. decimal-filled-quantities/verification.md",
+      "sha256": "5c6f72633ce33d2b9110ca97e91dd3cdde3f818484d04581f1659871cbff58c4"
+    },
+    {
+      "path": "spec/backlog/t-69. durable-placement-attempts/acceptance_criteria.md",
+      "sha256": "a1e256ec9ff1c2bcd9d2f2b45ce9218e374d47ed4b11669153d9c9b8a39085b3"
+    },
+    {
+      "path": "spec/backlog/t-69. durable-placement-attempts/constraints.md",
+      "sha256": "0cb90b473f5d77aceb86a939eccb81e1e19b843e036752a7b03f3712a1a7ec4b"
+    },
+    {
+      "path": "spec/backlog/t-69. durable-placement-attempts/integration-contract-t50.md",
+      "sha256": "4522a8aab05958040e8267af131f23716163ce43d1d6000649c6516e4a7eeee3"
+    },
+    {
+      "path": "spec/backlog/t-69. durable-placement-attempts/proposal.md",
+      "sha256": "461c0e8bd52e986bc44c9cf93a0936166cd3cac884f8d9fe54aec40261ef1d43"
+    },
+    {
+      "path": "spec/backlog/t-69. durable-placement-attempts/proposal_combined_history.md",
+      "sha256": "e13f2ef6f5503ab645e1e6c29c182b49962feeed909fe8afcc64f7ba64f9ffe0"
+    },
+    {
+      "path": "spec/backlog/t-69. durable-placement-attempts/proposal_review.md",
+      "sha256": "2f38005e2f9601fe730477e40e3e1ca75946b0e6f4e263d61b0a4b64453f931c"
+    },
+    {
+      "path": "spec/backlog/t-69. durable-placement-attempts/requirements.md",
+      "sha256": "53fcda8540c26c7aa68d044da9283e60219f84e329b7e6e7f3bba29db87cc90e"
+    },
+    {
+      "path": "spec/backlog/t-69. durable-placement-attempts/task.md",
+      "sha256": "ec572d46e81f795bf22ba5fa67305cf2d4aeda0eb9429b89403e2272887682a6"
+    },
+    {
+      "path": "spec/backlog/t-69. durable-placement-attempts/verification.md",
+      "sha256": "c51c958266383c1f25c14d8f183d49e74c625d042ff6a942e98f85b4ad8b5794"
+    },
+    {
+      "path": "spec/t-65. close-order-stream-race/acceptance_criteria.md",
+      "sha256": "6f52fcfae928e65a16dfa5b1e2605d19f23be8e2f14f5dfa59e02ccf0a244bce"
+    },
+    {
+      "path": "spec/t-65. close-order-stream-race/checkpoint_phase-1.yaml",
+      "sha256": "b9a6c86587e53e1760c3d10756a0da49b9590a485b109f15003c87c249f39b8d"
+    },
+    {
+      "path": "spec/t-65. close-order-stream-race/checkpoint_phase-2.yaml",
+      "sha256": "86a842da7801c9cdc600df8422804d73915532221ca2ca777b45df340b4e6b7d"
+    },
+    {
+      "path": "spec/t-65. close-order-stream-race/checkpoint_phase-3.yaml",
+      "sha256": "daccbb779b8010481cadb6db1157fa53d84b1a9e7b773dc4a174ffc643836a04"
+    },
+    {
+      "path": "spec/t-65. close-order-stream-race/constraints.md",
+      "sha256": "f75a5c8910490ebb4c12a57678facfe2c15788bf71efe85b3b36b35af105e945"
+    },
+    {
+      "path": "spec/t-65. close-order-stream-race/final-verification.md",
+      "sha256": "a10396be88bdf3746250b9b1a7d7b09de5b6412ad5c22bd19320095e96f6b874"
+    },
+    {
+      "path": "spec/t-65. close-order-stream-race/plan.yaml",
+      "sha256": "05e24c35e6979ebe9d431f8860faa442121deef7a770d16cab9da6babfcdc858"
+    },
+    {
+      "path": "spec/t-65. close-order-stream-race/proposal.md",
+      "sha256": "4dcd9be23e5a25b198e76b60022803a15dcb5e252db2013db5ce9e27b828b6a2"
+    },
+    {
+      "path": "spec/t-65. close-order-stream-race/proposal_analyze.md",
+      "sha256": "fcc759cc8e35cce71e9294bf7e5166d4d54f4289a359084631abb96c29285fdf"
+    },
+    {
+      "path": "spec/t-65. close-order-stream-race/proposal_review.md",
+      "sha256": "0db069c342999d4b4045a5a314f0adfdb138df328cdaf1df01bbb107cb40f0d1"
+    },
+    {
+      "path": "spec/t-65. close-order-stream-race/requirements.md",
+      "sha256": "0bc0ff2c139d5df7b1461e9bc8bdf78e69908b65e513838fcfa3cbdf616050b3"
+    },
+    {
+      "path": "spec/t-65. close-order-stream-race/stage_chengelog.md",
+      "sha256": "0232ce3753aca25265b84cfafd5150b35c38811853ec2bdd87bc6cbe562fbe11"
+    },
+    {
+      "path": "spec/t-65. close-order-stream-race/status.md",
+      "sha256": "4fe4d375196f852f8f6381bae2161860df886b0cb7b8788d3677003d1c54ac67"
+    },
+    {
+      "path": "spec/t-65. close-order-stream-race/task.md",
+      "sha256": "337591deb0b831972c855624e31d3ee7ab977ab96795ccab9dd93b7b21b45869"
+    },
+    {
+      "path": "spec/t-65. close-order-stream-race/verification.md",
+      "sha256": "75068ed44fb310f2ea2f39ce9d80a2a5a4f1cf60fed3367b40255e8144d27224"
+    },
+    {
+      "path": "spec/t-74. order-identity-diagnostics/task.md",
+      "sha256": "d86f402f193e91858bee2c60b5703a2fcc07c3220dff7bf2d82f1a0c7d4e7fc1"
+    },
+    {
+      "path": "cmd/strategy_comparison_tests/filtered_trend_v1/main.go",
+      "sha256": "b15b72dcda353167acd42f2ded22bd32d01bf0bc421028a4024d216e599ffe34"
+    },
+    {
+      "path": "internal/trading_system/strategies/filtered_trend_v1/strategy.go",
+      "sha256": "14562d49bf0882aac1ea2269a1aa3c0fe8a4c576dfa1f225d42004ac7720c9a7"
+    },
+    {
+      "path": "internal/trading_robot/supervisor/runner_wiring.go",
+      "sha256": "87a893035c6a90f9db5280e3cf036dd7c56829c79c8382b30163477a299efd06"
+    },
+    {
+      "path": "internal/trading_robot/brokerretry/brokerretry.go",
+      "sha256": "2ac4e2b9a39022308bd1eb3cb9c6f0c5657fc376cedd54c9189752e1b91185f0"
+    },
+    {
+      "path": "internal/config/timeout.go",
+      "sha256": "77ef2b8036297c81f8bc44ecdbdcccea946c578f79e61a9b5b74dcc1a69a0e68"
+    }
+  ],
+  "note": "Инвентаризация не означает полного прочтения или PASS. Архив включает тестовые тексты, тесты не запускались."
+}

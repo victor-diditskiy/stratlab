@@ -1,0 +1,52 @@
+{
+  "files": [
+    {
+      "path": "spec/contracts/user-interfaces/r01.md",
+      "sha256": "78e6e26285637b0f37ab17bfe74d83950ad4686bad347ab94af070c5eeb3e2a6"
+    },
+    {
+      "path": "spec/contracts/README.md",
+      "sha256": "9b0c73d8ad389da7ab40fc62b13cad6ae1de68beb4231ffa236133661d1127e9"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/migration-map.md",
+      "sha256": "d5cb557a4ae4b612b5ff22610d3b6c829a787afbd822375962086477732e278d"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/requirements_discrepancies.md",
+      "sha256": "d50728fce42bcb7f43988e90312a338d0ba44deb3253e472d77b91c8dfe92b4f"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/status.md",
+      "sha256": "8382ebd23207a1048805270fd6d2f7a8b663e806d0620ed93af33f72c781f3f6"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/checkpoint_phase-19.md",
+      "sha256": "40a25989cca044284adb318f84c3ef7fa2ff2d9560fe884b6132453e91ce4e38"
+    },
+    {
+      "path": "spec/upcoming_backlog.md",
+      "sha256": "8eab796a6522a48de2f0a08e83a51f26142852666eea38dfa75e6ff5ff46c941"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/interfaces-20261009/validation.md",
+      "sha256": "23352c00014c59c165c5d13e5686337ef1e3ee950e568198afb69258d430c121"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/interfaces-20261009/check_interfaces.py",
+      "sha256": "588079776103b77b36bd7e53c68cba57a2f5a6c4c98ef160799f921c0661dee0"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/interfaces-20261009/structure-result.json",
+      "sha256": "30f1b9d54cccd5e217694960f9218f02a5448ce77af07160e457e81534bf0fe2"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/interfaces-20261009/semantic-review.md",
+      "sha256": "1a0dcb3dc84c5258cbb2bfbac3ee7be9fb11a49997642403edf61795c69224d6"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/interfaces-20261009/sources-B.json",
+      "sha256": "aa22df75727b69568505725a2b559249a01b5c5d42b74f0dc227ded44ca597fc"
+    }
+  ]
+}

@@ -1,0 +1,146 @@
+[
+  [
+    "identity",
+    "ST-IDENTITY",
+    "Account/robot ownership, typed broker identity; lifecycle заявок исключён",
+    "store/executor/positions, stream и recovery",
+    "internal/types/account_identity.go; internal/store/order_identity_store.go",
+    "docs/robot/broker-id-contract.md"
+  ],
+  [
+    "report-metrics",
+    "ST-REPORTS",
+    "Формулы, единицы, NULL/zero, provenance, публикация отчётов; общий API исключён",
+    "offline execution → report publisher → API/CSV/UI",
+    "internal/trading_system/report; internal/trading_system/statistic; internal/store/report_store.go",
+    "docs/trading_system/report-metrics-contract.md"
+  ],
+  [
+    "reference-data",
+    "ST-REFERENCE",
+    "Инструменты, symbol/board, units/steps, календарь; решение admission исключено",
+    "market-data/live/offline/risk; securities и trading dates",
+    "internal/store/securities.go; internal/trading_dates; internal/tools/symbol.go",
+    ""
+  ],
+  [
+    "market-data",
+    "ST-MARKET-DATA",
+    "Исторические цены, свечи, нумерация, склейка/cache; realtime transport исключён",
+    "Finam Export/MOEX → loader/cache → TS/engine/TUI",
+    "internal/collector; internal/finam/exporter; internal/moex; internal/price/loader; internal/price/cache",
+    ""
+  ],
+  [
+    "broker-transport",
+    "ST-TRANSPORT",
+    "gRPC, reconnect/auth, поколения и доставка цен; account freshness исключена",
+    "Finam → price/order/trade/account providers → потребители",
+    "internal/finam/client; internal/price/provider; internal/trading_robot/brokerretry",
+    "docs/robot/price-provider.md"
+  ],
+  [
+    "event-delivery",
+    "ST-EVENTS",
+    "Маршрутизация/FIFO, cancellation/shutdown и ошибки доставки; торговая семантика исключена",
+    "engine/stream → bus → executor/book",
+    "internal/events",
+    "docs/robot/event-bus.md"
+  ],
+  [
+    "order-management",
+    "ST-ORDERS",
+    "Placement и order-state/recovery, quantities; факты исполнения не заменяются order-state",
+    "executor/placer, stream/GetOrders → positions",
+    "internal/trading_robot/executor; internal/trading_robot/order_management; internal/trading_robot/order_stream; internal/store/order_store.go",
+    "docs/robot/order-management.md"
+  ],
+  [
+    "trade-accounting",
+    "ST-TRADES",
+    "Trade facts, attribution/dedup/replay, агрегаты/PnL/комиссии и close sizing; net-сверка исключена",
+    "trade intake/GetTrades → store/book → positions/reports",
+    "internal/store/finam_trade.go; internal/trading_robot/position/trade_apply.go; internal/trading_robot/position/trade_recovery.go",
+    "docs/robot/position-book.md"
+  ],
+  [
+    "account-reconciliation",
+    "ST-RECONCILIATION",
+    "Account frames/reducer, catch-up/freshness, coverage и net-сверка; placement resolver исключён",
+    "account stream/GetOrders/GetTrades → coordinator → supervisor/risk",
+    "internal/account_stream; internal/trading_robot/account_reconciler; internal/store/account_event_store.go",
+    ""
+  ],
+  [
+    "position-lifecycle",
+    "ST-POSITIONS",
+    "Book/facade transitions, cleanup, held/recovery и закрытие; размер/placement имеют соседних владельцев",
+    "signals/orders/trades → book/store → close/diagnostics",
+    "internal/trading_robot/position; internal/store/position_store.go",
+    "docs/robot/position-book.md"
+  ],
+  [
+    "risk-admission",
+    "ST-RISK",
+    "Policy/valuation/margin, admission/reservations; справочник и freshness потребляются",
+    "executor → risk → решение open; reservations/store",
+    "internal/trading_robot/risk_management; internal/tariff; internal/di/last_day_gate.go",
+    "docs/robot/risk-management.md"
+  ],
+  [
+    "robot-lifecycle",
+    "ST-ROBOT-LIFECYCLE",
+    "DI, leases, startup/retry, config и управление роботами; торговые решения исключены",
+    "cmd/trading_robot → process/supervisor/runner/run-manager",
+    "internal/di/robot_process.go; internal/trading_robot/supervisor; internal/trading_robot/run_manager.go",
+    "docs/robot/lifecycle.md"
+  ],
+  [
+    "live-strategies",
+    "ST-LIVE-STRATEGIES",
+    "Engine/WarmUp, свечи/сигналы и состояние live strategies; placement исключён",
+    "цены/календарь → engine/strategy → events",
+    "internal/trading_robot/engine; internal/trading_robot/strategies",
+    "docs/robot/strategy.md"
+  ],
+  [
+    "market-analytics",
+    "ST-ANALYTICS",
+    "SMA/momentum/dividends и общие индикаторы; решения стратегии и отчётные метрики исключены",
+    "цены/дивиденды → calculator/planner → offline/live/scenario",
+    "internal/sma; internal/momentum; internal/dividend; internal/trading_system/indicators",
+    ""
+  ],
+  [
+    "offline-trading",
+    "ST-OFFLINE",
+    "TradingSystem/config/execution и сделки симуляции; отчёты и перебор запусков у соседей",
+    "cmd/app/trading_system и factory → executor → deals/store",
+    "internal/trading_system/executor.go; internal/trading_system/backtests; internal/trading_system/deals",
+    ""
+  ],
+  [
+    "scenario-research",
+    "ST-SCENARIOS",
+    "Combinator/variator, labels, feature importance, сравнения; отдельный execution потребляется",
+    "cmd/app/scenario, feature_importance, strategy_comparison_tests → TS",
+    "internal/scenario; internal/store/execution_label_store.go; internal/store/feature_importance_store.go",
+    "docs/3D-4D Кубы.md"
+  ],
+  [
+    "user-interfaces",
+    "ST-INTERFACES",
+    "API/TUI/CLI форматы/навигация/фильтры и управление executions; семантика reports/robots у владельцев",
+    "cmd/api, cmd/app/matador, cmd/finam → API/console/export file",
+    "internal/api; internal/console; internal/saver; frontend",
+    ""
+  ],
+  [
+    "observability",
+    "ST-OBSERVABILITY",
+    "Logging/health/readiness/metrics/labels; сигнал не владеет торговым gate",
+    "runtime/store → monitoring → health/metrics/TUI",
+    "internal/monitoring; internal/debug; internal/trading_robot/helper; deploy",
+    "docs/robot/observability.md"
+  ]
+]

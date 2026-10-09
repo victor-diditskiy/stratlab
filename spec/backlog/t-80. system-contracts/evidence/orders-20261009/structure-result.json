@@ -1,0 +1,14 @@
+{
+  "check": "ORDERS-STRUCTURE",
+  "result": "PASS",
+  "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+  "sources_verified": 278,
+  "requirements": 9,
+  "acceptance_criteria": 9,
+  "constraints": 1,
+  "limitations": 6,
+  "gaps": 4,
+  "runtime": "NOT_RUN",
+  "semantic_validation": "separate manual review; validation.md",
+  "candidate_sha256": "d9c658fce1596bc639b86c8dea8aaaf0447b8c2bcbd529123daec4b880b12ec6"
+}

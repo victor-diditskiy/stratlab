@@ -1,0 +1,8 @@
+{
+  "check": "RECONCILIATION-SOURCE-LOCK",
+  "result": "PASS",
+  "sources_verified": 243,
+  "source_snapshot": "1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8",
+  "domain_validation": "NOT_RUN",
+  "runtime": "NOT_RUN"
+}

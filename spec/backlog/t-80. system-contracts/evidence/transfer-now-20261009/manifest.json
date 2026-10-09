@@ -1,0 +1,797 @@
+{
+  "status": "PASS",
+  "scope": "Целостность переноса рабочих файлов, не доменная validation и не нормативная публикация",
+  "source": "/private/tmp/t80-system-contracts",
+  "target": "/Users/vdiditskiy/go/src/github.com/victor-diditskiy/finam-downloader",
+  "stash_sha": "4723c1317425f9a2a9156b5454a90301194a2959",
+  "files": [
+    {
+      "path": "spec/backlog/t-80. system-contracts/acceptance_criteria.md",
+      "action": "unchanged",
+      "before_sha256": "68684e2309b2e1d5b0496e5ca598f1c0bac89257ede1a635663f42357717881a",
+      "sha256": "68684e2309b2e1d5b0496e5ca598f1c0bac89257ede1a635663f42357717881a"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/checkpoint_phase-1.md",
+      "action": "unchanged",
+      "before_sha256": "c6c9480f4f81048383ab7ef5b0400505e61a3c7e5bc276fafdd189db1ed176bd",
+      "sha256": "c6c9480f4f81048383ab7ef5b0400505e61a3c7e5bc276fafdd189db1ed176bd"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/checkpoint_phase-2.md",
+      "action": "unchanged",
+      "before_sha256": "076ff59757a7dd560b7d6a0caed0d9a9c4fb948a400f3b5ff9594631227d36a9",
+      "sha256": "076ff59757a7dd560b7d6a0caed0d9a9c4fb948a400f3b5ff9594631227d36a9"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/checkpoint_phase-3.md",
+      "action": "unchanged",
+      "before_sha256": "7671d944acf7ea6d43cfd872b59a5868d01436ba08a837ab454d30afcc416a9f",
+      "sha256": "7671d944acf7ea6d43cfd872b59a5868d01436ba08a837ab454d30afcc416a9f"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/checkpoint_phase-4.md",
+      "action": "unchanged",
+      "before_sha256": "2ae2592469a6db32b6041322fe0217d87754c9fc73ec9fbc94c20443d652a472",
+      "sha256": "2ae2592469a6db32b6041322fe0217d87754c9fc73ec9fbc94c20443d652a472"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/checkpoint_phase-5.md",
+      "action": "unchanged",
+      "before_sha256": "7c74733ea5979e8505ad811e55acd146230910bba9b7d9935860bec57ffd4b2c",
+      "sha256": "7c74733ea5979e8505ad811e55acd146230910bba9b7d9935860bec57ffd4b2c"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/checkpoint_phase-6.md",
+      "action": "unchanged",
+      "before_sha256": "c259999a8459f698bf0cdeab6969983ea421d9a5a86fa090bb840d63e78542e7",
+      "sha256": "c259999a8459f698bf0cdeab6969983ea421d9a5a86fa090bb840d63e78542e7"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/checkpoint_phase-7.md",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "c99a0abc4053d85c9f6200a7ea0a470813ecbb7c8b98603806ee0db6602d723c"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/checkpoint_phase-8.md",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "a9099903ccf9856e41b6d7132b769cc6ec1c82adb7e9dd1d523ed59193c710c5"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/constraints.md",
+      "action": "unchanged",
+      "before_sha256": "cb7c243a469721be7a8ccbe732cd3797b81a07d498ab50f1f920a3338c7739ca",
+      "sha256": "cb7c243a469721be7a8ccbe732cd3797b81a07d498ab50f1f920a3338c7739ca"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/events-20261009/before.zip",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "558d0ced83f36cbcb82a1ea3da00dd4c59248dee8ce79b7e1464a2b6963d7d0e"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/events-20261009/check_events.py",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "ee9afe06cd5ddf364b0d736df37c1c7e674140be8d4727a9f889f82916c87c13"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/events-20261009/checked-before-inventory-note.zip",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "39e32d5a51971a4b1f1c9a5cc058a9642931286149e20d0b92fc584af79afe22"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/events-20261009/checked-manifest.json",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "b150e0b1ac1fe5d66bf43efd45558214ab10c98c2524220ac9802b3fb1f0a07c"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/events-20261009/checked.zip",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "615f41b8e4e93668b1aed31a856cf65f3ffd1ca3e55e0b8888b7a0b0b671cd33"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/events-20261009/semantic-review.md",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "d40611831cfba10ea79aa157eb8186bccda6afc387de1046b9abcb77f4b78c2a"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/events-20261009/sources/cmd/strategy_comparison_tests/futures_simple/main.go",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "ea1b034206a4256c3ddc71957002ef071df63042ed8dad9c8542a7ab0e1012ba"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/events-20261009/sources-B.json",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "e5555c9d330fd3c5c95d2e74882f85db798c6cf420430ac96a0c384b249b3044"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/events-20261009/structure-result.json",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "f9e33d2f339db74a46d4e109ac8fc82ea8d8f0bf78c36c81ecc3507eda2bbc7e"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/events-20261009/validation.md",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "5f5ee56fa1d8aa116ef3b59e2ebf09cc03a861aee5364147a595dac34acda59d"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/exec05-20261009/baseline.json",
+      "action": "unchanged",
+      "before_sha256": "0ca250aa53198f5bf6448b67e6bb8e6e38eff94dde1cfd6133574b7f1acdd504",
+      "sha256": "0ca250aa53198f5bf6448b67e6bb8e6e38eff94dde1cfd6133574b7f1acdd504"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/exec05-20261009/before.zip",
+      "action": "unchanged",
+      "before_sha256": "89d647c891075dc5d60d48932b819cf553b9047e44cf97068150fc2114929478",
+      "sha256": "89d647c891075dc5d60d48932b819cf553b9047e44cf97068150fc2114929478"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/exec05-20261009/check_common.py",
+      "action": "unchanged",
+      "before_sha256": "97e8721fbf5870ce9d646f57d4bb6ba1d52db1f22e0331bc0f766fe7b6cc13a7",
+      "sha256": "97e8721fbf5870ce9d646f57d4bb6ba1d52db1f22e0331bc0f766fe7b6cc13a7"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/exec05-20261009/check_git_safety.py",
+      "action": "unchanged",
+      "before_sha256": "0737c1858a6339f1870289814774ce5278323da93533237864cf869e22ea2bc6",
+      "sha256": "0737c1858a6339f1870289814774ce5278323da93533237864cf869e22ea2bc6"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/exec05-20261009/check_patch.py",
+      "action": "unchanged",
+      "before_sha256": "6a9b19c4a389fb605cfb136c77aaa8e3de535a837d93a77970f3ce15af22dc0a",
+      "sha256": "6a9b19c4a389fb605cfb136c77aaa8e3de535a837d93a77970f3ce15af22dc0a"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/exec05-20261009/check_process.py",
+      "action": "unchanged",
+      "before_sha256": "adec038b23acc7bc0409a764e98d07d2bb27e805b576f4460d6c641a509338e3",
+      "sha256": "adec038b23acc7bc0409a764e98d07d2bb27e805b576f4460d6c641a509338e3"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/exec05-20261009/common-cases.md",
+      "action": "unchanged",
+      "before_sha256": "84ca1d14cc7ed74438cee3d393b8971aa6bb22acfbf47f324ce1f84ae43541ef",
+      "sha256": "84ca1d14cc7ed74438cee3d393b8971aa6bb22acfbf47f324ce1f84ae43541ef"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/exec05-20261009/common-checked.zip",
+      "action": "unchanged",
+      "before_sha256": "a454d6a44cf6b7134b90723a5b723bce625f07a8b47be8883661a9b37399ac9a",
+      "sha256": "a454d6a44cf6b7134b90723a5b723bce625f07a8b47be8883661a9b37399ac9a"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/exec05-20261009/common-result.json",
+      "action": "unchanged",
+      "before_sha256": "55e5b4e39da3dde83ea4f8b6964bf90f41d92ec9028b1017a286b09175cef336",
+      "sha256": "55e5b4e39da3dde83ea4f8b6964bf90f41d92ec9028b1017a286b09175cef336"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/exec05-20261009/domains.json",
+      "action": "unchanged",
+      "before_sha256": "5b4eadb8bbbec5892506006dc68e7f409d58642b935f7226126f3795c35dafb3",
+      "sha256": "5b4eadb8bbbec5892506006dc68e7f409d58642b935f7226126f3795c35dafb3"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/exec05-20261009/git-safety-result.json",
+      "action": "unchanged",
+      "before_sha256": "ba3a6f995921988d1b3e111b270adbc0640e08197d58ed81ac8169e9a026a16b",
+      "sha256": "ba3a6f995921988d1b3e111b270adbc0640e08197d58ed81ac8169e9a026a16b"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/exec05-20261009/handoff-check.json",
+      "action": "unchanged",
+      "before_sha256": "025ba9edb3b4e699e225c8723da54114168a2415f50f2dcd3a7d94981bcda877",
+      "sha256": "025ba9edb3b4e699e225c8723da54114168a2415f50f2dcd3a7d94981bcda877"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/exec05-20261009/imported-instructions.json",
+      "action": "unchanged",
+      "before_sha256": "831266b0e4fc3d55c291c0f535b3945165bf5ea4cde6ec7445004ac4dddfeee2",
+      "sha256": "831266b0e4fc3d55c291c0f535b3945165bf5ea4cde6ec7445004ac4dddfeee2"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/exec05-20261009/initial-status.txt",
+      "action": "unchanged",
+      "before_sha256": "e322c2853e03611b25b146f2c41ef94d59f62e6d43e6962c07584ce88df7e0e2",
+      "sha256": "e322c2853e03611b25b146f2c41ef94d59f62e6d43e6962c07584ce88df7e0e2"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/exec05-20261009/package-manifest.json",
+      "action": "unchanged",
+      "before_sha256": "d7bd966b65fc84316f6fa0209b125e7224afe3803912e0e376ca5c4b709aa9a6",
+      "sha256": "d7bd966b65fc84316f6fa0209b125e7224afe3803912e0e376ca5c4b709aa9a6"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/exec05-20261009/patch-result.json",
+      "action": "unchanged",
+      "before_sha256": "85b2385e6260f66633f9da8cb54439d26135bf2462360e492e06ea1df605c902",
+      "sha256": "85b2385e6260f66633f9da8cb54439d26135bf2462360e492e06ea1df605c902"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/exec05-20261009/process-cases.md",
+      "action": "unchanged",
+      "before_sha256": "1de396361ab09b04463738251f8fe181ceab4bd816c84de148f076bf99105e3b",
+      "sha256": "1de396361ab09b04463738251f8fe181ceab4bd816c84de148f076bf99105e3b"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/exec05-20261009/process-fixtures.zip",
+      "action": "unchanged",
+      "before_sha256": "dd8de18480c7be1fe142a554f8a35b80af917a0747b086bc0e5fcf18f674df92",
+      "sha256": "dd8de18480c7be1fe142a554f8a35b80af917a0747b086bc0e5fcf18f674df92"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/exec05-20261009/process-package.zip",
+      "action": "unchanged",
+      "before_sha256": "c57d110a291204b6c9467df0e61b2e41d531c84dda548d655ab137bff91e1f63",
+      "sha256": "c57d110a291204b6c9467df0e61b2e41d531c84dda548d655ab137bff91e1f63"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/exec05-20261009/process-paths.json",
+      "action": "unchanged",
+      "before_sha256": "eda55b695c59055ef56a007b3a3e0f070d166b127c3a03853fb090083570c8cd",
+      "sha256": "eda55b695c59055ef56a007b3a3e0f070d166b127c3a03853fb090083570c8cd"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/exec05-20261009/process-result.json",
+      "action": "unchanged",
+      "before_sha256": "fc9c9bb7e221a1a18094d413b0cacb37b7a60184b433c848e468ffde87811596",
+      "sha256": "fc9c9bb7e221a1a18094d413b0cacb37b7a60184b433c848e468ffde87811596"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/exec05-20261009/process.patch",
+      "action": "unchanged",
+      "before_sha256": "4e5b4857530558a60919825a9772640e12c1e63ed68eb7dde0a64f16b124fe40",
+      "sha256": "4e5b4857530558a60919825a9772640e12c1e63ed68eb7dde0a64f16b124fe40"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/exec05-20261009/recovery-fixtures.zip",
+      "action": "unchanged",
+      "before_sha256": "3a3f53b5b62d4d3d86725b6d5bdb5399adc32759daf78c194fffa1548eb3e2ae",
+      "sha256": "3a3f53b5b62d4d3d86725b6d5bdb5399adc32759daf78c194fffa1548eb3e2ae"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/exec05-20261009/source-inventory.json",
+      "action": "unchanged",
+      "before_sha256": "354f2940620a3df63d16173fff47285fca7ee3c40a0e841e73d6b999630cb1e0",
+      "sha256": "354f2940620a3df63d16173fff47285fca7ee3c40a0e841e73d6b999630cb1e0"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/exec05-20261009/wip-overlay/.claude/promts/short-task-flow.md",
+      "action": "unchanged",
+      "before_sha256": "1fd56b7c992866ed10e14d32922f239967de2bf48b76bf974980ed6df6a5774c",
+      "sha256": "1fd56b7c992866ed10e14d32922f239967de2bf48b76bf974980ed6df6a5774c"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/exec05-20261009/wip-overlay/.claude/promts/task_flow.md",
+      "action": "unchanged",
+      "before_sha256": "32b277f9619e1abcbc62fb570660c5ca8c4383c2f06fc66b22ec4bf036027403",
+      "sha256": "32b277f9619e1abcbc62fb570660c5ca8c4383c2f06fc66b22ec4bf036027403"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/exec05-20261009/wip-overlay/.claude/skills/core/task-analysis.md",
+      "action": "unchanged",
+      "before_sha256": "312036656c9c3c39a7dbe95700c3b34b6bcc56ed8e23fa0618e755b5eb678a6d",
+      "sha256": "312036656c9c3c39a7dbe95700c3b34b6bcc56ed8e23fa0618e755b5eb678a6d"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/identity-20261009/before.zip",
+      "action": "unchanged",
+      "before_sha256": "4972be31b5f469a8e563be31790f5f3af73faff10900d4c7dd66e74391483147",
+      "sha256": "4972be31b5f469a8e563be31790f5f3af73faff10900d4c7dd66e74391483147"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/identity-20261009/check_identity.py",
+      "action": "unchanged",
+      "before_sha256": "edce59ea63653a0e32133f04fa412cab09c5b5566e41bca1821f76d3ccbcadf0",
+      "sha256": "edce59ea63653a0e32133f04fa412cab09c5b5566e41bca1821f76d3ccbcadf0"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/identity-20261009/checked-r01.zip",
+      "action": "unchanged",
+      "before_sha256": "d266208bc4bb0eab907e907ea6b65780783d646127d4532f9ef87f0caf6427e0",
+      "sha256": "d266208bc4bb0eab907e907ea6b65780783d646127d4532f9ef87f0caf6427e0"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/identity-20261009/checked.zip",
+      "action": "unchanged",
+      "before_sha256": "c7124d223aa8eb5dd610c2eefd16ce7177b35b49761d642f8820cad0c0b5005f",
+      "sha256": "c7124d223aa8eb5dd610c2eefd16ce7177b35b49761d642f8820cad0c0b5005f"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/identity-20261009/coverage.json",
+      "action": "unchanged",
+      "before_sha256": "c417e73623ddc2aea8c87a22e2bdc64fcebd7b98471773b1fcdc57aa189d5076",
+      "sha256": "c417e73623ddc2aea8c87a22e2bdc64fcebd7b98471773b1fcdc57aa189d5076"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/identity-20261009/result-r01.json",
+      "action": "unchanged",
+      "before_sha256": "495675a5ac66754eee388b21b57d36761777ead877ab48f4e7b77eccb4185ad3",
+      "sha256": "495675a5ac66754eee388b21b57d36761777ead877ab48f4e7b77eccb4185ad3"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/identity-20261009/result.json",
+      "action": "unchanged",
+      "before_sha256": "e677036c62735d95d811cb329571c234f189a942a3e717714ba6d5bd29972670",
+      "sha256": "e677036c62735d95d811cb329571c234f189a942a3e717714ba6d5bd29972670"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/identity-20261009/semantic-review.md",
+      "action": "unchanged",
+      "before_sha256": "fba0b62e61047b3c11f9a227500eabf9f6afb2aed93bb7d762a70bb1aa1c71b8",
+      "sha256": "fba0b62e61047b3c11f9a227500eabf9f6afb2aed93bb7d762a70bb1aa1c71b8"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/identity-20261009/sources-B.zip",
+      "action": "unchanged",
+      "before_sha256": "862706fbe29a7e75eefa8c7bd4935ac13b90ecd9d3b93e4a02780c3173ea6776",
+      "sha256": "862706fbe29a7e75eefa8c7bd4935ac13b90ecd9d3b93e4a02780c3173ea6776"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/market-data-20261009/check_market_data.py",
+      "action": "unchanged",
+      "before_sha256": "5e6ed9b8231ff3f3ab30c212c41397619245743cd81cb29f586aa8081a49ace7",
+      "sha256": "5e6ed9b8231ff3f3ab30c212c41397619245743cd81cb29f586aa8081a49ace7"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/market-data-20261009/checked.zip",
+      "action": "unchanged",
+      "before_sha256": "dba4a78abaf5e902684bdf64ab440ee76f9c7583f41f976990671ea2194b19f8",
+      "sha256": "dba4a78abaf5e902684bdf64ab440ee76f9c7583f41f976990671ea2194b19f8"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/market-data-20261009/coverage.json",
+      "action": "unchanged",
+      "before_sha256": "0842a2778ccaae47d061cc8460883d8f575c658ff9bcb23cb5415d818536308f",
+      "sha256": "0842a2778ccaae47d061cc8460883d8f575c658ff9bcb23cb5415d818536308f"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/market-data-20261009/result.json",
+      "action": "unchanged",
+      "before_sha256": "7887991c56766da68aff55a2e7b2b113a340d8a7102fe7ea7dacf4fdf7b975f7",
+      "sha256": "7887991c56766da68aff55a2e7b2b113a340d8a7102fe7ea7dacf4fdf7b975f7"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/market-data-20261009/semantic-review.md",
+      "action": "unchanged",
+      "before_sha256": "aaf4c646fd7b4c384c53a98da6bede13af1a260a818c0b2f3d9dce80d8edbb1d",
+      "sha256": "aaf4c646fd7b4c384c53a98da6bede13af1a260a818c0b2f3d9dce80d8edbb1d"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/orders-20261009/before.zip",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "3d918f35867792b547ad652e42b0fffe1cb81cec5ec13d685fcae4cb2eae5b17"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/orders-20261009/semantic-review.md",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "7394003a9ca6062faecad33d567c7f4983adab781a4431f21a2f93bcb7f4053a"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/orders-20261009/sources-B.json",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "e41f16a9d1ede4c52f2515665efed0d28b086b2ba908aae0fe6664f69bfe90c9"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/orders-20261009/sources-B.zip",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "ed19c6967601673f75ce6fbcd35e70a6657ab7f3bb82ba3b70817323e33eb31c"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/reference-20261009/before.zip",
+      "action": "unchanged",
+      "before_sha256": "f66792aff3cac150e9e9f2c90c4b2bf6a8689c32d204a56059e4cc1295c54d7e",
+      "sha256": "f66792aff3cac150e9e9f2c90c4b2bf6a8689c32d204a56059e4cc1295c54d7e"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/reference-20261009/check_reference.py",
+      "action": "unchanged",
+      "before_sha256": "725061739ea0563c9e717198ea98ba8cb07472c86233141a4a49ca091bafd08a",
+      "sha256": "725061739ea0563c9e717198ea98ba8cb07472c86233141a4a49ca091bafd08a"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/reference-20261009/checked.zip",
+      "action": "unchanged",
+      "before_sha256": "b2ea17c98612bdf36ea7ae45460803924b432dcfcc0604352009e5fbd44de2e7",
+      "sha256": "b2ea17c98612bdf36ea7ae45460803924b432dcfcc0604352009e5fbd44de2e7"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/reference-20261009/coverage.json",
+      "action": "unchanged",
+      "before_sha256": "aaa6e2c1a1df96c2576215df165ecb1ca72446781db115019885a218b447abc5",
+      "sha256": "aaa6e2c1a1df96c2576215df165ecb1ca72446781db115019885a218b447abc5"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/reference-20261009/result.json",
+      "action": "unchanged",
+      "before_sha256": "bcb96fbbb1467de111d6f62e881095d21e0b4a4a5f2eb4e3a94b36e7f68caa71",
+      "sha256": "bcb96fbbb1467de111d6f62e881095d21e0b4a4a5f2eb4e3a94b36e7f68caa71"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/reference-20261009/semantic-review.md",
+      "action": "unchanged",
+      "before_sha256": "9a241092143477769c4292252660c1e9de411cb68dc70f33cf88a431df2a3ae3",
+      "sha256": "9a241092143477769c4292252660c1e9de411cb68dc70f33cf88a431df2a3ae3"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/reference-20261009/snapshot_reference.py",
+      "action": "unchanged",
+      "before_sha256": "b4bb29706aa1515782233c5aadace2e99fcd69cee9c1d44bf6d78031a7cca059",
+      "sha256": "b4bb29706aa1515782233c5aadace2e99fcd69cee9c1d44bf6d78031a7cca059"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/reports-20261009/before.zip",
+      "action": "unchanged",
+      "before_sha256": "44580d311de145366d54d1a2d6fb532d8fb70e913225e6578deb8939bc0061d5",
+      "sha256": "44580d311de145366d54d1a2d6fb532d8fb70e913225e6578deb8939bc0061d5"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/reports-20261009/check_reports.py",
+      "action": "unchanged",
+      "before_sha256": "97daab537427b913ff1aeec1a7d4479a84b7ce8c8d6daf0ae9c2f935d6d124e2",
+      "sha256": "97daab537427b913ff1aeec1a7d4479a84b7ce8c8d6daf0ae9c2f935d6d124e2"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/reports-20261009/checked.zip",
+      "action": "unchanged",
+      "before_sha256": "c2efb3317cd618d47b9351b966e4d24c47d046b4b16ab7d0b822e45c101b4033",
+      "sha256": "c2efb3317cd618d47b9351b966e4d24c47d046b4b16ab7d0b822e45c101b4033"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/reports-20261009/coverage.json",
+      "action": "unchanged",
+      "before_sha256": "9c423b6c76738afe78b8dc0de7f0b697ce394ae0280ae67749703132ace49484",
+      "sha256": "9c423b6c76738afe78b8dc0de7f0b697ce394ae0280ae67749703132ace49484"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/reports-20261009/result.json",
+      "action": "unchanged",
+      "before_sha256": "316dc5c6a5007c8d44a09ba40898a02ac5b1786345281ec13c6bb354a7d00dc1",
+      "sha256": "316dc5c6a5007c8d44a09ba40898a02ac5b1786345281ec13c6bb354a7d00dc1"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/reports-20261009/semantic-review.md",
+      "action": "unchanged",
+      "before_sha256": "2f63bc3431115d8c8b261b7673f5d3eec2bfe4b94d28fbe3e838446b013ae3b1",
+      "sha256": "2f63bc3431115d8c8b261b7673f5d3eec2bfe4b94d28fbe3e838446b013ae3b1"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/reports-20261009/sources-B.zip",
+      "action": "unchanged",
+      "before_sha256": "eaf4da573d46759fd4f18d0044b573502837b472366cba36aeeca68c560701f0",
+      "sha256": "eaf4da573d46759fd4f18d0044b573502837b472366cba36aeeca68c560701f0"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/rollout-20261009/CHANGELOG.md",
+      "action": "unchanged",
+      "before_sha256": "e303813c0c19530aea1b7a8a37ef9a1b0358042daf966141b0e0c09108337e9e",
+      "sha256": "e303813c0c19530aea1b7a8a37ef9a1b0358042daf966141b0e0c09108337e9e"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/rollout-20261009/activation.json",
+      "action": "unchanged",
+      "before_sha256": "b810a5089cbdf15876326c3ae4d5837b23febd6c871fb86034e8e22936b0164d",
+      "sha256": "b810a5089cbdf15876326c3ae4d5837b23febd6c871fb86034e8e22936b0164d"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/rollout-20261009/commit_package.py",
+      "action": "unchanged",
+      "before_sha256": "be2ae15af0a20c912798767e656abdcda62bca6fa53e38e704b123d65dcc04c6",
+      "sha256": "be2ae15af0a20c912798767e656abdcda62bca6fa53e38e704b123d65dcc04c6"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/rollout-20261009/commits.json",
+      "action": "unchanged",
+      "before_sha256": "d27cc38ab657ccbd0b026fdf989e40390f7b331cfbb7993adf2ed7eef4f26e10",
+      "sha256": "d27cc38ab657ccbd0b026fdf989e40390f7b331cfbb7993adf2ed7eef4f26e10"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/rollout-20261009/final-check.json",
+      "action": "unchanged",
+      "before_sha256": "0383bdfebcf03cc109f2ca19d2de986c79f2fdb2f433a9118c0f62c28c556e3e",
+      "sha256": "0383bdfebcf03cc109f2ca19d2de986c79f2fdb2f433a9118c0f62c28c556e3e"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/rollout-20261009/held-upcoming-backlog.md",
+      "action": "unchanged",
+      "before_sha256": "2a09dc1cb065440cd3f87d6c107e715a533b14473b2fbd2a4f3ddfb86a257d0c",
+      "sha256": "2a09dc1cb065440cd3f87d6c107e715a533b14473b2fbd2a4f3ddfb86a257d0c"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/rollout-20261009/include_package.py",
+      "action": "unchanged",
+      "before_sha256": "7799aa528437784332fb14a2010427621bf665c238b06616b4d8b80d037bf44a",
+      "sha256": "7799aa528437784332fb14a2010427621bf665c238b06616b4d8b80d037bf44a"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/rollout-20261009/merge-base.tmp",
+      "action": "unchanged",
+      "before_sha256": "d32f6aa584e3565e6e535dfc3f6fa18a24cc567dbb777a2a6e9253166654c9fc",
+      "sha256": "d32f6aa584e3565e6e535dfc3f6fa18a24cc567dbb777a2a6e9253166654c9fc"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/rollout-20261009/merge-ours.tmp",
+      "action": "unchanged",
+      "before_sha256": "a5ef6020aad012541fb2d5ad20d1a29324c10a60e98ba1fc701047fd92a9590e",
+      "sha256": "a5ef6020aad012541fb2d5ad20d1a29324c10a60e98ba1fc701047fd92a9590e"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/rollout-20261009/merge-theirs.tmp",
+      "action": "unchanged",
+      "before_sha256": "7a985e6c9133daebf2849828dd0f5f6da3b9f92775e15e439e993dd25f8c0b88",
+      "sha256": "7a985e6c9133daebf2849828dd0f5f6da3b9f92775e15e439e993dd25f8c0b88"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/rollout-20261009/pending.json",
+      "action": "unchanged",
+      "before_sha256": "6a3979acfe01892859859c1a444e0ac00ef9d3fe601aae7dc8b157bc9c93c191",
+      "sha256": "6a3979acfe01892859859c1a444e0ac00ef9d3fe601aae7dc8b157bc9c93c191"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/rollout-20261009/preflight.json",
+      "action": "unchanged",
+      "before_sha256": "0c4f20bd330f6175d23b41d3797fad14cdf48e18961848e6c7745ee033c7ac05",
+      "sha256": "0c4f20bd330f6175d23b41d3797fad14cdf48e18961848e6c7745ee033c7ac05"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/rollout-20261009/wip-before.zip",
+      "action": "unchanged",
+      "before_sha256": "3959d9fb6d1c01f76e38acd2654e739479b218e06aa5f102409c239910c6ba84",
+      "sha256": "3959d9fb6d1c01f76e38acd2654e739479b218e06aa5f102409c239910c6ba84"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/transfer-now-20261009/main-before.zip",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "ed52219b4f2f3e26238fc5a3fa7b4687a6b9823a452d81fdb9845d408ab975e4"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/transfer-now-20261009/preflight.json",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "a24eab2c59bdc180b320a7f631f0145e7782260f8789c08089b75a3383a82667"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/transfer-now-20261009/worktree-before.zip",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "22823ef4c63c859b20e3111830fdcfd9869ff68cc37119f51df4397dd7184065"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/transport-20261009/check_transport.py",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "e0c56537d6c2ae52f46f8f4b3d57ed825b8713e6aa428140c2cf0c67cfe5eab5"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/transport-20261009/checked-manifest.json",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "f731bfdec15dcd35fd0ee51e11e8e75bcd26024cfb6ea552b45ca68c5a12f009"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/transport-20261009/checked.zip",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "f320eb50c4962ba013e7dff9594ac859044dd06fed646c760cfb9b2d60e2d70f"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/transport-20261009/external/go-finam-grpc-v0.8.1/account_stream.go",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "77e5d88ce4e852b8628f0b2db949c8eb28457c69dbbd1b19d5fa89388987149b"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/transport-20261009/external/go-finam-grpc-v0.8.1/bar_stream.go",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "fbc68ddf2d59831248450dd44a1725b4b93d1fd8f3348324fd19bb6447c38042"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/transport-20261009/external/go-finam-grpc-v0.8.1/client.go",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "943757972dee647016daefffbe3cec7fb60136aa173a375103d0809c99599fb9"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/transport-20261009/external/go-finam-grpc-v0.8.1/errors.go",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "6697df860f6cce12fa9f29a79f277b12bf79c3bc91e1ad876b3b95b4dcfbc23a"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/transport-20261009/external/go-finam-grpc-v0.8.1/options.go",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "9acce6389044afb0a19e30c598ed4f2fae4a3b9ff3d93b2e30b08efa3a7af0ae"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/transport-20261009/external/go-finam-grpc-v0.8.1/order_stream.go",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "66316c695132321a3863ffeac6c4735a6c6e6b43c09705814b94c8641b2963eb"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/transport-20261009/external/go-finam-grpc-v0.8.1/token.go",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "12ed24bf5b2af9f3603ec380a84bd49f5d0d4ef84cfc1b8df5baac47ab15de4f"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/transport-20261009/external/go-finam-grpc-v0.8.1/trade_stream.go",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "5668d692b52d91d7363094e8a655e2ffc79daa3ac9c643411a48ef60aadfc08f"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/transport-20261009/resume-before.zip",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "fd28310249a97487590b47ee0652695eb50ece3eb6e09b705ab665033a1c145c"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/transport-20261009/semantic-review.md",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "508e32c6106b48a4bb27875e80f5706bd51124add923b825aa2890f1b598a50a"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/transport-20261009/sources-B.md",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "ca08c196b401ba003618bee15c10f20f206354d6bded18c7105205b18d46b211"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/transport-20261009/structure-result.json",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "987781ce2ca9099247a151c5c1fb614ec5b9259cc573204f2dc7b9933486bb6f"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/evidence/transport-20261009/validation.md",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "98740c668980b98d37f43ccf2030b83aa74752f17ca8add60547d2a88e89af4c"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/migration-map.md",
+      "action": "updated",
+      "before_sha256": "c236b324df1f2314671b71d749f18f4dc17188a4ee86a0b4674df9ad395cc2ed",
+      "sha256": "5035fb39ad40c3a0990fe4b59e767bce416e6bbee08663ba3dbefdde94b3b5bd"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/migration_flow.md",
+      "action": "updated",
+      "before_sha256": "04c7b07275627006382c5850bfb0e178f883311db8db6eefc0bc897929d7a3b1",
+      "sha256": "960d9efef48a9ef03fdc1ad795ed2e1a3a30fe341b8ea9bedac64ea62334dcc6"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/plan.yaml",
+      "action": "updated",
+      "before_sha256": "73fdec11611df8e46f03eba8b991f7512ea72b74b3e59b3f44ea8d6e8f5a2db8",
+      "sha256": "bea794af031b4931a62431063569b68b9677f63d4e13b76a5355db05f978680f"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/process-rollout.md",
+      "action": "unchanged",
+      "before_sha256": "482fb727431264bc32c2ab7aac926efc7f39c616b4bffd1de0458b392c7d973d",
+      "sha256": "482fb727431264bc32c2ab7aac926efc7f39c616b4bffd1de0458b392c7d973d"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/proposal.md",
+      "action": "unchanged",
+      "before_sha256": "29524a2ccd501b7c644f5ba940a90f25fbbc3898e52592233de1eaa2bb203a8c",
+      "sha256": "29524a2ccd501b7c644f5ba940a90f25fbbc3898e52592233de1eaa2bb203a8c"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/proposal_review.md",
+      "action": "unchanged",
+      "before_sha256": "468259fdee788c0d1a8a0edd8b57f4215add31a8e72db61202d8ed0340642df7",
+      "sha256": "468259fdee788c0d1a8a0edd8b57f4215add31a8e72db61202d8ed0340642df7"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/requirements.md",
+      "action": "updated",
+      "before_sha256": "400feff4a01129cf1ffb080087a22017e000ae53bd48a0b9bdba48de50f80fd9",
+      "sha256": "173066158ffd15128065375e62d601ee49e2739e13d15e1317bc86685d7f1b16"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/requirements_discrepancies.md",
+      "action": "updated",
+      "before_sha256": "d27bdfc234ef680d2d96804d4dfe9b82bab47914f7ddfd39f8017c8f38ca5f69",
+      "sha256": "0089270faeb9688dd794eeb89c44ea6022982589e9d3f79545083b9da5d2b097"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/status.md",
+      "action": "updated",
+      "before_sha256": "d8b0f72af6c403f34053af9a42bae5ef7f6f0b219c67472acc341c8e7e35ffcd",
+      "sha256": "18ec35bd2ac8628a1d406df47635b31e08c63895ad29922b703306412511b096"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/task.md",
+      "action": "unchanged",
+      "before_sha256": "345741813670a84846a8237e6756911028d4bfcebb8125b227600a842e67970b",
+      "sha256": "345741813670a84846a8237e6756911028d4bfcebb8125b227600a842e67970b"
+    },
+    {
+      "path": "spec/backlog/t-80. system-contracts/verification.md",
+      "action": "unchanged",
+      "before_sha256": "2ce35906c3d2088bfa80c63db9a21d60bf7fae8537e303497114cdf5f1b55c96",
+      "sha256": "2ce35906c3d2088bfa80c63db9a21d60bf7fae8537e303497114cdf5f1b55c96"
+    },
+    {
+      "path": "spec/contracts/README.md",
+      "action": "updated",
+      "before_sha256": "d50d2cf57f315a65521ba9ce6ac52e84b30e808203894c1f98c4993af8b1148c",
+      "sha256": "6a6a3ce9e59cfc09234c71052369fc09f69021cd20705dc1f880644277e38d36"
+    },
+    {
+      "path": "spec/contracts/broker-transport/r01.md",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "00cf7ae419f892f6fe08dc04e7d9594fbcfb659304508674c0977ce948ef7444"
+    },
+    {
+      "path": "spec/contracts/event-delivery/r01.md",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "a34d50bb5df67e8face55ce7e84dfc7f37b484122e74ff80b1ddc9285b4f6773"
+    },
+    {
+      "path": "spec/contracts/identity/r01.md",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "f37146dd137f2c7bf883180a0b9de0ca8f580f7a7e66e9c7dc5879e56e000546"
+    },
+    {
+      "path": "spec/contracts/maintenance.md",
+      "action": "unchanged",
+      "before_sha256": "b8967de43b8c64461d3433039822f6d8e09408ee4478d85cd9afdc17a5d1e140",
+      "sha256": "b8967de43b8c64461d3433039822f6d8e09408ee4478d85cd9afdc17a5d1e140"
+    },
+    {
+      "path": "spec/contracts/market-data/r01.md",
+      "action": "unchanged",
+      "before_sha256": "81dd9b23763bc2faa7bea9d1a7b96292c3957b0f140c6d139f75cd04efe30ea4",
+      "sha256": "81dd9b23763bc2faa7bea9d1a7b96292c3957b0f140c6d139f75cd04efe30ea4"
+    },
+    {
+      "path": "spec/contracts/order-management/r01.md",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "67b7bb79489d5485c884bf5e18028f5605a38e73924d659727f6b3e9ed561692"
+    },
+    {
+      "path": "spec/contracts/reference-data/r01.md",
+      "action": "unchanged",
+      "before_sha256": "1f7fc42cb8f96ec598cee56fb50580250aefe6b8c37ef2ce91ecd24b49655c1b",
+      "sha256": "1f7fc42cb8f96ec598cee56fb50580250aefe6b8c37ef2ce91ecd24b49655c1b"
+    },
+    {
+      "path": "spec/contracts/report-metrics/r01.md",
+      "action": "added",
+      "before_sha256": null,
+      "sha256": "6b740fb92aa707a7a2eacbafb208698b46e9d3272c568a2ec6df7a7ac32ac769"
+    }
+  ],
+  "mismatches": [],
+  "runtime_tests": "NOT_RUN"
+}
