@@ -11,7 +11,8 @@ process_release_id: t80-process-20261009-01
 
 integration_id: t80-contracts-20261009-01
 code_source_sha: c13fd5ea230c6e2404ee330573c98f847769ed2e
-Состояние: подготовленный пакет; INTEGRATED не заявлен. Код B и T совпадает;
+Состояние: пакет интегрирован в локальный `master` коммитами `b821380` и `5158775`;
+INTEGRATED заявлен. Код B и T совпадает;
 все 18 кандидатов сверены на T. Полный состав, evidence и безопасная процедура включения —
 [итоговая поставка T-80](../backlog/t-80.%20system-contracts/integration.md).
 

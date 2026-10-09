@@ -1,11 +1,11 @@
 # Статус T-80 — постоянные контракты системы
 
 Обновлено: 2026-10-09T22:42:40+03:00
-Состояние задачи: COMPLETE подготовки / READY_FOR_INTEGRATION на T.
+Состояние задачи: COMPLETE / INTEGRATED на `master`.
 Текущий шаг полного flow: 06 завершён, ГОТОВО К ПРИЁМКЕ; knowledge/backlog выполнены.
 Завершены 22 из 22 этапов. Blockers и обязательный остаток подготовки отсутствуют.
-Следующее возможное действие: отдельно разрешённая Git-интеграция по [integration.md](integration.md).
-Доменные контракты не включены в master; INTEGRATED не заявлен. Commit/push не выполнялись.
+Следующее возможное действие: runtime-проверки доменных GAP отдельными задачами; push не выполнялся.
+Доменные контракты и процессный пакет включены в локальный `master`.
 
 ## Результат и границы
 
@@ -24,7 +24,7 @@
 | Worktree B | /private/tmp/t80-system-contracts; codex/t80-system-contracts |
 | Основной checkout | /Users/vdiditskiy/go/src/github.com/victor-diditskiy/finam-downloader |
 | process_release_id | t80-process-20261009-01, PROCESS_ACTIVE; EV-ACTIVE-001 |
-| integration_id | t80-contracts-20261009-01; READY_FOR_INTEGRATION, integration SHA отсутствует |
+| integration_id | t80-contracts-20261009-01; INTEGRATED, `5158775` |
 | Runtime WIP stash | 4723c1317425f9a2a9156b5454a90301194a2959; сохранён, не восстановлен |
 | pending_operation | нет |
 
