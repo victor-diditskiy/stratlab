@@ -1,5 +1,19 @@
 # Domain skill: order-management (размещение заявок и поток заявок счёта)
-_Для AI-агента. Обновлено: 2026-09-12 (по коду после T-31/T-32: OrderPlacer + OrderStreamProvider)._
+
+<!-- T80 ownership pointer -->
+## Источник постоянных обязательств
+
+Подготовленные контракты: [order-management/r01](../../../spec/contracts/order-management/r01.md), [account-reconciliation/r01](../../../spec/contracts/account-reconciliation/r01.md).
+Статус публикации и покрытие определяет [карта доменов](../../../spec/contracts/README.md).
+До включения полного пакета `t80-contracts-20261009-01` прежние нормативные положения
+этого документа сохраняют силу. После включения только обязанности, явно описанные
+в REQ/AC/CON указанных контрактов, имеют нормативного владельца там; соответствующие
+описания ниже служат справкой об устройстве и истории, а не второй нормой.
+Неперенесённые обязанности, будущие изменения и эксплуатационные инструкции сохраняются.
+Расхождение справочного примера с опубликованным контрактом решается по контракту
+с учётом его области и ограничений; кандидат до публикации такого приоритета не имеет.
+<!-- /T80 ownership pointer -->
+_Для AI-агента. Обновлено: 2026-10-02 (t-63: account provenance и typed attribution)._
 
 ## Суть домена
 Управление биржевыми заявками робота на уровне **эмитента заявок** (`order_management`) и **потока
@@ -11,9 +25,9 @@ _Для AI-агента. Обновлено: 2026-09-12 (по коду посл�
 ```go
 //go:generate mockgen -destination=mock/order_placer_mock.go -package=mock -source=$GOFILE
 type OrderPlacer interface {
-    PlaceOrder(ctx, side v1.Side, symbol string, size int) (*orders.Order, *orders.OrderState, error)
-    PlaceOrderWithComment(ctx, side v1.Side, symbol string, size int, comment string) (*orders.Order, *orders.OrderState, error)
-    GetOrders(ctx, accountId string) (*orders.OrdersResponse, error)
+    PlaceOrder(ctx context.Context, side v1.Side, symbol string, size int) (*orders.Order, *orders.OrderState, error)
+    PlaceOrderWithComment(ctx context.Context, expectedAccount string, side v1.Side, symbol string, size decimal.Decimal, comment string) (*orders.Order, *orders.OrderState, error)
+    GetOrders(ctx context.Context, accountId string) (*orders.OrdersResponse, error)
 }
 ```
 - `NewOrderPlacer(finamClient, account)` — реализация поверх Finam `OrderServiceClient`.
@@ -23,7 +37,7 @@ type OrderPlacer interface {
 - `place(ctx, order)` — оборачивает вызов в `context.WithTimeout(ctx, config.OrderPlaceTimeout)`,
   чтобы стратегия не висела в ожидании исполнения.
 - `GetOrders(accountID)` — чтение заявок счёта (для восстановления позиции, треб. 26a-i).
-- Мок: `internal/trading_robot/order_management/mock/order_placer_mock.go` (`make mock`).
+- Мок: `internal/trading_robot/order_management/mock/order_placer_mock.go`; targeted mockgen по plan.
 
 Потребитель: `Executor` ([[trading-executor]]) берёт узкий `orderPlacer` (только
 `PlaceOrderWithComment`), формирует comment сам (единственный, кто знает robotID/positionID/side).
@@ -39,14 +53,15 @@ type OrderPlacer interface {
 - `runReader`/`reconnect` — по образцу ценового провайдера (см. [[price-provider]]): разрыв → backoff,
   `emitLost`/`emitExhausted`/`emitReconnected`, исчерпание → `removeStream` + `onLost` (process-wide
   эскалация: ре-арм гейтов `reconciled` ВСЕХ роботов счёта + `GetOrders`-сверка, AC-ERR-STREAM.1).
-- `dispatch(ev)` — маршрутизация событий заявок; заявки атрибутируются к роботу **по метке comment**
-  (`robotID:positionID:side`) — метку проставляет Executor через OrderPlacer.
+- `dispatch(ev)` доставляет события; attribution проверяет scoped typed identity и comment
+  (`robotID:positionID:side`). Противоречащие источники дают conflict, comment не переопределяет owner.
 
 ## Часть 3. OrderStreamHandler и гейт reconciled — реконсиляция «брокер → книга»
 
 `OrderStreamHandler` (`order_stream/order_stream_handler.go`) — process-синглтон на счёт: получает живой
 `OrderStateEvent` (филлы/статусы) от OrderStreamProvider и через `ApplyOrderState` применяет их в ядро
-`PositionBook` **по метке** `robotID:positionID:side` (write-through `filled_quantity`, остаток позиции).
+`PositionBook` после проверки account/identity/owner; order status path не пишет fill-агрегаты позиции —
+их единственный owner — trade apply path ([[trading-position]]).
 Потребитель `ApplyOrderState`: ядро литературной реконсиляции позиций/ордеров (`internal/trading_robot/position/order_apply.go`).
 
 Гейт **reconciled** (`position/book.go`, t-32, Раздел 3):
@@ -74,12 +89,18 @@ type OrderPlacer interface {
   (`OrderStreamProvider()`), `internal/di/robot_process.go`.
 
 ## Грабли
-- **Метка comment — единственная связь «заявка → позиция»** при восстановлении; не отбрасывать её.
+- Comment сохраняется как evidence владельца, но не заменяет canonical identity/typed O/E.
+- `expectedAccount` у placer и account у `GetOrders` сверяются с bound account до RPC.
+- Live и recovery adapters проверяют `Order.AccountId` / `AccountTrade.AccountId` до stamping/conversion;
+  чужой/пустой обязательный account отклоняется. OrderState без вложенного Order допустим только
+  со scope проверенной subscription. Полный payload/credentials не логируются.
+- O/E не смешиваются; E-only не создаёт O. DEC-008 — принятое evidence интеграции, не публичная
+  гарантия Finam; подробности — [broker contract](../../../docs/robot/broker-id-contract.md).
 - `PlaceOrder` обязан уважать `OrderPlaceTimeout` (не давать движку висеть в `HandleCandle`).
 - OrderStreamProvider НЕ per-робот — один стрим/хендлер на счёт, роботы различаются меткой; не делать
   per-robot стороннее состояние на уровне стрима.
 - Срок жизни стрима — к `p.ctx`, а не к ctx вызывающего `Start` (иначе зависнет при Stop).
-- `order_placer.go` помечен `go:generate` — после правки интерфейса перегенерировать мок (`make mock`).
+- `make mock` не включает этот target; генерация — только разрешённой targeted командой по [[testing]].
 
 ## Тестирование
 - `order_management`: мок `MockOrderPlacer`; размещение/метка проверяются через `executor_test.go`

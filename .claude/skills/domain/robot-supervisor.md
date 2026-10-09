@@ -1,5 +1,19 @@
 # Domain skill: robot-supervisor (control-plane и жизненный цикл run'ов робота)
-_Для AI-агента. Обновлено: 2026-09-12 (по коду после T-24/T-28/T-30: супервизор, run-manager, lease/heartbeat)._
+
+<!-- T80 ownership pointer -->
+## Источник постоянных обязательств
+
+Подготовленные контракты: [robot-lifecycle/r01](../../../spec/contracts/robot-lifecycle/r01.md), [observability/r01](../../../spec/contracts/observability/r01.md).
+Статус публикации и покрытие определяет [карта доменов](../../../spec/contracts/README.md).
+До включения полного пакета `t80-contracts-20261009-01` прежние нормативные положения
+этого документа сохраняют силу. После включения только обязанности, явно описанные
+в REQ/AC/CON указанных контрактов, имеют нормативного владельца там; соответствующие
+описания ниже служат справкой об устройстве и истории, а не второй нормой.
+Неперенесённые обязанности, будущие изменения и эксплуатационные инструкции сохраняются.
+Расхождение справочного примера с опубликованным контрактом решается по контракту
+с учётом его области и ограничений; кандидат до публикации такого приоритета не имеет.
+<!-- /T80 ownership pointer -->
+_Для AI-агента. Обновлено: 2026-10-02 (t-63: scoped lifecycle и bootstrap)._
 
 ## Суть домена
 `Supervisor` — **control-plane** мульти-робота: одна горутина `reconcile` по тику приводит фактическое
@@ -24,13 +38,27 @@ _Для AI-агента. Обновлено: 2026-09-12 (по коду посл�
 - `errored` — робот, исчерпавший лимит backoff-рестартов (остаётся в error до вмешательства, AC-HAPPY.10).
 
 Логика `reconcile` (по частям):
-- **Часть B** — авто-рестарт: robots с intent и истёкшим `at` → `startRobot(robot, false)` (НЕ fresh:
+- **Часть B** — авто-рестарт: intent с истёкшим `at` → актуальный robot из scoped registry → `startRobot(robot, false)` (НЕ fresh:
   счётчик последовательных краш-рестартов не сбрасывается — иначе лимит недостижим).
 - **Часть A** — старты: желаемое `running`/`terminated`, без active и без intent → `startRobot(robot, true)`;
   `terminated` при успешном старте возвращается в `running` (`MarkRunning`) — желаемое синхронизируется
   с фактом запуска (восстановление после процесса graceful-стопа).
 - Явный user-стоп (`stopped`/`pending_stop`) отменяет intent (кроме `error` — его пишет супервизор).
 - Control-plane gauge'ы: `ResetActiveDesired()`/`SetActive`/`SetDesiredRunning` — расхождение видно на /metrics.
+
+Ретраи t-37 (AC-HAPPY.1–8, AC-EDGE.5/7):
+- `crash`, `lost` и аварийный сбой старта расходуют один бюджет N; `ErrLeaseHeld` и транзиентный
+  `MarkRunning` его не расходуют. Owner-guard выполняется до `finalizeAborted`/финализации run.
+- Пока `Next()` разрешает рестарт, `UpdateLastError` пишет причину без смены `status=running`;
+  `MarkError` + `ErroredHook` + `errored` выполняются только при исчерпании: на N+1-й неудаче,
+  после N разрешённых рестартов; N=0 паркует на первой неудаче.
+- `scheduleRestart` сравнивает `deps.Now` с `lastCrash`: при интервале ≥ `RestartStableTTL`
+  (дефолт 60 минут, >0) `ResetConsecutive()` восстанавливает бюджет, сохраняя шаг backoff.
+  Fresh-старт и `stopped`/`last_day` сбрасывают счётчик и шаг; авто-рестарт не сбрасывает их.
+- Перед пересчётом каждого тика нужен `ResetRetryGauges()`, при удалении — `ClearRobot`:
+  иначе исчезнувший из реестра pending-робот оставит `in_retry=1`. `/readyz` роботами не гейтится.
+- Бюджет хранится в памяти процесса. Persistent desired/observed и бюджет после рестарта — t-57;
+  нельзя выводить намерение оператора запускать робота из legacy `stopped/error`.
 
 ### Runner (`internal/trading_robot/supervisor/runner.go`)
 Собирает и запускает одного робота (движок + стратегия + фасад + провайдер цен), держит per-робот ctx,
@@ -57,7 +85,7 @@ type RunLifecycle interface {
   пишет финальный статус run'а и `robots.status`.
 - `RenewLeases` — heartbeat: продлевает lease живых активных run'ов; непродлённые (зачищены/перезахвачены)
   отсутствуют в результате → вызыватель трактует как потерю lease.
-- `SweepExpiredLeases` — глобальная зачистка живых run'ов с истёкшим lease (stuck-sweep, t-28 req 3).
+- `SweepExpiredLeases` — зачистка живых run'ов с истёкшим lease только своего account (t-63).
 - `Finish` — финализация run'а статусом/причиной.
 
 Сентинели владения: `store.ErrLeaseHeld` (живой чужой run) и `ErrLeaseLost` (run больше не мой).
@@ -72,6 +100,18 @@ type RunLifecycle interface {
 асинхронного воркера не доигрывается (см. [[async-bus]]).
 
 ## Грабли
+- Один process assembly обслуживает один обязательный непрозрачный account без trim/coercion/env fallback
+  внутри домена. Robot key — `(account_id, name)`, UUID — ключ истории; display не используется для lookup.
+- `RobotConfigLoader` проверяет строковый account до фильтрации чужих YAML; выбранный набор проходит
+  полную pure validation и semantic dedup. `RobotConfigSet.Configs()` возвращает глубокие копии.
+- Bootstrap: один immutable snapshot → build/apply → `RobotProcess.Start` с producers/recovery.
+  Первая seed/apply error запрещает start; уже выполненные регистрации не откатываются пакетно (t-56).
+  `Close` идемпотентен и нужен при ошибке до `Supervisor.Run`; `StopCancel` провязывается до producers.
+- Pending restart не стартует из cached robot: успешный absent/запрещающий status удаляет intent,
+  ошибка registry сохраняет intent без старта, account mismatch отказывает до acquire/runner.
+- `NewRunManager(accountID, runs)` фиксирует scope для acquire/renew/sweep/finish; UUID не обходит scope.
+  Смена account создаёт другого робота; отсутствие YAML не доказывает остановку прежнего (t-61).
+- Account handover/maintenance выполняются по [runbook t-63](../../../docs/robot/account-identity-rollout.md).
 - Супервизор — **единственный** прод-вызыватель `StartRun→MarkRunning`; run-сага (StartRun→MarkRunning→
   Finish+MarkStopped/MarkError) размазана по супервизору — менять с осторожностью (задел: машина run'а).
 - Head-костыли: `reconcile` — джамбо из нескольких частей/маппингов; добавлять фазы с AC-правилами аккуратно.

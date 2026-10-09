@@ -1,7 +1,20 @@
 # Domain skill: trading-position (книга позиций робота)
 
-_Для AI-агента. Обновлено: 2026-09-03 (после T-22/T-23: PositionBook + per-робот сегмент + фасад,
-воркерная модель)._
+<!-- T80 ownership pointer -->
+## Источник постоянных обязательств
+
+Подготовленные контракты: [position-lifecycle/r01](../../../spec/contracts/position-lifecycle/r01.md), [trade-accounting/r01](../../../spec/contracts/trade-accounting/r01.md).
+Статус публикации и покрытие определяет [карта доменов](../../../spec/contracts/README.md).
+До включения полного пакета `t80-contracts-20261009-01` прежние нормативные положения
+этого документа сохраняют силу. После включения только обязанности, явно описанные
+в REQ/AC/CON указанных контрактов, имеют нормативного владельца там; соответствующие
+описания ниже служат справкой об устройстве и истории, а не второй нормой.
+Неперенесённые обязанности, будущие изменения и эксплуатационные инструкции сохраняются.
+Расхождение справочного примера с опубликованным контрактом решается по контракту
+с учётом его области и ограничений; кандидат до публикации такого приоритета не имеет.
+<!-- /T80 ownership pointer -->
+
+_Для AI-агента. Обновлено: 2026-10-02 (t-63: scope, typed recovery и single apply)._
 
 ## Суть домена
 Книга позиций — источник истины о позициях робота (треб. 2/7/8). Состоит из трёх слоёв:
@@ -12,7 +25,7 @@ _Для AI-агента. Обновлено: 2026-09-03 (после T-22/T-23: P
    общим `Executor`, эскалацией; вызывается движком и воркером.
 
 ⚠️ **Ключевое после T-22:** ядро книги **не публикует `execution.request`** и не держит шину
-(`NewPositionBook(positions, localOrders, orders, logger)`). Сегмент лишь **готовит `ExecutionRequest`
+(`NewPositionBook` получает явный account). Сегмент лишь **готовит `ExecutionRequest`
 и применяет результат**; размещение исполняет воркер робота через Executor inline.
 
 ## Место в коде
@@ -26,16 +39,10 @@ _Для AI-агента. Обновлено: 2026-09-03 (после T-22/T-23: P
 
 ## Факты книги bookSegment (НЕ менять без необходимости — constraint T-22)
 
-```go
-type bookSegment struct {
-    segMu      sync.Mutex
-    byPos      map[string]*store.FinamPosition          // positionID -> позиция (канон)
-    bySymbol   map[string][]*store.FinamPosition        // symbol -> позиции (инвариант v1: ≤1 open на (robotID,symbol))
-    pending    map[string]pendingEntry                  // symbol -> in-flight (requestID/intent/side/positionID)
-    pendingPos map[string]*store.FinamPosition          // восстановленная pending-позиция (26g) — блокирует открытие
-    doors      map[string]int                           // (robotID,symbol) счётчик — задел на мульти-позицию
-}
-```
+`byPos` хранит канон по positionID, `bySymbol` — позиции по symbol (≤1 open на robot/symbol).
+`pending` — in-flight requestID/intent/side/positionID по symbol; `pendingPos` — восстановленная
+pending-позиция, блокирующая open (26g). `doors` — счётчик по symbol, задел на мульти-позицию.
+Эти поля защищены `segMu sync.Mutex`.
 
 `segMu` — короткая критическая секция только памяти (не поверх сети/БД). Межроботная конкуренция —
 между РАЗНЫМИ сегментами (разные segMu). Сегмент **переживает рестарт** робота (треб. 17).
@@ -93,15 +100,9 @@ Per-(robotID,symbol) партиции — НЕ вводились (Q1): «пар
 
 ## Фасад RobotPositionFacade
 
-```go
-type workerBus interface { // реализуется *events.AsyncBus
-    RegisterRobot(robotID string, h events.SignalHandler, onFatal ...events.FatalHandler) error
-    UnregisterRobot(robotID string)
-}
-type orderExecutor interface { // реализуется *executor.Executor
-    Place(ctx context.Context, req *events.ExecutionRequest) (*events.ExecutionResult, error)
-}
-```
+Узкий `workerBus` реализован `*events.AsyncBus`: `RegisterRobot(robotID, handler, onFatal...) error`
+и `UnregisterRobot(robotID)`. `orderExecutor` реализован `*executor.Executor`:
+`Place(ctx, *events.ExecutionRequest) (*events.ExecutionResult, error)`.
 
 - **Владелец воркера**: `Start` = `RegisterRobot(robotID, f.onStrategySignal, onFatal→escalate)`;
   `Stop` = `UnregisterRobot` (AC-EDGE.12).
@@ -134,13 +135,16 @@ type orderExecutor interface { // реализуется *executor.Executor
   `heavy restore: no positions for symbol at startup` (флаг `restoreEmptyLogged` под `segMu`, не
   персистится; следующиe пустые тики — тихие).
 
-Эти логи — единственное свидетельство в логе, что позиции реально подняты в канон (или отсутствуют)
-на старте, т.к. повторное подтверждение сверки для уже-held позиции подавлено (см. выше).
+Эти логи показывают начальное состояние канона; повторные подтверждения уже-held позиции подавлены.
 
 ## Грабли
-- Не мутировать факты книги вне `segMu`; НЕ держать `segMu` поверх сети/БД.
-
-## Грабли
+- Account/сохранённый owner проверяются до создания сегмента, изменения канона/gates или RPC.
+- Apply/recovery используют `OrderRef`/`KnownOrder` и раздельные O/E; comment не заменяет typed lookup.
+  Unresolved legacy даёт refusal до эффекта; не снимать reconciled-гейт и не угадывать mapping.
+- Trade apply — единственный owner `size`, fill prices, profit/slippage; order status path их не пишет.
+  Inserted trade применяется один раз; compatible/legacy replay не повторяют apply. Content/identity/
+  legacy conflicts не retryable; первый persisted факт остаётся неизменным.
+- Детали typed evidence и границы t-53/t-58/t-65 — [broker contract](../../../docs/robot/broker-id-contract.md).
 - Не мутировать факты книги вне `segMu`; НЕ держать `segMu` поверх сети/БД.
 - Не вводить per-(robotID,symbol) партиции в `bookSegment` (Q1) — только per-робот сегмент.
 - Reject-гейты pending — защита от подлинных дублей; НЕ убирать их даже при chain-gate в воркере.
