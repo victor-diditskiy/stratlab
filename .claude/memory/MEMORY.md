@@ -8,3 +8,6 @@
 - [task-execution-phases](task-execution-phases.md) — указатель на правила выполнения фаз
 - [task-flow-stop-after-each-stage](task-flow-stop-after-each-stage.md) — актуальные gates и сессии задаёт выбранный flow
 - [assess-feature-impl-by-flow-inventory](assess-feature-impl-by-flow-inventory.md) — оценивая реализованность фичи: инвентаризация потока, различать уровни (order/fill vs net vs PnL), не судить по узкому grep
+
+- [Постоянные контракты](../../spec/contracts/README.md) — карта владельцев/покрытия;
+  [методика](../../spec/contracts/maintenance.md) применяется выбранным flow, включая неполное покрытие.
