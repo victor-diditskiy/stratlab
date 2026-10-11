@@ -22,6 +22,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
+	"github.com/victor-diditskiy/finam-downloader/internal/store"
 )
 
 // TradeStreaming — транспорт потока сделок счёта (прод: finam-адаптер RealTradeStreaming; тест: мок).
@@ -53,6 +54,16 @@ type nopTradeStreamMetrics struct{}
 func (nopTradeStreamMetrics) StreamLost(string)               {}
 func (nopTradeStreamMetrics) StreamReconnected(string)        {}
 func (nopTradeStreamMetrics) StreamReconnectExhausted(string) {}
+
+// TradeLivePassObserver — t-53 (phase-2 task-2.2, REQ-017/019, CON-011): наблюдатель жизненного
+// цикла live-сессий стрима сделок. Каждая сессия (старт Start / успешный reconnect) — НОВЫЙ source
+// pass с новым generation_id; конец сессии фиксирует outcome: штатная остановка — completed,
+// исчерпание reconnect — failed. Реализация — raw_intake (durable реестр source passes); nil —
+// provenance-проходы не ведутся (провязка DI — task-4.2).
+type TradeLivePassObserver interface {
+	OnLiveSessionStart(ctx context.Context, accountID string)
+	OnLiveSessionEnd(accountID string, outcome store.RawPassOutcome)
+}
 
 // defaultTradeReconnect — параметры переподключения стрима сделок по умолчанию (как у заявок).
 var defaultTradeReconnect = ReconnectConfig{
@@ -133,6 +144,10 @@ type TradeStreamProvider struct {
 	logger  *zap.Logger
 	metrics TradeStreamMetrics
 
+	// livePasses — t-53 (task-2.2): наблюдатель live-сессий (generation per pass/reconnect, CON-011).
+	// nil до SetLivePassObserver (DI task-4.2) — provenance-проходы не ведутся.
+	livePasses TradeLivePassObserver
+
 	handler events.AccountTradeSubscriber
 	// onReconnected — единый process-wide колбэк успешного переподключения (t-34/8.2, ре-арм TradeStreamOK);
 	// применяется к стримам при их создании (SetOnReconnected обновляет уже существующие).
@@ -161,6 +176,38 @@ func NewTradeStreamProvider(client TradeStreaming, opts ...tradeStreamOption) *T
 func (p *TradeStreamProvider) SetTradeStreamMetrics(m TradeStreamMetrics) {
 	if m != nil {
 		p.metrics = m
+	}
+}
+
+// SetLivePassObserver подключает наблюдателя live-сессий (t-53, task-2.2; DI — task-4.2): каждая
+// live-сессия стрима (Start/успешный reconnect) получит свой source pass с новым generation_id
+// (CON-011). Идемпотентно; nil — no-op.
+func (p *TradeStreamProvider) SetLivePassObserver(o TradeLivePassObserver) {
+	if o == nil {
+		return
+	}
+	p.mu.Lock()
+	p.livePasses = o
+	p.mu.Unlock()
+}
+
+// observeLiveSessionStart уведомляет наблюдателя о новой live-сессии (t-53, task-2.2).
+func (p *TradeStreamProvider) observeLiveSessionStart(ctx context.Context, accountID string) {
+	p.mu.Lock()
+	obs := p.livePasses
+	p.mu.Unlock()
+	if obs != nil {
+		obs.OnLiveSessionStart(ctx, accountID)
+	}
+}
+
+// observeLiveSessionEnd фиксирует у наблюдателя исход завершённой live-сессии (t-53, task-2.2).
+func (p *TradeStreamProvider) observeLiveSessionEnd(accountID string, outcome store.RawPassOutcome) {
+	p.mu.Lock()
+	obs := p.livePasses
+	p.mu.Unlock()
+	if obs != nil {
+		obs.OnLiveSessionEnd(accountID, outcome)
 	}
 }
 
@@ -266,6 +313,10 @@ func (p *TradeStreamProvider) Start(accountID string, onLost func()) error {
 	go s.runReader()
 	handler := p.handler
 	p.mu.Unlock()
+
+	// t-53 (task-2.2): старт live-сессии — новый source pass с новым generation_id (CON-011).
+	// Вызов после регистрации стрима и вне p.mu (запись реестра — блокирующий I/O под локом запрещён).
+	p.observeLiveSessionStart(sctx, accountID)
 
 	if handler != nil {
 		p.subscribeToStream(s, handler)
@@ -394,6 +445,10 @@ func (p *TradeStreamProvider) stopAccount(accountID string) error {
 	p.mu.Lock()
 	delete(p.streams, accountID)
 	p.mu.Unlock()
+
+	// t-53 (task-2.2): штатная остановка live-сессии — outcome=completed (CON-011); при исчерпании
+	// reconnect исход failed уже зафиксирован в reconnect().
+	p.observeLiveSessionEnd(accountID, store.RawPassCompleted)
 	return nil
 }
 
@@ -410,9 +465,9 @@ func (p *TradeStreamProvider) IsRunning(accountID string) bool {
 	return !s.stopped
 }
 
-func (s *tradeStream) emitLost()               { s.provider.metrics.StreamLost(s.accountID) }
-func (s *tradeStream) emitReconnected()        { s.provider.metrics.StreamReconnected(s.accountID) }
-func (s *tradeStream) emitExhausted()          { s.provider.metrics.StreamReconnectExhausted(s.accountID) }
+func (s *tradeStream) emitLost()        { s.provider.metrics.StreamLost(s.accountID) }
+func (s *tradeStream) emitReconnected() { s.provider.metrics.StreamReconnected(s.accountID) }
+func (s *tradeStream) emitExhausted()   { s.provider.metrics.StreamReconnectExhausted(s.accountID) }
 
 // runReader — читает события сделок из канала per-счёт.
 func (s *tradeStream) runReader() {
@@ -432,6 +487,8 @@ func (s *tradeStream) runReader() {
 			s.mu.Lock()
 			s.reconnectAttempts = 0
 			s.mu.Unlock()
+			// Reader и reconnect последовательны; stamp выполняется до очереди consumer.
+			ev = s.provider.captureLiveTrade(s.ctx, s.accountID, ev)
 			s.dispatch(ev)
 		}
 	}
@@ -469,6 +526,8 @@ func (s *tradeStream) reconnect() bool {
 		if onLost != nil {
 			onLost()
 		}
+		// t-53 (task-2.2): live-сессия завершена исчерпанием reconnect — outcome=failed (CON-011).
+		s.provider.observeLiveSessionEnd(s.accountID, store.RawPassFailed)
 		return false
 	}
 
@@ -491,8 +550,8 @@ func (s *tradeStream) reconnect() bool {
 	}
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.stopped || s.ctx.Err() != nil {
+		s.mu.Unlock()
 		return false
 	}
 	stream, evChan := s.provider.client.NewTradeStream(s.ctx, s.accountID)
@@ -507,6 +566,10 @@ func (s *tradeStream) reconnect() bool {
 		s.onReconnected()
 	}
 	s.provider.logger.Info("стрим сделок переподключён", zap.String("account", s.accountID))
+	s.mu.Unlock()
+	// t-53 (task-2.2): успешный reconnect — новая live-сессия → новый source pass с новым
+	// generation_id (CON-011). Вызов вне s.mu: запись реестра — блокирующий I/O под локом запрещён.
+	s.provider.observeLiveSessionStart(s.ctx, s.accountID)
 	return true
 }
 
@@ -550,4 +613,18 @@ func (sq *tradeSubQueue) processQueue() {
 			sq.subscriber.SendTrade(sq.ctx, ev)
 		}
 	}
+}
+
+// Capture необязателен для legacy observer; production gateway фиксирует generation до dispatch.
+func (p *TradeStreamProvider) captureLiveTrade(ctx context.Context, accountID string, event *events.TradeEvent) *events.TradeEvent {
+	p.mu.Lock()
+	observer := p.livePasses
+	p.mu.Unlock()
+	capture, ok := observer.(interface {
+		CaptureLiveTrade(context.Context, string, *events.TradeEvent) *events.TradeEvent
+	})
+	if !ok {
+		return event
+	}
+	return capture.CaptureLiveTrade(ctx, accountID, event)
 }
