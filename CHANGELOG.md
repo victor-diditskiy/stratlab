@@ -6,6 +6,21 @@
 
 ## Оглавление
 
+- [t-53 commission-external-trades](#t-53)
+  - [Фаза 1](#t-53-1)
+    - [task-1.1 · сохранить точные raw facts и source observations](#t-53-1-1)
+    - [task-1.2 · добавить disposition audit и возраст quarantine](#t-53-1-2)
+  - [Фаза 2](#t-53-2)
+    - [task-2.1 · сохранить broker envelope до attribution и изолировать ошибки intake](#t-53-2-1)
+    - [task-2.2 · зафиксировать provenance до очереди и реестр source passes](#t-53-2-2)
+  - [Фаза 3](#t-53-3)
+    - [task-3.1 · ввести attribution status и атомарные переходы](#t-53-3-1)
+    - [task-3.2 · защитить apply и разрешать позднее evidence с CAS](#t-53-3-2)
+    - [task-3.3 · валидировать external disposition и replay принятого решения](#t-53-3-3)
+  - [Фаза 4](#t-53-4)
+    - [task-4.1 · наблюдать quarantine overdue и partial apply outcomes](#t-53-4-1)
+    - [task-4.2 · подключить raw intake resolver и recovery к процессу](#t-53-4-2)
+
 - [t-80 system-contracts — ранний процесс](#t-80)
   - [Фаза 1 — Общая модель](#t-80-1)
     - [task-1.2 · Методика и карта доменов](#t-80-1-2)
@@ -686,6 +701,74 @@
 
 
 ---
+
+<a id="t-53"></a>
+## [t-53] commission-external-trades
+
+Raw trade inbox до attribution, точные price/quantity/presence, late resolver и quarantine.
+[Приёмка](spec/backlog/t-53.%20commission-external-trades/final-verification.md): 22 REQ / 18 AC / 12 CON.
+Финансы B–C — T-77; crash-safe apply — T-79.
+
+<a id="t-53-1"></a>
+### Фаза 1
+
+<a id="t-53-1-1"></a>
+#### task-1.1 · сохранить точные raw facts и source observations
+
+- Реализация и регрессионные проверки принятого scope.
+
+<a id="t-53-1-2"></a>
+#### task-1.2 · добавить disposition audit и возраст quarantine
+
+- Реализация и регрессионные проверки принятого scope.
+
+<a id="t-53-2"></a>
+### Фаза 2
+
+<a id="t-53-2-1"></a>
+#### task-2.1 · сохранить broker envelope до attribution и изолировать ошибки intake
+
+- Реализация и регрессионные проверки принятого scope.
+
+<a id="t-53-2-2"></a>
+#### task-2.2 · зафиксировать provenance до очереди и реестр source passes
+
+- Реализация и регрессионные проверки принятого scope.
+
+<a id="t-53-3"></a>
+### Фаза 3
+
+<a id="t-53-3-1"></a>
+#### task-3.1 · ввести attribution status и атомарные переходы
+
+- Реализация и регрессионные проверки принятого scope.
+
+<a id="t-53-3-2"></a>
+#### task-3.2 · защитить apply и разрешать позднее evidence с CAS
+
+- Реализация и регрессионные проверки принятого scope.
+
+<a id="t-53-3-3"></a>
+#### task-3.3 · валидировать external disposition и replay принятого решения
+
+- Реализация и регрессионные проверки принятого scope.
+
+<a id="t-53-4"></a>
+### Фаза 4
+
+<a id="t-53-4-1"></a>
+#### task-4.1 · наблюдать quarantine overdue и partial apply outcomes
+
+- Реализация и регрессионные проверки принятого scope.
+
+<a id="t-53-4-2"></a>
+#### task-4.2 · подключить raw intake resolver и recovery к процессу
+
+- Реализация и регрессионные проверки принятого scope.
+
+Сопутствующая проверка: восстановлены Deal.ReportOrdinal и nullable report fixtures; тесты
+изолированы в общей тестовой БД, исправлен формат quantity в recovery, описана фиксация
+provenance до async queue. Race-прогоны и go vet: EXEC-026…028 PASS.
 
 <a id="t-80"></a>
 ## [t-80] system-contracts — ранний процесс

@@ -40,22 +40,21 @@
 | 10 | [t-51 — reconciliation protections](backlog/t-51.%20reconciliation-protections/proposal.md) | BACKLOG / P1 | Causal/grace barrier, targeted query, resolver `opening/closing/placement_unknown`, per-symbol isolation и корректный DB retry. Не создаёт второй placement resolver: владельцем unknown остаётся t-69. |
 | 11 | [t-68 — согласованность PositionBook с БД](backlog/t-68.%20position-book-persistence-coherence/proposal.md) | BACKLOG / P1 | Синхронизация persisted-статуса с живым PositionBook, fail-closed close guard и eviction подтверждённых terminal-позиций. Использует account-scoped read contract t-63; deployment основной БД — отдельный rollout gate. Контрактно согласуется с t-51/t-65 и in-flight placement outcome t-69; D1 по in-flight SQL update остаётся открытым. От t-50 не зависит. |
 | 12 | [t-78 — account order ledger и поздняя атрибуция](backlog/t-78.%20account-order-ledger/proposal.md) | BACKLOG / P1 | Durable intake broker order observations до attribution, затем audit/replay attribution. Блокирующие входы: DONE t-63 account identity и DONE t-50 catch-up; координация с t-69/t-74/t-75, потребители t-53/t-73. Приоритет обоснован риском потери account facts/recovery; задача не меняет retry или торговый gate. |
-| 13 | [t-53 — external trades и поздняя атрибуция](backlog/t-53.%20commission-external-trades/proposal.md) | BACKLOG / P1 | По инциденту t-65: raw account trade inbox до attribution, quarantine external/unresolved и replay-safe late attribution. Зависит от account-scoped хранения известных orders/trades t-63; может использовать order evidence T-78, но raw trade intake не ждёт T-78. Фаза A также нужна T-76 для полноты Trade facts перед close sizing. Финансовые комиссии/net PnL вынесены в t-77. |
-| 14 | [t-77 — фактические комиссии и финансовый net PnL](backlog/t-77.%20broker-commissions-net-pnl/proposal.md) | BACKLOG / P1 | Бывшие фазы B–C t-53: подтверждённый источник комиссий, replay-safe allocation и gross/net completeness. Требует стабилизированного raw ledger Фазы A t-53; не зависит от lifecycle t-52 и не подменяет net-position reconciliation t-73. |
-| 15 | [t-61 — terminal config_missing](backlog/t-61.%20missing-config-terminal-state/proposal.md) | BACKLOG / P1 | Удалённый конфиг не позволяет запуск из старого robots.config. По полному набору старого счёта останавливает и прежнюю identity после смены account/name в t-63; сохраняет торговую историю. Проверка на bootstrap/поддержанном apply, без watcher. Terminal block имеет приоритет над desired state t-57; по D4 межсчётный перенос выполняется оператором в порядке stop/check/start. |
-| 16 | [t-57 — desired/observed state Supervisor](backlog/t-57.%20supervisor-desired-state/proposal.md) | BACKLOG / P1 | Заменяет небезопасное «воскрешать stopped/error» постоянным desired state и отдельным observed state. Потребляет bounded startup retry t-37, account scope t-63 и обязана уважать t-61. |
-| 17 | [t-54 — order scheduling policy](backlog/t-54.%20order-scheduling-policy/proposal.md) | BACKLOG / P1 / ADR | Сначала решить, нужен ли scheduler. Порядок вызовов RPC не гарантирует порядок fills. Если очередь нужна, она должна быть durable, учитывать intent/attempt t-69, close priority и accounting t-59. |
+| 13 | [t-77 — фактические комиссии и финансовый net PnL](backlog/t-77.%20broker-commissions-net-pnl/proposal.md) | BACKLOG / P1 | Единый владелец фаз B–C t-53; реализация не начата: подтверждённый источник комиссий, replay-safe allocation и gross/net completeness. Требует стабилизированного raw ledger Фазы A t-53; не зависит от lifecycle t-52 и не подменяет net-position reconciliation t-73. |
+| 14 | [t-61 — terminal config_missing](backlog/t-61.%20missing-config-terminal-state/proposal.md) | BACKLOG / P1 | Удалённый конфиг не позволяет запуск из старого robots.config. По полному набору старого счёта останавливает и прежнюю identity после смены account/name в t-63; сохраняет торговую историю. Проверка на bootstrap/поддержанном apply, без watcher. Terminal block имеет приоритет над desired state t-57; по D4 межсчётный перенос выполняется оператором в порядке stop/check/start. |
+| 15 | [t-57 — desired/observed state Supervisor](backlog/t-57.%20supervisor-desired-state/proposal.md) | BACKLOG / P1 | Заменяет небезопасное «воскрешать stopped/error» постоянным desired state и отдельным observed state. Потребляет bounded startup retry t-37, account scope t-63 и обязана уважать t-61. |
+| 16 | [t-54 — order scheduling policy](backlog/t-54.%20order-scheduling-policy/proposal.md) | BACKLOG / P1 / ADR | Сначала решить, нужен ли scheduler. Порядок вызовов RPC не гарантирует порядок fills. Если очередь нужна, она должна быть durable, учитывать intent/attempt t-69, close priority и accounting t-59. |
 
 ## P2 — развитие и технические улучшения
 
 | Порядок | Задача | Статус | Содержание и зависимости |
 |---:|---|---|---|
-| 18 | [t-52 — account position lifecycle](backlog/t-52.%20account-position-lifecycle/proposal.md) | BACKLOG / P2 | Derived lifecycle и cross-zero из полного raw trade ledger. После t-53 и t-73; synthetic opening balance допускается только как marker, не как fake trade. |
-| 19 | [t-55 — robot control API](backlog/t-55.%20robot-api/proposal.md) | BACKLOG / P2 | Account-scoped start/stop/restart через desired state, без прямого доступа к Runner/Executor/PositionBook. После t-63, t-57 и terminal semantics t-61. |
-| 20 | [t-56 — account robot config packages](backlog/t-56.%20account-robot-config-packages/proposal.md) | BACKLOG / P2 | Manifests/templates, составной ключ (account_id, name) по t-63, локальное name одинаково в YAML и БД, strict typed merge и plan/apply. Не является командой запуска и не меняет desired state. После account identity t-63; lifecycle согласовать с t-57/t-61. |
-| 21 | [t-75 — корреляция order-state с попыткой](backlog/t-75.%20order-state-attempt-correlation/proposal.md) | BACKLOG / P2 | Безопасное применение live order-state без OrderId по уже существующим durable attempt/client token и attempt→OrderRef mapping t-69. Поздние события старой попытки не меняют новую заявку; зависит от t-69, координируется с t-65/t-74 и пунктирно согласуется с сохранением observations T-78. |
-| 22 | [Устранение дублирования trading system/backtest](t-xx.%20trading-system-deduplication/proposal.md) | CURRENT / DRAFT | Отдельный поток работ вне P0/P1 надёжности `trading_robot`. Сначала присвоить свободный t-NN и повторно проверить import-cycle против текущего кода. |
-| 23 | [t-79 — crash-safe применение брокерских сделок](backlog/t-79.%20crash-safe-trade-application/proposal.md) | BACKLOG / P2 / PROPOSAL | Durable apply intent/receipt и recovery между attribution и T-34 PositionBook после простого resolver arbitration T-53. Требует проверки текущего T-34 idempotency/recovery контракта; не блокирует lossless intake T-53. |
+| 17 | [t-52 — account position lifecycle](backlog/t-52.%20account-position-lifecycle/proposal.md) | BACKLOG / P2 | Derived lifecycle и cross-zero из полного raw trade ledger. После t-53 и t-73; synthetic opening balance допускается только как marker, не как fake trade. |
+| 18 | [t-55 — robot control API](backlog/t-55.%20robot-api/proposal.md) | BACKLOG / P2 | Account-scoped start/stop/restart через desired state, без прямого доступа к Runner/Executor/PositionBook. После t-63, t-57 и terminal semantics t-61. |
+| 19 | [t-56 — account robot config packages](backlog/t-56.%20account-robot-config-packages/proposal.md) | BACKLOG / P2 | Manifests/templates, составной ключ (account_id, name) по t-63, локальное name одинаково в YAML и БД, strict typed merge и plan/apply. Не является командой запуска и не меняет desired state. После account identity t-63; lifecycle согласовать с t-57/t-61. |
+| 20 | [t-75 — корреляция order-state с попыткой](backlog/t-75.%20order-state-attempt-correlation/proposal.md) | BACKLOG / P2 | Безопасное применение live order-state без OrderId по уже существующим durable attempt/client token и attempt→OrderRef mapping t-69. Поздние события старой попытки не меняют новую заявку; зависит от t-69, координируется с t-65/t-74 и пунктирно согласуется с сохранением observations T-78. |
+| 21 | [Устранение дублирования trading system/backtest](t-xx.%20trading-system-deduplication/proposal.md) | CURRENT / DRAFT | Отдельный поток работ вне P0/P1 надёжности `trading_robot`. Сначала присвоить свободный t-NN и повторно проверить import-cycle против текущего кода. |
+| 22 | [t-79 — crash-safe применение брокерских сделок](backlog/t-79.%20crash-safe-trade-application/proposal.md) | BACKLOG / P2 / PROPOSAL | Durable apply intent/receipt и recovery между attribution и T-34 PositionBook после простого resolver arbitration T-53. Требует проверки текущего T-34 idempotency/recovery контракта; не блокирует lossless intake T-53. |
 | — | [t-80 — постоянная спецификация системы](backlog/t-80.%20system-contracts/final-verification.md) | DONE подготовки / READY_FOR_INTEGRATION | 22/22 этапа, 18 доменных r01, 299 REQ/AC/CON; 102 [GAP](backlog/t-80.%20system-contracts/requirements_discrepancies.md) RECORDED. Полный пакет в основном checkout проверен на T `c13fd5e`; ранний процесс PROCESS_ACTIVE. Доменные нормы не включены в master; отдельная интеграция — [процедура](backlog/t-80.%20system-contracts/integration.md). Runtime NOT_RUN; [status](backlog/t-80.%20system-contracts/status.md). |
 
 Задачи без присвоенного t-NN:
@@ -215,7 +214,7 @@ flowchart TD
     T51["T-51 · P1<br/>Reconciliation protections"]
     T68["T-68 · P1<br/>PositionBook persistence coherence"]
     T78["T-78 · P1<br/>Account order ledger и late attribution"]
-    T53A["T-53 · P1 · фаза A<br/>Raw trade inbox и late attribution"]
+    T53A["T-53 · DONE · фаза A<br/>Raw trade inbox и late attribution"]
     T77["T-77 · P1<br/>Фактические комиссии → financial net PnL"]
     T61["T-61 · P1<br/>Terminal config_missing"]
     T57["T-57 · P1<br/>Desired / observed state"]
@@ -299,11 +298,12 @@ flowchart TD
     T78 -.-|"order evidence for late trade attribution"| T53A
     T78 -.-|"order inventory is not fill/net proof"| T73
 
+
     %% Индексы 0–40 — блокирующие зависимости, 41–63 — контрактные связи.
-    %% Зелёные 0,1,2,3,4,7,8,9,10,11,14,26,30,33,34,38,39 исходят из DONE T-50/T-58/T-63/T-65; остальные блокирующие — красные.
+    %% Зелёные 0,1,2,3,4,5,7,8,9,10,11,14,26,27,28,30,33,34,38,39,40 исходят из DONE T-50/T-58/T-63/T-65/T-53; остальные блокирующие — красные.
     linkStyle default stroke:#64748b,stroke-width:1.5px
-    linkStyle 5,6,12,13,15,16,17,18,19,20,21,22,23,24,25,27,28,29,31,32,35,36,37,40 stroke:#dc2626,stroke-width:2px,color:#ffffff
-    linkStyle 0,1,2,3,4,7,8,9,10,11,14,26,30,33,34,38,39 stroke:#15803d,stroke-width:2px,color:#ffffff
+    linkStyle 6,12,13,15,16,17,18,19,20,21,22,23,24,25,29,31,32,35,36,37 stroke:#dc2626,stroke-width:2px,color:#ffffff
+    linkStyle 0,1,2,3,4,5,7,8,9,10,11,14,26,27,28,30,33,34,38,39,40 stroke:#15803d,stroke-width:2px,color:#ffffff
     linkStyle 41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63 stroke:#e6ecfa,stroke-width:2px,stroke-dasharray:6 4,color:#e6ecfa
 
     classDef p0 fill:#fee2e2,stroke:#b91c1c,color:#111827
@@ -311,12 +311,17 @@ flowchart TD
     classDef p2 fill:#dbeafe,stroke:#1d4ed8,color:#111827
     classDef done fill:#dcfce7,stroke:#15803d,color:#14532d,stroke-width:3px
     class T63,T41,T69,T62U,T72,T59S,T59A,T36,T48,T76,CLOSE p0
-    class T73,T51,T68,T78,T53A,T77,T61,T57,T54 p1
+    class T73,T51,T68,T78,T77,T61,T57,T54 p1
     class T52,T55,T56,T75,T79 p2
-    class T50C,T63,T70,T74,T71,T67,T58D,T65,T80 done
+    class T50C,T63,T70,T74,T71,T67,T58D,T65,T80,T53A done
 ```
 
 Пояснения к последовательности:
+
+- T-77 — единая финансовая задача фаз B–C.
+  T-53 → T-77: предпосылка raw ledger/attribution готова в worktree, интеграция отдельно; исследование источника
+  комиссий можно начать раньше. Фаза B предшествует C. SCR-T53-018 закрыт решением пользователя.
+  Точность raw данных T-53 реализована и проверена целевыми live/GetTrades SQL-сценариями в worktree; приёмка завершена (18 AC, EXEC-026…028); перенос кода в основной checkout ещё не выполнен.
 
 - T-80 — DONE подготовки на T `c13fd5e`, без блокирующих рёбер к функциональному
   backlog. T-63/T-74/T-75 и T-67 — источники этапов identity/report-metrics, а не зависимости поставки.
@@ -402,7 +407,7 @@ net-этапа t-73. T-36 потребляет готовый t-59 и не яв�
 Решение t-36 и запись t-59 выполняются в одной транзакции без отпускания account lock.
 
 Ближайший порядок: T-58 decimal phase и account scope t-63/catch-up t-50 завершены; проектирование t-41
-продолжается. Затем T-78 для durable order facts параллельно raw trade intake фазы A t-53 и T-76 для
+продолжается. Raw trade intake фазы A t-53 завершён в worktree. Далее T-78 для durable order facts и T-76 для
 trade-derived close sizing; t-69 обеспечивает безопасное размещение, t-48 — обязательное закрытие.
 Ранний catch-up t-50 уже завершён; оставшаяся transport-интеграция t-41 не ждёт net/watermark t-73.
 Контракт единиц t-62 и готовый decimal/account scope открывают net-этап t-73; t-72 evaluator нужен для итогового admission t-36.
@@ -442,3 +447,4 @@ T-51 пока сохраняется самостоятельной задаче
 | [t-63 — account identity/scoping](backlog/t-63.%20account-identity-scoping/final-verification.md) | DONE | Account identity и account-scoped persistence известных orders/trades, process isolation и execution identity; финальная верификация revision 5 — ГОТОВО К ПРИЁМКЕ. | Полный account-wide raw order ledger неизвестных broker observations — T-78. |
 | [t-67 — корректность метрик отчётов ТС](t-67.%20report-metrics-correctness/final-verification.md) | DONE | Канонический расчёт и provenance метрик, атомарная публикация, nullable API/store контракт, CSV/UI единицы и shared fixture от publisher до frontend; все 50 AC отображены на evidence, COR-002/FIX-010 закрыты. | Race-вариант нового cross-surface fixture теста отдельно не запускался; прежнее publisher/API/store race evidence сохранено в status. |
 | [t-65 — race закрытия позиции и broker stream](t-65.%20close-order-stream-race/final-verification.md) | DONE / INTEGRATED | Единый per-position ordering для result/order/trade/recovery, монотонные persistent transitions, committed API и terminal cleanup; финальная проверка 06 — 58/58 AC PASS. Код и spec перенесены в основной checkout отдельными task/checkpoint-коммитами. | Raw trade-before-order остаётся t-53A; durable placement outcome — t-69; account net reconciliation — t-51/t-73. |
+| [t-53 — raw trade inbox и late attribution](backlog/t-53.%20commission-external-trades/final-verification.md) | DONE / WORKTREE | Exact raw price/quantity/presence, durable provenance, guarded attribution/resolver, external disposition и quarantine; 22 REQ / 18 AC / 12 CON, EXEC-026…028. | Интеграция в основной checkout отдельно; финансы B–C — T-77, crash-safe apply — T-79. |

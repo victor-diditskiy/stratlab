@@ -1,0 +1,157 @@
+plan:
+  name: "Внешние сделки и поздняя атрибуция"
+  task_id: "t-53"
+  status: "APPROVED — выполнение разрешено пользователем 2026-10-11"
+  revision: 5
+  based_on: "verification.md — SPEC-006; REQ r8 / AC r6 / CON r8"
+
+  # r2 (2026-10-10): по решению пользователя (полноценное решение provenance) добавлен durable
+  # реестр source passes: таблица в миграции task-1.1, заполнение coordinator'ом в task-2.2,
+  # оракул VAL-PROV сверяет проходы с реестром (requirements r6, REQ-019; AC r4).
+  # Одобрен пользователем 2026-10-10 (одновременно решён generation-handoff):
+  # generation_id T-53 — отдельное per-pass понятие provenance, независимое от RECON-REQ-005/006.
+  # - REQ-012 (placement_unknown): attempt evidence T-69 недоступна (verification BLOCKED) —
+  #   реализуется только fail-closed ветка «остаётся unresolved»; T-69-ветка не в scope.
+  # - Crash-safe exactly-once между attribution и apply — вне scope (T-79); логируется по REQ-016.
+
+  # r5: пользователь поручил обновить план и приступить к выполнению; scope SPEC-006 сохранён.
+  # r4: исправления F-012…014 SPEC-005; REQ r8 / AC r6 / CON r8, проверено SPEC-006.
+  # r3 (2026-10-11): raw precision/presence по решению пользователя; REQ r7 / AC r5 / CON r7.
+  # SPEC-004 не проверял эту дельту. Tasks/validations ниже — уточнение плана, не новый PASS/approval.
+  # task-2.1: оба broker adapters сохраняют исходный numeric envelope до legacy conversion;
+  # task-1.1: versioned raw payload, exact decimal + presence/parse outcome и legacy reader.
+  # task-3.2: общий attribution guard всех writers, resolver без success-only gate/голодания.
+  # task-2.2: аддитивные fact-pass observations; bounded registry writes на shutdown.
+  validation:
+    VAL-RAW-DATA:
+      level: phase
+      requires: ["task-1.1", "task-2.1", "task-3.2"]
+      ac_coverage: ["AC-DATA-001", "AC-DATA-002", "AC-DATA-003"]
+      check: "Live/GetTrades сохраняют исходные строки/presence/parse outcome и exact decimal; invalid не даёт apply; числовой replay/legacy после restart не меняет первый fact и прежний финансовый эффект. PASS только по AC-DATA-001/002/003, включая negative/SQL-domain overflow и finite float64 overflow с durable evidence после restart."
+    VAL-STORE:
+      level: task
+      requires: ["task-1.1"]
+      ac_coverage: ["AC-EDGE-003"]
+      check: "Интеграционные тесты на test-БД: account-scoped изоляция raw ledger, raw arbitration по REQ-002/021/022 и отдельные account/known-trade guards T-63 (совместимый повтор/несовместимое содержимое), сохранение до любого эффекта. PASS: все сценарии зелёные на test schema."
+    VAL-INTAKE:
+      level: phase
+      requires: ["task-2.1"]
+      ac_coverage: ["AC-HAPPY-001", "AC-ERR-001", "AC-EDGE-004"]
+      check: "Интеграция: live/catch-up/replay сохраняют факт unresolved до attribution; PositionBook/aggregates не меняются; mixed-account batch X,Y и Y,X от fake AccountService до adapter validation и альтернативного recovery: X отвергнут, Y durable, общий incomplete; fault injection на store не выдаёт полный coverage; независимые facts продолжают обрабатываться; T-50 predicate не ослаблен. PASS по оракулам AC и уточнениям review 2026-10-11."
+    VAL-PROV:
+      level: phase
+      requires: ["task-2.2"]
+      ac_coverage: ["AC-EDGE-007", "AC-EDGE-008"]
+      check: "Два overlapping source-прохода с общей identity: source_kind/generation_id/received_at раздельны, повтор не создаёт новый broker fact, различие generation ≠ conflict; stale не перезаписывает attribution; legacy помечен отсутствующим provenance. Оракул — durable реестр source passes: source_kind/generation/outcome проходов наблюдаются в реестре. PASS по оракулам AC и уточнениям review 2026-10-11."
+    VAL-RESOLVER:
+      level: phase
+      requires: ["task-3.1", "task-3.2"]
+      ac_coverage: ["AC-HAPPY-002", "AC-EDGE-001", "AC-EDGE-002", "AC-EDGE-005", "AC-EDGE-006"]
+      check: "Позднее evidence разрешает факт один раз; совместимый конкурент перечитывает результат, несовместимый даёт conflict, два apply не запускаются; возраст отделён от статуса; placement_unknown без attempt evidence остаётся unresolved. PASS по оракулам AC и уточнениям review 2026-10-11."
+    VAL-EXT:
+      level: phase
+      requires: ["task-3.3"]
+      ac_coverage: ["AC-HAPPY-003", "AC-ERR-002"]
+      check: "Disposition с обязательными source/actor/time/reason переводит в external без book effect; неполный disposition отклоняется, отказ наблюдаем в аудите; идемпотентность по disposition key. PASS по оракулам AC и уточнениям review 2026-10-11."
+    VAL-OBS:
+      level: task
+      requires: ["task-4.1"]
+      ac_coverage: ["AC-OBS-001", "AC-OBS-002"]
+      check: "Метрики/отчёт quarantine: статус, возраст, причина; broker IDs не в labels; структурированные логи partial/unknown apply outcomes с correlation и stage/outcome, без raw payload; реестр source passes (REQ-019) доступен отчёту/диагностике оператора. PASS по оракулам AC и уточнениям review 2026-10-11."
+    VAL-E2E:
+      level: phase
+      requires: ["task-4.2", "VAL-INTAKE", "VAL-RESOLVER"]
+      ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002"]
+      check: "Сквозной сценарий на test-БД: live факт → unresolved → поздний resolver → attributed → единственный T-34 apply; параллельно unresolved/external факты не меняют book. PASS: сквозной прогон зелёный."
+    VAL-FINAL:
+      level: final
+      requires: ["VAL-E2E", "VAL-PROV", "VAL-EXT", "VAL-OBS", "VAL-STORE", "VAL-RAW-DATA"]
+      check: "Итоговая сверка 06: все REQ/AC/CON (requirements r8, AC r6, constraints r8) подтверждены evidence; границы T-50/T-34/T-79/T-69/T-77 соблюдены; CODE_DIFF к TRADES-REQ-001 закрыт реализацией и runtime-evidence."
+
+  phases:
+    - id: phase-1
+      name: "Durable raw ledger: хранение и arbitration"
+      tasks:
+        - id: task-1.1
+          name: "Миграция и store account-level raw trades (intake/arbitration/чтение)"
+          artifact: ["migrations/ (новая таблица raw trades: account_id, broker trade ID, instrument, side, decimal quantity, price, broker tx time, first_received_at, source_kind, generation_id, attribution status, payload version; таблица реестра source passes: account, source_kind, generation_id, границы и outcome прохода)", "internal/store/ raw trade store + реестр проходов", "versioned numeric evidence: missing/empty/invalid/domain-invalid и SQL overflow без zero substitution", "account/trade/pass observations; raw comparator отдельно от known-trade; guards в Go без новых FK/trigger"]
+          depends_on: []
+          skills_to_load: ["core/code-style", "core/testing", "domain/store"]
+          ac_coverage: ["AC-HAPPY-001", "AC-EDGE-003", "AC-ERR-001"]
+          validation: ["VAL-STORE"]
+        - id: task-1.2
+          name: "Disposition/audit записи и семантика first_received_at/возраста"
+          artifact: ["disposition record store (идемпотентный key, запрет замены)", "query возраста от первого durable intake"]
+          depends_on: ["task-1.1"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/store"]
+          ac_coverage: ["AC-EDGE-001", "AC-HAPPY-003", "AC-ERR-002"]
+          validation: []
+      validation: []
+
+    - id: phase-2
+      name: "Raw intake в торговый путь + generation/provenance"
+      tasks:
+        - id: task-2.1
+          name: "Дurable intake в live stream handler и catch-up до attribution; per-fact error isolation"
+          artifact: ["internal/events/trade_event.go: исходный numeric envelope; order_stream/real_trade_streaming.go и internal/di/robot_process.go: adapters до conversion", "order_stream/trade_stream_handler.go + position/trade_recovery.go: durable refusal запрещает apply того же fact", "mixed-account batch: отдельный intake валидных строк, partial outcome без T-50 success"]
+          depends_on: ["task-1.1"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/finam-grpc-client", "domain/trading-position"]
+          ac_coverage: ["AC-HAPPY-001", "AC-EDGE-004", "AC-ERR-001"]
+          validation: []
+        - id: task-2.2
+          name: "Generation/provenance coordinator: source_kind + generation_id per source pass; durable реестр проходов; legacy policy"
+          artifact: ["локальный generation coordinator для live/catch-up/replay проходов", "запись source passes в durable реестр (start/finish/outcome)", "compatibility policy для legacy без generation", "bounded timeout start/finish registry writes, включая shutdown", "аддитивные fact-pass observations на replay"]
+          depends_on: ["task-2.1"]
+          # Решение пользователя (2026-10-10): generation_id — отдельное понятие, независимо от RECON-REQ-005/006
+          requires: []
+          skills_to_load: ["core/code-style", "core/testing", "domain/finam-grpc-client", "domain/trading-position"]
+          ac_coverage: ["AC-EDGE-007", "AC-EDGE-008"]
+          validation: []
+      validation: ["VAL-INTAKE", "VAL-PROV"]
+
+    - id: phase-3
+      name: "Attribution, late resolver и external disposition"
+      tasks:
+        - id: task-3.1
+          name: "Модель attribution status (unresolved/attributed/external/conflict) и переходы"
+          artifact: ["status-машина поверх raw ledger: evidence-переходы, conflict-фиксация, история"]
+          depends_on: ["task-1.1"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/store"]
+          ac_coverage: ["AC-HAPPY-002", "AC-EDGE-002"]
+          validation: []
+        - id: task-3.2
+          name: "Late resolver: identity/order evidence, concurrent arbitration, handoff в T-34 apply"
+          artifact: ["internal/trading_robot/ resolver", "атомарный arbitration в account/trade scope (проигравший перечитывает)", "общий attribution guard live/catch-up/resolver до handoff", "conversion в legacy float64 только после intake и attribution; overflow без apply", "resolver после incomplete catch-up; fair bounded traversal без голодания после первых 100", "передача доказанного факта существующему apply owner", "placement_unknown → unresolved (без T-69 evidence)"]
+          depends_on: ["task-2.1", "task-3.1"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/trading-position", "domain/order-management", "domain/async-bus"]
+          ac_coverage: ["AC-HAPPY-002", "AC-EDGE-001", "AC-EDGE-005", "AC-EDGE-006"]
+          validation: []
+        - id: task-3.3
+          name: "External disposition: применение, валидация, идемпотентность, conflict → audit"
+          artifact: ["операторский путь disposition (минимальный контракт REQ-011/CON-010; без ролевой модели)"]
+          depends_on: ["task-1.2", "task-3.1"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/store"]
+          ac_coverage: ["AC-HAPPY-003", "AC-ERR-002"]
+          validation: []
+      validation: ["VAL-RESOLVER", "VAL-EXT", "VAL-RAW-DATA"]
+
+    - id: phase-4
+      name: "Наблюдаемость и проводка в робот-процесс"
+      tasks:
+        - id: task-4.1
+          name: "Метрики/отчёт quarantine и структурированные логи partial/unknown outcomes"
+          artifact: ["internal/monitoring/: quarantine state/age/cause, счётчики исходов", "логи REQ-016: correlation, stage/outcome, без raw payload, broker IDs не в labels"]
+          depends_on: ["task-3.2", "task-3.3"]
+          skills_to_load: ["core/code-style", "core/logger", "domain/robot-metrics"]
+          ac_coverage: ["AC-OBS-001", "AC-OBS-002"]
+          validation: ["VAL-OBS"]
+        - id: task-4.2
+          name: "DI-проводка: intake → ledger → resolver → T-34 apply в robot process"
+          artifact: ["internal/di/ сборка нового пути для live и catch-up", "включение intake в recovery-проход"]
+          depends_on: ["task-2.1", "task-3.2"]
+          skills_to_load: ["core/code-style", "core/testing"]
+          ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-002"]
+          validation: []
+      validation: ["VAL-E2E"]
+
+  final_validation: ["VAL-FINAL"]
