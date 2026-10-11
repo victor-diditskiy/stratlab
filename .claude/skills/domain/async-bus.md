@@ -155,3 +155,10 @@ func (b *AsyncBus) Publish(ctx context.Context, ev Event) error
   timeout, позиция.updated no-op, gauge глубины на dequeue/drain.
 - Интеграция через воркер (`async_worker_integration_test.go`): open/close, сбои, graceful shutdown —
   см. [[trading-position]].
+
+## Provenance брокерского trade stream (T-53)
+
+Source generation события фиксируется копией до помещения в асинхронную очередь.
+Чтение текущего generation в consumer после reconnect ошибочно приписывает queued G1 к G2.
+Legacy событие без provenance сохраняет NULL generation; проверка —
+`TestT53QueuedLiveTradeKeepsSourceGeneration` в order_stream.
