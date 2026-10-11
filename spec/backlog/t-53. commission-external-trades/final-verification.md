@@ -282,3 +282,9 @@ plan r5; соседние T67 migration suites не подменяют адре�
 
 Открытых findings и обязательных непрошедших validations принятого scope T53 не осталось.
 Завершение status/checkpoints/backlog выполняет основной агент со ссылкой на этот отчёт.
+
+## Поставка 2026-10-12
+
+Проверенный пакет интегрирован в основной checkout / локальный master: `32f547d..019c5d4`.
+SHA-256 215 файлов кода/tests/migrations/observability совпадает с финальным snapshot;
+EXEC-026…028 актуальны. Чужой WIP сохранён; push и rollout не выполнялись.

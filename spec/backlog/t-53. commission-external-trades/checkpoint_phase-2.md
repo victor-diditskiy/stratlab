@@ -5,7 +5,7 @@
 Фаза COMPLETE / APPROVED; tasks 2.1/2.2 COMPLETE. Основание: ранее разрешённое
 выполнение и итоговые EXEC-026…028, матрица AC/CON/validation в [status](status.md).
 [Финальная проверка](final-verification.md): ГОТОВО К ПРИЁМКЕ, открытых findings нет.
-Изменения только в worktree, без rollout.
+Код и spec интегрированы в локальный master (`32f547d..019c5d4`), без rollout.
 
 ## История checkpoint (заменена итогом выше)
 

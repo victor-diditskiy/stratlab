@@ -5,7 +5,8 @@
 Этапы 05/06 завершены; **ГОТОВО К ПРИЁМКЕ** по [финальной проверке](final-verification.md).
 План r5 / SPEC-006, REQ r8 (22), AC r6 (18), CON r8 (12). Все 9 tasks и 4 фазы COMPLETE,
 checkpoints APPROVED в пределах ранее разрешённого выполнения. Открытых findings нет.
-Результат только в worktree e276: не перенесён в основной checkout, без commit/push/rollout.
+Результат **INTEGRATED** в основном checkout / локальном `master` 2026-10-12.
+14 коммитов `32f547d..019c5d4` перенесены fast-forward с базы `b6cecce`; push/rollout не выполнялись.
 Финансы B–C — T-77; crash-safe attribution→apply — T-79; T-69 attempt evidence пока fail-closed.
 
 ### Итоговая матрица приёмки (единственный актуальный срез)
@@ -84,6 +85,15 @@ FV-007: source generation фиксируется до async queue, queued G1 н�
 После EXEC-026…028 менялась только документация. Финальный snapshot исходников, тестов,
 нормативных и итоговых документов: `/private/tmp/t53-final-accepted-20261012/source`,
 SHA-256 — `/private/tmp/t53-final-accepted-20261012/manifest.json`.
+
+### Поставка 2026-10-12
+
+По запросу пользователя «комить и перености в основной чекаут, обнови upcoming-backlog».
+Девять task-коммитов, отдельные сопутствующие исправления, knowledge и checkpoint.
+215 файлов кода/tests/migrations/observability сверены SHA-256 с проверенным snapshot:
+несовпадений нет; runtime evidence EXEC-026…028 сохраняет актуальность, повтор не требовался.
+Резервная копия прежних файлов: `/private/tmp/t53-integration-20261012/before`.
+Чужой WIP и staged изменения сохранены; T-82 в основном backlog сохранена.
 
 ## История исполнения (не текущий статус)
 

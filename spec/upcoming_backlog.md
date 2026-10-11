@@ -319,9 +319,9 @@ flowchart TD
 Пояснения к последовательности:
 
 - T-77 — единая финансовая задача фаз B–C.
-  T-53 → T-77: предпосылка raw ledger/attribution готова в worktree, интеграция отдельно; исследование источника
+  T-53 → T-77: предпосылка raw ledger/attribution интегрирована в локальный master; исследование источника
   комиссий можно начать раньше. Фаза B предшествует C. SCR-T53-018 закрыт решением пользователя.
-  Точность raw данных T-53 реализована и проверена целевыми live/GetTrades SQL-сценариями в worktree; приёмка завершена (18 AC, EXEC-026…028); перенос кода в основной checkout ещё не выполнен.
+  Точность raw данных T-53 реализована и проверена целевыми live/GetTrades SQL-сценариями в основном checkout; приёмка завершена (18 AC, EXEC-026…028), код интегрирован в локальный master.
 
 - T-80 — DONE подготовки на T `c13fd5e`, без блокирующих рёбер к функциональному
   backlog. T-63/T-74/T-75 и T-67 — источники этапов identity/report-metrics, а не зависимости поставки.
@@ -407,7 +407,7 @@ net-этапа t-73. T-36 потребляет готовый t-59 и не яв�
 Решение t-36 и запись t-59 выполняются в одной транзакции без отпускания account lock.
 
 Ближайший порядок: T-58 decimal phase и account scope t-63/catch-up t-50 завершены; проектирование t-41
-продолжается. Raw trade intake фазы A t-53 завершён в worktree. Далее T-78 для durable order facts и T-76 для
+продолжается. Raw trade intake фазы A t-53 интегрирован в локальный master. Далее T-78 для durable order facts и T-76 для
 trade-derived close sizing; t-69 обеспечивает безопасное размещение, t-48 — обязательное закрытие.
 Ранний catch-up t-50 уже завершён; оставшаяся transport-интеграция t-41 не ждёт net/watermark t-73.
 Контракт единиц t-62 и готовый decimal/account scope открывают net-этап t-73; t-72 evaluator нужен для итогового admission t-36.
@@ -447,4 +447,4 @@ T-51 пока сохраняется самостоятельной задаче
 | [t-63 — account identity/scoping](backlog/t-63.%20account-identity-scoping/final-verification.md) | DONE | Account identity и account-scoped persistence известных orders/trades, process isolation и execution identity; финальная верификация revision 5 — ГОТОВО К ПРИЁМКЕ. | Полный account-wide raw order ledger неизвестных broker observations — T-78. |
 | [t-67 — корректность метрик отчётов ТС](t-67.%20report-metrics-correctness/final-verification.md) | DONE | Канонический расчёт и provenance метрик, атомарная публикация, nullable API/store контракт, CSV/UI единицы и shared fixture от publisher до frontend; все 50 AC отображены на evidence, COR-002/FIX-010 закрыты. | Race-вариант нового cross-surface fixture теста отдельно не запускался; прежнее publisher/API/store race evidence сохранено в status. |
 | [t-65 — race закрытия позиции и broker stream](t-65.%20close-order-stream-race/final-verification.md) | DONE / INTEGRATED | Единый per-position ordering для result/order/trade/recovery, монотонные persistent transitions, committed API и terminal cleanup; финальная проверка 06 — 58/58 AC PASS. Код и spec перенесены в основной checkout отдельными task/checkpoint-коммитами. | Raw trade-before-order остаётся t-53A; durable placement outcome — t-69; account net reconciliation — t-51/t-73. |
-| [t-53 — raw trade inbox и late attribution](backlog/t-53.%20commission-external-trades/final-verification.md) | DONE / WORKTREE | Exact raw price/quantity/presence, durable provenance, guarded attribution/resolver, external disposition и quarantine; 22 REQ / 18 AC / 12 CON, EXEC-026…028. | Интеграция в основной checkout отдельно; финансы B–C — T-77, crash-safe apply — T-79. |
+| [t-53 — raw trade inbox и late attribution](backlog/t-53.%20commission-external-trades/final-verification.md) | DONE / INTEGRATED | Exact raw price/quantity/presence, durable provenance, guarded attribution/resolver, external disposition и quarantine; 22 REQ / 18 AC / 12 CON, EXEC-026…028. | Код и spec включены в master (пакет `32f547d..019c5d4`); финансы B–C — T-77, crash-safe apply — T-79. |
