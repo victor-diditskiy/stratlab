@@ -87,7 +87,7 @@ func (b *PositionBook) applyBrokerOrders(ctx context.Context, accountID string, 
 		ev := brokerOrderToEvent(accountID, bo)
 		if err := b.ApplyOrderState(ctx, ev); err != nil {
 			return &ReconciliationError{Stage: ReconciliationApply, Err: errors.Wrapf(err,
-				"event_source=get_orders_recovery account_id=%q order_id=%q exec_id=%q comment=%q broker_status=%q filled_quantity=%d transact_at=%q accept_at=%q",
+				"event_source=get_orders_recovery account_id=%q order_id=%q exec_id=%q comment=%q broker_status=%q filled_quantity=%v transact_at=%q accept_at=%q",
 				ev.AccountID, ev.OrderID, ev.ExecID, ev.Comment, ev.Status.String(), ev.FilledQuantity,
 				ev.TransactAt.UTC().Format(time.RFC3339Nano), ev.AcceptAt.UTC().Format(time.RFC3339Nano))}
 		}
