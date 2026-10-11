@@ -6,6 +6,8 @@
 
 ## Оглавление
 
+- [infra — spec-worktree-sync](#infra-spec-worktree-sync)
+
 - [infra — explain-findings](#infra-explain-findings)
 
 - [t-53 commission-external-trades](#t-53)
@@ -703,6 +705,13 @@
 
 
 ---
+
+<a id="infra-spec-worktree-sync"></a>
+## [infra] spec-worktree-sync
+
+- Автоматическая входящая синхронизация незакоммиченного spec основного checkout и возврат
+  собственных изменений без коммита/index mutations; сохранение параллельных правок и baseline.
+- Помощник снимков сохраняет доступный spec вне repository и обнаруживает изменение среза.
 
 <a id="infra-explain-findings"></a>
 ## [infra] explain-findings
