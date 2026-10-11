@@ -34,6 +34,8 @@ func (d *Deal) DealTypeValue() DealType {
 }
 
 type Deal struct {
+	ReportOrdinal *int `json:"report_ordinal"` // Порядок факта в отчёте; nil для legacy.
+
 	ID          string
 	ExecutionID string
 	Ticker      string
