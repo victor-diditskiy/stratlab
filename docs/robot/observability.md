@@ -86,3 +86,16 @@ Grafana-дашборд `deploy/observability/grafana/dashboards/t-34-trade-strea
 - [executor.md](executor.md) — 3-исходовая модель и метрики исходов.
 - [order-management.md](order-management.md#6-трейд-лента-только-исполнения-t-34) — трейд-лента и метрики.
 - Задачи: t-26, t-34 (трейд-лента/наблюдаемость).
+
+
+### Quarantine raw trades (T53)
+
+`trading_raw_quarantine_age_seconds{account,status}` показывает возраст старейшего unresolved/conflict
+от первого durable intake. Правило `RawTradeQuarantineOverdue` в
+`deploy/observability/prometheus/alerts.yml` срабатывает при возрасте больше 900 секунд;
+порог настраивается в выражении правила. Alert не переводит сделку в external и не разрешает apply.
+`QuarantineReport` использует тот же порог 15 минут и возвращает `Overdue` и
+`AlertThresholdSeconds`; `QuarantineReportWithThreshold` принимает иной положительный порог.
+При настройке отчёта и Prometheus согласуйте их пороги. Конкретная причина и broker trade ID
+доступны в отчёте, IDs не добавляются в metric labels. Применение alert config к работающему
+Prometheus — отдельная эксплуатационная операция, не часть проверки на тестовой БД.

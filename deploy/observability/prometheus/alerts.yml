@@ -5,6 +5,15 @@
 groups:
   - name: trading-robots
     rules:
+      # Порог T53 настраивается в секундах; alert не меняет attribution status.
+      - alert: RawTradeQuarantineOverdue
+        expr: trading_raw_quarantine_age_seconds{status=~"unresolved|conflict"} > 900
+        labels:
+          severity: warning
+        annotations:
+          summary: "Сделки счёта {{ $labels.account }} задержались в quarantine"
+          description: "Возраст {{ $labels.status }} превышает 15 минут. Проверьте evidence и причину отказа; возраст не подтверждает external."
+
       # Робот «running, но слеп» (readiness) — ключевой индикатор.
       - alert: RobotNotReady
         expr: min by (account, robot) (trading_robot_ready) == 0
