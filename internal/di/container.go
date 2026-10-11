@@ -38,6 +38,7 @@ func (c *Container) RobotProcessDependencies(cfg *RobotProcessConfig) (RobotProc
 	return RobotProcessDependencies{
 		Container: c, Store: c.Store(), Positions: c.Positions(), Orders: c.Orders(), Trades: c.Trades(),
 		Securities: c.SecuritiesStore(), AccountEvents: c.AccountEvents(), AccountSnapshots: c.AccountSnapshots(),
+		RawTrades: c.RawTrades(), RawSourcePasses: c.RawSourcePasses(), RawDispositions: c.RawDispositions(),
 		OrderPlacer: order_management.NewOrderPlacer(client, cfg.AccountID),
 		TradesReader: brokerTradesReader{accountID: cfg.AccountID, svc: client.NewAccountServiceClient(),
 			window: tradesRecoveryWindow(cfg.Recovery.Window), limit: cfg.Recovery.Limit},
@@ -253,6 +254,21 @@ func (c *Container) AccountEvents() *store.AccountEventStore {
 // AccountSnapshots возвращает стор снепшотов счёта (t-35, require 12, самостоятельный).
 func (c *Container) AccountSnapshots() *store.AccountSnapshotStore {
 	return c.MustResolve("accountSnapshotStore").(*store.AccountSnapshotStore)
+}
+
+// RawTrades возвращает стор raw trade ledger (t-53, phase-1 task-1.1; самостоятельный).
+func (c *Container) RawTrades() *store.RawTradeStore {
+	return c.MustResolve("rawTradeStore").(*store.RawTradeStore)
+}
+
+// RawSourcePasses возвращает стор durable реестра source passes (t-53, REQ-019; самостоятельный).
+func (c *Container) RawSourcePasses() *store.RawSourcePassStore {
+	return c.MustResolve("rawSourcePassStore").(*store.RawSourcePassStore)
+}
+
+// RawDispositions возвращает стор audit-реестра external dispositions (t-53, REQ-011; самостоятельный).
+func (c *Container) RawDispositions() *store.RawTradeDispositionStore {
+	return c.MustResolve("rawTradeDispositionStore").(*store.RawTradeDispositionStore)
 }
 
 // AccountStreamProvider возвращает провайдер потока счёта (t-35, за гейтом FINAM_API_KEY).

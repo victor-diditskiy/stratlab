@@ -4,11 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"os"
+	"time"
+
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/futures/trend_check"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/futures/trends"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/multi_strategy"
-	"os"
-	"time"
 
 	finam "github.com/Ruvad39/go-finam-grpc"
 	_ "github.com/lib/pq"
@@ -61,6 +62,11 @@ func BuildContainer() (*Container, error) {
 	// Сторы account-streaming (t-35, require 12): самостоятельные, в store.Store НЕ добавляются.
 	accountEventStore := store.NewAccountEventStore(db)
 	accountSnapshotStore := store.NewAccountSnapshotStore(db)
+	// Сторы raw intake/attribution (t-53, phase-1 task-1.1/1.2): raw ledger фактов, durable реестр
+	// source passes (REQ-019) и audit-реестр external dispositions (REQ-011) — самостоятельные.
+	rawTradeStore := store.NewRawTradeStore(db)
+	rawSourcePassStore := store.NewRawSourcePassStore(db)
+	rawTradeDispositionStore := store.NewRawTradeDispositionStore(db)
 
 	c.Register("dividendStore", dividendStore)
 	c.Register("priceCandleStore", priceCandleStore)
@@ -77,6 +83,9 @@ func BuildContainer() (*Container, error) {
 	c.Register("tradeStore", tradeStore)
 	c.Register("accountEventStore", accountEventStore)
 	c.Register("accountSnapshotStore", accountSnapshotStore)
+	c.Register("rawTradeStore", rawTradeStore)
+	c.Register("rawSourcePassStore", rawSourcePassStore)
+	c.Register("rawTradeDispositionStore", rawTradeDispositionStore)
 
 	// 3. Store-корень и сервисы жизненного цикла робота (t-20, R1–R3)
 	rootStore := store.NewStore(db)

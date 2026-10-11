@@ -31,11 +31,13 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/account_reconciler"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/attribution"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/executor"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/helper"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/order_management"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/order_stream"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/position"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/raw_intake"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/risk_management"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/supervisor"
 	"github.com/victor-diditskiy/finam-downloader/internal/types"
@@ -86,6 +88,11 @@ type RobotProcessDependencies struct {
 	OrderStreamProvider   *order_stream.OrderStreamProvider
 	TradeStreamProvider   *order_stream.TradeStreamProvider
 	AccountStreamProvider *account_stream.AccountStreamProvider
+	// t-53 (phase-4 task-4.2): store'ы raw intake/attribution — raw ledger фактов, durable реестр
+	// source passes (REQ-019) и audit-реестр external dispositions (REQ-011).
+	RawTrades       *store.RawTradeStore
+	RawSourcePasses *store.RawSourcePassStore
+	RawDispositions *store.RawTradeDispositionStore
 }
 
 // DefaultRobotProcessConfig возвращает конфиг процесса с дефолтами из окружения/констант.
@@ -238,6 +245,10 @@ type RobotProcess struct {
 	// t-34, фаза 6 (task-6.1): поток сделок счёта → трейд-лента (жизнь = процесс), по образцу заявок.
 	TradeStream  *order_stream.TradeStreamProvider
 	TradeHandler *order_stream.TradeStreamHandler
+	// t-53 (phase-4, task-4.1/4.2): наблюдаемость raw intake/quarantine (счётчики + pull-gauge +
+	// QuarantineReport) и операторский путь external disposition (минимальный контракт REQ-011).
+	RawIntake      *monitoring.RawIntakeMetrics
+	RawDisposition *attribution.ExternalDispositionService
 	// t-35: поток счёта → журнал/снепшот размера счёта (жизнь = процесс). AccountReducer — single-author
 	// состояния; стартует в DIY-слоении, Stop из main (require 6/17).
 	AccountStream     *account_stream.AccountStreamProvider
@@ -293,6 +304,9 @@ func BuildRobotProcessWithDependencies(ctx context.Context, cfg *RobotProcessCon
 		c.Register("securitiesStore", deps.Securities)
 		c.Register("accountEventStore", deps.AccountEvents)
 		c.Register("accountSnapshotStore", deps.AccountSnapshots)
+		c.Register("rawTradeStore", deps.RawTrades)
+		c.Register("rawSourcePassStore", deps.RawSourcePasses)
+		c.Register("rawTradeDispositionStore", deps.RawDispositions)
 	}
 
 	logger, err := NewProcessLogger(cfg)
@@ -323,13 +337,14 @@ func BuildRobotProcessWithDependencies(ctx context.Context, cfg *RobotProcessCon
 	metricsM := monitoring.NewMetrics(deps.Store, deps.Positions, accountID)
 	rec := metricsM.NewTradingRecorder(accountID)
 	positionMetrics, accountStateMetrics := newAccountScopedMetrics(metricsM, accountID)
-	supMetrics := metricsM.NewSupervisorMetrics(accountID)          // control-plane (t-26, AC-HAPPY.3)
-	priceStreamMetrics := metricsM.NewPriceStreamMetrics(accountID) // ценовые метрики (t-26, AC-HAPPY.4)
-	orderStreamMetrics := metricsM.NewOrderStreamMetrics()          // метрики стрима заявок (t-32, AC-HAPPY-STREAM.9)
-	tradeStreamMetrics := metricsM.NewTradeStreamMetrics()          // метрики потока сделок (t-34, task-6.1, AC-HAPPY.9)
-	tradeLensMetrics := metricsM.NewTradeLensMetrics(accountID)     // метрики трейд-ленты (t-34, task-6.4, треб. 21)
-	panicMetrics := metricsM.NewPanicMetrics(accountID)             // паник-счётчики (t-26, D.11/D.12)
-	runMetrics := metricsM.NewRunMetrics()                          // учёт запусков (t-26, J.29/AC-HAPPY.14)
+	supMetrics := metricsM.NewSupervisorMetrics(accountID)                                            // control-plane (t-26, AC-HAPPY.3)
+	priceStreamMetrics := metricsM.NewPriceStreamMetrics(accountID)                                   // ценовые метрики (t-26, AC-HAPPY.4)
+	orderStreamMetrics := metricsM.NewOrderStreamMetrics()                                            // метрики стрима заявок (t-32, AC-HAPPY-STREAM.9)
+	tradeStreamMetrics := metricsM.NewTradeStreamMetrics()                                            // метрики потока сделок (t-34, task-6.1, AC-HAPPY.9)
+	tradeLensMetrics := metricsM.NewTradeLensMetrics(accountID)                                       // метрики трейд-ленты (t-34, task-6.4, треб. 21)
+	panicMetrics := metricsM.NewPanicMetrics(accountID)                                               // паник-счётчики (t-26, D.11/D.12)
+	rawIntakeMetrics := metricsM.NewRawIntakeMetrics(accountID, deps.RawTrades, deps.RawSourcePasses) // t-53 (task-4.1): исходы intake/attribution/late-apply + pull-gauge quarantine
+	runMetrics := metricsM.NewRunMetrics()                                                            // учёт запусков (t-26, J.29/AC-HAPPY.14)
 	runManager.SetRunsMetrics(runMetrics)
 	healthReg := metricsM.NewHealthRegistry(accountID) // общий реестр здоровья (t-26, E.14)
 	// t-26 (E.17): статические singleton-флаги процесса для /readyz. Динамические — у процесса:
@@ -392,6 +407,12 @@ func BuildRobotProcessWithDependencies(ctx context.Context, cfg *RobotProcessCon
 	book.SetOnTradeLensHealthy(func() {
 		healthReg.SetTradeLensOK(true)
 	})
+	// t-53 (phase-4, task-4.2): сборка пути raw intake → ledger → late attribution и провязка в книгу
+	// ДО старта трафика. Intake сохраняет факт в raw ledger ДО атрибуции (CON-002); robot-эффекты
+	// создаёт только существующий T-34 apply (CON-003): EvidenceSource/TradeApplier resolver'а — ТА ЖЕ
+	// книга (тот же evidence-lookup, что live-путь, и тот же apply-путь, без дублирования логики).
+	rawIntakeStack := buildRawIntakeStack(deps.RawTrades, deps.RawSourcePasses, deps.RawDispositions, book, logger, rawIntakeMetrics)
+	rawIntakeStack.wireBook(book)
 	// (t-34/8.1, AC-ERR.1) ФАТАЛЬНЫЙ сбой персиста трейда → РЕАЛЬНЫЙ стоп процесса (StopCancel = корневой
 	// cancel из main, Supervisor.Run возвращается → graceful shutdown) + readiness-KO + CRITICAL. До стопа
 	// bounded-ретрай персиста (8.3) исчерпан — факт исполнения не теряется молча (fail-closed по AC-ERR.1).
@@ -446,6 +467,9 @@ func BuildRobotProcessWithDependencies(ctx context.Context, cfg *RobotProcessCon
 	tradeStreamProvider.SetTradeStreamMetrics(tradeStreamMetrics) // t-34, task-6.1, AC-HAPPY.9
 	tradeStreamHandler := order_stream.NewTradeStreamHandler(book, logger)
 	tradeStreamProvider.SetTradeHandler(tradeStreamHandler)
+	// t-53 (phase-4, task-4.2): live intake (до apply в SendTrade) и ротация live-pass (generation per
+	// live-сессия, CON-011) — тот же gateway, что у книги; провязка ДО Start стрима (Start в main).
+	rawIntakeStack.wireTradeStream(tradeStreamProvider, tradeStreamHandler)
 	// Re-arm readiness стрима сделок (t-34/8.2): успешный reconnect снимает флаг TradeStreamOK (иначе
 	// единожды деградировавший /readyz остаётся KO навсегда после восстановления потока).
 	tradeStreamProvider.SetOnReconnected(func() {
@@ -524,6 +548,10 @@ func BuildRobotProcessWithDependencies(ctx context.Context, cfg *RobotProcessCon
 		// t-35: поток счёта (размер счёта) — жизнь процесса; Stop из main (require 6).
 		AccountStream:  accountStreamProvider,
 		AccountReducer: reducer,
+		// t-53 (phase-4, task-4.1/4.2): наблюдаемость raw intake/quarantine и операторский путь
+		// external disposition (минимальный контракт REQ-011/CON-010).
+		RawIntake:      rawIntakeMetrics,
+		RawDisposition: rawIntakeStack.disposition,
 	}
 	proc.AccountReconciler = account_reconciler.New(account_reconciler.Config{Timeout: 15 * time.Second, Attempts: 3, RetryDelay: 200 * time.Millisecond},
 		func(string) account_reconciler.GenerationIdentity {
@@ -564,6 +592,12 @@ func validateRobotProcessDependencies(deps RobotProcessDependencies) error {
 		return errors.New("robot process account events store is required")
 	case deps.AccountSnapshots == nil:
 		return errors.New("robot process account snapshots store is required")
+	case deps.RawTrades == nil:
+		return errors.New("robot process raw trades store is required")
+	case deps.RawSourcePasses == nil:
+		return errors.New("robot process raw source passes store is required")
+	case deps.RawDispositions == nil:
+		return errors.New("robot process raw trade dispositions store is required")
 	case deps.OrderPlacer == nil:
 		return errors.New("robot process order placer is required")
 	case deps.TradesReader == nil:
@@ -742,6 +776,72 @@ func (p *RobotProcess) Close(ctx context.Context, graceful time.Duration) {
 			p.Logger.Warn("async bus close on process shutdown failed", zap.Error(err))
 		}
 	}
+}
+
+// rawIntakeStack — собранный путь t-53 raw intake → ledger → late attribution (t-53, phase-4
+// task-4.2). Единственная точка сборки: stores phase-1 → raw_intake (Service/Coordinator/Gateway) →
+// attribution (AttributionService/LateResolver/ExternalDispositionService). Robot-эффектов путь не
+// создаёт (CON-003): apply выполняет только существующий T-34 apply-путь книги.
+type rawIntakeStack struct {
+	gateway *raw_intake.Gateway
+	// lateResolver — best-effort резолвер unresolved-фактов после catch-up, включая неполный проход (trade_recovery).
+	lateResolver *attribution.LateResolver
+	// disposition — операторский путь external disposition (минимальный контракт REQ-011/CON-010);
+	// доступен из RobotProcess.RawDisposition для диагностики/backoffice.
+	disposition *attribution.ExternalDispositionService
+}
+
+// rawTradeLedger — raw trade ledger как его потребляют оба сервиса стека: durable intake
+// (raw_intake.RawTradeStore) и статус-машина attribution (attribution.AttributionStore).
+// Реализация — *store.RawTradeStore.
+type rawTradeLedger interface {
+	raw_intake.RawTradeStore
+	attribution.AttributionStore
+	attribution.ReplayObservationStore
+}
+
+// buildRawIntakeStack собирает intake/attribution-стек поверх store-зависимостей и провязывает
+// метрики (task-4.1: *monitoring.RawIntakeMetrics — trading_raw_* в общий /metrics реестр).
+// book — EvidenceSource и TradeApplier late resolver'а: ТОТ ЖЕ evidence-lookup, что у live-пути
+// apply (resolveAttribution, без повторного угадывания), и ТОТ ЖЕ apply-путь T-34 (CON-002/003).
+func buildRawIntakeStack(
+	trades rawTradeLedger,
+	passes raw_intake.SourcePassStore,
+	dispositions attribution.DispositionStore,
+	book *position.PositionBook,
+	logger *zap.Logger,
+	metrics *monitoring.RawIntakeMetrics,
+) *rawIntakeStack {
+	svc := raw_intake.NewService(trades, logger)
+	coordinator := raw_intake.NewCoordinator(passes, logger)
+	gateway := raw_intake.NewGateway(svc, coordinator)
+	attrService := attribution.NewAttributionService(trades, logger)
+	resolver := attribution.NewLateResolver(attrService, book, book, logger)
+	resolver.SetReplayRecorder(attribution.NewReplayRecorder(trades, coordinator))
+	disposition := attribution.NewExternalDispositionService(attrService, dispositions, logger)
+	if metrics != nil {
+		svc.SetMetrics(metrics)
+		resolver.SetMetrics(metrics)
+		disposition.SetMetrics(metrics)
+	}
+	return &rawIntakeStack{gateway: gateway, lateResolver: resolver, disposition: disposition}
+}
+
+// wireBook провязывает стек в PositionBook ДО старта трафика (task-4.2, интерпретация phase-2):
+// catch-up/replay intake (pass до GetTrades, REQ-019) и best-effort late resolver после успешного
+// catch-up. nil-защита phase-2/3 внутри книги сохраняется.
+func (s *rawIntakeStack) wireBook(book *position.PositionBook) {
+	book.SetRawIntake(s.gateway)
+	book.SetLateAttributionResolver(s.lateResolver)
+}
+
+// wireTradeStream провязывает стек в live-путь ДО Start стрима: durable intake каждого live-факта
+// (до apply в SendTrade, REQ-001/003) и наблюдателя live-сессий (generation per pass/reconnect,
+// CON-011: Start/успешный reconnect → новый pass, исчерпание → failed, стоп → completed).
+func (s *rawIntakeStack) wireTradeStream(provider *order_stream.TradeStreamProvider, handler *order_stream.TradeStreamHandler) {
+	handler.SetTradeRawIntake(s.gateway)
+	handler.SetStoredTradeApplier(s.lateResolver)
+	provider.SetLivePassObserver(s.gateway)
 }
 
 // newAccountScopedMetrics создаёт ровно по одному helper каждого нового process-scope набора.
@@ -951,6 +1051,8 @@ type brokerTradesReader struct {
 
 // GetTrades читает исполнения счёта за окно и приводит их к событиям трейд-ленты.
 func (b brokerTradesReader) GetTrades(ctx context.Context, accountID string) ([]*events.TradeEvent, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	if accountID == "" || accountID != b.accountID {
 		return nil, errors.Errorf("broker trade request account %q does not match bound account %q", accountID, b.accountID)
 	}
@@ -963,14 +1065,22 @@ func (b brokerTradesReader) GetTrades(ctx context.Context, accountID string) ([]
 	}
 	trades := resp.GetTrades()
 	out := make([]*events.TradeEvent, 0, len(trades))
+	var invalid error
 	for _, t := range trades {
 		ev, verr := order_stream.ValidateTradeEvent(accountID, t)
 		if verr != nil {
-			return nil, verr
+			invalid = verr
+			continue
 		}
 		if ev != nil {
 			out = append(out, ev)
 		}
+	}
+	if invalid != nil {
+		if len(out) == 0 {
+			return nil, invalid
+		}
+		return out, &events.PartialTradeBatchError{Trades: out, Cause: invalid}
 	}
 	return out, nil
 }
