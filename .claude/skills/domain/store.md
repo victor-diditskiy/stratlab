@@ -13,7 +13,7 @@
 Расхождение справочного примера с опубликованным контрактом решается по контракту
 с учётом его области и ограничений; кандидат до публикации такого приоритета не имеет.
 <!-- /T80 ownership pointer -->
-_Для AI-агента. Обновлено: 2026-10-08 (t-67: nullable report metric contract)._
+_Для AI-агента. Обновлено: 2026-10-12 (t-62: instrument metadata)._
 
 ## Суть домена
 PostgreSQL: цены, momentum-данные и persistent identity/история торгового робота.
@@ -42,6 +42,9 @@ PostgreSQL: цены, momentum-данные и persistent identity/истори�
 
 ### Securities
 - `ID`, `TradeCode`, `ISIN`, `FullName`, и др.
+- Nullable NUMERIC `step_price`, точное чтение и порядок schema/data rollout:
+  [instrument metadata](../../../docs/robot/instrument-spec.md). Поконтрактное заполнение
+  использует отдельные транзакции; запуск общей транзакции вокруг файла меняет гарантию возобновления.
 
 ## Жизненный цикл
 Ценовые данные добавляются один раз; запросы фильтруются по ticker, дате, timeframe.
