@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/victor-diditskiy/finam-downloader/internal/types"
+
 	"github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/orders"
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
@@ -290,7 +292,7 @@ func TestBook_RecoverOpen_ActiveOpenOrderWarnDeduplicatedByEpisode(t *testing.T)
 	fo.orders[0].ExecID = "open-operation-2"
 	require.NoError(t, seg.RestorePositions(context.Background(), "run-2", "acc-1", testSymbol))
 	require.Equal(t, 2, core.count(activeOpenWarnMessage), "source-scoped ExecID alone does not start a new warning state")
-	fo.orders[0].FilledQuantity = 1
+	fo.orders[0].FilledQuantity = types.ObservedDecimal(decimal.NewFromInt(1))
 	require.NoError(t, seg.RestorePositions(context.Background(), "run-2", "acc-1", testSymbol))
 	require.Equal(t, 3, core.count(activeOpenWarnMessage), "fill change starts a new warning state even when status is unchanged")
 
@@ -488,11 +490,10 @@ func TestBook_RecoverOpen_ActiveOpenOrderWarnExactFillAndFields(t *testing.T) {
 			{"0.100000000000000001", 0, 1},
 			{"0.1000000000000000010", 0, 1},
 			{"0.100000000000000002", 0, 2},
-			{"0.1", 1, 3},
+			{"1", 1, 3},
 			{"1.000", 0, 3},
 		} {
-			fo.orders[0].FilledDecimal = decimal.RequireFromString(tc.fill)
-			fo.orders[0].FilledQuantity = tc.integer
+			fo.orders[0].FilledQuantity = types.ObservedDecimal(decimal.RequireFromString(tc.fill))
 			require.NoError(t, seg.RestorePositions(context.Background(), "run-1", "acc-1", testSymbol))
 			entries := logs.FilterMessage(activeOpenWarnMessage).All()
 			require.Len(t, entries, tc.want)

@@ -567,7 +567,8 @@ func t63R11TypedPosition(t *testing.T) {
 	book, db := t63R11Book(t, dsn)
 	run, err := store.NewRobotRunStore(db).AcquireRun(ctx, "1993176", robot, "", 0, time.Now().UTC())
 	require.NoError(t, err)
-	_, err = db.Exec(`UPDATE finam_positions SET run_id=$1 WHERE id=$2`, run.ID, position)
+	// Placement result относится к opening; open уже требует ранее привязанное evidence (T-65).
+	_, err = db.Exec(`UPDATE finam_positions SET run_id=$1,status='opening' WHERE id=$2`, run.ID, position)
 	require.NoError(t, err)
 	placer := &t63R11EOnlyPlacer{accountID: "1993176"}
 	exec, err := executor.NewExecutor(placer, store.NewOrderStore(db), zap.NewNop())

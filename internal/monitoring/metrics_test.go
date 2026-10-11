@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
-	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -21,21 +19,6 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/testdb"
 )
-
-func setupMetricsTestDB(t *testing.T) (*store.Store, *store.PositionStore) {
-	if testing.Short() {
-		t.Skip("skipping integration test in short mode")
-	}
-	dsn := testdb.URL(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
-	db, err := sql.Open("postgres", dsn)
-	require.NoError(t, err)
-	require.NoError(t, db.Ping())
-	t.Cleanup(func() {
-		_, _ = db.Exec("DELETE FROM robots")
-		db.Close()
-	})
-	return store.NewStore(db), store.NewPositionStore(db)
-}
 
 // getBody вызывает Handler() и возвращает тело ответа.
 func getBody(t *testing.T, h http.Handler) string {
@@ -102,29 +85,31 @@ func TestRobotScopeMetrics_AccountIsFirstDynamicLabel(t *testing.T) {
 
 // TestMetricsHandler_ExposesRobotMetrics проверяет, что /metrics отдаёт метрики роботов (AC-HAPPY.13).
 func TestMetricsHandler_ExposesRobotMetrics(t *testing.T) {
-	st, positions := setupMetricsTestDB(t)
-	ctx := context.Background()
+	t.Parallel()
+	_, st, positions, accountID := setupT63MetricsDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 
 	// Саморегистрируем двух роботов для проверки статусов и количества
-	_, err := st.Robots.CreateOrGetByName(ctx, "account-1", &store.Robot{
+	_, err := st.Robots.CreateOrGetByName(ctx, accountID, &store.Robot{
 		Name: "metrics-a", StrategyType: "FuturesUniversalClassic", Symbol: "CRU6@RTSX",
 		Status: store.RobotStatusRunning,
 	})
 	require.NoError(t, err)
-	_, err = st.Robots.CreateOrGetByName(ctx, "account-1", &store.Robot{
+	_, err = st.Robots.CreateOrGetByName(ctx, accountID, &store.Robot{
 		Name: "metrics-b", StrategyType: "FuturesUniversalClassic", Symbol: "CRU6@RTSX",
 		Status: store.RobotStatusStopped,
 	})
 	require.NoError(t, err)
 	// Запуск и позиции
-	robot, err := st.Robots.GetByName(ctx, "account-1", "metrics-a")
+	robot, err := st.Robots.GetByName(ctx, accountID, "metrics-a")
 	require.NoError(t, err)
-	_, err = st.Runs.AcquireRun(ctx, "account-1", robot.ID, "", 0, time.Now().UTC())
+	_, err = st.Runs.AcquireRun(ctx, accountID, robot.ID, "", 0, time.Now().UTC())
 	require.NoError(t, err)
 	pos := &store.FinamPosition{RobotID: robot.ID, Symbol: "CRU6@RTSX", Side: "BUY", Status: store.PositionStatusOpen, OpenedAt: time.Now().UTC()}
-	require.NoError(t, positions.CreatePosition(ctx, "account-1", pos))
+	require.NoError(t, positions.CreatePosition(ctx, accountID, pos))
 
-	m := NewMetrics(st, positions, "account-1")
+	m := NewMetrics(st, positions, accountID)
 	require.NoError(t, m.Collect(ctx))
 
 	body := getBody(t, m.Handler())
@@ -140,13 +125,16 @@ func TestMetricsHandler_ExposesRobotMetrics(t *testing.T) {
 // работает штатно без ошибки и паники, отдавая нулевые метрики (AC-EDGE.7).
 func TestMetricsHandler_EmptyRegistry(t *testing.T) {
 	// Пустой store-инстанс без данных в реестре роботов
-	m := NewMetrics(setupEmptyStore(t), nil, "account-1")
-	ctx := context.Background()
+	t.Parallel()
+	st, accountID := setupEmptyStore(t)
+	m := NewMetrics(st, nil, accountID)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 	require.NoError(t, m.Collect(ctx))
 
 	body := getBody(t, m.Handler())
 	assert.Contains(t, body, "trading_robots 0")
-	assert.Contains(t, body, `trading_robots_open_positions{account="account-1"} 0`)
+	assert.Contains(t, body, `trading_robots_open_positions{account="`+accountID+`"} 0`)
 }
 
 // TestMetrics_PositionGaugesAccountLabel фиксирует process-account на DB-срезах позиций.
@@ -217,23 +205,11 @@ func TestTradingRecorder_M2_SharedStreamRobotAttribution(t *testing.T) {
 	assert.Contains(t, body, `trading_signal_rejected_total{account="account-1",reason="in_flight",robot="robot-B",symbol="CRU6@RTSX"} 1`)
 }
 
-// setupEmptyStore возвращает store без роботов (чек-понтер на пустую тест-БД).
-func setupEmptyStore(t *testing.T) *store.Store {
-	if testing.Short() {
-		t.Skip("skipping integration test in short mode")
-	}
-	dsn := testdb.URL(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
-	db, err := sql.Open("postgres", dsn)
-	require.NoError(t, err)
-	require.NoError(t, db.Ping())
-	t.Cleanup(func() {
-		_, _ = db.Exec("DELETE FROM robots")
-		db.Close()
-	})
-	st := store.NewStore(db)
-	// Гарантируем пустой реестр
-	_, _ = db.Exec("DELETE FROM robots")
-	return st
+// setupEmptyStore возвращает новый пустой account внутри общей тестовой БД.
+func setupEmptyStore(t *testing.T) (*store.Store, string) {
+	t.Helper()
+	_, st, _, account := setupT63MetricsDB(t)
+	return st, account
 }
 
 // TestTradingRecorder_AsyncMetrics_RobotIDLabel (task-3.1, AC-HAPPY.13): async-метрики слоя доставки
@@ -260,17 +236,65 @@ func TestTradingRecorder_AsyncMetrics_RobotIDLabel(t *testing.T) {
 
 func setupT63MetricsDB(t *testing.T) (*sql.DB, *store.Store, *store.PositionStore, string) {
 	t.Helper()
-	db, err := sql.Open("postgres", testdb.URL(t))
+	if testing.Short() {
+		t.Skip("requires test database")
+	}
+	dsn := testdb.URL(t)
+	db, err := sql.Open("postgres", dsn)
 	require.NoError(t, err)
-	require.NoError(t, db.Ping())
-	accountID := "t63-metrics-" + uuid.NewString()
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var database string
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT current_database()`).Scan(&database))
+	require.True(t, strings.HasSuffix(database, "_test"))
+	require.NotEqual(t, "shares_analyzer", database)
+	accountID := "metrics-test-" + uuid.NewString()
 	t.Cleanup(func() {
-		_, _ = db.Exec("DELETE FROM positions WHERE account_id = $1", accountID)
-		_, _ = db.Exec("DELETE FROM robot_runs WHERE account_id = $1", accountID)
-		_, _ = db.Exec("DELETE FROM robots WHERE account_id = $1", accountID)
-		_ = db.Close()
+		// Независимый pool нужен и сценарию, который намеренно закрывает исходное соединение.
+		cleanupDB, err := sql.Open("postgres", testdb.URL(t))
+		if err != nil {
+			t.Errorf("open fixture cleanup: %v", err)
+			return
+		}
+		defer func() { require.NoError(t, cleanupDB.Close()) }()
+		cleanupMetricsAccount(t, cleanupDB, accountID)
 	})
 	return db, store.NewStore(db), store.NewPositionStore(db), accountID
+}
+
+func cleanupMetricsAccount(t *testing.T, db *sql.DB, accountID string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for _, query := range []string{
+		`DELETE FROM position_events WHERE position_id IN (SELECT id::text FROM finam_positions WHERE account_id=$1)`,
+		`DELETE FROM finam_positions WHERE account_id=$1`,
+		`DELETE FROM robot_runs WHERE robot_id IN (SELECT id FROM robots WHERE account_id=$1)`,
+		`DELETE FROM robots WHERE account_id=$1`,
+	} {
+		if _, err := db.ExecContext(ctx, query, accountID); err != nil {
+			t.Errorf("cleanup metrics fixtures: %v", err)
+		}
+	}
+}
+
+func TestMetricsFixtureCleanupPreservesOtherAccount(t *testing.T) {
+	t.Parallel()
+	db, st, positions, accountID := setupT63MetricsDB(t)
+	_, otherStore, otherPositions, otherAccount := setupT63MetricsDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	createT63MetricRobot(t, ctx, st, positions, accountID, "cleanup-owned", store.RobotStatusRunning, 1)
+	other := createT63MetricRobot(t, ctx, otherStore, otherPositions, otherAccount, "cleanup-sentinel", store.RobotStatusRunning, 1)
+	cleanupMetricsAccount(t, db, accountID)
+	var count int
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM robots WHERE account_id=$1`, accountID).Scan(&count))
+	assert.Zero(t, count)
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM robots WHERE account_id=$1 AND id=$2`, otherAccount, other.ID).Scan(&count))
+	assert.Equal(t, 1, count)
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM finam_positions WHERE account_id=$1 AND robot_id=$2`, otherAccount, other.ID).Scan(&count))
+	assert.Equal(t, 1, count)
 }
 
 func createT63MetricRobot(t *testing.T, ctx context.Context, st *store.Store, positions *store.PositionStore, accountID, name string, status store.RobotStatus, openPositions int) *store.Robot {
@@ -288,7 +312,9 @@ func createT63MetricRobot(t *testing.T, ctx context.Context, st *store.Store, po
 }
 
 func TestT63_AC_OBS_001_Store(t *testing.T) {
-	ctx := context.Background()
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 	_, stA, posA, accountA := setupT63MetricsDB(t)
 	_, stB, posB, accountB := setupT63MetricsDB(t)
 
@@ -319,7 +345,9 @@ func TestT63_AC_OBS_001_Store(t *testing.T) {
 }
 
 func TestT63_AC_OBS_002_Component(t *testing.T) {
-	ctx := context.Background()
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 	_, stA, posA, accountA := setupT63MetricsDB(t)
 	_, stB, posB, accountB := setupT63MetricsDB(t)
 	robotA := createT63MetricRobot(t, ctx, stA, posA, accountA, "robot-a", store.RobotStatusRunning, 0)
@@ -337,7 +365,9 @@ func TestT63_AC_OBS_002_Component(t *testing.T) {
 }
 
 func TestT63_AC_OBS_003_Component(t *testing.T) {
-	ctx := context.Background()
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 	db, st, _, accountID := setupT63MetricsDB(t)
 	robot := createT63MetricRobot(t, ctx, st, store.NewPositionStore(db), accountID, "robot", store.RobotStatusRunning, 0)
 	m := NewMetrics(st, nil, accountID)
@@ -354,7 +384,7 @@ func TestT63_AC_OBS_003_Component(t *testing.T) {
 	recoveryDB, err := sql.Open("postgres", testdb.URL(t))
 	require.NoError(t, err)
 	require.NoError(t, recoveryDB.Ping())
-	t.Cleanup(func() { _ = recoveryDB.Close() })
+	t.Cleanup(func() { require.NoError(t, recoveryDB.Close()) })
 	m.store = store.NewStore(recoveryDB)
 	require.NoError(t, m.store.Robots.Delete(ctx, accountID, robot.ID))
 	require.NoError(t, m.Collect(ctx))
@@ -382,37 +412,17 @@ func TestT63_AC_OBS_005_Contract(t *testing.T) {
 	}
 }
 
-// t63R14MetricsDB изолирует fixtures и удаление membership от общей тестовой БД.
-func t63R14MetricsDB(t *testing.T) *sql.DB {
-	t.Helper()
-	u, err := url.Parse(testdb.URL(t))
-	require.NoError(t, err)
-	adminURL := *u
-	adminURL.Path = "/postgres"
-	admin, err := sql.Open("postgres", adminURL.String())
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, admin.Close()) })
-	name := "t63_metrics_" + strings.ReplaceAll(uuid.NewString(), "-", "_") + "_test"
-	_, err = admin.Exec(`CREATE DATABASE "` + name + `"`)
-	require.NoError(t, err)
-	t.Cleanup(func() { _, err := admin.Exec(`DROP DATABASE "` + name + `" WITH (FORCE)`); require.NoError(t, err) })
-	u.Path = "/" + name
-	db, err := sql.Open("postgres", u.String())
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, db.Close()) })
-	out, err := exec.Command("goose", "-dir", "../../migrations", "postgres", u.String(), "up-to", "20261002000001").CombinedOutput()
-	require.NoError(t, err, "%s", strings.ReplaceAll(string(out), u.String(), "[test DSN]"))
-	return db
-}
-
 func TestT63R11ScopedMetrics(t *testing.T) {
 	t.Run("AC_OBS_005", TestRobotScopeMetrics_AccountIsFirstDynamicLabel)
 	for _, id := range []string{"AC_OBS_001", "AC_OBS_002"} {
 		t.Run(id, func(t *testing.T) {
-			db := t63R14MetricsDB(t)
-			ctx := context.Background()
+			t.Parallel()
+			db, _, _, accountA := setupT63MetricsDB(t)
+			_, _, _, accountB := setupT63MetricsDB(t)
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
 			st, ps := store.NewStore(db), store.NewPositionStore(db)
-			for accountIndex, account := range []string{"A", "B"} {
+			for accountIndex, account := range []string{accountA, accountB} {
 				for statusIndex, status := range []store.RobotStatus{store.RobotStatusRunning, store.RobotStatusStopped, store.RobotStatusError, store.RobotStatusPendingStop, store.RobotStatusTerminated} {
 					for n := 0; n < (accountIndex+1)*(statusIndex+1); n++ {
 						r, err := st.Robots.CreateOrGetByName(ctx, account, &store.Robot{Name: fmt.Sprintf("same-%d-%d", statusIndex, n), StrategyType: "FuturesUniversalClassic", Symbol: "TEST@TEST", Status: status})
@@ -427,26 +437,23 @@ func TestT63R11ScopedMetrics(t *testing.T) {
 					}
 				}
 			}
-			a, b := NewMetrics(st, ps, "A"), NewMetrics(st, ps, "B")
+			a, b := NewMetrics(st, ps, accountA), NewMetrics(st, ps, accountB)
 			check := func(m *Metrics) { t.Helper(); require.NoError(t, m.Collect(ctx)); t63R14CheckDBGauges(t, db, m) }
 			check(a)
 			check(b)
 			bBefore := getBody(t, b.Handler())
 			if id == "AC_OBS_002" {
-				_, err := db.Exec(`UPDATE robots SET status='stopped' WHERE account_id='A'`)
+				_, err := db.ExecContext(ctx, `UPDATE robots SET status='stopped' WHERE account_id=$1`, accountA)
 				require.NoError(t, err)
-				_, err = db.Exec(`UPDATE robot_runs SET status='completed' WHERE robot_id IN (SELECT id FROM robots WHERE account_id='A')`)
+				_, err = db.ExecContext(ctx, `UPDATE robot_runs SET status='completed' WHERE robot_id IN (SELECT id FROM robots WHERE account_id=$1)`, accountA)
 				require.NoError(t, err)
-				_, err = db.Exec(`UPDATE finam_positions SET status='closed' WHERE account_id='A'`)
+				_, err = db.ExecContext(ctx, `UPDATE finam_positions SET status='closed' WHERE account_id=$1`, accountA)
 				require.NoError(t, err)
 				check(a)
 				check(b)
 				require.Equal(t, bBefore, getBody(t, b.Handler()))
 				// Только созданные здесь строки: после удаления зависимостей штатный history guard разрешает empty snapshot.
-				for _, query := range []string{`DELETE FROM position_events WHERE robot_id IN (SELECT id::text FROM robots WHERE account_id='A')`, `DELETE FROM finam_positions WHERE account_id='A'`, `DELETE FROM robot_runs WHERE robot_id IN (SELECT id FROM robots WHERE account_id='A')`, `DELETE FROM robots WHERE account_id='A'`} {
-					_, err = db.Exec(query)
-					require.NoError(t, err)
-				}
+				cleanupMetricsAccount(t, db, accountA)
 				check(a)
 				check(b)
 				require.Equal(t, bBefore, getBody(t, b.Handler()))

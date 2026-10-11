@@ -270,6 +270,7 @@ func task65Dependencies(db *sql.DB, feeds *task65Feeds) RobotProcessDependencies
 	return RobotProcessDependencies{
 		Store: store.NewStore(db), Positions: store.NewPositionStore(db), Orders: store.NewOrderStore(db),
 		Trades: store.NewTradeStore(db), Securities: store.NewSecurities(db),
+		RawTrades: store.NewRawTradeStore(db), RawSourcePasses: store.NewRawSourcePassStore(db), RawDispositions: store.NewRawTradeDispositionStore(db),
 		AccountEvents: store.NewAccountEventStore(db), AccountSnapshots: store.NewAccountSnapshotStore(db),
 		OrderPlacer: feeds.placer, TradesReader: task65TradesReader{}, Asset: task65Asset{}, Latest: task65Latest{},
 		PriceProvider: priceprovider.NewRealtimePriceCandleProvider(task65Bars{}),

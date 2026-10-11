@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -66,9 +67,12 @@ func TestMetrics_Collect_DBError_DbUpZero(t *testing.T) {
 // TestMetrics_Collect_EmptyAlive_DbUpOne — живая БД с НУЛЁМ роботов → trading_db_up=1 (пустой дашборд
 // не читается как «здоровый ноль»). Интеграционный: требует TEST_DATABASE_URL.
 func TestMetrics_Collect_EmptyAlive_DbUpOne(t *testing.T) {
-	st := setupEmptyStore(t)
-	m := NewMetrics(st, nil, "account-1")
-	require.NoError(t, m.Collect(context.Background()))
+	t.Parallel()
+	st, accountID := setupEmptyStore(t)
+	m := NewMetrics(st, nil, accountID)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	require.NoError(t, m.Collect(ctx))
 
 	body := getBody(t, m.Handler())
 	assert.Contains(t, body, "trading_db_up 1")

@@ -15,48 +15,22 @@ import (
 )
 
 func setupReportTestDB(t *testing.T) (*sql.DB, func()) {
+	t.Helper()
 	if testing.Short() {
-		t.Skip("skipping integration test in short mode")
+		t.Skip("requires test database")
 	}
-
-	dsn := testdb.URL(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
-
-	db, err := sql.Open("postgres", dsn)
-	require.NoError(t, err, "Failed to connect to test database")
-
-	err = db.Ping()
-	require.NoError(t, err, "Failed to ping test database")
-	prefix := testFixturePrefix(t)
-
-	cleanup := func() {
-		for _, statement := range []struct {
-			query string
-			args  []any
-		}{
-			{"DELETE FROM deals WHERE execution_id IN (SELECT id FROM trading_system_executions WHERE idempotency_key LIKE $1)", []any{prefix + "%"}},
-			{"DELETE FROM reports WHERE execution_id IN (SELECT id FROM trading_system_executions WHERE idempotency_key LIKE $1)", []any{prefix + "%"}},
-			{"DELETE FROM reports_general WHERE execution_id IN (SELECT id FROM trading_system_executions WHERE idempotency_key LIKE $1)", []any{prefix + "%"}},
-			{"DELETE FROM trading_system_executions WHERE idempotency_key LIKE $1", []any{prefix + "%"}},
-		} {
-			if _, err := db.Exec(statement.query, statement.args...); err != nil {
-				t.Errorf("cleanup report fixtures: %v", err)
-			}
-		}
-		if err := db.Close(); err != nil {
-			t.Errorf("close test database: %v", err)
-		}
-	}
-
-	return db, cleanup
+	return testdb.ReportDB(t), func() {}
 }
 
 func TestStore_SaveGeneralReport(t *testing.T) {
+	t.Parallel()
 	db, cleanup := setupReportTestDB(t)
 	defer cleanup()
 
 	store := NewStore(db)
 	execs := NewExecutionStore(db)
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 
 	// Create execution first
 	exec := &TradingSystemExecution{
@@ -70,47 +44,47 @@ func TestStore_SaveGeneralReport(t *testing.T) {
 
 	// Save general report
 	reportData := &GeneralReportData{
-		TotalProfit:            15000.50,
-		TotalCommission:        150.25,
-		TotalCommissionPercent: 1.5,
-		TotalSlippage:          50.00,
-		TotalSlippagePercent:   0.5,
-		ProfitPercent:          15.0,
-		TotalMFE:               20000.00,
-		TotalMAE:               -5000.00,
-		TotalMFEPercent:        20.0,
-		TotalMAEPercent:        -5.0,
-		AnnualReturn:           18.5,
-		MonthlyReturn:          1.5,
-		DealCount:              25,
-		AvgProfit:              600.02,
-		AvgProfitPercent:       0.6,
-		WinCount:               15,
-		WinPercent:             60.0,
-		TotalWinProfit:         20000.00,
-		AvgWinProfit:           1333.33,
-		AvgWinPercent:          1.33,
-		MaxConsecutiveWins:     5,
-		LoseCount:              10,
-		LosePercent:            40.0,
-		TotalLoss:              -5000.00,
-		AvgLoss:                -500.00,
-		AvgLossPercent:         -0.5,
-		MaxConsecutiveLosses:   3,
-		MaxDrawdown:            -2000.00,
-		MaxDrawdownDate:        time.Date(2024, 6, 15, 0, 0, 0, 0, time.UTC),
-		MaxDrawdownPercent:     -2.0,
-		FixedMaxDrawdown:       2.5,
-		FixedMaxDrawdownDate:   time.Date(2024, 7, 1, 0, 0, 0, 0, time.UTC),
-		ProfitFactor:           4.0,
-		RecoveryFactor:         7.5,
-		FixedRecoveryFactor:    6.0,
-		WinRate:                2.67,
-		SharpeRatio:            1.25,
-		SortinoRatio:           1.85,
+		TotalProfit:            ptrFloat64(15000.50),
+		TotalCommission:        ptrFloat64(150.25),
+		TotalCommissionPercent: ptrFloat64((1.5) / 100),
+		TotalSlippage:          ptrFloat64(50.00),
+		TotalSlippagePercent:   ptrFloat64((0.5) / 100),
+		ProfitPercent:          ptrFloat64((15.0) / 100),
+		TotalMFE:               ptrFloat64(20000.00),
+		TotalMAE:               ptrFloat64(-5000.00),
+		TotalMFEPercent:        ptrFloat64((20.0) / 100),
+		TotalMAEPercent:        ptrFloat64((-5.0) / 100),
+		AnnualReturn:           ptrFloat64((18.5) / 100),
+		MonthlyReturn:          ptrFloat64((1.5) / 100),
+		DealCount:              reportTestPointer(25),
+		AvgProfit:              ptrFloat64(600.02),
+		AvgProfitPercent:       ptrFloat64((0.6) / 100),
+		WinCount:               reportTestPointer(15),
+		WinPercent:             ptrFloat64((60.0) / 100),
+		TotalWinProfit:         ptrFloat64(20000.00),
+		AvgWinProfit:           ptrFloat64(1333.33),
+		AvgWinPercent:          ptrFloat64((1.33) / 100),
+		MaxConsecutiveWins:     reportTestPointer(5),
+		LoseCount:              reportTestPointer(10),
+		LosePercent:            ptrFloat64((40.0) / 100),
+		TotalLoss:              ptrFloat64(-5000.00),
+		AvgLoss:                ptrFloat64(-500.00),
+		AvgLossPercent:         ptrFloat64((-0.5) / 100),
+		MaxConsecutiveLosses:   reportTestPointer(3),
+		MaxDrawdown:            ptrFloat64(2000.00),
+		MaxDrawdownDate:        reportTestPointer(time.Date(2024, 6, 15, 0, 0, 0, 0, time.UTC)),
+		MaxDrawdownPercent:     ptrFloat64(2.0 / 100),
+		FixedMaxDrawdown:       ptrFloat64(2.5),
+		FixedMaxDrawdownDate:   reportTestPointer(time.Date(2024, 7, 1, 0, 0, 0, 0, time.UTC)),
+		ProfitFactor:           ptrFloat64(4.0),
+		RecoveryFactor:         ptrFloat64(7.5),
+		FixedRecoveryFactor:    ptrFloat64(6.0),
+		PayoffRatio:            ptrFloat64(2.67),
+		SharpeRatio:            ptrFloat64(1.25),
+		SortinoRatio:           ptrFloat64(1.85),
 	}
 
-	err = store.Reports.SaveGeneralReport(ctx, createdExec.ID, reportData)
+	err = saveCanonicalReportFixture(ctx, t, db, createdExec.ID, reportData)
 	require.NoError(t, err, "Failed to save general report")
 
 	// Verify using GetGeneralReport (reads from reports_general)
@@ -120,15 +94,30 @@ func TestStore_SaveGeneralReport(t *testing.T) {
 	assert.Equal(t, reportData.TotalProfit, savedData.TotalProfit)
 	assert.Equal(t, reportData.DealCount, savedData.DealCount)
 	assert.Equal(t, reportData.SharpeRatio, savedData.SharpeRatio)
+
+	// Доказанный ноль отличается от отсутствующего значения и от числа без provenance.
+	boundary := &GeneralReportData{TotalProfit: ptrFloat64(0), SharpeRatio: ptrFloat64(7)}
+	require.NoError(t, store.Reports.SaveGeneralReport(ctx, createdExec.ID, boundary))
+	setReportFixtureProvenance(ctx, t, db, createdExec.ID, MetricsProvenance{
+		"general.total_profit": {State: "canonical", Source: "test_fixture"},
+	})
+	savedData, err = store.Reports.GetGeneralReport(ctx, createdExec.ID)
+	require.NoError(t, err)
+	require.NotNil(t, savedData.TotalProfit)
+	assert.Zero(t, *savedData.TotalProfit)
+	assert.Nil(t, savedData.DealCount)
+	assert.Nil(t, savedData.SharpeRatio)
 }
 
 func TestStore_SaveCapitalReport(t *testing.T) {
+	t.Parallel()
 	db, cleanup := setupReportTestDB(t)
 	defer cleanup()
 
 	store := NewStore(db)
 	execs := NewExecutionStore(db)
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 
 	// Create execution first
 	exec := &TradingSystemExecution{
@@ -140,6 +129,8 @@ func TestStore_SaveCapitalReport(t *testing.T) {
 	createdExec, err := execs.CreateExecution(ctx, exec)
 	require.NoError(t, err)
 
+	setReportFixtureProvenance(ctx, t, db, createdExec.ID, MetricsProvenance{"capital.capital_curve": {State: "canonical", Source: "test_fixture"}})
+
 	// Save capital report
 	reportData := &CapitalReportData{
 		CapitalCurve: []CapitalPoint{
@@ -147,19 +138,19 @@ func TestStore_SaveCapitalReport(t *testing.T) {
 				Date:          time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 				Capital:       100000.00,
 				ProfitRub:     0.00,
-				ProfitPercent: 0.0,
+				ProfitPercent: ptrFloat64(0),
 			},
 			{
 				Date:          time.Date(2024, 1, 15, 0, 0, 0, 0, time.UTC),
 				Capital:       105000.00,
 				ProfitRub:     5000.00,
-				ProfitPercent: 5.0,
+				ProfitPercent: ptrFloat64(0.05),
 			},
 			{
 				Date:          time.Date(2024, 2, 1, 0, 0, 0, 0, time.UTC),
 				Capital:       110000.00,
 				ProfitRub:     5000.00,
-				ProfitPercent: 4.76,
+				ProfitPercent: ptrFloat64(0.0476),
 			},
 		},
 	}
@@ -183,12 +174,14 @@ func TestStore_SaveCapitalReport(t *testing.T) {
 }
 
 func TestStore_SaveDealListReport(t *testing.T) {
+	t.Parallel()
 	db, cleanup := setupReportTestDB(t)
 	defer cleanup()
 
 	store := NewStore(db)
 	execs := NewExecutionStore(db)
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 
 	// Create execution first
 	exec := &TradingSystemExecution{
@@ -199,6 +192,8 @@ func TestStore_SaveDealListReport(t *testing.T) {
 	}
 	createdExec, err := execs.CreateExecution(ctx, exec)
 	require.NoError(t, err)
+
+	setReportFixtureProvenance(ctx, t, db, createdExec.ID, MetricsProvenance{"deal_list.deals": {State: "canonical", Source: "test_fixture"}})
 
 	// Save deal list report
 	reportData := &DealListReportData{
@@ -273,12 +268,14 @@ func TestStore_SaveDealListReport(t *testing.T) {
 }
 
 func TestStore_SaveDivDispersionReport(t *testing.T) {
+	t.Parallel()
 	db, cleanup := setupReportTestDB(t)
 	defer cleanup()
 
 	store := NewStore(db)
 	execs := NewExecutionStore(db)
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 
 	// Create execution first
 	exec := &TradingSystemExecution{
@@ -333,12 +330,14 @@ func TestStore_SaveDivDispersionReport(t *testing.T) {
 }
 
 func TestStore_GetReportsByExecutionID(t *testing.T) {
+	t.Parallel()
 	db, cleanup := setupReportTestDB(t)
 	defer cleanup()
 
 	store := NewStore(db)
 	execs := NewExecutionStore(db)
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 
 	// Create execution first
 	exec := &TradingSystemExecution{
@@ -376,12 +375,14 @@ func TestStore_GetReportsByExecutionID(t *testing.T) {
 }
 
 func TestStore_GetReportNotFound(t *testing.T) {
+	t.Parallel()
 	db, cleanup := setupReportTestDB(t)
 	defer cleanup()
 
 	store := NewStore(db)
 	execs := NewExecutionStore(db)
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 
 	// Create execution first
 	exec := &TradingSystemExecution{
@@ -405,13 +406,15 @@ func TestStore_GetReportNotFound(t *testing.T) {
 }
 
 func TestStore_ReportFindBy(t *testing.T) {
+	t.Parallel()
 	db, cleanup := setupReportTestDB(t)
 	defer cleanup()
 
 	store := NewStore(db)
 	execs := NewExecutionStore(db)
 	labelStore := NewExecutionLabelStore(db)
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 
 	// Create execution with labels
 	exec := &TradingSystemExecution{
@@ -494,12 +497,14 @@ func TestStore_ReportFindBy(t *testing.T) {
 }
 
 func TestStore_FindGeneralByKeyset(t *testing.T) {
+	t.Parallel()
 	db, cleanup := setupReportTestDB(t)
 	defer cleanup()
 
 	store := NewStore(db)
 	execs := NewExecutionStore(db)
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 
 	// Use unique TS name to avoid conflicts with existing data
 	uniqueSuffix := time.Now().UnixNano()
@@ -522,13 +527,13 @@ func TestStore_FindGeneralByKeyset(t *testing.T) {
 		time.Sleep(time.Millisecond)
 
 		reportData := &GeneralReportData{
-			TotalProfit:        float64(i * 1000),
-			DealCount:          i + 1,
-			WinCount:           i,
-			ProfitFactor:       float64(i+1) * 1.5,
-			MaxDrawdownPercent: float64(i) * 2.0,
+			TotalProfit:        ptrFloat64(float64(i * 1000)),
+			DealCount:          reportTestPointer(i + 1),
+			WinCount:           reportTestPointer(i),
+			ProfitFactor:       ptrFloat64(float64(i+1) * 1.5),
+			MaxDrawdownPercent: ptrFloat64((float64(i) * 2.0) / 100),
 		}
-		err = store.Reports.SaveGeneralReport(ctx, createdExec.ID, reportData)
+		err = saveCanonicalReportFixture(ctx, t, db, createdExec.ID, reportData)
 		require.NoError(t, err)
 	}
 
@@ -595,17 +600,20 @@ func TestStore_FindGeneralByKeyset(t *testing.T) {
 	for _, r := range reports {
 		assert.NotEmpty(t, r.IdempotencyKey)
 		assert.Equal(t, tsName, r.TSName)
-		assert.Greater(t, r.Data.DealCount, 0)
+		require.NotNil(t, r.Data.DealCount)
+		assert.Greater(t, *r.Data.DealCount, 0)
 	}
 }
 
 func TestStore_FindGeneralByCursor(t *testing.T) {
+	t.Parallel()
 	db, cleanup := setupReportTestDB(t)
 	defer cleanup()
 
 	store := NewStore(db)
 	execs := NewExecutionStore(db)
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 
 	// Use unique TS name to avoid conflicts with existing data
 	uniqueSuffix := time.Now().UnixNano()
@@ -628,13 +636,13 @@ func TestStore_FindGeneralByCursor(t *testing.T) {
 		time.Sleep(time.Millisecond)
 
 		reportData := &GeneralReportData{
-			TotalProfit:        float64(i * 1000),
-			DealCount:          i + 1,
-			WinCount:           i,
-			ProfitFactor:       float64(i+1) * 1.5,
-			MaxDrawdownPercent: float64(i) * 2.0,
+			TotalProfit:        ptrFloat64(float64(i * 1000)),
+			DealCount:          reportTestPointer(i + 1),
+			WinCount:           reportTestPointer(i),
+			ProfitFactor:       ptrFloat64(float64(i+1) * 1.5),
+			MaxDrawdownPercent: ptrFloat64((float64(i) * 2.0) / 100),
 		}
-		err = store.Reports.SaveGeneralReport(ctx, createdExec.ID, reportData)
+		err = saveCanonicalReportFixture(ctx, t, db, createdExec.ID, reportData)
 		require.NoError(t, err)
 	}
 
@@ -678,12 +686,14 @@ func TestStore_FindGeneralByCursor(t *testing.T) {
 }
 
 func TestStore_FindGeneralByV2(t *testing.T) {
+	t.Parallel()
 	db, cleanup := setupReportTestDB(t)
 	defer cleanup()
 
 	store := NewStore(db)
 	execs := NewExecutionStore(db)
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 
 	// Используем уникальный TS name
 	uniqueSuffix := time.Now().UnixNano()
@@ -711,12 +721,12 @@ func TestStore_FindGeneralByV2(t *testing.T) {
 
 		// Сохраняем general report
 		reportData := &GeneralReportData{
-			TotalProfit:  float64(i * 1000),
-			DealCount:    i + 1,
-			WinCount:     i,
-			ProfitFactor: float64(i+1) * 1.5,
+			TotalProfit:  ptrFloat64(float64(i * 1000)),
+			DealCount:    reportTestPointer(i + 1),
+			WinCount:     reportTestPointer(i),
+			ProfitFactor: ptrFloat64(float64(i+1) * 1.5),
 		}
-		err = store.Reports.SaveGeneralReport(ctx, createdExec.ID, reportData)
+		err = saveCanonicalReportFixture(ctx, t, db, createdExec.ID, reportData)
 		require.NoError(t, err)
 	}
 
@@ -781,12 +791,14 @@ func TestStore_FindGeneralByV2(t *testing.T) {
 
 // TestStore_FindGeneralByMetrics_V2 tests filtering by metrics in FindGeneralByV2
 func TestStore_FindGeneralByMetrics_V2(t *testing.T) {
+	t.Parallel()
 	db, cleanup := setupReportTestDB(t)
 	defer cleanup()
 
 	store := NewStore(db)
 	execs := NewExecutionStore(db)
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 
 	uniqueSuffix := time.Now().UnixNano()
 	tsName := "Metrics_" + testFixturePrefix(t)
@@ -828,17 +840,17 @@ func TestStore_FindGeneralByMetrics_V2(t *testing.T) {
 		createdExecIDs = append(createdExecIDs, createdExec.ID)
 
 		reportData := &GeneralReportData{
-			ProfitPercent:           tr.profitPercent,
-			AnnualReturn:            tr.annualReturn,
-			AvgProfitPercent:        tr.avgProfitPercent,
-			DealCount:               tr.dealCount,
-			ProfitFactor:            tr.profitFactor,
-			RecoveryFactor:          tr.recoveryFactor,
-			MaxDrawdownPercent:      tr.maxDrawdownPercent,
-			FixedMaxDrawdownPercent: tr.fixedMaxDrawdown,
-			MaxDrawdownPeriodDays:   tr.maxDrawdownPeriodDays,
+			ProfitPercent:           ptrFloat64((tr.profitPercent) / 100),
+			AnnualReturn:            ptrFloat64((tr.annualReturn) / 100),
+			AvgProfitPercent:        ptrFloat64((tr.avgProfitPercent) / 100),
+			DealCount:               reportTestPointer(tr.dealCount),
+			ProfitFactor:            ptrFloat64(tr.profitFactor),
+			RecoveryFactor:          ptrFloat64(tr.recoveryFactor),
+			MaxDrawdownPercent:      ptrFloat64((tr.maxDrawdownPercent) / 100),
+			FixedMaxDrawdownPercent: ptrFloat64((tr.fixedMaxDrawdown) / 100),
+			MaxDrawdownPeriodDays:   reportTestPointer(tr.maxDrawdownPeriodDays),
 		}
-		err = store.Reports.SaveGeneralReport(ctx, createdExec.ID, reportData)
+		err = saveCanonicalReportFixture(ctx, t, db, createdExec.ID, reportData)
 		require.NoError(t, err)
 	}
 
@@ -847,13 +859,14 @@ func TestStore_FindGeneralByMetrics_V2(t *testing.T) {
 	reports, _, err := store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
 		TSName: tsName,
 		ByMetrics: &FilterByMetrics{
-			ProfitPercent: &ValueFilter{GTE: ptrFloat64(10.0)},
+			ProfitPercent: &ValueFilter{GTE: ptrFloat64(10.0 / 100)},
 		},
 	})
 	require.NoError(t, err)
 	assert.Len(t, reports, 2, "Должно быть 2 отчёта с ProfitPercent >= 10 (Report 1, 5)")
 	for _, r := range reports {
-		assert.GreaterOrEqual(t, r.Data.ProfitPercent, 10.0, "ProfitPercent должен быть >= 10")
+		require.NotNil(t, r.Data.ProfitPercent)
+		assert.GreaterOrEqual(t, *r.Data.ProfitPercent, 0.10, "ProfitPercent должен быть >= 10")
 	}
 
 	// Тест 2: Фильтр по ProfitPercent <= 5
@@ -861,13 +874,14 @@ func TestStore_FindGeneralByMetrics_V2(t *testing.T) {
 	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
 		TSName: tsName,
 		ByMetrics: &FilterByMetrics{
-			ProfitPercent: &ValueFilter{LTE: ptrFloat64(5.0)},
+			ProfitPercent: &ValueFilter{LTE: ptrFloat64(5.0 / 100)},
 		},
 	})
 	require.NoError(t, err)
 	assert.Len(t, reports, 2, "Должно быть 2 отчёта с ProfitPercent <= 5 (Report 3, 4)")
 	for _, r := range reports {
-		assert.LessOrEqual(t, r.Data.ProfitPercent, 5.0, "ProfitPercent должен быть <= 5")
+		require.NotNil(t, r.Data.ProfitPercent)
+		assert.LessOrEqual(t, *r.Data.ProfitPercent, 0.05, "ProfitPercent должен быть <= 5")
 	}
 
 	// Тест 3: Фильтр по AnnualReturn >= 15
@@ -875,7 +889,7 @@ func TestStore_FindGeneralByMetrics_V2(t *testing.T) {
 	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
 		TSName: tsName,
 		ByMetrics: &FilterByMetrics{
-			AnnualReturn: &ValueFilter{GTE: ptrFloat64(15.0)},
+			AnnualReturn: &ValueFilter{GTE: ptrFloat64(15.0 / 100)},
 		},
 	})
 	require.NoError(t, err)
@@ -925,7 +939,7 @@ func TestStore_FindGeneralByMetrics_V2(t *testing.T) {
 	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
 		TSName: tsName,
 		ByMetrics: &FilterByMetrics{
-			MaxDrawdownPercent: &ValueFilter{LTE: ptrFloat64(5.0)},
+			MaxDrawdownPercent: &ValueFilter{LTE: ptrFloat64(5.0 / 100)},
 		},
 	})
 	require.NoError(t, err)
@@ -935,7 +949,7 @@ func TestStore_FindGeneralByMetrics_V2(t *testing.T) {
 	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
 		TSName: tsName,
 		ByMetrics: &FilterByMetrics{
-			FixedMaxDrawdownPercent: &ValueFilter{LTE: ptrFloat64(1.5)},
+			FixedMaxDrawdownPercent: &ValueFilter{LTE: ptrFloat64(1.5 / 100)},
 		},
 	})
 	require.NoError(t, err)
@@ -970,8 +984,8 @@ func TestStore_FindGeneralByMetrics_V2(t *testing.T) {
 	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
 		TSName: tsName,
 		ByMetrics: &FilterByMetrics{
-			AnnualReturn:       &ValueFilter{GTE: ptrFloat64(10.0)},
-			MaxDrawdownPercent: &ValueFilter{LTE: ptrFloat64(6.0)},
+			AnnualReturn:       &ValueFilter{GTE: ptrFloat64(10.0 / 100)},
+			MaxDrawdownPercent: &ValueFilter{LTE: ptrFloat64(6.0 / 100)},
 		},
 	})
 	require.NoError(t, err)
@@ -982,7 +996,7 @@ func TestStore_FindGeneralByMetrics_V2(t *testing.T) {
 	reports, _, err = store.Reports.FindGeneralByV2(ctx, GeneralReportFiltersV2{
 		TSName: tsName,
 		ByMetrics: &FilterByMetrics{
-			AvgProfitPercent: &ValueFilter{GTE: ptrFloat64(0.5)},
+			AvgProfitPercent: &ValueFilter{GTE: ptrFloat64(0.5 / 100)},
 		},
 	})
 	require.NoError(t, err)
@@ -992,4 +1006,42 @@ func TestStore_FindGeneralByMetrics_V2(t *testing.T) {
 // Helper function to create float64 pointers
 func ptrFloat64(f float64) *float64 {
 	return &f
+}
+
+func reportTestPointer[T any](v T) *T { return &v }
+
+// Fixture задаёт канонические значения для проверки storage/query, а не тестирует расчёт метрик.
+func saveCanonicalReportFixture(ctx context.Context, t *testing.T, db *sql.DB, executionID string, data *GeneralReportData) error {
+	t.Helper()
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	provenance := make(MetricsProvenance, len(fields))
+	for name, value := range fields {
+		if string(value) != "null" && name != "unavailable_reasons" {
+			provenance["general."+name] = MetricProvenance{State: "canonical", Source: "test_fixture"}
+		}
+	}
+	raw, err = json.Marshal(provenance)
+	if err != nil {
+		return err
+	}
+	_, err = db.ExecContext(ctx, `UPDATE trading_system_executions SET metrics_contract_version='t67-v1',metrics_provenance=$2 WHERE id=$1`, executionID, string(raw))
+	if err != nil {
+		return err
+	}
+	return NewReportStore(db).SaveGeneralReport(ctx, executionID, data)
+}
+
+func setReportFixtureProvenance(ctx context.Context, t *testing.T, db *sql.DB, id string, provenance MetricsProvenance) {
+	t.Helper()
+	raw, err := json.Marshal(provenance)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `UPDATE trading_system_executions SET metrics_contract_version='t67-v1',metrics_provenance=$2 WHERE id=$1`, id, string(raw))
+	require.NoError(t, err)
 }

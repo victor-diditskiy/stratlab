@@ -435,7 +435,7 @@ func TestApplyOrderState_IgnoresExecIDAndUsesOrderIDForFill(t *testing.T) {
 	local.orders[p.ID][0].ExecID = "placement-operation-E"
 
 	ev := events.OrderStateEvent{AccountID: "account-1", OrderID: "canonical-O", ExecID: "order-stream-operation-E",
-		Comment: p.RobotID + ":" + p.ID + ":BUY", Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: 2}
+		Comment: p.RobotID + ":" + p.ID + ":BUY", Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: types.ObservedDecimal(decimal.NewFromInt(2))}
 	require.NoError(t, seg.book.ApplyOrderState(context.Background(), ev))
 	require.Equal(t, store.PositionStatusOpen, positions.pos[p.ID].Status)
 	require.True(t, local.orders[p.ID][0].FilledQuantity.Equal(decimal.NewFromInt(2)))
@@ -450,7 +450,7 @@ func TestApplyOrderState_MissingOrderIDIsIgnored(t *testing.T) {
 	seedHeld(seg, p)
 	local.addAttrOrder(p.ID, "canonical-O", "BUY", p.RobotID, 0)
 	ev := events.OrderStateEvent{AccountID: "account-1", ExecID: "operation-E", Comment: p.RobotID + ":" + p.ID + ":BUY",
-		Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: 2}
+		Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: types.ObservedDecimal(decimal.NewFromInt(2))}
 	require.NoError(t, seg.book.ApplyOrderState(context.Background(), ev))
 	require.Equal(t, store.PositionStatusOpening, positions.pos[p.ID].Status)
 	require.True(t, local.orders[p.ID][0].FilledQuantity.IsZero())
@@ -464,8 +464,8 @@ func TestReconcileFromOrders_MissingOrderIDPreflightDoesNotPartiallyApply(t *tes
 	seedHeld(seg, p)
 	seg.resetReconciled()
 	fo.orders = []BrokerOrder{
-		{ID: "valid-O", Comment: seg.robotID + ":" + p.ID + ":BUY", Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: 1},
-		{ExecID: "operation-E", Comment: seg.robotID + ":" + p.ID + ":BUY", Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: 2},
+		{ID: "valid-O", Comment: seg.robotID + ":" + p.ID + ":BUY", Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: types.ObservedDecimal(decimal.NewFromInt(1))},
+		{ExecID: "operation-E", Comment: seg.robotID + ":" + p.ID + ":BUY", Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: types.ObservedDecimal(decimal.NewFromInt(2))},
 	}
 	err := seg.book.ReconcileFromOrders(context.Background(), "account-1")
 	require.ErrorContains(t, err, "without OrderId")
@@ -486,8 +486,8 @@ func TestReconcileFromOrdersForCatchUp_MissingOrderIDPreflightDoesNotPartiallyAp
 	seedHeld(seg, p)
 	seg.resetReconciled()
 	fo.orders = []BrokerOrder{
-		{ID: "valid-O", Comment: seg.robotID + ":" + p.ID + ":BUY", Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: 1},
-		{ExecID: "operation-E", Comment: seg.robotID + ":" + p.ID + ":BUY", Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: 2},
+		{ID: "valid-O", Comment: seg.robotID + ":" + p.ID + ":BUY", Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: types.ObservedDecimal(decimal.NewFromInt(1))},
+		{ExecID: "operation-E", Comment: seg.robotID + ":" + p.ID + ":BUY", Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: types.ObservedDecimal(decimal.NewFromInt(2))},
 	}
 
 	err := seg.book.ReconcileFromOrdersForCatchUp(context.Background(), "account-1")

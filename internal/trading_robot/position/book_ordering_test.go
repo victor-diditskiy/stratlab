@@ -237,7 +237,7 @@ func TestT65_Ordering_AC_CONC_004_ResultOrderTradeSchedules(t *testing.T) {
 				"order": func() error {
 					return book.ApplyOrderState(ctx, events.OrderStateEvent{AccountID: "account-1", OrderID: closeRef.OrderID,
 						Comment: seg.robotID + ":" + p.ID + ":SELL", Status: orders.OrderStatus_ORDER_STATUS_FILLED,
-						FilledQuantity: 5})
+						FilledQuantity: types.ObservedDecimal(decimal.NewFromInt(5))})
 				},
 				"trade": func() error {
 					return book.ApplyTrade(ctx, &events.TradeEvent{AccountID: "account-1", TradeID: "t65-exit-" + p.ID,
@@ -540,11 +540,11 @@ func TestT65_Ordering_AC_CONC_001_ResultFirstThenCloseFill(t *testing.T) {
 	localOrders.known[openIdentity] = store.KnownOrder{
 		Ref:     types.OrderRef{AccountID: "account-1", IdentityID: openIdentity, OrderID: "open-order"},
 		RobotID: &robotID, RunID: &runID, PositionID: &positionID, Symbol: &symbol, Side: &openSide,
-		ObservedFilledQuantity: decimal.NewFromInt(5),
+		ObservedFilledQuantity: types.ObservedDecimal(decimal.NewFromInt(5)),
 	}
 	localOrders.known[ref.IdentityID] = store.KnownOrder{
 		Ref: ref, RobotID: &robotID, RunID: &runID, PositionID: &positionID, Symbol: &symbol, Side: &closeSide,
-		ObservedFilledQuantity: decimal.NewFromInt(5),
+		ObservedFilledQuantity: types.ObservedDecimal(decimal.NewFromInt(5)),
 	}
 	localOrders.mu.Unlock()
 
@@ -571,7 +571,7 @@ func TestT65_Ordering_AC_CONC_001_ResultFirstThenCloseFill(t *testing.T) {
 	go func() {
 		streamDone <- seg.book.ApplyOrderState(ctx, events.OrderStateEvent{
 			AccountID: "account-1", OrderID: ref.OrderID, Comment: robotID + ":" + positionID + ":SELL",
-			Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: 5,
+			Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: types.ObservedDecimal(decimal.NewFromInt(5)),
 		})
 	}()
 
@@ -616,17 +616,17 @@ func TestT65_Ordering_AC_CONC_002_StreamFirstThenTerminalResult(t *testing.T) {
 	localOrders.known[openIdentity] = store.KnownOrder{
 		Ref:     types.OrderRef{AccountID: "account-1", IdentityID: openIdentity, OrderID: "open-order"},
 		RobotID: &robotID, RunID: &runID, PositionID: &positionID, Symbol: &symbol, Side: &openSide,
-		ObservedFilledQuantity: decimal.NewFromInt(5),
+		ObservedFilledQuantity: types.ObservedDecimal(decimal.NewFromInt(5)),
 	}
 	localOrders.known[ref.IdentityID] = store.KnownOrder{
 		Ref: ref, RobotID: &robotID, RunID: &runID, PositionID: &positionID, Symbol: &symbol, Side: &closeSide,
-		ObservedFilledQuantity: decimal.NewFromInt(5),
+		ObservedFilledQuantity: types.ObservedDecimal(decimal.NewFromInt(5)),
 	}
 	localOrders.mu.Unlock()
 
 	event := events.OrderStateEvent{
 		AccountID: "account-1", OrderID: ref.OrderID, Comment: robotID + ":" + positionID + ":SELL",
-		Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: 5,
+		Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: types.ObservedDecimal(decimal.NewFromInt(5)),
 	}
 	require.NoError(t, seg.book.ApplyOrderState(ctx, event))
 	stored, err := positions.GetPositionByID(ctx, open.ID)
@@ -664,7 +664,7 @@ func TestT65_Ordering_AC_CONC_003_OpenResultAndFillSchedules(t *testing.T) {
 			result := &events.ExecutionResult{RequestID: requestID, OrderID: ref.OrderID, OrderRef: ref, Success: true}
 			event := events.OrderStateEvent{
 				AccountID: "account-1", OrderID: ref.OrderID, Comment: robotID + ":" + positionID + ":BUY",
-				Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: 1,
+				Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: types.ObservedDecimal(decimal.NewFromInt(1)),
 			}
 			if schedule == "result-first" {
 				require.NoError(t, seg.HandleExecutionResult(ctx, result))

@@ -60,34 +60,29 @@ func e2eCloseSig(robotID, positionID, symbol string, requestID uuid.UUID, price 
 // сигнал→заявка→трейд→закрытие→догон на реальной БД.
 func TestE2E_TradeLens_FullFlow(t *testing.T) {
 	st, db := setupDBTestDB(t)
+	account := "position-test-" + uuid.NewString()
+	cleanupPositionAccount(t, db, account)
 	positions := store.NewPositionStore(db)
 	ordStore := store.NewOrderStore(db)
 	trades := store.NewTradeStore(db)
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 
-	robot, err := st.Robots.CreateOrGetByName(ctx, "account-1", &store.Robot{
+	robot, err := st.Robots.CreateOrGetByName(ctx, account, &store.Robot{
 		Name: "db-e2e-" + uuid.NewString()[:8], StrategyType: "FuturesUniversalClassic",
 		Symbol: testSymbol, Status: store.RobotStatusRunning,
 	})
 	require.NoError(t, err)
-	run, err := st.Runs.AcquireRun(ctx, "account-1", robot.ID, "", 0, time.Now().UTC())
+	run, err := st.Runs.AcquireRun(ctx, account, robot.ID, "", 0, time.Now().UTC())
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		_, _ = db.Exec(`DELETE FROM finam_trades WHERE position_id IN (SELECT id FROM finam_positions WHERE robot_id=$1)`, robot.ID)
-		_, _ = db.Exec(`DELETE FROM finam_orders WHERE robot_id=$1`, robot.ID)
-		_, _ = db.Exec(`DELETE FROM position_events WHERE position_id IN (SELECT id FROM finam_positions WHERE robot_id=$1)`, robot.ID)
-		_, _ = db.Exec(`DELETE FROM finam_positions WHERE robot_id=$1`, robot.ID)
-		_, _ = db.Exec(`DELETE FROM robot_runs WHERE id=$1`, run.ID)
-		_ = st.Robots.Delete(ctx, "account-1", robot.ID)
-	})
 
 	asyncBus := events.NewAsyncBus(ctx, zap.NewNop())
 	t.Cleanup(func() { _ = asyncBus.Close(ctx, 3*time.Second) })
-	ex, err := executor.NewExecutor(e2ePlacer{accountID: "account-1"}, ordStore, zap.NewNop())
+	ex, err := executor.NewExecutor(e2ePlacer{accountID: account}, ordStore, zap.NewNop())
 	require.NoError(t, err)
-	book := NewPositionBook("account-1", BindPositionStore("account-1", positions), BindLocalOrders("account-1", ordStore), dbOrdersReader{}, testRisk(), nil, zap.NewNop())
-	book.SetTradeStore(BindTradesStore("account-1", trades))
-	f := NewRobotPositionFacade(book, asyncBus, ex, robot.ID, robot.Name, "account-1", zap.NewNop())
+	book := NewPositionBook(account, BindPositionStore(account, positions), BindLocalOrders(account, ordStore), dbOrdersReader{}, testRisk(), nil, zap.NewNop())
+	book.SetTradeStore(BindTradesStore(account, trades))
+	f := NewRobotPositionFacade(book, asyncBus, ex, robot.ID, robot.Name, account, zap.NewNop())
 	f.SetRunID(run.ID)
 	require.NoError(t, f.Start())
 
@@ -98,7 +93,7 @@ func TestE2E_TradeLens_FullFlow(t *testing.T) {
 	// Ожидаем opening с size и signal_entry_price (open_order_id появится только при MarkOpen из стрима).
 	var openPos *store.FinamPosition
 	require.Eventually(t, func() bool {
-		ps, err := positions.GetHeldPositionsByRobot(ctx, "account-1", robot.ID)
+		ps, err := positions.GetHeldPositionsByRobot(ctx, account, robot.ID)
 		if err != nil || len(ps) != 1 {
 			return false
 		}
@@ -116,10 +111,10 @@ func TestE2E_TradeLens_FullFlow(t *testing.T) {
 	// position_id). Стрим заявок атрибутируется по этому id (localOrders.GetOrderByID) либо метке.
 	// MarkOpening происходит до RPC, поэтому сначала отдельно дожидаемся окончания executor persistence.
 	require.Eventually(t, func() bool {
-		orders, readErr := ordStore.GetOrdersByPositionID(ctx, "account-1", openPos.ID)
+		orders, readErr := ordStore.GetOrdersByPositionID(ctx, account, openPos.ID)
 		return readErr == nil && len(orders) == 1
 	}, 5*time.Second, 20*time.Millisecond, "accepted executor result persists the opening order")
-	posOrders, err := ordStore.GetOrdersByPositionID(ctx, "account-1", openPos.ID)
+	posOrders, err := ordStore.GetOrdersByPositionID(ctx, account, openPos.ID)
 	require.NoError(t, err)
 	require.Len(t, posOrders, 1, "размещённая открывающая заявка персистентна (finam_orders)")
 	openOrderID := posOrders[0].OrderID
@@ -128,22 +123,22 @@ func TestE2E_TradeLens_FullFlow(t *testing.T) {
 
 	// Подтверждение открытия СТРИМОМ заявок (single-author, AC-HAPPY.1): открывающая заявка FILLED → open.
 	require.NoError(t, book.ApplyOrderState(ctx, events.OrderStateEvent{
-		AccountID: "account-1", OrderID: openOrderID, Comment: label,
+		AccountID: account, OrderID: openOrderID, Comment: label,
 		Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: types.ObservedDecimal(*openPos.Size),
 	}))
 	require.Eventually(t, func() bool {
-		p, err := positions.GetPositionByID(ctx, "account-1", openPos.ID)
+		p, err := positions.GetPositionByID(ctx, account, openPos.ID)
 		return err == nil && p != nil && p.Status == store.PositionStatusOpen
 	}, 3*time.Second, 20*time.Millisecond, "подтверждено open стримом заявок")
-	openPos, _ = positions.GetPositionByID(ctx, "account-1", openPos.ID)
+	openPos, _ = positions.GetPositionByID(ctx, account, openPos.ID)
 
 	// (2) Трейд входа (ApplyTrade, атрибуция по order_id → локальная finam_orders): позиция ещё открыта →
 	// трейд сохраняется, агрегаты NULL (AC-EDGE.3).
-	require.NoError(t, book.ApplyTrade(ctx, tradeEvent("e2e-e1", openOrderID, label, 100, 4, v1.Side_SIDE_BUY)))
-	tr, err := trades.FindByPositionID(ctx, "account-1", openPos.ID)
+	require.NoError(t, book.ApplyTrade(ctx, accountTradeEvent(account, "e2e-e1", openOrderID, label, 100, 4, v1.Side_SIDE_BUY)))
+	tr, err := trades.FindByPositionID(ctx, account, openPos.ID)
 	require.NoError(t, err)
 	require.Len(t, tr, 1, "трейд входа в трейд-ленте")
-	stOpen, _ := positions.GetPositionByID(ctx, "account-1", openPos.ID)
+	stOpen, _ := positions.GetPositionByID(ctx, account, openPos.ID)
 	require.Nil(t, stOpen.EntryFillPrice, "агрегаты NULL до закрытия")
 
 	// (3) Close: сигнал с ценой 200 → signal_exit_price на принятом close-сигнале; воркер размещает
@@ -151,7 +146,7 @@ func TestE2E_TradeLens_FullFlow(t *testing.T) {
 	require.NoError(t, asyncBus.Publish(ctx, e2eCloseSig(robot.ID, openPos.ID, testSymbol, uuid.New(), 200)))
 	var closing *store.FinamPosition
 	require.Eventually(t, func() bool {
-		p, err := positions.GetPositionByID(ctx, "account-1", openPos.ID)
+		p, err := positions.GetPositionByID(ctx, account, openPos.ID)
 		if err != nil || p == nil || p.Status != store.PositionStatusClosing || p.CloseOrderID == nil {
 			return false
 		}
@@ -166,12 +161,12 @@ func TestE2E_TradeLens_FullFlow(t *testing.T) {
 	closeOrderID := *closing.CloseOrderID
 	closeSide := opposite(closing.Side)
 	require.NoError(t, book.ApplyOrderState(ctx, events.OrderStateEvent{
-		AccountID: "account-1", OrderID: closeOrderID, Comment: robot.ID + ":" + openPos.ID + ":" + closeSide,
+		AccountID: account, OrderID: closeOrderID, Comment: robot.ID + ":" + openPos.ID + ":" + closeSide,
 		Status: orders.OrderStatus_ORDER_STATUS_FILLED, FilledQuantity: types.ObservedDecimal(*closing.Size),
 	}))
 	var closedPos *store.FinamPosition
 	require.Eventually(t, func() bool {
-		p, err := positions.GetPositionByID(ctx, "account-1", openPos.ID)
+		p, err := positions.GetPositionByID(ctx, account, openPos.ID)
 		if err != nil || p == nil || p.Status != store.PositionStatusClosed {
 			return false
 		}
@@ -189,8 +184,8 @@ func TestE2E_TradeLens_FullFlow(t *testing.T) {
 	// (4) Трейд выхода (ApplyTrade по close_order_id) → точка пересчёта «догон»: частичный выход 3/4 —
 	// ExitFill=200, profit=(200-100)*3=300 (неполнота → эскалации нет, AC-EDGE.13/треб.19).
 	require.NoError(t, book.ApplyTrade(ctx,
-		tradeEvent("e2e-x1", closeOrderID, robot.ID+":"+openPos.ID+":SELL", 200, 3, v1.Side_SIDE_SELL)))
-	final, _ := positions.GetPositionByID(ctx, "account-1", openPos.ID)
+		accountTradeEvent(account, "e2e-x1", closeOrderID, robot.ID+":"+openPos.ID+":SELL", 200, 3, v1.Side_SIDE_SELL)))
+	final, _ := positions.GetPositionByID(ctx, account, openPos.ID)
 	require.NotNil(t, final.EntryFillPrice)
 	require.InEpsilon(t, 100.0, *final.EntryFillPrice, 1e-9, "entry VWAP=100")
 	require.NotNil(t, final.ExitFillPrice)
@@ -206,8 +201,8 @@ func TestE2E_TradeLens_FullFlow(t *testing.T) {
 	// полнота закрывающей сходится (Σ exit == filled) → финал пересчитан задним числом; вход 4 == выход 4,
 	// эскалации нет. Единый автор финала — трейд-лента.
 	require.NoError(t, book.ApplyTrade(ctx,
-		tradeEvent("e2e-x2", closeOrderID, robot.ID+":"+openPos.ID+":SELL", 200, 1, v1.Side_SIDE_SELL)))
-	afterCatchup, _ := positions.GetPositionByID(ctx, "account-1", openPos.ID)
+		accountTradeEvent(account, "e2e-x2", closeOrderID, robot.ID+":"+openPos.ID+":SELL", 200, 1, v1.Side_SIDE_SELL)))
+	afterCatchup, _ := positions.GetPositionByID(ctx, account, openPos.ID)
 	require.NotNil(t, afterCatchup.EntryFillPrice)
 	require.NotNil(t, afterCatchup.ExitFillPrice)
 	require.NotNil(t, afterCatchup.Profit)

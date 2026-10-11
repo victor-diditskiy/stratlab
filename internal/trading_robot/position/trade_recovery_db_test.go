@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	v1 "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1"
 	"github.com/google/uuid"
@@ -24,25 +25,20 @@ import (
 // позиции в РЕАЛЬНОЙ БД (finam_trades + finam_positions). Эквивалент live-пути — агрегаты сходятся.
 func TestDB_Recovery_ReconcilesTradesPersist(t *testing.T) {
 	st, db := setupDBTestDB(t)
+	account := "position-test-" + uuid.NewString()
+	cleanupPositionAccount(t, db, account)
 	positions := store.NewPositionStore(db)
 	trades := store.NewTradeStore(db)
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 
-	robot, err := st.Robots.CreateOrGetByName(ctx, "account-1", &store.Robot{
+	robot, err := st.Robots.CreateOrGetByName(ctx, account, &store.Robot{
 		Name: "db-recovery-" + uuid.NewString()[:8], StrategyType: "FuturesUniversalClassic",
 		Symbol: testSymbol, Status: store.RobotStatusRunning,
 	})
 	require.NoError(t, err)
-	run, err := st.Runs.AcquireRun(ctx, "account-1", robot.ID, "", 0, nowUTC())
+	run, err := st.Runs.AcquireRun(ctx, account, robot.ID, "", 0, nowUTC())
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		_, _ = db.Exec(`DELETE FROM finam_trades WHERE position_id IN (SELECT id FROM finam_positions WHERE robot_id=$1)`, robot.ID)
-		_, _ = db.Exec(`DELETE FROM finam_orders WHERE robot_id=$1`, robot.ID)
-		_, _ = db.Exec(`DELETE FROM position_events WHERE position_id IN (SELECT id FROM finam_positions WHERE robot_id=$1)`, robot.ID)
-		_, _ = db.Exec(`DELETE FROM finam_positions WHERE robot_id=$1`, robot.ID)
-		_, _ = db.Exec(`DELETE FROM robot_runs WHERE id=$1`, run.ID)
-		_ = st.Robots.Delete(ctx, "account-1", robot.ID)
-	})
 
 	// Закрытая позиция с обеими заявками и сигнальными ценами (персист прямым созданием).
 	entry, exit := float64(100), float64(200)
@@ -51,11 +47,11 @@ func TestDB_Recovery_ReconcilesTradesPersist(t *testing.T) {
 		Exchange: "finam", OpenOrderID: ptrStr("o-open-rec"), CloseOrderID: ptrStr("o-close-rec"),
 		SignalEntryPrice: &entry, SignalExitPrice: &exit,
 	}
-	require.NoError(t, positions.CreatePosition(ctx, "account-1", p))
+	require.NoError(t, positions.CreatePosition(ctx, account, p))
 	// CreatePosition персистит только open_order_id/signal_entry_price; закрытая позиция получает
 	// close_order_id/signal_exit_price в проде через MarkClosing/ClosePosition. Здесь симулируем переход
 	// в closed с проставлением этих полей (как сделал бы штатный путь до «рестарта»).
-	_, err = db.Exec(`UPDATE finam_positions SET close_order_id=$1, signal_exit_price=$2, size=5 WHERE id=$3`,
+	_, err = db.ExecContext(ctx, `UPDATE finam_positions SET close_order_id=$1, signal_exit_price=$2, size=5 WHERE id=$3`,
 		"o-close-rec", exit, p.ID)
 	require.NoError(t, err)
 
@@ -65,30 +61,30 @@ func TestDB_Recovery_ReconcilesTradesPersist(t *testing.T) {
 	lo.addOrderFilled(p.ID, "o-open-rec", "BUY", 5)
 	lo.addOrderFilled(p.ID, "o-close-rec", "SELL", 5)
 
-	persistTradeFixtureIdentities(t, db, p, lo)
+	persistTradeFixtureIdentities(t, db, account, p, lo)
 
-	book := NewPositionBook("account-1", BindPositionStore("account-1", positions), lo, dbOrdersReader{}, testRisk(), nil, zap.NewNop())
-	book.SetTradeStore(BindTradesStore("account-1", trades))
+	book := NewPositionBook(account, BindPositionStore(account, positions), lo, dbOrdersReader{}, testRisk(), nil, zap.NewNop())
+	book.SetTradeStore(BindTradesStore(account, trades))
 
 	// Источник трейдов счёта (адаптер GetTrades + конвертация AccountTrade→TradeEvent в DI фазы 6 сделал бы
 	// то же самое): сделки входа и выхода по метке.
 	src := newFakeTradeSource()
 	src.trades = []*events.TradeEvent{
-		tradeEvent("rec-t1", "o-open-rec", robot.ID+":"+p.ID+":BUY", 100, 2, v1.Side_SIDE_BUY),
-		tradeEvent("rec-t2", "o-open-rec", robot.ID+":"+p.ID+":BUY", 101, 3, v1.Side_SIDE_BUY),
-		tradeEvent("rec-t3", "o-close-rec", robot.ID+":"+p.ID+":SELL", 200, 5, v1.Side_SIDE_SELL),
+		accountTradeEvent(account, "rec-t1", "o-open-rec", robot.ID+":"+p.ID+":BUY", 100, 2, v1.Side_SIDE_BUY),
+		accountTradeEvent(account, "rec-t2", "o-open-rec", robot.ID+":"+p.ID+":BUY", 101, 3, v1.Side_SIDE_BUY),
+		accountTradeEvent(account, "rec-t3", "o-close-rec", robot.ID+":"+p.ID+":SELL", 200, 5, v1.Side_SIDE_SELL),
 	}
 	book.SetTradesReader(src)
 
-	require.NoError(t, book.ReconcileFromTrades(ctx, "account-1"))
+	require.NoError(t, book.ReconcileFromTrades(ctx, account))
 
 	// Трейды персистнуты в finam_trades.
-	tr, err := trades.FindByPositionID(ctx, "account-1", p.ID)
+	tr, err := trades.FindByPositionID(ctx, account, p.ID)
 	require.NoError(t, err)
 	require.Len(t, tr, 3, "восстановленные сделки в трейд-ленте")
 
 	// Агрегаты пересчитаны в БД на догоне.
-	got, err := positions.GetPositionByID(ctx, "account-1", p.ID)
+	got, err := positions.GetPositionByID(ctx, account, p.ID)
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	require.NotNil(t, got.EntryFillPrice)
@@ -103,10 +99,13 @@ func TestDB_Recovery_ReconcilesTradesPersist(t *testing.T) {
 
 func TestDB_TradeCatchUpCoverageUsesPerOrderFills(t *testing.T) {
 	st, db := setupDBTestDB(t)
+	account := "position-test-" + uuid.NewString()
+	cleanupPositionAccount(t, db, account)
 	positions := store.NewPositionStore(db)
 	trades := store.NewTradeStore(db)
-	ctx := context.Background()
-	accountID := "t50-coverage-" + uuid.NewString()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	accountID := account
 	robot, err := st.Robots.CreateOrGetByName(ctx, accountID, &store.Robot{
 		Name: "db-coverage-" + uuid.NewString()[:8], StrategyType: "FuturesUniversalClassic",
 		Symbol: testSymbol, Status: store.RobotStatusRunning,
@@ -114,14 +113,6 @@ func TestDB_TradeCatchUpCoverageUsesPerOrderFills(t *testing.T) {
 	require.NoError(t, err)
 	run, err := st.Runs.AcquireRun(ctx, accountID, robot.ID, "", 0, nowUTC())
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		_, _ = db.Exec(`DELETE FROM finam_trades WHERE position_id IN (SELECT id FROM finam_positions WHERE robot_id=$1)`, robot.ID)
-		_, _ = db.Exec(`DELETE FROM finam_orders WHERE robot_id=$1`, robot.ID)
-		_, _ = db.Exec(`DELETE FROM position_events WHERE position_id IN (SELECT id FROM finam_positions WHERE robot_id=$1)`, robot.ID)
-		_, _ = db.Exec(`DELETE FROM finam_positions WHERE robot_id=$1`, robot.ID)
-		_, _ = db.Exec(`DELETE FROM robot_runs WHERE id=$1`, run.ID)
-		_ = st.Robots.Delete(ctx, accountID, robot.ID)
-	})
 
 	localOrders := newFakeLocalOrders()
 	book := NewPositionBook(accountID, BindPositionStore(accountID, positions), localOrders, dbOrdersReader{}, testRisk(), nil, zap.NewNop())
@@ -136,7 +127,7 @@ func TestDB_TradeCatchUpCoverageUsesPerOrderFills(t *testing.T) {
 			Exchange: "finam", OpenOrderID: &openID, Size: &plannedSize,
 		}
 		require.NoError(t, positions.CreatePosition(ctx, accountID, p))
-		_, err := db.Exec(`UPDATE finam_positions SET close_order_id=$1 WHERE id=$2`, closeID, p.ID)
+		_, err := db.ExecContext(ctx, `UPDATE finam_positions SET close_order_id=$1 WHERE id=$2`, closeID, p.ID)
 		require.NoError(t, err)
 		localOrders.addOrderFilled(p.ID, openID, "BUY", openFill)
 		localOrders.addOrderFilled(p.ID, closeID, "SELL", closeFill)
@@ -159,7 +150,7 @@ func TestDB_TradeCatchUpCoverageUsesPerOrderFills(t *testing.T) {
 				continue
 			}
 			tradeID := fmt.Sprintf("%s-%s-trade-%d", label, uuid.NewString(), i+1)
-			event := tradeEvent(tradeID, item.orderID, item.comment, 100, float64(item.size), item.side)
+			event := accountTradeEvent(account, tradeID, item.orderID, item.comment, 100, float64(item.size), item.side)
 			event.AccountID, event.Symbol = accountID, symbol
 			require.NoError(t, book.ApplyTrade(ctx, event))
 		}
