@@ -19,6 +19,7 @@ import (
 
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/raw_intake"
 	"github.com/victor-diditskiy/finam-downloader/internal/types"
 )
 
@@ -256,6 +257,16 @@ func (s *boundTradesStore) FindByPositionID(ctx context.Context, id string) ([]*
 // (фаза 6); nil на компоненте — восстановление не провязано (no-op).
 type tradesReader interface {
 	GetTrades(ctx context.Context, accountID string) ([]*events.TradeEvent, error)
+}
+
+// rawIntakeGateway — шлюз durable raw intake (t-53, phase-2 task-2.1/2.2; REQ-001/003, CON-002):
+// открывает provenance-проход источника (source_kind + generation_id per pass, REQ-017/019) и
+// сохраняет брокерские факты в raw ledger finam_raw_trades ДО атрибуции. Реализация —
+// *raw_intake.Gateway; nil до DI-провязки (task-4.2) — проход живёт по прежней семантике T-34
+// (CON-003: T-34 apply остаётся единственным владельцем robot effects; CON-006: T-50 predicate
+// не меняется).
+type rawIntakeGateway interface {
+	OpenPass(ctx context.Context, accountID string, sourceKind store.RawSourceKind) raw_intake.IntakeScope
 }
 
 // tradeRecoveryMetrics — наблюдаемость восстановления исполнений (t-34, task-5.1/AC-HAPPY.10, §7):

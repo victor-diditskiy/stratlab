@@ -24,6 +24,7 @@ import (
 
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/attribution"
 	"github.com/victor-diditskiy/finam-downloader/internal/types"
 )
 
@@ -95,6 +96,15 @@ func (b *PositionBook) applyTradeOutcomeClassified(ctx context.Context, ev *even
 	if ev.AccountID != b.accountID {
 		return false, false, &types.OwnerMismatchError{Entity: "trade event"}
 	}
+	if resolver := b.lateResolverOrNil(); resolver != nil && !attribution.IsGuardedApply(ctx, ev) {
+		guard, ok := resolver.(interface {
+			ApplyStored(context.Context, string, string) (bool, bool, error)
+		})
+		if !ok {
+			return false, false, errors.New("raw trade attribution guard unavailable")
+		}
+		return guard.ApplyStored(ctx, b.accountID, ev.TradeID)
+	}
 	trades, err := b.tradeStore()
 	if err != nil {
 		return false, false, errors.Wrap(err, "CRITICAL failed to apply trade (trade store unwired)")
@@ -104,6 +114,15 @@ func (b *PositionBook) applyTradeOutcomeClassified(ctx context.Context, ev *even
 	attributedPosition = p
 	if err != nil {
 		return false, false, err
+	}
+	if ev.RawNumbers != nil && (p != nil || att.identityID != uuid.Nil) {
+		price, quantity, conversionErr := ev.RawNumbers.LegacyValues()
+		if conversionErr != nil {
+			return false, false, conversionErr
+		}
+		copyEvent := *ev
+		copyEvent.Price, copyEvent.Size = price, quantity
+		ev = &copyEvent
 	}
 	orphanInserted := false
 	var unlockPosition func()

@@ -82,6 +82,14 @@ type PositionBook struct {
 	// tradesBroker — восстановление исполнений счёта (t-34, task-5.1/AC-HAPPY.9). nil до
 	// SetTradesReader (провязка в фазе 6): ReconcileFromTrades без источника — no-op (нефатально).
 	tradesBroker tradesReader
+	// rawIntake — durable raw intake фактов catch-up/replay прохода (t-53, phase-2 task-2.1/2.2):
+	// сохранение факта в raw ledger ДО атрибуции (REQ-001/003, CON-002) с provenance pass'а
+	// (REQ-017/019). nil до SetRawIntake (DI — task-4.2): прежняя семантика T-34 без intake.
+	rawIntake rawIntakeGateway
+	// lateResolver — late resolver unresolved raw-фактов (t-53, phase-3 task-3.2): best-effort
+	// проход по unresolved-фактам после catch-up, включая неполный проход (позднее evidence: новая позиция/identity
+	// появились после intake). nil до SetLateAttributionResolver (DI — task-4.2): не запускается.
+	lateResolver lateAttributionResolver
 	// tradeRecovery — наблюдаемость восстановления исполнений (AC-HAPPY.10). no-op по умолчанию.
 	tradeRecovery tradeRecoveryMetrics
 	// tradeRecoveryOnce — гарантия, что ReconcileFromTrades приходит ОДИН раз на старте/восстановлении.
@@ -176,6 +184,37 @@ func (b *PositionBook) SetTradesReader(reader tradesReader) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.tradesBroker = reader
+}
+
+// SetRawIntake подключает durable raw intake (t-53, phase-2 task-2.1/2.2): вызывается при DI-сборке
+// процесса (task-4.2). nil — no-op: catch-up/replay живут по прежней семантике T-34 (intake не
+// провязан; CON-003/CON-006 — robot effects и T-50 predicate не затронуты).
+func (b *PositionBook) SetRawIntake(gateway rawIntakeGateway) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.rawIntake = gateway
+}
+
+// rawIntakeOrNil возвращает подключённый шлюз raw intake; nil — intake не провязан.
+func (b *PositionBook) rawIntakeOrNil() rawIntakeGateway {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.rawIntake
+}
+
+// SetLateAttributionResolver подключает late resolver unresolved raw-фактов (t-53, phase-3 task-3.2):
+// вызывается при DI-сборке процесса (task-4.2). nil — no-op: catch-up не запускает resolver.
+func (b *PositionBook) SetLateAttributionResolver(resolver lateAttributionResolver) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.lateResolver = resolver
+}
+
+// lateResolverOrNil возвращает подключённый late resolver; nil — resolver не провязан.
+func (b *PositionBook) lateResolverOrNil() lateAttributionResolver {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.lateResolver
 }
 
 // SetTradeRecoveryMetrics подключает наблюдаемость восстановления исполнений (t-34, task-5.1).
