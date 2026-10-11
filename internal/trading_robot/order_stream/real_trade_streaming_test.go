@@ -5,11 +5,12 @@ package order_stream
 import (
 	"bytes"
 	"context"
+	"testing"
+	"time"
+
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
-	"testing"
-	"time"
 
 	v1 "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1"
 	"github.com/shopspring/decimal"
@@ -42,8 +43,12 @@ func TestConvertTrade_Full(t *testing.T) {
 	assert.Equal(t, "robot-1:pos-1:BUY", ev.Comment)
 	assert.Equal(t, "CRU6@RTSX", ev.Symbol)
 	assert.Equal(t, v1.Side_SIDE_BUY, ev.Side)
-	assert.Equal(t, 123.45, ev.Price, "цена — float64 (R4.1)")
-	assert.True(t, ev.Size.Equal(decimal.NewFromFloat(2.5)), "дробный размер сохранён без потери (§10)")
+	require.NotNil(t, ev.RawNumbers)
+	price, quantity, err := ev.RawNumbers.LegacyValues()
+	require.NoError(t, err)
+	assert.Equal(t, 123.45, price)
+	assert.Zero(t, ev.Price, "legacy conversion отложена до apply")
+	assert.True(t, quantity.Equal(decimal.NewFromFloat(2.5)), "дробный размер сохранён без потери (§10)")
 	assert.Equal(t, ts.UTC(), ev.TransactAt)
 }
 
@@ -69,8 +74,10 @@ func TestConvertTrade_FractionalSize(t *testing.T) {
 		TradeId: "tr-3", Price: &decimalpb.Decimal{Value: "0.00012345"}, Size: &decimalpb.Decimal{Value: "0.000005"},
 	})
 	require.NotNil(t, ev)
-	assert.Equal(t, 0.00012345, ev.Price)
-	assert.True(t, ev.Size.Equal(decimal.NewFromFloat(0.000005)), "очень малый дробный размер без потери")
+	price, quantity, err := ev.RawNumbers.LegacyValues()
+	require.NoError(t, err)
+	assert.Equal(t, 0.00012345, price)
+	assert.True(t, quantity.Equal(decimal.NewFromFloat(0.000005)), "очень малый дробный размер без потери")
 }
 
 func TestT63TradePayloadScope(t *testing.T) {

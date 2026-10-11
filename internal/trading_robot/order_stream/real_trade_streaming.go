@@ -16,7 +16,6 @@ import (
 
 	v1 "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1"
 	"github.com/Ruvad39/go-finam-grpc"
-	"github.com/shopspring/decimal"
 	"go.uber.org/zap"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
@@ -113,18 +112,12 @@ func convertTrade(accID string, t *v1.AccountTrade) *events.TradeEvent {
 	if ts := t.GetTimestamp(); ts != nil {
 		ev.TransactAt = ts.AsTime().UTC()
 	}
-	if t.GetPrice() != nil && t.GetPrice().GetValue() != "" {
-		if d, err := decimal.NewFromString(t.GetPrice().GetValue()); err == nil {
-			ev.Price, _ = d.Float64()
-		}
+	// Сохраняем исходные строки до прежней conversion; nil и пустая строка различаются.
+	ev.RawNumbers = &events.RawTradeNumbers{
+		Price:    events.RawTradeNumber{Present: t.GetPrice() != nil, Text: t.GetPrice().GetValue()},
+		Quantity: events.RawTradeNumber{Present: t.GetSize() != nil, Text: t.GetSize().GetValue()},
 	}
-	if t.GetSize() != nil && t.GetSize().GetValue() != "" {
-		if d, err := decimal.NewFromString(t.GetSize().GetValue()); err == nil {
-			ev.Size = d
-			return ev
-		}
-	}
-	ev.Size = decimal.Zero
+
 	return ev
 }
 

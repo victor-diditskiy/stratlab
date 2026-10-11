@@ -22,6 +22,7 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/brokerretry"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/raw_intake"
 )
 
 // Окно терпения восстановления исполнений: bounded-ретрай GetTrades ~4 попытки, base 300ms→×2, cap 8s
@@ -158,10 +159,39 @@ func (b *PositionBook) reconcileFromTradesOnce(ctx context.Context, accountID st
 	return b.reconcileFromTrades(ctx, accountID, reader, rec, true)
 }
 
-func (b *PositionBook) reconcileFromTrades(ctx context.Context, accountID string, reader tradesReader, rec tradeRecoveryMetrics, retry bool) error {
+// reconcileFromTrades — общий read/apply проход GetTrades (ReconcileFromTrades и
+// ReconcileFromTradesForCatchUp). t-53 (phase-2 task-2.1/2.2): каждый факт проходит durable raw
+// intake с provenance catch-up-прохода ДО apply (см. ниже); replay-проходы пойдут через те же
+// функции с source_kind=replay (точка входа — OpenPass(store.RawSourceKindReplay), полная
+// реализация replay-loop — не scope phase-2).
+func (b *PositionBook) reconcileFromTrades(ctx context.Context, accountID string, reader tradesReader, rec tradeRecoveryMetrics, retry bool) (reterr error) {
 	logger := b.logger
 	if logger == nil {
 		logger = zap.NewNop()
+	}
+
+	// t-53 (task-2.1/2.2): durable raw intake catch-up-прохода — факты сохраняются в raw ledger ДО
+	// атрибуции (REQ-001/003, CON-002); provenance pass'а (source_kind=catch-up, generation_id)
+	// выпускается coordinator'ом и фиксируется durable-реестром source passes (REQ-017/019): pass
+	// открыт ДО GetTrades, чтобы неудачный read тоже был наблюдаем как failed-проход (AC-EDGE-008).
+	// Отказ записи реестра — диагностическая деградация (CON-011): проход продолжается, durable
+	// intake не ослабляется. Nil-провязка (DI — task-4.2) — прежняя семантика T-34 без intake
+	// (CON-003/CON-006).
+	var intake raw_intake.IntakeScope
+	if gateway := b.rawIntakeOrNil(); gateway != nil {
+		intake = gateway.OpenPass(ctx, accountID, store.RawSourceKindCatchUp)
+	}
+	if intake != nil {
+		defer func() {
+			// Исход прохода — по итогу T-34 прохода: ordinary error/refusal → failed, успех →
+			// completed (REQ-019). Любой отказ intake сохраняет failed outcome. WithoutCancel — outcome
+			// фиксируется и при отмене ctx на shutdown (отказ записи — деградация, CON-011).
+			outcome := store.RawPassCompleted
+			if reterr != nil {
+				outcome = store.RawPassFailed
+			}
+			intake.Finish(context.WithoutCancel(ctx), outcome)
+		}()
 	}
 
 	// Ретрай GetTrades в bounded-окне (AC-HAPPY.10). Счётчик попыток — для метрики retried_total
@@ -186,7 +216,11 @@ func (b *PositionBook) reconcileFromTrades(ctx context.Context, accountID string
 	if retried := int(atomic.LoadInt32(&calls)) - 1; retried > 0 {
 		rec.TradeRecoveryRetried(retried)
 	}
-	if err != nil {
+	var partial *events.PartialTradeBatchError
+	if errors.As(err, &partial) {
+		trades = partial.Trades
+	}
+	if err != nil && partial == nil {
 		// AC-ERR.2: персистентный флап после bounded-ретрая — нефатальная деградация (ERROR, НЕ критическая
 		// остановка). Ошибка возвращается вызывающему для лога; live-обработка продолжается. Фиксируем
 		// failed-проход (trading_trade_recovery_errors_total, §7).
@@ -203,6 +237,10 @@ func (b *PositionBook) reconcileFromTrades(ctx context.Context, accountID string
 	// после рестарта» (trading_trade_recovery_replayed_total, §7).
 	applied := 0
 	var refusal error
+	if partial != nil {
+		refusal = partial
+	}
+	var applyStopped bool
 	for _, ev := range trades {
 		if ev == nil {
 			if refusal == nil {
@@ -211,10 +249,35 @@ func (b *PositionBook) reconcileFromTrades(ctx context.Context, accountID string
 			continue
 		}
 		if ev.AccountID == "" || ev.AccountID != b.accountID {
-			rec.TradeRecoveryFailed()
-			return &ReconciliationError{Stage: ReconciliationApply, Err: errors.Errorf("recovered trade account %q does not match book account %q", ev.AccountID, b.accountID)}
+			refusal = errors.Errorf("recovered trade account %q does not match book account %q", ev.AccountID, b.accountID)
+			continue
 		}
-		inserted, unattributed, aerr := b.applyTradeOutcomeClassified(ctx, ev)
+		// t-53 (task-2.1): durable intake факта ДО атрибуции (REQ-001/003, CON-002). Per-fact error
+		// isolation (REQ-006): отказ intake одного факта логируется в raw_intake (stage="raw_intake",
+		// REQ-016) и НЕ прерывает проход — следующие независимые facts получают отдельные попытки,
+		// а существующая семантика завершения T-34 apply по ordinary error не меняется (CON-006,
+		// граница с TRADES-REQ-007). Raw intake не создаёт robot-эффектов (CON-003): неатрибутированный
+		// факт по-прежнему не применяется к book и не доказывает fill coverage (AC-EDGE-004, T-50
+		// predicate сохранён). Совместимый повтор — идемпотентный no-op; content conflict —
+		// диагностируемый исход без паники (AC-EDGE-007/002).
+		if intake != nil {
+			if ierr := intake.Intake(ctx, accountID, ev); ierr != nil {
+				refusal = ierr
+				continue
+			}
+		}
+		if applyStopped {
+			continue
+		}
+		var inserted, unattributed bool
+		var aerr error
+		if guard, ok := b.lateResolverOrNil().(interface {
+			ApplyStored(context.Context, string, string) (bool, bool, error)
+		}); ok && intake != nil {
+			inserted, unattributed, aerr = guard.ApplyStored(ctx, accountID, ev.TradeID)
+		} else {
+			inserted, unattributed, aerr = b.applyTradeOutcomeClassified(ctx, ev)
+		}
 		if unattributed {
 			if refusal == nil {
 				refusal = errors.Errorf("recovered trade %q could not be attributed to a known position", ev.TradeID)
@@ -229,8 +292,9 @@ func (b *PositionBook) reconcileFromTrades(ctx context.Context, accountID string
 				logger.Warn("trade recovery identity refused", zap.String("account_id", accountID), zap.Error(aerr))
 				continue
 			}
-			rec.TradeRecoveryFailed()
-			return &ReconciliationError{Stage: ReconciliationApply, Err: aerr} // критический персист трейда (AC-ERR.1) / рассинхрон после сходимости (AC-ERR.6)
+			refusal = aerr
+			applyStopped = true
+			continue
 		}
 		if inserted {
 			applied++
@@ -239,10 +303,33 @@ func (b *PositionBook) reconcileFromTrades(ctx context.Context, accountID string
 	}
 	logger.Info("trade recovery applied", zap.String("account_id", accountID),
 		zap.Int("fetched", len(trades)), zap.Int("applied", applied))
+
+	// t-53 (phase-3 task-3.2): после успешного catch-up-прохода позиции/canonical order identity могли
+	// доехать ПОСЛЕ durable intake части фактов — запускаем late resolver по unresolved raw-фактам
+	// (best-effort, REQ-005/015). Ошибки логируются и проход не портят: исход T-34 прохода уже
+	// зафиксирован (per-fact error isolation внутри resolver'а — REQ-006), T-50 predicate не затронут.
+	// nil — resolver не провязан (DI — task-4.2).
+	if resolver := b.lateResolverOrNil(); resolver != nil {
+		summary := resolver.ResolvePending(ctx, accountID, lateAttributionPendingLimit)
+		if summary.Errors > 0 || summary.Conflicted > 0 || summary.ApplyFailed > 0 {
+			logger.Warn("late attribution resolver finished with diagnostics (best-effort, pass outcome unchanged)",
+				zap.String("stage", "late_resolver"), zap.String("account_id", accountID),
+				zap.Int("scanned", summary.Scanned), zap.Int("attributed", summary.Attributed),
+				zap.Int("apply_failed", summary.ApplyFailed), zap.Int("no_evidence", summary.NoEvidence),
+				zap.Int("conflicted", summary.Conflicted), zap.Int("already_resolved", summary.AlreadyResolved),
+				zap.Int("errors", summary.Errors))
+		} else if summary.Scanned > 0 {
+			logger.Info("late attribution resolver pass finished",
+				zap.String("stage", "late_resolver"), zap.String("account_id", accountID),
+				zap.Int("scanned", summary.Scanned), zap.Int("attributed", summary.Attributed),
+				zap.Int("no_evidence", summary.NoEvidence), zap.Int("already_resolved", summary.AlreadyResolved))
+		}
+	}
 	if refusal != nil {
 		rec.TradeRecoveryFailed()
 		return &ReconciliationError{Stage: ReconciliationApply, Err: refusal}
 	}
 	rec.TradeRecoveryFinished()
+
 	return nil
 }

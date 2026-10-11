@@ -20,7 +20,18 @@ import (
 // От обработчика не зависит (пакет events не знает про позиционную книгу): обработчик
 // (ApplyTrade) разбирает атрибуцию по связи order_id ↔ локальная finam_orders (приоритет, AC-HAPPY.3)
 // с фолбэком на метку Comment (AC-HAPPY.4) и классифицирует вход/выход по open/close_order_id.
+// TradeSourcePass фиксируется reader до очереди, чтобы reconnect не менял provenance.
+// GenerationID nil означает явно отсутствующий provenance legacy события.
+type TradeSourcePass struct {
+	AccountID    string
+	GenerationID *string
+}
+
 type TradeEvent struct {
+	SourcePass *TradeSourcePass // nil: legacy источник без capture перед очередью
+
+	RawNumbers *RawTradeNumbers // nil: legacy payload без доказательства исходной точности
+
 	AccountID  string          // счёт, к которому относится сделка (контекст подписки)
 	TradeID    string          // биржевой id сделки — глобально уникален (de-дуп трейд-ленты, AC-EDGE.12)
 	OrderID    string          // биржевой id заявки (связка с order-стримом/локальной finam_orders)
@@ -39,3 +50,12 @@ type TradeEvent struct {
 type AccountTradeSubscriber interface {
 	SendTrade(ctx context.Context, ev *TradeEvent)
 }
+
+// PartialTradeBatchError сохраняет принятые строки даже при ошибке в другой строке batch.
+type PartialTradeBatchError struct {
+	Trades []*TradeEvent
+	Cause  error
+}
+
+func (e *PartialTradeBatchError) Error() string { return "partial trade batch: " + e.Cause.Error() }
+func (e *PartialTradeBatchError) Unwrap() error { return e.Cause }
