@@ -1,0 +1,450 @@
+---
+checkpoint:
+  phase: phase-6
+  name: 'Correction FVER-003…013: recovery, identity and evidence'
+  plan_revision: 9
+  status: APPROVED
+  approval: 'Пользователь уточнил «это аналог» после команды «продолжай»; трактуется как approval checkpoint phase-6, 2026-10-03.'
+  summary: Approved phase-6 correction tasks are complete; all 97 AC validation mappings
+    and checkpoint store/component/race suites passed. FVER remain OPEN for independent
+    stage 06.
+  tasks:
+  - id: task-6.1
+    status: COMPLETE
+    artifacts:
+    - migrations/20261001000001_t63_account_identity.sql
+    - migrations/20261001000002_t63_broker_identity.sql
+    - internal/store/account_identity_migration_test.go
+    - docs/robot/account-identity-rollout.md
+    ac_coverage:
+    - AC-DATA-001
+    - AC-DATA-002
+    - AC-DATA-003
+    - AC-DATA-017
+    - AC-COMP-003
+    - AC-DOC-001
+    constraint_coverage:
+    - CON-DATA-001
+    - CON-DATA-002
+    - CON-DATA-004
+    - CON-DATA-006
+    - CON-DATA-007
+    - CON-DATA-008
+    - CON-COMP-001
+    - CON-DOC-001
+    - CON-TEST-001
+    - CON-TEST-003
+    changes:
+    - Миграционные guards обнаруживают противоречивых владельцев и сохраняют все доказательства
+      legacy-групп до любых writes.
+  - id: task-6.2
+    status: COMPLETE
+    artifacts:
+    - internal/store/account_scope.go
+    - internal/store/finam_trade.go
+    - internal/store/order_identity_store.go
+    - internal/store/order_identity_store_test.go
+    - internal/store/order_store.go
+    - internal/store/account_identity_integration_test.go
+    - docs/robot/store.md
+    ac_coverage:
+    - AC-CONC-003
+    - AC-CONC-004
+    - AC-CONC-005
+    - AC-CONC-006
+    - AC-CONC-007
+    - AC-CONC-008
+    - AC-CONC-010
+    - AC-DATA-004
+    - AC-DATA-008
+    - AC-DATA-009
+    - AC-DATA-012
+    - AC-DATA-013
+    - AC-DATA-014
+    - AC-REC-004
+    - AC-REC-005
+    - AC-ERR-007
+    - AC-ERR-014
+    constraint_coverage:
+    - CON-CONC-001
+    - CON-CONC-002
+    - CON-CONC-003
+    - CON-DATA-003
+    - CON-DATA-005
+    - CON-DATA-006
+    - CON-DATA-007
+    - CON-DATA-008
+    - CON-DATA-010
+    - CON-DATA-013
+    - CON-ERR-002
+    - CON-TEST-001
+    - CON-TEST-002
+    - CON-TEST-003
+    changes:
+    - Все order/evidence/trade writers используют однозначную подготовку транзакции;
+      сохранённый orphan replay не требует отсутствующих parents и не меняет факт.
+  - id: task-7.1
+    status: COMPLETE
+    artifacts:
+    - internal/store/position_store.go
+    - internal/store/position_store_closing_test.go
+    - internal/store/position_store_opening_test.go
+    - internal/store/robot_infra_store_test.go
+    - internal/trading_robot/bench/tradepath_bench_test.go
+    - internal/trading_robot/executor/executor.go
+    - internal/trading_robot/executor/executor_test.go
+    - internal/trading_robot/position/book_closing_test.go
+    - internal/trading_robot/position/db_integration_test.go
+    - internal/trading_robot/position/helpers_test.go
+    - internal/trading_robot/position/shared.go
+    - internal/trading_robot/position/trade_apply_db_test.go
+    - docs/robot/executor.md
+    ac_coverage:
+    - AC-HAPPY-003
+    - AC-DATA-006
+    - AC-DATA-009
+    - AC-DATA-015
+    - AC-REC-007
+    - AC-COMP-004
+    - AC-SEC-004
+    - AC-EDGE-007
+    - AC-ERR-003
+    constraint_coverage:
+    - CON-ARCH-002
+    - CON-OWN-001
+    - CON-DATA-005
+    - CON-DATA-009
+    - CON-DATA-010
+    - CON-SEC-002
+    - CON-TEST-001
+    - CON-TEST-002
+    - CON-CONC-002
+    - CON-ERR-002
+    - CON-ERR-003
+    changes:
+    - 'Завершить typed transitions и их fixtures с совместимым переходом FIX-014:
+      raw OrderId разрешается в persisted scoped OrderRef и делегируется typed transition
+      в той же transaction; callers task-6.4 компилируются до миграции.'
+    - Checkpoint phase-7 ранее одобрен пользователем.
+  - id: task-6.3
+    status: CANCELLED
+    artifacts: []
+    ac_coverage: []
+    constraint_coverage: []
+    changes:
+    - Tombstone; заменена task-7.1, evidence сохранено.
+  - id: task-6.4
+    status: COMPLETE
+    artifacts:
+    - internal/store/order_store.go
+    - internal/trading_robot/position/shared.go
+    - internal/trading_robot/position/helpers_test.go
+    - internal/trading_robot/position/db_integration_test.go
+    - internal/trading_robot/bench/tradepath_bench_test.go
+    - internal/store/order_identity_store.go
+    - internal/store/order_identity_store_test.go
+    - docs/robot/store.md
+    - internal/trading_robot/position/account_identity_test.go
+    - internal/trading_robot/position/book.go
+    - internal/trading_robot/position/book_reconciled_test.go
+    - internal/trading_robot/position/book_test.go
+    - internal/trading_robot/position/book_closing_test.go
+    - internal/trading_robot/position/facade_test.go
+    - internal/trading_robot/position/async_worker_integration_test.go
+    - internal/trading_robot/position/book_recovery_fallback_test.go
+    - internal/trading_robot/position/book_recovery.go
+    - internal/trading_robot/position/facade.go
+    - internal/trading_robot/position/facade_test.go
+    - internal/trading_robot/position/order_apply.go
+    - internal/trading_robot/position/order_apply_test.go
+    - internal/trading_robot/position/trade_apply.go
+    - internal/trading_robot/position/trade_apply_db_test.go
+    - internal/trading_robot/position/trade_apply_e2e_test.go
+    - internal/trading_robot/position/trade_apply_test.go
+    - internal/trading_robot/position/trade_recovery.go
+    - internal/trading_robot/position/trade_recovery_db_test.go
+    - internal/trading_robot/position/trade_recovery_test.go
+    - docs/robot/position-book.md
+    - docs/robot/position-facade.md
+    ac_coverage:
+    - AC-HAPPY-004
+    - AC-DATA-013
+    - AC-DATA-014
+    - AC-ERR-006
+    - AC-ERR-008
+    - AC-ERR-010
+    - AC-ERR-011
+    - AC-ERR-012
+    - AC-ERR-014
+    - AC-REC-002
+    - AC-REC-004
+    - AC-REC-007
+    - AC-REC-008
+    - AC-SEC-006
+    - AC-NFR-002
+    constraint_coverage:
+    - CON-ARCH-002
+    - CON-OWN-001
+    - CON-DATA-007
+    - CON-DATA-008
+    - CON-DATA-010
+    - CON-DATA-013
+    - CON-ERR-001
+    - CON-ERR-002
+    - CON-ERR-003
+    - CON-SEC-001
+    - CON-SEC-002
+    - CON-PERF-001
+    - CON-TEST-001
+    - CON-TEST-002
+    - CON-TEST-003
+    changes:
+    - Order/trade facts согласуются до effects; canonical refs/fills сохраняются при
+      restart, а unknown legacy удерживает только затронутую позицию.
+  - id: task-6.5
+    status: COMPLETE
+    artifacts:
+    - internal/trading_robot/robot_config_set.go
+    - internal/trading_robot/robot_config_set_test.go
+    - internal/di/container.go
+    - internal/di/factory.go
+    - internal/di/robot_process.go
+    - internal/di/robot_process_test.go
+    - internal/di/account_identity_integration_test.go
+    - cmd/trading_robot/main.go
+    - cmd/trading_robot/main_test.go
+    - docs/robot/architecture.md
+    ac_coverage:
+    - AC-HAPPY-002
+    - AC-EDGE-001
+    - AC-EDGE-002
+    - AC-ERR-001
+    - AC-ERR-002
+    - AC-ERR-003
+    - AC-ERR-004
+    - AC-ERR-013
+    - AC-CONF-001
+    - AC-CONF-002
+    - AC-CONF-003
+    - AC-CONF-004
+    - AC-CONF-005
+    - AC-OBS-004
+    - AC-SEC-001
+    - AC-SEC-002
+    - AC-SEC-007
+    - AC-COMP-005
+    constraint_coverage:
+    - CON-CONF-001
+    - CON-CONF-002
+    - CON-LIFE-001
+    - CON-LIFE-002
+    - CON-OBS-002
+    - CON-ERR-001
+    - CON-SEC-001
+    - CON-SEC-002
+    - CON-TEST-002
+    changes:
+    - Реальный loader различает enumeration error и пустой/отфильтрованный набор;
+      bootstrap публикует immutable diagnostics до решения о старте.
+  ac_coverage:
+  - AC-COMP-001
+  - AC-COMP-002
+  - AC-COMP-003
+  - AC-COMP-004
+  - AC-COMP-005
+  - AC-CONC-001
+  - AC-CONC-002
+  - AC-CONC-003
+  - AC-CONC-004
+  - AC-CONC-005
+  - AC-CONC-006
+  - AC-CONC-007
+  - AC-CONC-008
+  - AC-CONC-009
+  - AC-CONC-010
+  - AC-CONF-001
+  - AC-CONF-002
+  - AC-CONF-003
+  - AC-CONF-004
+  - AC-CONF-005
+  - AC-CONF-006
+  - AC-DATA-001
+  - AC-DATA-002
+  - AC-DATA-003
+  - AC-DATA-004
+  - AC-DATA-005
+  - AC-DATA-006
+  - AC-DATA-007
+  - AC-DATA-008
+  - AC-DATA-009
+  - AC-DATA-010
+  - AC-DATA-011
+  - AC-DATA-012
+  - AC-DATA-013
+  - AC-DATA-014
+  - AC-DATA-015
+  - AC-DATA-016
+  - AC-DATA-017
+  - AC-DOC-001
+  - AC-DOC-002
+  - AC-DOC-003
+  - AC-DOC-004
+  - AC-EDGE-001
+  - AC-EDGE-002
+  - AC-EDGE-003
+  - AC-EDGE-005
+  - AC-EDGE-006
+  - AC-EDGE-007
+  - AC-EDGE-008
+  - AC-EDGE-009
+  - AC-ERR-001
+  - AC-ERR-002
+  - AC-ERR-003
+  - AC-ERR-004
+  - AC-ERR-005
+  - AC-ERR-006
+  - AC-ERR-007
+  - AC-ERR-008
+  - AC-ERR-009
+  - AC-ERR-010
+  - AC-ERR-011
+  - AC-ERR-012
+  - AC-ERR-013
+  - AC-ERR-014
+  - AC-ERR-015
+  - AC-HAPPY-001
+  - AC-HAPPY-002
+  - AC-HAPPY-003
+  - AC-HAPPY-004
+  - AC-HAPPY-005
+  - AC-NFR-001
+  - AC-NFR-002
+  - AC-OBS-001
+  - AC-OBS-002
+  - AC-OBS-003
+  - AC-OBS-004
+  - AC-OBS-005
+  - AC-REC-002
+  - AC-REC-003
+  - AC-REC-004
+  - AC-REC-005
+  - AC-REC-006
+  - AC-REC-007
+  - AC-REC-008
+  - AC-SEC-001
+  - AC-SEC-002
+  - AC-SEC-003
+  - AC-SEC-004
+  - AC-SEC-005
+  - AC-SEC-006
+  - AC-SEC-007
+  - AC-STATE-001
+  - AC-STATE-002
+  - AC-STATE-003
+  - AC-STATE-004
+  - AC-STATE-005
+  - AC-STATE-006
+  constraint_coverage:
+  - CON-ARCH-002
+  - CON-CONC-001
+  - CON-CONC-002
+  - CON-CONC-003
+  - CON-DATA-003
+  - CON-DATA-004
+  - CON-DATA-006
+  - CON-DATA-007
+  - CON-DATA-008
+  - CON-DATA-010
+  - CON-DATA-013
+  - CON-ERR-001
+  - CON-ERR-002
+  - CON-ERR-003
+  - CON-TEST-001
+  - CON-TEST-002
+  - CON-TEST-003
+  validation:
+  - id: VAL-6.5-001-attempt-1
+    command_or_inspection: go test -count=1 ./internal/di -run ^TestTask65RegressionSuite$
+    result: FAIL
+    evidence: 'Первая попытка новой assembly fixture остановилась на предусмотренном
+      RobotProcess.Start precondition: StopCancel не был назначен до Start; production
+      artifacts не менялись по результатам этого FAIL.'
+  - id: VAL-6.5-001
+    command_or_inspection: go test -count=1 ./internal/di -run ^TestTask65RegressionSuite$
+    result: PASS
+    evidence: Свежая автоматически удалённая *_test DB; store и DI/cmd TestT63 PASS
+      без SKIP. Две BuildRobotProcessWithDependencies assemblies, scoped rows/metrics,
+      настоящие trade/account readiness callbacks, order-loss GetOrders reconciliation
+      и staged order/trade/account startup failure cleanup прошли.
+  - id: VAL-6.5-002
+    command_or_inspection: go test -run ^$ ./internal/di ./cmd/trading_robot ./internal/trading_robot
+    result: PASS
+    evidence: Все три package compile-only завершились ok; GOCACHE изолирован в /tmp.
+  - id: VAL-6.5-003
+    command_or_inspection: Разобрать 10 config/robot YAML и статически проверить snapshot
+      diagnostics/redaction order
+    result: PASS
+    evidence: Ruby YAML parser разобрал 10 конфигураций; каждая имеет строковые account_id/name.
+      Loader/diagnostics, immutable copy, bounded fields и публикация до empty return
+      покрыты targeted T63 tests и инспекцией.
+  - id: CP-phase-6-ac-coverage
+    command_or_inspection: Static reconcile plan coverage.acceptance_criteria, phase-6
+      checkpoint AC inventory, task validation definitions и 50 correction artifact
+      owners
+    result: PASS
+    evidence: 97 уникальных AC совпали с 97 phase checkpoint AC; все AC имеют ссылки
+      на существующие validations, 37 уникальных definitions не имеют dangling IDs
+      и содержат command/inspection plus expected oracle; correction surface = 50
+      existing modify artifacts.
+  - id: CP-phase-6-store
+    command_or_inspection: go test -count=1 ./internal/store -run ^TestT63
+    result: PASS
+    evidence: internal/store завершился ok за 24.959s; тестовая DB проходит internal/testdb.URL(t)
+      guard.
+  - id: CP-phase-6-components
+    command_or_inspection: go test -count=1 ./internal/trading_robot ./internal/trading_robot/supervisor
+      ./internal/trading_robot/position ./internal/trading_robot/executor ./internal/di
+      ./internal/monitoring -run ^TestT63
+    result: PASS
+    evidence: Все шесть package завершились ok; offline fakes, новые task-6.5 production
+      assembly/callback/failure cases и отсутствие SKIP.
+  - id: CP-phase-6-concurrency
+    command_or_inspection: go test -race -count=1 ./internal/store -run ^TestT63_AC_CONC_
+    result: PASS
+    evidence: internal/store завершился ok под race detector за 1.898s; все выбранные
+      AC-CONC subtests прошли.
+  - id: CP-phase-6-artifacts
+    command_or_inspection: Artifact path/existence, gofmt -d, trailing whitespace,
+      diff-check; проверить input lineage
+    result: PASS
+    evidence: Все 50 modify artifacts существуют; gofmt -d и task-path whitespace
+      inspection чисты; git diff --check чист; REQ/AC/CON/verification SHA256 начинаются
+      51ae7676/2f44722c/3368b7d2/ed465559, совпадают с plan r9 lineage 3/3/8/7.
+  criteria:
+  - criterion: Active phase dependencies complete/approved; task-6.3 retained as cancelled
+      tombstone and task-7.1 replacement is complete under approved phase-7 checkpoint.
+    result: PASS
+    evidence: Tasks 6.1/6.2/6.4/6.5 and 7.1 complete; phase-7 checkpoint was approved;
+      task-6.3 remains CANCELLED.
+  - criterion: Each of 97 active AC has a concrete mapped validation and observed
+      expected oracle, with no required SKIP/NOT_RUN.
+    result: PASS
+    evidence: Exact 97-item AC set reconciliation and validation references passed;
+      CP store/components/concurrency suites and completed task evidence passed without
+      SKIP.
+  - criterion: Approved source finding closure checks FVER-003…013 are implemented;
+      independent FVER status remains open for new stage-06 review.
+    result: PASS
+    evidence: Phase tasks 6.1/6.2/6.4/6.5 plus replacement 7.1 completed their assigned
+      correction validations; FVER remain OPEN pending independent stage 06, as required.
+  - criterion: Migration/runtime checks are isolated to *_test schemas; no production
+      migration, deployment, or live broker was used.
+    result: PASS
+    evidence: DB-backed runs used guarded testdb.URL(t) and disposable *_test database;
+      only fake feeds were started.
+  deviations: []
+  blockers: []
+  skills_notes:
+  - core/code-style, core/testing, domain/robot-supervisor were loaded for task-6.5;
+    no external skills added.
+  next_phase: FINAL / independent stage 06

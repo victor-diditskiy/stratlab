@@ -1,0 +1,58 @@
+checkpoint:
+  phase: "phase-3"
+  name: "Typed broker identity, replay и D3 isolation"
+  plan_revision: 1
+  status: "APPROVED"
+  approval: "APPROVED: пользовательская команда «продолжай» (2026-10-02)"
+  summary: "Typed O/E identity переживает early evidence, materialization и restart; unknown legacy отказывает до эффекта, trade replay применяется один раз, две offline assemblies изолированы."
+  tasks:
+    - id: "task-3.1"
+      status: "COMPLETE"
+      artifacts: ["migrations/20261001000002_t63_broker_identity.sql", "internal/store/order_identity_store.go", "internal/store/order_store.go", "internal/trading_robot/executor/executor.go", "internal/trading_robot/position/account_identity_test.go"]
+      ac_coverage: ["AC-DATA-004", "AC-DATA-008", "AC-DATA-009", "AC-DATA-010", "AC-DATA-012", "AC-DATA-015", "AC-EDGE-005", "AC-EDGE-007", "AC-EDGE-009", "AC-ERR-014", "AC-ERR-015", "AC-REC-002", "AC-REC-004", "AC-REC-007", "AC-REC-008"]
+      constraint_coverage: ["CON-ARCH-002", "CON-DATA-010", "CON-DATA-013", "CON-CONC-002", "CON-ERR-003"]
+      changes: ["Раздельные typed O/E aliases и canonical UUID", "source history и immutable unresolved legacy", "CAS materialization, KnownOrder и OrderRef во всех effect boundaries"]
+    - id: "task-3.2"
+      status: "COMPLETE"
+      artifacts: ["internal/store/finam_trade.go", "internal/trading_robot/position/trade_apply.go", "internal/store/order_identity_store_test.go"]
+      ac_coverage: ["AC-DATA-013", "AC-DATA-014", "AC-CONC-007", "AC-CONC-008", "AC-ERR-010", "AC-COMP-004"]
+      constraint_coverage: ["CON-DATA-008", "CON-CONC-002", "CON-ERR-001", "CON-ERR-002"]
+      changes: ["Inserted/compatible/legacy outcomes", "Content conflict без overwrite/retry", "Decimal-equivalent replay и single apply"]
+    - id: "task-3.3"
+      status: "COMPLETE"
+      artifacts: ["internal/di/account_identity_integration_test.go", "internal/trading_robot/position/db_integration_test.go", "internal/trading_robot/executor/executor_test.go"]
+      ac_coverage: ["AC-COMP-005", "AC-ERR-009", "AC-ERR-011", "AC-ERR-012", "AC-NFR-001"]
+      constraint_coverage: ["CON-CONC-003", "CON-TEST-001", "CON-TEST-002", "CON-SCOPE-001"]
+      changes: ["Две scoped offline assemblies на общей test DB", "Post-RPC Critical/cancel effects", "Независимый RPC без account-wide serialization"]
+  validation:
+    - id: "CP-phase-3-trace"
+      command_or_inspection: "Сверены обязательные task validations, AC/CON coverage и union artifacts phase-3"
+      result: "PASS"
+      evidence: "Все task-3.1/3.2/3.3 validations имеют PASS; mandatory SKIP/NOT_RUN отсутствуют; сохранены две исправленные первые попытки."
+    - id: "CP-phase-3-compile"
+      command_or_inspection: "go test -run '^$' ./internal/types ./internal/store ./internal/events ./internal/trading_robot/... ./internal/di ./internal/monitoring ./cmd/trading_robot ./cmd/strategy_comparison_tests/filtered_trend_v1 ./internal/trading_system/strategies/filtered_trend_v1 ./cmd/trading_robot_deprecated"
+      result: "PASS"
+      evidence: "Все перечисленные packages/tests компилируются; no-test-files только у ожидаемых packages."
+    - id: "CP-phase-3-isolation"
+      command_or_inspection: "go test -count=1 -v ./internal/di -run '^TestT63_AC_COMP_005_Offline$'"
+      result: "PASS"
+      evidence: "Два account сохраняют одинаковые local names и broker O/E/trade IDs как раздельные identities/orders/trades в общей *_test БД."
+  criteria:
+    - criterion: "Все задачи фазы COMPLETE с PASS обязательной validation"
+      result: "PASS"
+      evidence: "task-3.1, task-3.2 и task-3.3 COMPLETE; exact, regression, build, short и race команды прошли."
+    - criterion: "Diff фазы совпадает с union task artifacts и сохраняет user baseline"
+      result: "PASS"
+      evidence: "Изменения phase-3 находятся в перечисленных production/test/migration artifacts; unrelated dirty baseline не откатывался; whitespace clean."
+    - criterion: "Typed identity/replay/recovery, unknown refusal и две assemblies доказаны"
+      result: "PASS"
+      evidence: "E-only не становится O; early→materialized сохраняет UUID; unknown guard блокирует effect; replay single-apply; offline isolation PASS."
+    - criterion: "Checkpoint не разрешает промежуточный production deployment"
+      result: "PASS"
+      evidence: "D1/D3 проверены только в выделенной *_test БД; live broker и production DB не запускались."
+  deviations:
+    - "VAL-3.1-039 первая попытка: bench fake не реализовал новый executor contract; исправлено в разрешённом artifact."
+    - "VAL-3.3-006 первая попытка: DB fixture наблюдала opening раньше завершения async materialization; assertion переведён на bounded observable DB wait."
+  blockers: []
+  skills_notes: []
+  next_phase: "phase-4"

@@ -1,0 +1,109 @@
+---
+checkpoint:
+  phase: phase-10
+  name: Canonical trade replay, FIX-018
+  plan_revision: 13
+  status: APPROVED
+  approval_basis: full_plan_execution
+  approved_plan_revision: 13
+  approval_evidence: Пользователь «одобряю» после T63-PLAN-R13, 2026-10-04; journal
+    §39.
+  summary: Canonical-only/alias replay no-op, negative/legacy/unknown и transaction/concurrency
+    regression PASS.
+  tasks:
+  - id: task-10.1
+    status: COMPLETE
+    artifacts:
+    - internal/store/finam_trade.go
+    - internal/store/order_identity_store_test.go
+    - internal/trading_robot/position/account_identity_test.go
+    - docs/robot/store.md
+    ac_coverage:
+    - AC-DATA-013
+    - AC-DATA-014
+    - AC-REC-004
+    - AC-REC-005
+    - AC-REC-006
+    - AC-ERR-014
+    constraint_coverage:
+    - CON-DATA-003
+    - CON-DATA-008
+    - CON-DATA-013
+    - CON-CONC-002
+    - CON-CONC-003
+    - CON-SEC-001
+    - CON-TEST-001
+    - CON-TEST-002
+    - CON-DOC-001
+    changes:
+    - Обычный replay сравнивает canonical reference; source-exact legacy raw equality
+      сохраняется.
+    - Единый outcome checker в обеих arbitration branches; no-enrichment/WithTx/lock
+      order прежние.
+    - Store matrix, real live/recovery fresh/existing effects и docs.
+  validation:
+  - id: VAL-10.1-001
+    command_or_inspection: Сверить 3/3/9/8 и hashes; сохранить baseline четырёх artifacts.
+      Прочитать source FAIL /tmp/t63-task94-canonical-blocker.log и сопоставить с
+      неизменённым reproducer; инвентаризировать обе replay branches и callers до
+      production edits.
+    result: PASS
+    evidence: Baseline и source FAIL сохранены, четыре owned paths и guards inspected.
+  - id: VAL-10.1-002
+    command_or_inspection: go test -json -count=1 ./internal/store -run '^TestT63R13CanonicalReplay$'
+    result: PASS
+    evidence: Store 12 обязательных cases + 7 changed-content variants Run+Pass; /tmp/t63-task101-store.log.
+  - id: VAL-10.1-003
+    command_or_inspection: go test -v -count=1 ./internal/store -run '^TestCorrectionR11Suite$/^(AC-DATA-013|AC-DATA-014|AC-REC-004|AC-REC-005|AC-REC-006|AC-ERR-014)$'
+    result: PASS
+    evidence: Шесть assigned AC dispatcher PASS; /tmp/t63-task101-component-retry.log.
+      Initial sandbox cache FAIL сохранён. Последующее fresh-book усиление DATA014
+      проверено финальной regression.
+  - id: VAL-10.1-004
+    command_or_inspection: go test -race -json -count=1 ./internal/store -run '^TestT63R13CanonicalReplay$'
+    result: PASS
+    evidence: Все Store cases Run+Pass, no race; /tmp/t63-task101-race.log.
+  - id: VAL-10.1-005
+    command_or_inspection: go test -v -count=1 ./internal/store -run '^TestSourceMarkerRegressionSuite$'
+    result: PASS
+    evidence: Store ^TestT63 и полные position/executor PASS, zero SKIP; /tmp/t63-task101-regression.log,
+      45.54s. После проверки код/тесты не менялись.
+  - id: VAL-10.1-006
+    command_or_inspection: Сверить task diff с pre-execution baseline; проверить docs
+      и no-enrichment/lock graph; gofmt -l internal/store/finam_trade.go internal/store/order_identity_store_test.go
+      internal/trading_robot/position/account_identity_test.go; git diff --check --
+      internal/store/finam_trade.go internal/store/order_identity_store_test.go internal/trading_robot/position/account_identity_test.go
+      docs/robot/store.md
+    result: PASS
+    evidence: Четыре paths /tmp/t63-task101-final.diff; normative hashes прежние;
+      gofmt/diff-check PASS; общий checker двух replay reads, raw-exact legacy исключение
+      сохранено.
+  - id: CP-phase-10-evidence
+    command_or_inspection: Ledger, artifacts, lineage и required cases review
+    result: PASS
+    evidence: Все шесть validations PASS; история и scope сохранены, mandatory SKIP
+      нет.
+  criteria:
+  - criterion: task-10.1 COMPLETE со всеми шестью validations PASS и exact case evidence.
+    result: PASS
+    evidence: Ledger выше; code/tests после regression неизменны; scope diff и hashes
+      checked.
+  - criterion: Diff фазы ограничен четырьмя paths; prior/user changes сохранены; inputs
+      3/3/9/8 не менялись.
+    result: PASS
+    evidence: Ledger выше; code/tests после regression неизменны; scope diff и hashes
+      checked.
+  - criterion: Canonical replay проходит, negative/legacy/unknown regression PASS,
+      новый механизм вне C не добавлен.
+    result: PASS
+    evidence: Ledger выше; code/tests после regression неизменны; scope diff и hashes
+      checked.
+  - criterion: Checkpoint APPROVED по full-plan r13; FIX-018 IMPLEMENTED, не VERIFIED;
+      FVER r4 untouched.
+    result: PASS
+    evidence: Ledger выше; code/tests после regression неизменны; scope diff и hashes
+      checked.
+  deviations: []
+  blockers: []
+  skills_notes: []
+  next_phase: phase-9/task-9.4

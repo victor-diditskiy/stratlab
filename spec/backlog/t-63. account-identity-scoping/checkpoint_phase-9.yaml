@@ -1,0 +1,72 @@
+checkpoint:
+  phase: phase-9
+  name: Residual account-scope acceptance and runtime regression
+  plan_revision: 14
+  status: APPROVED
+  approval_basis: full_plan_execution
+  approved_plan_revision: 13
+  approval_evidence: >-
+    Полный T63-PLAN-R13 одобрен пользователем; correction revision 14 утверждён как
+    продолжение FIX-019/020. Task flow автоматически принимает checkpoint после
+    прохождения phase validations без отдельного approval.
+  summary: >-
+    Tasks 9.1–9.7 COMPLETE. Evidence задач и phase ledger подтверждают повторные
+    account-scope, persistence, concurrency, recovery, lifecycle и documentation
+    validations. Это завершение implementation phase; независимые findings FVER
+    и общий verdict t-63 остаются предметом этапа 06.
+  tasks:
+    - id: task-9.1
+      status: COMPLETE
+      evidence: status.md (EVD-R14-007, EVD-R14-011)
+    - id: task-9.2
+      status: COMPLETE
+      evidence: status.md (EVD-R14-007, EVD-R14-011)
+    - id: task-9.3
+      status: COMPLETE
+      evidence: status.md (EVD-R14-007, EVD-R14-011)
+    - id: task-9.4
+      status: COMPLETE
+      evidence: status.md (EVD-R14-007, EVD-R14-011)
+    - id: task-9.5
+      status: COMPLETE
+      evidence: status.md (EVD-R14-008, EVD-R14-011)
+    - id: task-9.6
+      status: COMPLETE
+      evidence: status.md (EVD-R14-009, EVD-R14-011)
+    - id: task-9.7
+      status: COMPLETE
+      evidence: status.md (EVD-R14-010, EVD-R14-011)
+  phase_validation:
+    - id: CP-phase-9-regression-ledger
+      result: PASS
+      evidence: status.md (EVD-R14-011)
+      summary: >-
+        Coverage ledger: 97/97 active AC uniquely mapped; 76 supplementary validations
+        and 21 regression controls retain their original oracle; 45/45 phase artifacts
+        exist. Recorded final outcome evidence is 75/75 automated AC subtests with
+        zero SKIP/FAIL plus static AC-DOC-003 evidence.
+    - id: CP-phase-9-r12-invalidation
+      result: PASS
+      evidence: status.md (EVD-R14-011)
+      summary: >-
+        VAL-9.3-005/006 and final phase dispatcher/race evidence are present; reset,
+        refusal and inventory cases were rerun without SKIP.
+  criteria:
+    - criterion: Tasks 9.1–9.7 and all assigned validations are complete.
+      result: PASS
+      evidence: status.md#EVD-R14-007; status.md#EVD-R14-008; status.md#EVD-R14-009; status.md#EVD-R14-010
+    - criterion: Active AC coverage and regression ledger are complete with no duplicate or missing IDs.
+      result: PASS
+      evidence: status.md (EVD-R14-011)
+    - criterion: Phase artifacts and scoped regression evidence are accounted for; no required case is represented by SKIP/NOT_RUN.
+      result: PASS
+      evidence: status.md#EVD-R14-011
+    - criterion: Independent final-verification findings remain open until stage 06; this checkpoint does not mark them VERIFIED.
+      result: PASS
+      evidence: final-verification.md revision 4; fixes-and-updates.md §§45–46
+  deviations: []
+  blockers: []
+  skills_notes: []
+  next_step: >-
+    Stage 06 in a new independent reviewer session. Reassess current implementation and
+    evidence against the open FVER findings; only that evidence may close COR-FIX-019.

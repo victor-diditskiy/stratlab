@@ -1,0 +1,154 @@
+---
+checkpoint:
+  phase: phase-7
+  name: Совместимый переход FIX-014 и замена task-6.3
+  plan_revision: 4
+  status: APPROVED
+  summary: Typed position transitions и guarded compatibility adapter FIX-014 реализованы;
+    persisted fixture FIX-015 включён самостоятельной минорной корректировкой. Phase-7
+    готова к approval до возобновления task-6.4.
+  tasks:
+  - id: task-7.1
+    status: COMPLETE
+    artifacts:
+    - internal/store/position_store.go
+    - internal/store/position_store_closing_test.go
+    - internal/store/position_store_opening_test.go
+    - internal/store/robot_infra_store_test.go
+    - internal/trading_robot/bench/tradepath_bench_test.go
+    - internal/trading_robot/executor/executor.go
+    - internal/trading_robot/executor/executor_test.go
+    - internal/trading_robot/position/book_closing_test.go
+    - internal/trading_robot/position/db_integration_test.go
+    - internal/trading_robot/position/helpers_test.go
+    - internal/trading_robot/position/shared.go
+    - internal/trading_robot/position/trade_apply_db_test.go
+    - docs/robot/executor.md
+    ac_coverage:
+    - AC-HAPPY-003
+    - AC-DATA-006
+    - AC-DATA-009
+    - AC-DATA-015
+    - AC-REC-007
+    - AC-COMP-004
+    - AC-SEC-004
+    - AC-EDGE-007
+    - AC-ERR-003
+    constraint_coverage:
+    - CON-ARCH-002
+    - CON-OWN-001
+    - CON-DATA-005
+    - CON-DATA-009
+    - CON-DATA-010
+    - CON-SEC-002
+    - CON-TEST-001
+    - CON-TEST-002
+    - CON-CONC-002
+    - CON-ERR-002
+    - CON-ERR-003
+    changes:
+    - Сохранённые account/robot/position/parents проверяются до status no-op; транзакционно
+      сохраняются refs и audit, RevertClosing очищает обе close ссылки.
+    - Строковый adapter трактует только O, делает lookup и typed delegation в одной
+      transaction; missing/ambiguous/unresolved/foreign refusal без materialization.
+    - Обязательные typed consumer interfaces, bound adapters и test/benchmark implementers
+      синхронизированы.
+    - Executor проверяет сохранённый ref и неполный post-RPC response; Critical не
+      становится повторным Place.
+    - Direct transition fixtures используют persisted refs; FIX015 сохраняет прежний
+      финансовый oracle.
+  validation:
+  - id: VAL-7.1-001
+    command_or_inspection: go test -count=1 ./internal/store -run "^TestT63_AC_(DATA_006|DATA_009|DATA_015|SEC_004)_Store$"
+    result: PASS
+    evidence: 'PASS: 4/4 именованных AC store-теста реально выполнены: DATA_006/009/015,
+      SEC_004. DATA015 доказывает E-only UUID, SQL NULL raw O и четыре audit transitions.
+      Лог /tmp/t63-phase7-val001.log; команда с -v для evidence запуска.'
+  - id: VAL-7.1-002
+    command_or_inspection: go test -run "^$" ./internal/store ./internal/trading_robot/position
+      ./internal/trading_robot/executor ./internal/trading_robot/bench
+    result: PASS
+    evidence: 'PASS: все четыре packages компилируются с обязательными typed interfaces;
+      no tests to run ожидается только для этой compile-only проверки. /tmp/t63-phase7-val002.log.'
+  - id: VAL-7.1-003
+    command_or_inspection: Инвентаризировать MarkOpening/MarkOpen/MarkClosing/SetCloseOrderID/ClosePosition
+      callers и OrderRef fixture ownership.
+    result: PASS
+    evidence: 'PASS: полный inventory callers/implementers /tmp/t63-phase7-callers.txt
+      и inspection /tmp/t63-phase7-val003.log. Raw production callers book/recovery/order_apply
+      идут только через guarded adapter. Direct успешные DB fixtures используют persisted
+      refs; все implementers имеют typed methods. PnL/price/audit assertions сохранены.'
+  - id: VAL-7.1-004
+    command_or_inspection: go test -v -count=1 ./internal/store -run "^TestT63_FIX014_(Opening|Closing|OwnerBeforeNoop|Rollback)$"
+    result: PASS
+    evidence: 'PASS: 4/4 обязательных теста, 96 tests/subcases без SKIP. Пять raw
+      entrypoints: positive O и отказ missing/E-only/foreign-account/foreign-robot/foreign-position/unresolved/ambiguous,
+      включая уже достигнутый статус. Проверены UUID/O/audit, отсутствие identity/alias
+      effects, nil draft→opening, очистка обеих close refs и rollback внешнего WithTx.
+      TEMP read-model negatives дополнительно сравнивают состояние внутри caller transaction
+      до rollback. /tmp/t63-phase7-val004.log.'
+  - id: VAL-7.1-005
+    command_or_inspection: go test -v -count=1 ./internal/trading_robot/executor ./internal/trading_robot/position
+    result: PASS
+    evidence: 'PASS: 190 top-level tests (206 tests/subcases) executor/position без
+      SKIP. TestT63Phase7ExecutorBoundary проверяет Place и PlaceRetry: scope/legacy
+      дают ноль RPC, persistence cancellation/отсутствующие IDs/nil order после RPC
+      дают Critical с одним RPC; повтор Place подавлен. TestDB_ApplyTrade_EntryBeforeOpenOrderID
+      сохраняет early entry/late exit, persisted close owner, entry=100, exit=200,
+      profit=500. /tmp/t63-phase7-val005.log.'
+  - id: VAL-7.1-006
+    command_or_inspection: git diff --check -- internal/store/position_store.go internal/store/position_store_closing_test.go
+      internal/store/position_store_opening_test.go internal/store/robot_infra_store_test.go
+      internal/trading_robot/bench/tradepath_bench_test.go internal/trading_robot/executor/executor.go
+      internal/trading_robot/executor/executor_test.go internal/trading_robot/position/book_closing_test.go
+      internal/trading_robot/position/db_integration_test.go internal/trading_robot/position/helpers_test.go
+      internal/trading_robot/position/shared.go internal/trading_robot/position/trade_apply_db_test.go
+      docs/robot/executor.md
+    result: PASS
+    evidence: 'PASS: git diff --check по 13 artifacts, gofmt -l пуст. Session diff
+      /tmp/t63-phase7.diff сравнивается с /tmp/t63-phase7-baseline.json; исходный
+      dirty WIP сохранён. Дополнительных production paths нет. /tmp/t63-phase7-val006.log.'
+  - id: REGRESSION-phase-7
+    command_or_inspection: GOCACHE=/tmp/t63-go-cache go test -v -count=1 ./internal/store
+      -run '^(TestPositionStore_|TestT63TypedTransitionOwners)'
+    result: PASS
+    evidence: 22 top-level tests без SKIP. Typed foreign position/alias guards, допустимый
+      поздний close run, исходные lifecycle/price/PnL/audit assertions. /tmp/t63-phase7-regression.log.
+  - id: CP-phase-7-evidence
+    command_or_inspection: Сверить все VAL-7.1-001…006 logs и фактические subcases
+      с constraints r8/CON-TEST-002; сопоставить diff с artifact union.
+    result: PASS
+    evidence: Проверены actual PASS names и все 35 OwnerBeforeNoop negative combinations;
+      нет mandatory SKIP/NOT_RUN. Дифф 13 paths соответствует artifact union; lineages
+      и четыре normative hashes неизменны. FIX014 не создаёт evidence, typed guards
+      обязательны; FVER остаются OPEN до нового 06.
+  criteria:
+  - criterion: task-7.1 COMPLETE; все обязательные validations PASS, без SKIP/NOT_RUN.
+    result: PASS
+    evidence: Все VAL-7.1-001…006 PASS, mandatory SKIP/NOT_RUN нет.
+  - criterion: Diff ограничен 13 artifacts; baseline/WIP task-6.3 сохранён и проверен;
+      FIX-014 не создаёт raw bypass.
+    result: PASS
+    evidence: Session delta содержит только 13 artifacts; исходный WIP сохранён.
+  - criterion: После approval checkpoint phase-7 и команды продолжения возобновляется
+      phase-6/task-6.4; её checkpoint по 97 AC обязателен. FVER не закрываются.
+    result: PASS
+    evidence: Task-6.4/6.5 не начаты. Phase-6 остаётся ожидающей checkpoint approval/продолжения;
+      97 AC checkpoint и независимый 06 сохранены.
+  deviations:
+  - 'FIX-015: plan r4 добавляет 13-й test artifact по task_flow §3.4; отдельный approval
+    E не требовался. Исходная история blocker сохранена.'
+  - VAL-7.1-001 запускалась с дополнительным -v для подтверждения фактических test
+    names; scope/oracle неизменны.
+  blockers: []
+  skills_notes:
+  - Загружены core/code-style, core/testing, domain/store, domain/trading-position,
+    domain/trading-executor, domain/order-management; task-specific constraints имеют
+    приоритет.
+  next_phase: phase-6 / task-6.4 после APPROVED checkpoint phase-7 и команды продолжения
+  approval: 'APPROVED: пользователь «продолжи» после представления checkpoint phase-7;
+    одновременно дано продолжение к task-6.4.'
+  history:
+  - from: AWAITING_APPROVAL
+    to: APPROVED
+    evidence: Пользователь «продолжи»; validations/evidence сохранены без изменений.
