@@ -51,7 +51,7 @@ slippage и recovery для известных позиций роботов. Н
 
 ### R4. Сверка и атрибуция
 
-- Итоговый signed balance сверяется со свежей `AccountState.Positions` через t-50.
+- Итоговый signed balance сверяется с net результатом t-73 на свежей `AccountState.Positions` из t-50.
 - Расхождение, отсутствующие сделки или неоднозначный порядок переводят lifecycle в incomplete/mismatch и
   блокируют использование как доказанного recovery state.
 - Robot/position attribution из t-34/t-53 сохраняется как измерение исходного trade; external/unattributed
@@ -79,7 +79,7 @@ slippage и recovery для известных позиций роботов. Н
 ## Зависимости и границы
 
 - t-53 предоставляет raw account trade ledger и позднюю атрибуцию.
-- t-50 предоставляет broker-net snapshot/freshness и gate; t-51 — защиту in-flight окон.
+- t-50 предоставляет account snapshot/freshness; t-73 — broker-net snapshot и gate; t-51 — защиту in-flight окон.
 - t-34 остаётся владельцем robot-position trade apply, VWAP, gross PnL и slippage.
 - Не входят commission/net PnL, risk reservations, изменение стратегии, автоматические сделки и замена
   существующего `PositionBook`.
