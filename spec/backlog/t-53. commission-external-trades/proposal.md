@@ -203,3 +203,27 @@ legacy conversion для обоих источников live/GetTrades. Точ�
 из float64. Прежняя финансовая арифметика T-34 сохраняется; комиссии/net PnL — T-77.
 Нормативные владельцы: requirements REQ-021/022, AC-DATA-001/002, CON-012.
 Дельта требует независимой проверки; текущий перенесённый код её ещё не реализует.
+
+## Граница transport migration T-41 — синхронизация 2026-10-12
+
+Этот раздел описывает совместимость поставленного raw-контракта; актуальные статус и evidence T-53
+находятся в [status.md](status.md) и [final-verification.md](final-verification.md).
+Прежние формулировки baseline «ещё не реализовано» выше относятся к истории постановки.
+Основание передачи — [принятые границы T-41 r16](../../t-41.%20price-stream-staleness-closing/scope-review-session3.md),
+REQ-COMP-011/013 и DEC-41-013. Новой реализации T-53 этот перенос не поручает.
+
+- T-53 владеет durable raw intake, идемпотентностью, persistence/DB timeout, своей очередью и attribution.
+  T-41 сохраняет исходные strings/presence/parse outcome и captured source-pass provenance до очередей;
+  новая raw queue или raw store в T-41 не создаются.
+- Поздний Trade старого handle при доказанном account допускается только в существующий raw-only port
+  Gateway.IntakeLive. Весь TradeStreamHandler.SendTrade не подходит, поскольку продолжает ApplyStored.
+  Business orders/positions/финансы/freshness/gates не меняются от старого callback; актуальный resolver
+  получает новый apply permit T-41, не использует старый generation ID как разрешение.
+- T-41 связывает lifecycle с исходным handle/pass: late End N завершает PassScope.Finish для N,
+  а не FinishCurrent нового N+1. Порядок fencing и bounded transport handoff/shutdown принадлежит T-41;
+  правила durable записи и её неизвестного исхода остаются у T-53.
+- Valid-account malformed/missing numeric сохраняется как raw evidence при запрете business apply.
+  Неопределённый/чужой account не разрешает запись в чужой ledger. Противоречие zero-persistence
+  в AC-SEC-003 T-41 исправляется в её критериях (T41-R21), а не удалением raw guarantee T-53.
+- Durable source progress — T-82; crash-safe business apply — T-79; финансовая полнота — T-77.
+  Raw success не доказывает source coverage, fill coverage или net consistency.
