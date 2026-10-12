@@ -172,3 +172,24 @@ T-50 не сравнивает broker net с локальными позиция
 
 Не входят: сравнение Σ локальных позиций с broker net, broker/local watermark, net gate, reservation
 accounting, price/FX/margin evaluation, transport/auth ownership и placement resolver.
+
+## Граница с T-41 r16 — синхронизация 2026-10-12
+
+[Сверка принятого scope session3](../t-41.%20price-stream-staleness-closing/scope-review-session3.md)
+уточняет поставку потребителя; завершённый COR-003 T-50 не переоткрывается.
+
+- T-50 поставляет coordinator, per-source success/incomplete/error/stale и typed live Account evidence.
+  Runtime publisher, общий account epoch трёх handles, periodic/event trigger и контроль возраста
+  evidence реализует T-41. T-50 не приписываются уже реализованные scheduler или TTL policy.
+- T-41 применяет принятые cadence/bounds и freshness по REQ-REC-012/014/015 r16; новое событие recovery
+  не завершается результатом старого pass. При миграции adapters остаётся один coordinator/retry owner,
+  а общий бюджет учитывает фактические RPC всех источников и повторов.
+- Business apply/cutover barrier — интеграционная обязанность T-41 (REQ-REC-010): проверки Result.Stale
+  после source callback недостаточно. Допущенные effects должны закончиться до успешной публикации
+  нового поколения; timeout/unknown write не считаются drain. T-50 не создаёт второго автора state/PnL.
+- Domain predicate отсутствующих local pending orders и targeted GetOrder —
+  [T-51 R2/R3](../backlog/t-51.%20reconciliation-protections/proposal.md); durable history progress —
+  [T-82](../backlog/t-82.%20durable-trade-history-recovery/proposal.md). Они не являются новыми
+  предпосылками приёмки T-41 и не переопределяют исторический PASS T-50.
+- Новый runtime результат owner → handles → coordinator/reducer → readiness проверяется в T-41;
+  компонентная приёмка T-50 не заменяет эту интеграционную проверку.
