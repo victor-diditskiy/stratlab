@@ -235,7 +235,8 @@
 Требования: `REQ-FUNC-017`, `REQ-INV-006`, `REQ-COMP-010`
 Уровень: store-integration/component
 
-ДАНО завершённый T-63 schema/store/query contract, persisted `opening/open/closing` position account A,
+ДАНО завершённый T-63 schema/store/query contract (consumed revision: t-63 constraints r10, «ГОТОВО К
+ВЕРИФИКАЦИИ»; PASS реализации не заявлен), persisted `opening/open/closing` position account A,
 отдельная held position account B, открытая сессия и stale price account A при отсутствии Runner.
 КОГДА process exposure inventory account A обновляется.
 ТОГДА process readiness account A деградирует и создаётся alertable stale-exposure state с account identity
@@ -450,6 +451,11 @@
 Требования: `REQ-DATA-005`, `REQ-INV-005`
 Уровень: component
 
+Generation lock, отвержение кадра чужого поколения, apply ack/Fresh-семантика и `ReadAccountState`
+проверяются RECON-AC-005 постоянного контракта account-reconciliation
+(`spec/contracts/account-reconciliation/r01.md`) и здесь не дублируются.
+
+Task-local проверка дельты после смены generation.
 ДАНО новое account subscription generation и установленный `account_state_stale`; coordinator завершил успешный
 Order/Trade catch-up.
 КОГДА live Account frame ещё не получен и применён canonical reducer.
@@ -459,7 +465,7 @@ Order/Trade catch-up.
 ТОГДА reason снимается только после этого ack.
 НЕ ДОЛЖЕН frame старого generation снять reason.
 
-Оракул: coordinator source calls, reason sequence и reducer ack.
+Оракул: coordinator source calls, reason sequence и reducer ack поверх проверенного RECON-AC-005 behavior.
 Детерминизм/evidence: generation-labelled barriers.
 
 ### AC-DATA-007 — Неизвестный placement outcome не превращается в failure
@@ -576,14 +582,18 @@ negative volume и один полностью валидный control.
 Требования: `REQ-CONC-005`
 Уровень: component
 
+Singleflight-поведение (одна операция на ключ `(account,generation)`, follower cancellation, отдельная
+операция другого generation, bounded бюджет) проверяется RECON-AC-006 постоянного контракта
+account-reconciliation (`spec/contracts/account-reconciliation/r01.md`) и здесь не дублируется.
+
+Task-local проверка дельты: запросы идут только через coordinator T-50.
 ДАНО providers и Runner одновременно запрашивают catch-up одного account/generation.
 КОГДА requests пересекаются до завершения reads.
-ТОГДА coordinator выполняет один набор Order/Trade reads/apply и раздаёт один result; Account frame продолжает
+ТОГДА наблюдается один coordinator run с одним набором Order/Trade reads/apply; Account frame продолжает
 идти по canonical stream/reducer path с отдельным apply ack.
-ДОЛЖЕН другой generation получить отдельную операцию.
-НЕ ДОЛЖНЫ consumers запускать обход в обход coordinator.
+НЕ ДОЛЖНЫ consumers запускать обход источников в обход coordinator.
 
-Оракул: per-source call counts и returned identities.
+Оракул: per-source call counts, returned identities и отсутствие direct read calls.
 Детерминизм/evidence: catch-up barrier.
 
 ### AC-CONC-006 — Activation barrier исключает двойную delivery
@@ -1374,7 +1384,8 @@ handler duration отражают stall.
 Требования: `REQ-COMP-010`
 Уровень: contract/static
 
-ДАНО delivery dependency graph T-41 и подтверждённый contract ранней schema/store/query части T-63.
+ДАНО delivery dependency graph T-41 и подтверждённый contract ранней schema/store/query части T-63
+(consumed revision: t-63 constraints r10).
 КОГДА account-scoped inventory, critical stale exposure и производные gate/readiness/alert/close-authorization
 effects проверяются на готовность к реализации и приёмке.
 ТОГДА каждый такой effect имеет обязательную predecessor dependency на завершённый T-63 contract, а

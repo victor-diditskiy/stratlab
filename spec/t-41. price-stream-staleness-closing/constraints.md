@@ -20,7 +20,10 @@
 | `.claude/skills/domain/robot-metrics.md` | Prometheus naming/cardinality/lifecycle | Добавляются bounded recovery/freshness/generation series и явные production writers. |
 | `.claude/skills/domain/trading-executor.md` | Execution pipeline и result propagation | `ExecutionRequest` получает явный intent; placement attempt содержит один mutating RPC. |
 | `.claude/skills/domain/trading-position.md` | PositionBook и persisted held states | Account-scoped inventory T-41 потребляет завершённый T-63 store contract и не выводит ownership из process-global account. |
-| `spec/t-63. account-identity-scoping/constraints.md` revision 3 | Нормативный account identity/schema/store contract prerequisite | T-41 не переносит migration/backfill/store ownership; dependency order закреплён REQ-COMP-010/AC-COMP-010. |
+| `spec/backlog/t-63. account-identity-scoping/constraints.md` revision 10 («ГОТОВО К ВЕРИФИКАЦИИ») | Нормативный account identity/schema/store contract prerequisite | T-41 не переносит migration/backfill/store ownership; dependency order закреплён REQ-COMP-010/AC-COMP-010. PASS реализации T-63 не заявлен. |
+| `spec/contracts/account-reconciliation/r01.md` (RECON-REQ-005/006, RECON-AC-005/006) | Действующий candidate: generation lock/apply ack/Fresh и catch-up singleflight/budget | T-41 потребляет их ссылками (REQ-CONC-005, REQ-DATA-005, REQ-REC-005); task-local дельты перечислены в requirements. |
+| `spec/contracts/broker-transport/r01.md` (TRANSPORT-REQ-001) | Действующий candidate: generic unary auth retry `RetryUnauthenticated` | Дельта T-41 запрещает generic retry для mutating RPC; будущая ревизия контракта обязана это зафиксировать — SPEC-03 pending (requirements, раздел 12). |
+| `spec/contracts/order-management/r01.md` (ORDERS-REQ-001/L-001) | Действующий candidate: `PlaceRetry` как поведение-дефект | Дельта T-41 удаляет `PlaceRetry` из live-path; будущая ревизия контракта обязана это зафиксировать — SPEC-03 pending (requirements, раздел 12). |
 
 ## 2. Архитектурное резюме
 
@@ -826,7 +829,7 @@ concurrency tests задают interleaving, `-race` только дополня
 | Raw client elimination | Проверены DI, price, Order/Trade/Account, placement, refresh call sites | Реализуемо через manager facades | Широкая, но конечная migration surface |
 | Retry ownership | Прослежен placement и stream/auth paths | `RetryUnauthenticated`/`PlaceRetry` обязаны быть удалены | Нет blocker |
 | Session boundary | Проверен cached bool в supervisor | Общий interval checker устраняет inclusive end/stale cache | Нет blocker |
-| Account-scoped persisted inventory | Проверены schema, `store.FinamPosition`, `PositionStore`, T-63 revision 2/2/3 и DEC-009 | Baseline сам недостаточен; принят обязательный predecessor T-63 без переноса store scope | CON-COMP-005; blocker закрыт |
+| Account-scoped persisted inventory | Проверены schema, `store.FinamPosition`, `PositionStore`, T-63 constraints r10 и DEC-009 | Исходный baseline недостаточен; в рабочем дереве T-63 частично реализован (`GetHeldPositionsByAccount` по `account_id`), PASS не заявлен; принят обязательный predecessor T-63 без переноса store scope | CON-COMP-005; blocker закрыт |
 | T-50 catch-up | Сверены требования T-41 и соседний ownership | T-41 зависит от раннего coordinator contract, но не реализует merge | Планировочная dependency |
 | T-69 full reconnect | Сверены D2/config/placement boundary | Реализация допустима, production enablement запрещён | Residual degraded risk принят |
 | T-48 close deadline | Сверен deferred scope | Не является частью T-41 | Отдельный alert/reason namespace |
@@ -849,7 +852,16 @@ concurrency tests задают interleaving, `-race` только дополня
 
 ## 22. Открытые вопросы и блокеры
 
-- Открытых вопросов и blocker нет.
+- Владелец session checker (ADR-006, interval-based checker) не назначен картой доменов: кандидаты —
+  `reference-data` (торговый календарь/расписание) и `robot-lifecycle` (supervisor health). Решение
+  требуется до/в SPEC-03; до него `internal/trading_robot/session` остаётся task-local обязанностью T-41.
+- Владелец пакета TradingGate (ADR-005, композитный gate) не определён картой доменов: admission-часть
+  частично пересекается с `risk-admission`; reason keys transport/catch-up/price/account распределены
+  по владельцам корректно (REQ-FUNC-016, CON-OWN-004). Решение о владельце пакета требуется до/в SPEC-03.
+- Дельта к действующим кандидатам доменных контрактов broker-transport (TRANSPORT-REQ-001) и
+  order-management (ORDERS-REQ-001/L-001) ожидает независимого SPEC-03; до публикации их будущих ревизий
+  кандидаты остаются действующими по переходному правилу (requirements, раздел 12).
+- Открытых blocker нет.
 
 ### BLOCKER-001 — RESOLVED: account-scoped persisted inventory пересекается с T-63
 
@@ -861,3 +873,5 @@ concurrency tests задают interleaving, `-race` только дополня
   (`AC-HAPPY-008`, `AC-COMP-010`), `ADR-009`, `CON-COMP-005`.
 - Остаточный delivery risk: inventory-dependent tasks и финальная приёмка T-41 ждут prerequisite evidence
   T-63; transport/fork scope может выполняться независимо.
+- Обновление evidence 2026-10-10: пререквизит T-63 частично реализован в рабочем дереве (EVD-015
+  requirements); consumed revision — constraints r10 «ГОТОВО К ВЕРИФИКАЦИИ»; PASS реализации T-63 не заявлен.

@@ -31,8 +31,8 @@ account identity schema/store/query contract T-63 и не дублирует е�
 | EVD-011 | Startup создаёт client от `context.Background()`, а shutdown не владеет полным lifecycle price provider/client/refresher. | DI factory, `cmd/trading_robot/main.go`; T41-R08 | Частичный startup способен оставить уже созданные ресурсы. |
 | EVD-012 | Root module использует `github.com/Ruvad39/go-finam-grpc v0.8.1`; обычный `go test ./...` из root не обходит отдельный nested Go module. | root `go.mod`, Go module semantics; T41-R09 | Nested module требует отдельного build boundary. |
 | EVD-013 | Health registry допускает потерю параллельных flags при общем snapshot/mutate/set; store inventory полнее списка активных Runner. | health registry и supervisor paths; T41-R13 | Уже добавленный field-level `SetSupervisorAlive` является незавершённым пользовательским изменением и должен быть сохранён. |
-| EVD-014 | Trade catch-up ограничен `sync.Once`, поэтому первый неуспех нельзя корректно повторить; часть Runner имеет собственные периодические account retry. | trade recovery и Runner paths; proposal §2 | T-50 должен остаться единственным владельцем account catch-up/retry. |
-| EVD-015 | Текущие `finam_positions` и `store.FinamPosition` не содержат `account_id`, а held inventory читается только по `robot_id`; T-63 revision 2/2/3 уже определяет account identity schema, backfill, integrity и account-scoped store contract. | `migrations/20260826000003_create_finam_positions.sql`, `internal/store/position_store.go`, `spec/t-63. account-identity-scoping/{requirements,acceptance_criteria,constraints}.md` | Process-wide `FINAM_ACCOUNT_ID` не доказывает принадлежность исторической позиции; дублировать migration в T-41 запрещено решением владельца. |
+| EVD-014 | Legacy `ReconcileFromTrades` ограничен `sync.Once`, поэтому первый неуспех нельзя корректно повторить; часть Runner имеет собственные периодические account retry. В рабочем дереве уже существует `ReconcileFromTradesForCatchUp` без `sync.Once` с account scope — coordinator-путь T-50 частично реализован (CODE_ONLY, соответствует RECON-REQ-006). | trade recovery и Runner paths; `internal/trading_robot/position/trade_recovery.go:57,65-81`; proposal §2 | T-50 должен остаться единственным владельцем account catch-up/retry; REQ-REC-005/REQ-DATA-003 базис частично CODE_ONLY, PASS не заявлен. |
+| EVD-015 | Пререквизит T-63 частично реализован в рабочем дереве: `positionColumns` содержит `account_id`, `FinamPosition` сканирует `AccountID`, `GetHeldPositionsByAccount` читает held inventory по `account_id` (статусы `open/closing/opening`) с вызовами из trade recovery и shared recovery paths. Исходная миграция `20260826000003_create_finam_positions.sql` `account_id` не содержит; в дереве присутствует более поздняя WIP-миграция. PASS T-63 не заявлен; T-63 constraints revision 10 — «ГОТОВО К ВЕРИФИКАЦИИ» и определяют account identity schema, backfill, integrity и account-scoped store contract. | `internal/store/position_store.go:109,112-133,405-425` с вызовами из `trade_recovery.go` и `shared.go`; `migrations/20260826000003_create_finam_positions.sql`; `spec/backlog/t-63. account-identity-scoping/{requirements,acceptance_criteria,constraints}.md` | Process-wide `FINAM_ACCOUNT_ID` не доказывает принадлежность исторической позиции; дублировать migration в T-41 запрещено решением владельца. Граница актуальности: срез рабочего дерева, не HEAD; до независимой верификации T-63 PASS не считается. |
 
 ## 3. Термины, участники и владельцы
 
@@ -333,8 +333,11 @@ reconnect, сбросить budget или изменить состояние н
 
 ### REQ-CONC-005 — Catch-up singleflight
 
-Concurrent catch-up requests одного account и generation ОБЯЗАНЫ объединяться T-50 coordinator;
-providers и Runner НЕ ДОЛЖНЫ запускать параллельные обходы тех же источников.
+Singleflight catch-up по ключу `(account,generation)`, follower cancellation и бюджет повторов нормирует
+постоянный контракт account-reconciliation: RECON-REQ-006/RECON-AC-006
+(`spec/contracts/account-reconciliation/r01.md`); здесь не дублируется.
+Task-local дельта: providers и Runner ОБЯЗАНЫ подавать запросы через единственный coordinator T-50 и
+НЕ ДОЛЖНЫ запускать параллельные обходы тех же источников в обход coordinator.
 
 ### REQ-CONC-006 — Make-before-break ordering
 
@@ -386,9 +389,13 @@ Account frame не является read source этого catch-up и подт�
 
 ### REQ-DATA-005 — Live account freshness
 
-После generation change Account freshness остаётся stale до успешного применения валидного live Account frame
-текущего generation. Unary `AccountService.GetAccount` не вызывается как catch-up source и не снимает этот
-reason; apply ack live frame предоставляется canonical t-35 reducer.
+Generation lock, apply ack и Fresh-семантика account frame нормированы постоянным контрактом
+account-reconciliation: RECON-REQ-005/RECON-AC-005 (`spec/contracts/account-reconciliation/r01.md`);
+здесь не дублируются.
+Task-local дельта: после generation change Account freshness остаётся stale до успешного применения
+валидного live Account frame текущего generation; unary `AccountService.GetAccount` не вызывается как
+catch-up source и не снимает этот reason; apply ack live frame предоставляется canonical t-35 reducer.
+Публикация production generation identity — отдельная дельта REQ-REC-010.
 
 ### REQ-DATA-006 — Placement crash boundary
 
@@ -425,9 +432,11 @@ generation; Order/Trade catch-up ack не снимает его.
 
 ### REQ-REC-005 — Повторяемость catch-up
 
-Ошибка первого Order/Trade read или apply НЕ ДОЛЖНА необратимо помечать catch-up выполненным; координатор
-обязан допускать bounded повтор согласно T-50 policy. Отсутствующий или неуспешно применённый Account frame
-оставляет account freshness stale и не заменяется unary read.
+Bounded повтор failed source и запрет необратимой пометки «выполнен» после первой ошибки нормирует
+постоянный контракт account-reconciliation: RECON-REQ-006/RECON-AC-006
+(`spec/contracts/account-reconciliation/r01.md`); здесь не дублируется.
+Task-local дельта: повтор выполняется только через coordinator T-50 (REQ-CONC-005); отсутствующий или
+неуспешно применённый Account frame оставляет account freshness stale и не заменяется unary read.
 
 ### REQ-REC-006 — Probe не является recovery evidence данных
 
@@ -541,6 +550,21 @@ Queue/handler timeout ОБЯЗАН классифицироваться как c
 | Consumer stall | Delivery owner | Consumer либо subscription degraded | Reattach/gap-fill или catch-up. |
 | Gap unresolved | Price recovery | Price readiness/gate closed | Новый bounded gap-fill с достаточным evidence. |
 | Placement outcome unknown | Нет в T-41 | Admission degraded; no retry | Durable T-69 reconciliation. |
+
+### Требуемые ревизии доменных контрактов (будущая дельта, не действующая норма)
+
+Дельта T-41 отменяет/сужает пункты действующих кандидатов доменных контрактов. Оформляется как требование
+к их будущим ревизиям по независимому SPEC-03, а не как уже внесённая норма; до публикации таких ревизий
+кандидаты остаются действующими по переходному правилу методики, а противоречие при реализации разрешается
+в пользу требований T-41:
+
+- TRANSPORT-REQ-001 (`spec/contracts/broker-transport/r01.md`) нормирует generic unary auth retry
+  (`RetryUnauthenticated`) без исключения для mutating RPC. T-41 (REQ-INV-003, REQ-ERR-001, REQ-DATA-006)
+  запрещает generic retry для mutating `PlaceOrder`: auth retry допустим только для read-only unary,
+  а исход после начала mutating RPC не повторяется автоматически.
+- ORDERS-REQ-001 / ORDERS-L-001 (`spec/contracts/order-management/r01.md`) фиксируют `PlaceRetry` как
+  текущее поведение-дефект (L-001). T-41 удаляет `PlaceRetry` из live-path (CON-ERR-002, AC-ERR-011);
+  будущая ревизия order-management обязана описывать placement без close retry.
 
 ## 13. Конфигурация и граничные значения
 
@@ -837,7 +861,7 @@ price-provider, order-management и robot-supervisor либо называть �
 | T41-R13 / EVD-013 | review | Readiness writers и persisted inventory | REQ-FUNC-016/017, REQ-CONC-007, REQ-OBS-006/007 | покрыто |
 | T41-R14 | review | State metric/consumer identity | REQ-OBS-003—005/008 | покрыто |
 | T41-R15 / DEC-008 | review/decision | Обязательное обновление skill | REQ-DOC-003/004 | покрыто |
-| architectural BLOCKER-001 / EVD-015 / DEC-009 | baseline/decision/dependency | Persisted inventory не имеет account identity; выбран ранний prerequisite T-63 без переноса migration в T-41 | REQ-INV-006, REQ-FUNC-017, REQ-OBS-007, REQ-SEC-002, REQ-COMP-010 | покрыто; downstream AC/constraints revision 1 stale |
+| architectural BLOCKER-001 / EVD-015 / DEC-009 | baseline/decision/dependency | Persisted inventory не имеет account identity; выбран ранний prerequisite T-63 без переноса migration в T-41 | REQ-INV-006, REQ-FUNC-017, REQ-OBS-007, REQ-SEC-002, REQ-COMP-010 | покрыто; consumed T-63 constraints r10 («ГОТОВО К ВЕРИФИКАЦИИ»); реализация T-63 в рабочем дереве частичная, PASS не заявлен |
 | T-48 | outside scope | Deadline и обязательное закрытие | RISK-003, REQ-COMP-008 | deferred владельцу |
 | T-50 | dependency/outside scope | Order/Trade catch-up implementation и Account read/freshness | REQ-REC-004—006, REQ-REC-010, RISK-001 | runtime publisher/trigger и production integration проверяются AC-REC-011 |
 | T-73 | dependency/outside scope | Broker/local net consistency, watermark и net gate | RISK-005 | Open gate остаётся закрытым до доказанной net-сверки |
@@ -862,7 +886,15 @@ price-provider, order-management и robot-supervisor либо называть �
 
 ## 22. Открытые вопросы
 
-- Нет.
+- Владелец session checker (ADR-006, interval-based checker) не назначен картой доменов: кандидаты —
+  `reference-data` (торговый календарь/расписание) и `robot-lifecycle` (supervisor health/readiness).
+  Решение требуется до/в SPEC-03; до него package `internal/trading_robot/session` остаётся task-local
+  обязанностью T-41, без переноса в доменный контракт.
+- Владелец пакета TradingGate (ADR-005, композитный gate) не определён картой доменов: admission-часть
+  частично пересекается с `risk-admission`, при этом reason keys transport/catch-up/price/account
+  распределены по владельцам корректно (REQ-FUNC-016). Решение о владельце пакета требуется до/в SPEC-03.
+- Дельта к действующим кандидатам доменных контрактов broker-transport (TRANSPORT-REQ-001) и
+  order-management (ORDERS-REQ-001/L-001) ожидает независимого SPEC-03 — см. раздел 12.
 
 ## 23. Область изменений
 
