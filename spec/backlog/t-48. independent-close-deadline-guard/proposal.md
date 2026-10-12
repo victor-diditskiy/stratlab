@@ -14,7 +14,7 @@ PositionBook → Executor → order/trade streams. Они не меняют по
 в обход pending/ownership/placement guards.
 
 После принятия сигнала требуется подтверждение order/trade facts. Повтор разрешается только по
-доказанному исходу t-58 и подтверждённому остатку; placement_unknown блокирует конфликтующее действие.
+доказанному исходу t-69 и подтверждённому остатку; placement_unknown блокирует конфликтующее действие.
 Deadline и невыполненное обязательство восстанавливаются после рестарта и takeover.
 
 ## Зачем это нужно
@@ -78,7 +78,7 @@ type FinamPosition struct {
 Для каждой открытой позиции должен существовать однозначный deadline закрытия. Первая доступная обработка
 после deadline обязана инициировать штатный `IntentClose`. После принятия сигнала позиция перейдёт в
 `pending/closing`, поэтому повтор будет отсечён общим position/placement контуром. Следующая попытка
-допускается только после доказанного отказа/отмены по t-58 и нового расчёта подтверждённого остатка.
+допускается только после доказанного отказа/отмены по t-69 и нового расчёта подтверждённого остатка.
 Возврат position status в open сам по себе не разрешает retry.
 
 Сравниваются абсолютные моменты времени. `evaluatedAt` — текущее время обработки из инъецированного
@@ -179,8 +179,8 @@ deadline наступил
   → closing: не дублировать, ждать подтверждения
   → open: опубликовать IntentClose с PositionID
   → accepted: ждать перехода состояния
-  → rejected/canceled: повтор только по t-58 и подтверждённому остатку
-  → placement_unknown: resolver t-58, повтор запрещён
+  → rejected/canceled: повтор только по t-69 и подтверждённому остатку
+  → placement_unknown: resolver t-69, повтор запрещён
   → recovery budget исчерпан: critical alert + readiness=false
 ```
 
@@ -221,9 +221,9 @@ slippage и profit.
 - `pending`/`closing` — повтор запрещён;
 - `closed` — guard завершён;
 - `open` после доказанного rejected/canceled close — общая policy может создать новую attempt;
-- `placement_unknown` — повтор запрещён до доказательного разрешения t-58;
+- `placement_unknown` — повтор запрещён до доказательного разрешения t-69;
 - неизвестный/чужой `PositionID` — детерминированный reject без действия;
-- после рестарта unresolved attempt восстанавливается по t-58; одного position state и comment-атрибуции
+- после рестарта unresolved attempt восстанавливается по t-69; одного position state и comment-атрибуции
   недостаточно для доказательства безопасного повтора.
 
 Recovery/backoff должен быть ограниченным и отменяемым по context. Исчерпание попыток — отдельное критическое состояние
@@ -275,7 +275,7 @@ trading_deadline_guard_active{account,symbol}
 - процесс стартует после deadline с открытой позицией: guard срабатывает немедленно;
 - позиция уже `closing`: заявка не дублируется;
 - close доказанно rejected и позиция снова `open`: общая policy создаёт новую attempt по остатку;
-- close имеет `placement_unknown`: guard не создаёт второй close до результата t-58;
+- close имеет `placement_unknown`: guard не создаёт второй close до результата t-69;
 - position закрыта между timer и публикацией: повторная проверка предотвращает заявку;
 - run ownership потерян: старый guard ничего не публикует;
 - stale price явно отражена в аудите и не используется как лимитная цена;
@@ -286,14 +286,16 @@ trading_deadline_guard_active{account,symbol}
 
 - T-48 — единственный владелец CloseDeadline, обоих триггеров, replay/stale-price аудита и overdue alerts.
   T-41 больше не реализует отдельный свечной close или собственную deadline-семантику.
-- [T-58](../t-58.%20placement-unknown/proposal.md) предоставляет durable placement outcome и safe retry;
+- [T-69](../t-69.%20durable-placement-attempts/proposal.md) предоставляет durable placement outcome и safe retry;
   t-48 не реализует второй resolver/placement retry-loop. Неопределённость не считается отказом.
-- Account identity предоставляет [t-63](../../t-63.%20account-identity-scoping/proposal.md).
+- Размер инициированного закрытия предоставляет [T-76](../t-76.%20trade-derived-close-sizing/proposal.md)
+  через штатный close path; deadline guard не вычисляет его из order cumulative.
+- Account identity предоставляет [t-63](../t-63.%20account-identity-scoping/proposal.md).
   Полный active risk-manager t-36 не является зависимостью.
 - [T-41](../../t-41.%20price-stream-staleness-closing/proposal.md) восстанавливает price/order transport.
   Завершение всей t-41 не блокирует wall-clock guard: при доступном orders API close проходит штатные
   order/placement guards. Совместный recovery → overdue close сценарий проверяется после интеграции.
-- T-50 предоставляет account catch-up и net-state; новый risk/net gate не блокирует risk-reducing close,
+- T-50 предоставляет account catch-up/read API, t-73 — net-state; новый risk/net gate не блокирует risk-reducing close,
   но существующие order-reconciled и placement guards сохраняются.
 - Не входят новая стратегия, прямое изменение позиции в БД, размещение в обход PositionBook/Executor,
   собственный transport reconnect и гарантия исполнения при недоступном брокере. Обязательство
