@@ -135,7 +135,7 @@
 
 ## Зависимости и границы
 
-- [t-63](../../t-63.%20account-identity-scoping/proposal.md) владеет account-scoping, `CountByAccount`,
+- [t-63](../t-63.%20account-identity-scoping/proposal.md) владеет account-scoping, `CountByAccount`,
   фильтрацией чужих роботов и защитой sweep/upsert. T-61 забирает политику отсутствующего конфига,
   включая старую identity после смены account/name. По принятому D2 t-63 невалидный/недостоверный набор
   блокирует bootstrap всего счёта; ошибка не превращается в config_missing. T-61 использует тот же
@@ -148,7 +148,7 @@
 - [t-57 — desired/observed state](../t-57.%20supervisor-desired-state/proposal.md) обязана уважать
   терминальный запрет t-61: даже `desired=running` не обходит `config_missing` без явной операции
   повторного включения.
-- [t-58 — placement-unknown](../t-58.%20placement-unknown/proposal.md) сохраняет владение recovery
+- [t-69 — durable placement attempts](../t-69.%20durable-placement-attempts/proposal.md) сохраняет владение recovery
   неопределённых попыток; терминальность робота не является доказательством отсутствия заявки.
 - Не входят: файловый watcher/hot reload, новый формат конфигов, удаление истории, перерасчёт состава
   risk-пакета, автоматические закрытия и новая общая политика воскрешения роботов.
