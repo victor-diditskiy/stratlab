@@ -6,7 +6,7 @@
 
 - [Анализ t-36, замечание 7](../../t-36.%20aggregate-risk-limits/proposal_analyze.md).
 - [t-36 — active sizing и агрегатные риск-лимиты](../../t-36.%20aggregate-risk-limits/proposal.md).
-- [t-58 — placement unknown](../t-58.%20placement-unknown/proposal.md).
+- [t-69 — durable placement attempts и placement unknown](../t-69.%20durable-placement-attempts/proposal.md).
 - [t-53 — fills attribution](../t-53.%20commission-external-trades/proposal.md).
 
 ## Что нужно сделать
@@ -22,7 +22,7 @@ trade-stream, recovery и targeted reconciliation могут сообщать о
 
 Задача владеет schema/store reservations, account-level транзакционным механизмом, идемпотентной
 первичной записью и lifecycle/accounting. Формула active sizing, policy и разрешение CheckAndReserve
-остаются в t-36. Классификация placement outcome и доказательства cancel/retry остаются в t-58.
+остаются в t-36. Классификация placement outcome и доказательства cancel/retry остаются в t-69.
 Проверка t-36 и запись t-59 происходят в одной транзакции, без освобождения account lock между ними.
 
 ## Зачем это нужно
@@ -37,8 +37,8 @@ trade-stream, recovery и targeted reconciliation могут сообщать о
 восстанавливаемая бухгалтерия, а не process-local корректировка счётчика.
 
 Протокол определения того, какие исполнения уже покрыты broker snapshot, вынесен в
-[t-50 — watermark broker/local](../t-50.%20net-position-reconciliation/proposal.md#broker-local-watermark).
-T-59 предоставляет версионированные confirmed/unfilled факты и применяет согласованный результат t-50
+[t-73 — watermark broker/local](../t-73.%20net-position-reconciliation/proposal.md#broker-local-watermark).
+T-59 предоставляет версионированные confirmed/unfilled факты и применяет согласованный результат t-73
 к своей бухгалтерии; собственную последовательность broker-событий или альтернативную net-сверку
 не вводит. Локальный account `seq` и время получения кадра не доказывают включение fill.
 
@@ -47,8 +47,8 @@ T-59 предоставляет версионированные confirmed/unfil
 - `finam_orders.filled_quantity` обновляется монотонно и используется книгой для остатка позиции.
 - t-34/t-53 дают каноническую атрибуцию order/trade к `robotID:positionID:side` и decimal trade facts.
 - t-36 задаёт policy и решение admission; durable reservation/store выделены в эту задачу.
-- t-58 определяет, когда reject/cancel/unknown доказаны и какую часть разрешено освобождать.
-- t-50 сверяет signed local quantity с broker net, но не владеет risk capacity.
+- t-69 определяет, когда reject/cancel/unknown доказаны и какую часть разрешено освобождать.
+- t-73 сверяет signed local quantity с broker net, но не владеет risk capacity.
 
 <a id="reservation-store"></a>
 
@@ -72,20 +72,20 @@ T-59 предоставляет версионированные confirmed/unfil
   точная схема фиксируется в requirements и не должна требовать существующего draft до reserve.
 - Стабильный intent ID и содержимое дают идемпотентность между процессами. Повтор возвращает исходное
   решение с исходными версиями и актуальное accounting состояние отдельно; иное содержимое даёт conflict.
-  Возврат сохранённого решения не разрешает отправку новой попытки — это проверяет t-58.
-- Fill/release и accounting version меняются атомарно под тем же lock. Публикация admission state t-50,
+  Возврат сохранённого решения не разрешает отправку новой попытки — это проверяет t-69.
+- Fill/release и accounting version меняются атомарно под тем же lock. Публикация account-state/freshness t-50 и net gate t-73,
   изменения состава t-63 и активация policy t-36 подключаются к этому протоколу при интеграции t-36.
 - Snapshot/решение хранит ссылки на policy, package, account state, generation, watermark, accounting,
   instrument spec, price и FX. Один StateVersion не заменяет разные зависимости.
 - Restart восстанавливает активные reservations. Expired/TTL — диагностика для сверки, не release;
-  причина, источник и версия доказательства t-58 сохраняются для каждого освобождения.
+  причина, источник и версия доказательства t-69 сохраняются для каждого освобождения.
 
 ### Самостоятельная поставка
 
 1. Schema/store/account lock и идемпотентная запись; проверки выполняются с явными тестовыми решениями,
    без включения active sizing или обходного production writer.
-2. Partial-fill/release/recovery по точным canonical facts и доказательствам t-58.
-3. Связывание accounting с готовым watermark t-50, чтение остатков и версий для t-36.
+2. Partial-fill/release/recovery по точным canonical facts и доказательствам t-69.
+3. Связывание accounting с готовым watermark t-73, чтение остатков и версий для t-36.
 
 T-59 не требует готовой реализации t-36. Типы решения и транзакционный контракт согласуются заранее;
 бизнес-расчёт подключается позднее. Это снимает прежний порядок «сначала t-36B, затем t-59, но включать
@@ -108,7 +108,7 @@ t-36B только после t-59».
   Инвариант относится к quantity. Денежные части истории вычисляются на одной зафиксированной базе
   оценки admission; текущая valuation не обязана сохранять историческую денежную сумму.
   Для active capacity t-36 использует фактический остаток позиции после подтверждённых close fills
-  плюс reserved_unfilled, оценивая оба по t-62. Filled_confirmed — cumulative вход, а не вечный остаток
+  плюс reserved_unfilled, оценивая оба по evaluator t-72 на quantity units t-62. Filled_confirmed — cumulative вход, а не вечный остаток
   открытой позиции; после закрытий он не должен повторно считаться текущей экспозицией.
 - Состояние reservation не регрессирует при старом событии. Filled quantity и released quantity
   монотонны; отрицательные остатки и объём выше исходного intent являются invariant violation.
@@ -128,7 +128,7 @@ t-36B только после t-59».
 - Доказанный reject до любого fill освобождает только весь `reserved_unfilled`.
 - Cancel после partial fill освобождает только доказанно неисполненный остаток; `filled_confirmed`
   остаётся экспозицией.
-- `placement_unknown`, timeout, crash и TTL не освобождают `reserved_unfilled` без доказательства t-58.
+- `placement_unknown`, timeout, crash и TTL не освобождают `reserved_unfilled` без доказательства t-69.
 - Поздний fill после ранее ошибочно классифицированного release является критическим рассинхроном и
   блокирует open; автоматическое создание отрицательного резерва запрещено.
 
@@ -141,7 +141,7 @@ t-36B только после t-59».
 - Разница между исходным reserved notional и текущей mark-to-market exposure явно видима и не
   маскируется искусственным изменением filled quantity.
 - Read-model предоставляет provisional quantities и ссылки на margin/account coverage для evaluator
-  t-62 и admission t-36. Незавершённые обязательства не теряются при чтении нового broker snapshot;
+  t-72 и admission t-36. Незавершённые обязательства не теряются при чтении нового broker snapshot;
   t-59 не вводит собственной margin-формулы и не считает broker-covered объём второй раз.
 
 ### R5. Восстановление и межпроцессность
@@ -181,7 +181,7 @@ t-36B только после t-59».
 - Crash между применением fill и обновлением reservation не создаёт окно свободной capacity.
 - Cancel приходит до последнего fill: итог определяется cumulative broker facts, а не порядком событий.
 - Partial fill дробного размера сохраняется без `IntPart()` и совпадает с quantity позиции.
-- Placement unknown удерживает неисполненный остаток до доказанного исхода t-58.
+- Placement unknown удерживает неисполненный остаток до доказанного исхода t-69.
 - Broker snapshot раньше/позже локального fill не приводит к двойному учёту confirmed и provisional
   exposure; неопределённость блокирует open.
 - Повторный recovery после полного восстановления не меняет capacity.
@@ -191,18 +191,18 @@ t-36B только после t-59».
 
 - **t-36** владеет risk-policy, active sizing и решением CheckAndReserve, потребляет готовый механизм
   t-59. Это downstream-потребитель; schema/store/accounting не ждут готового risk-manager.
-- **[t-63](../../t-63.%20account-identity-scoping/proposal.md)** предоставляет account identity.
-- **t-58, ранняя decimal-фаза** предоставляет точные исполненные quantities; полный resolver — evidence.
-- **t-58** владеет исходом размещения и доказательством безопасного release/retry.
+- **[t-63](../t-63.%20account-identity-scoping/proposal.md)** предоставляет account identity.
+- **t-58** предоставляет точные исполненные quantities; outcome и resolver конкретной попытки — t-69.
+- **t-69** владеет исходом размещения и доказательством безопасного release/retry.
 - **t-53** владеет атрибуцией fill к роботу/позиции и PnL/commission; t-59 потребляет каноническую
   атрибуцию, но не рассчитывает PnL.
-- **t-50/t-51** владеют broker-net reconciliation и защитой in-flight окон; t-59 предоставляет им
+- **t-73/t-51** владеют broker-net reconciliation и защитой in-flight окон; t-59 предоставляет им
   согласованный confirmed/provisional risk-state, но не объявляет broker net reconciled.
-  [Watermark и контракт покрытия](../t-50.%20net-position-reconciliation/proposal.md#broker-local-watermark)
-  принадлежат t-50; t-51 предоставляет механизмы протекций. T-59 сохраняет версию связанного результата,
+  [Watermark и контракт покрытия](../t-73.%20net-position-reconciliation/proposal.md#broker-local-watermark)
+  принадлежат t-73; t-51 предоставляет механизмы протекций. T-59 сохраняет версию связанного результата,
   чтобы t-36 могла обнаружить несовместимые срезы перед reserve.
-- **t-62** владеет instrument/FX/margin semantics; t-59 сохраняет применённые unit notional и версии,
-  но не вычисляет их собственными параллельными формулами.
+- **t-62** владеет instrument identity и quantity units; **t-72** владеет valuation/FX/margin evaluator.
+  T-59 сохраняет применённые unit notional и версии, но не вычисляет их собственными формулами.
 - Не входят: решение о допуске и формула размера, конфигурация лимитов, автоматические корректирующие сделки, общий
   order scheduler и изменение стратегии.
 
