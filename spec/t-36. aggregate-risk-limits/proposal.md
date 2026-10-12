@@ -6,11 +6,13 @@
 
 | Обязанность | Задача |
 |---|---|
-| Account ID робота/позиции, миграции, scoping и CountByAccount | [t-63](../t-63.%20account-identity-scoping/proposal.md) |
-| Точные исполненные quantities в live/GetOrders/recovery | [t-58, ранний этап](../backlog/t-58.%20placement-unknown/proposal.md#decimal-fill-path) |
-| Typed account-state, freshness evidence, net/watermark | [t-50](../backlog/t-50.%20net-position-reconciliation/proposal.md#account-state-read) |
+| Account ID робота/позиции, миграции, scoping и CountByAccount | [t-63](../backlog/t-63.%20account-identity-scoping/proposal.md) |
+| Точные исполненные quantities в live/GetOrders/recovery | [t-58, ранний этап](../backlog/t-58.%20decimal-filled-quantities/proposal.md#decimal-fill-path) |
+| Typed account-state and freshness evidence | [t-50](../t-50.%20net-position-reconciliation/proposal.md#account-state-read) |
+| Net-position gate and broker/local watermark | [t-73](../backlog/t-73.%20net-position-reconciliation/proposal.md#broker-local-watermark) |
 | Схема/store reservations, account lock и accounting/recovery | [t-59](../backlog/t-59.%20partial-fill-reservation-accounting/proposal.md#reservation-store) |
-| Instrument/price/FX/margin evaluation | [t-62](../backlog/t-62.%20instrument-risk-specification/proposal.md) |
+| Instrument identity and quantity units | [t-62](../backlog/t-62.%20instrument-risk-specification/proposal.md) |
+| Instrument/price/FX/margin evaluation | [t-72](../backlog/t-72.%20instrument-risk-valuation-evaluator/proposal.md) |
 | Policy, valuation агрегата и CheckAndReserve | t-36 |
 
 Обозначения t-36A/t-36B сохранены только в истории обсуждения. Account identity бывшего t-36A — t-63;
@@ -26,6 +28,8 @@ read API — t-50. Оставшийся active admission бывшего t-36B в
 3. применяет лимиты по счёту, символу и роботу;
 4. атомарно резервирует разрешённый риск до создания/размещения заявки;
 5. запрещает новые открытия при устаревшем или несведённом состоянии счёта.
+6. применяет календарную политику допуска: настраиваемый запрет по дням недели и запрет открытия
+   в последнюю торговую сессию перед непрерывным неторговым периодом.
 
 Закрытия и иные действия, уменьшающие риск, не должны блокироваться недоступностью risk-state.
 
@@ -60,6 +64,12 @@ price/FX/spec TTL и область действия `over_limit` зафикси
 - Две конкурентные попытки открытия не могут обе использовать один и тот же свободный лимит/капитал.
 - При неизвестном или устаревшем капитале либо несведённой net-позиции новое открытие отклоняется до
   создания draft и обращения к брокеру; защитное закрытие остаётся разрешённым.
+- Account-risk YAML может перечислять запрещённые дни недели (включая пятницу) и отдельно запрещать
+  открытия в последнюю торговую сессию перед неторговым периодом. Запрет действует на все стратегии
+  счёта и применяется до draft/reservation; закрытия он не блокирует.
+- Если календарное правило включено, admission использует свежий timezone-aware календарь сессий
+  инструмента с явной версией. Отсутствующий или устаревший календарь приводит к отказу open; праздники
+  и длинные выходные определяются по сессиям, не по одному `Weekday()`.
 - Каждый отказ имеет стабильный machine-readable reason, метрику и структурированный лог.
 
 ## Что уже есть в коде (инвентаризация — не переписывать)
@@ -67,7 +77,7 @@ price/FX/spec TTL и область действия `over_limit` зафикси
   (`risk_size_rejected`); стратегия сама не сайзит.
 - Размер отправляемой заявки и quantity в store — `decimal.Decimal` (`t-34`). Однако исполненный объём
   в `ExecutionResult`, `OrderStateEvent` и адаптере `GetOrders` ещё проходит через `int64`/`IntPart()`.
-  Устранение этих потерь дроби — ранний этап t-58 до net-сверки t-50 и accounting t-59.
+  Устранение этих потерь дроби — ранний этап t-58 до net-сверки t-73 и accounting t-59.
 - `t-35` реализовал поток `AccountState`, reducer и `account_snapshots/account_events`; доступны `equity`,
   portfolio/cash и брокерские позиции.
 - `AccountStreamOK` участвует в readiness, но readiness сам по себе не является торговым предохранителем.
@@ -103,12 +113,12 @@ price/FX/spec TTL и область действия `over_limit` зафикси
   В первой версии нет probe, который продлевает freshness молчащего потока: нужен новый валидный кадр
   актуального поколения и успешная сверка. Это осознанный безопасный отказ при молчании.
 - Полная семантика read API, дедупа и применения кадров реализуется и проверяется в
-  [t-50](../backlog/t-50.%20net-position-reconciliation/proposal.md#account-state-read).
-- Account ID робота, позиции и состава предоставляет [t-63](../t-63.%20account-identity-scoping/proposal.md).
+  [t-50](../t-50.%20net-position-reconciliation/proposal.md#account-state-read).
+- Account ID робота, позиции и состава предоставляет [t-63](../backlog/t-63.%20account-identity-scoping/proposal.md).
   Прежние R1.1–R1.3 перенесены туда. T-36 не добавляет эти колонки повторно; проверяет совпадение
   account/robot/position/reservation и версию состава как входные инварианты.
 - Новые risk/freshness/net gates не запрещают risk-reducing close; собственные order/placement guards
-  продолжают действовать. Транспортный lifecycle — t-41, исход попытки размещения — t-58.
+  продолжают действовать. Транспортный lifecycle — t-41, исход попытки размещения — t-69.
 
 <a id="active-sizing"></a>
 
@@ -144,7 +154,7 @@ price/FX/spec TTL и область действия `over_limit` зафикси
   allowed_notional = min(robot_remaining, account_remaining, symbol_remaining)
   raw_size = allowed_notional / effective_unit_notional
   notional_size_cap = floor_to_step(raw_size, quantity_step)
-  size = наибольший допустимый по контракту маржи t-62 размер <= notional_size_cap
+  size = наибольший допустимый по контракту маржи t-72 размер <= notional_size_cap
   ```
 
 - До деления валидируются `equity > 0`, известный целый `robot_qty > 0`, `max_leverage > 0`,
@@ -155,10 +165,10 @@ price/FX/spec TTL и область действия `over_limit` зафикси
   использовать весь `robot_remaining`. Если робот в будущем сможет одновременно держать несколько
   позиций, отдельная политика распределения его бюджета должна быть определена до включения такого режима.
 
-- `effective_unit_notional` предоставляет [t-62](../backlog/t-62.%20instrument-risk-specification/proposal.md)
-  в валюте счёта на единицу broker quantity с учётом risk-price, lot/contract semantics и FX.
+- `effective_unit_notional` предоставляет [t-72](../backlog/t-72.%20instrument-risk-valuation-evaluator/proposal.md)
+  в валюте счёта на единицу broker quantity; lot/contract units берутся из t-62.
   Универсальная формула акции к неизвестному классу инструмента не применяется.
-- Nominal gross и маржа — независимые ограничения. T-62 предоставляет вычисление допустимого размера
+- Nominal gross и маржа — независимые ограничения. T-72 предоставляет вычисление допустимого размера
   и `margin_required(size)` с версией использованных данных. Универсального `margin_remaining` в
   единицах notional нет; такой пересчёт допустим только при доказанной формуле конкретного класса.
 - После округления вниз повторно проверяются `size > 0`, кратность quantity step,
@@ -176,7 +186,7 @@ price/FX/spec TTL и область действия `over_limit` зафикси
   admission-оценкой, а не гарантированным потолком фактической стоимости MARKET fill.
 - Денежная и количественная арифметика — `decimal.Decimal`; округление только вниз. Итог `size <= 0`
   означает отказ открытия.
-- Точность исполненных объёмов обеспечивает [ранний этап t-58](../backlog/t-58.%20placement-unknown/proposal.md#decimal-fill-path).
+- Точность исполненных объёмов обеспечивает [ранний этап t-58](../backlog/t-58.%20decimal-filled-quantities/proposal.md#decimal-fill-path).
   T-36 потребляет его результат и decimal accounting t-59; повторная миграция order/fill типов здесь не выполняется.
 - Стратегия не передаёт готовый size и не управляет своей долей капитала.
 
@@ -189,7 +199,8 @@ price/FX/spec TTL и область действия `over_limit` зафикси
   файл только при старте; hot reload, file watcher и автоматическое применение изменившегося файла
   отсутствуют.
 - Каждый применяемый набор имеет неизменяемое содержимое: max leverage, валютная база, symbol-limits,
-  valuation/freshness параметры или ссылки на их версионированные контракты t-62. `policy_version` —
+  valuation/freshness параметры, календарные ограничения или ссылки на policy/evaluator t-36/t-72.
+  `policy_version` —
   криптографический hash канонически нормализованного содержимого YAML, а не mtime, имя файла или
   произвольный ручной номер. Одинаковое логическое содержимое обязано давать одинаковую версию.
 - Активная `policy_version` фиксируется в БД для `account_id` отдельной явной операцией применения под
@@ -202,6 +213,21 @@ price/FX/spec TTL и область действия `over_limit` зафикси
 - Минимально обязательны `max_leverage`, base currency, полная таблица разрешённых `symbol_limits`,
   `account_state_max_age`, `price_max_age`, `fx_max_age`, `instrument_spec_max_age` и
   `valuation_buffer`. Неизвестный symbol или отсутствие любого требуемого параметра запрещают open.
+- Календарный раздел обязателен в YAML и имеет явную конфигурацию без неявного дефолта:
+  `forbidden_weekdays` — список дней недели из `MONDAY`…`SUNDAY` (пустой список отключает это ограничение);
+  `no_open_before_non_trading_period` — boolean. Отключение второго ограничения задаётся `false`.
+  Второе правило запрещает новое открытие в последнюю торговую сессию перед ближайшим непрерывным
+  интервалом без торгов, включая сессию перед праздничными выходными. Параметры входят в
+  нормализуемую policy и её `policy_version`. День недели определяется в timezone инструмента из
+  session calendar, не в timezone процесса или машины.
+- Пример включения пятничного запрета вместе с запретом перед неторговыми периодами:
+  `calendar: {forbidden_weekdays: [FRIDAY], no_open_before_non_trading_period: true}`.
+- При включённом календарном правиле risk admission потребляет свежий snapshot session-calendar с
+  timezone и версией. Provider вызывается/обновляется вне account/PositionBook lock; под account lock
+  проверяются свежесть и версия snapshot вместе с остальными admission versions. Невалидный timezone,
+  отсутствие, ошибка или просрочка календаря дают fail-closed для open с причиной
+  `calendar_unavailable` или `calendar_stale`. Policy задаёт положительный `calendar_max_age`, когда
+  хотя бы одно календарное ограничение включено. Это не отменяет отдельный `LastDayOfAppeal` guard.
 - Решение и reservation сохраняют применённую версию и параметры оценки для воспроизводимости.
   Изменение версии между расчётом и commit обнаруживается протоколом R4; новая попытка пересчитывает
   решение. Уже сохранённое историческое решение не переписывается задним числом.
@@ -231,7 +257,7 @@ price/FX/spec TTL и область действия `over_limit` зафикси
   а не по исходному объёму входа. Неисполненный остаток reservation учитывается отдельно. Отрицательный
   остаток или противоречивые факты блокируют open, а не маскируются `abs`/обнулением.
 - На каждом admission удерживаемые позиции и неисполненные остатки reservations переоцениваются по
-  одной текущей свежей `effective_unit_notional` соответствующего инструмента из t-62. Для gross
+  одной текущей свежей `effective_unit_notional` соответствующего инструмента из t-72. Для gross
   используются фактический остаток позиции и `reserved_unfilled`; historical entry/reservation price
   не участвует в вычислении текущего свободного лимита.
 - Исходные risk-price, unit notional, FX/spec/policy versions сохраняются неизменными для аудита и
@@ -270,7 +296,7 @@ price/FX/spec TTL и область действия `over_limit` зафикси
   бюджет, но не задаёт порядок broker placement/fills: scheduler остаётся decision-first задачей t-54.
 - Reservation создаётся до draft/внешнего side effect по стабильному intent ID. Повтор возвращает
   историческое решение и текущий статус из t-59; другое содержимое под тем же ID даёт конфликт.
-  Replay не разрешает новую отправку: возможность attempt/retry определяется t-58.
+  Replay не разрешает новую отправку: возможность attempt/retry определяется t-69.
 - T-59 ведёт confirmed/unfilled/released и восстановление. Timeout, crash, placement_unknown и TTL
   не освобождают capacity; доказанный cancel освобождает только подтверждённый неисполненный остаток.
   T-36 не создаёт собственного lifecycle, TTL-release или второй схемы reservations.
@@ -280,8 +306,8 @@ price/FX/spec TTL и область действия `over_limit` зафикси
 ### R5. Reconciliation и TradingGate
 
 - Жёсткий лимит требует broker net-position reconciliation: локальный агрегат сравнивается с broker net.
-  Алгоритм и [watermark согласованности broker/local](../backlog/t-50.%20net-position-reconciliation/proposal.md#broker-local-watermark)
-  реализуются в t-50. T-36 потребляет версионированный согласованный срез; без доказанного покрытия
+  Алгоритм и [watermark согласованности broker/local](../backlog/t-73.%20net-position-reconciliation/proposal.md#broker-local-watermark)
+  реализуются в t-73. T-36 потребляет версионированный согласованный срез; без доказанного покрытия
   новое открытие запрещено. Broker net не используется как верхняя граница gross или независимое
   слагаемое поверх локальных позиций/reservations.
 - Watermark определяет, какие исполнения отражены в broker snapshot; t-59 связывает этот результат
@@ -298,7 +324,8 @@ price/FX/spec TTL и область действия `over_limit` зафикси
 - Сохранить outcome `risk_size_rejected`, добавив reason codes минимум: `account_state_missing`,
   `account_state_stale`, `net_not_reconciled`, `capital_limit`, `account_limit`, `symbol_limit`,
   `robot_capital_limit`, `invalid_robot_qty`, `robot_account_mismatch`, `position_account_mismatch`,
-  `invalid_instrument_spec`, `fx_rate_missing`, `reservation_conflict`.
+  `invalid_instrument_spec`, `fx_rate_missing`, `calendar_weekday_blocked`,
+  `non_trading_period_blocked`, `calendar_unavailable`, `calendar_stale`, `reservation_conflict`.
 - Лог содержит account/robot/symbol, equity, запрошенный и разрешённый notional, size, остатки лимитов,
   возраст snapshot и reason; полный payload счёта не логируется.
 - Метрики показывают отказы по reason и текущую/зарезервированную экспозицию без высококардинальных label.
@@ -317,13 +344,14 @@ price/FX/spec TTL и область действия `over_limit` зафикси
 immutable snapshot/read-model и выполняет атомарный `CheckAndReserve`. Стратегия и engine не знают о
 капитале и лимитах.
 
-Вход включает account/robot/symbol/side/intent identity; согласованный state/watermark из t-50,
-версионированный accounting t-59, состав пакета и policy, instrument/price/FX/margin контракты t-62.
+Вход включает account/robot/symbol/side/intent identity; account state из t-50 и согласованный watermark из t-73,
+версионированный accounting t-59, состав пакета и policy, quantity contract t-62 и price/FX/margin evaluator t-72.
 Передача вызывающей стороной чисел без подтверждающих версий не заменяет согласованную read-model.
 
 Результат содержит типизированный исход (reservation/отказ), reservation ID и её состояние, quantity,
 оценку notional/risk-price и набор использованных версий: policy, package, account state, connection
-generation, reconciliation/watermark, accounting, instrument spec, price и FX. Состав и типы полей
+generation, reconciliation/watermark, accounting, instrument spec, price, FX и session calendar
+(если календарное правило включено). Состав и типы полей
 уточняются узкими интерфейсами владельцев; один общий `StateVersion` не подменяет эти зависимости.
 Бизнес-отказ имеет стабильный reason и не смешивается с инфраструктурной ошибкой. Историческое решение
 не меняется при replay; текущее состояние reservation возвращается отдельно и не означает право retry.
@@ -331,7 +359,7 @@ generation, reconciliation/watermark, accounting, instrument spec, price и FX. 
 ## Проверки и граничные сценарии
 
 Ниже — сквозная приёмка admission с готовыми зависимостями. Миграции identity принимаются в t-63,
-точность order/fill пути — в t-58, reader — в t-50, store/accounting — в t-59, evaluator — в t-62.
+точность order/fill пути — в t-58, reader — в t-50, store/accounting — в t-59, evaluator — в t-72.
 Повторение их результата в интеграционном сценарии не меняет владельца реализации.
 
 - Equity 100 000, `max_leverage=2`, `robot_qty=10` → `robot_capital=20 000`; при unit notional 250,
@@ -352,6 +380,15 @@ generation, reconciliation/watermark, accounting, instrument spec, price и FX. 
   тот же account lock; предварительный расчёт по старой версии не проходит как актуальный.
 - Два процесса одного счёта стартуют с разными YAML policy hashes: процесс, чья версия не совпадает с
   активной версией БД, не выполняет open/reserve.
+- В policy с `forbidden_weekdays: [FRIDAY]` пятничный open отклоняется с `calendar_weekday_blocked`,
+  а на соседний разрешённый день проходит calendar gate при успешных остальных проверках. Ограничение
+  действует даже при наличии торговой сессии в этот день.
+- С `no_open_before_non_trading_period=true` open в последнюю сессию перед выходным или праздником
+  отклоняется с `non_trading_period_blocked`; сессия перед следующим торговым днём проходит calendar
+  gate. Последовательные выходные дни рассматриваются как один неторговый интервал.
+- Праздничный перенос торгов определяется фактическим расписанием сессий, а не названием дня недели.
+  Устаревший/отсутствующий snapshot или ошибка provider при включённом календарном правиле отклоняет
+  open до reservation/draft; отказ не создаёт broker placement, а IntentClose остаётся доступен.
 - Семантически одинаковый YAML с другим порядком ключей после нормализации даёт тот же `policy_version`;
   изменение любого применяемого параметра меняет hash.
 - Попытка применить новую policy при активной reservation или unresolved placement-attempt отклоняется,
@@ -379,7 +416,7 @@ generation, reconciliation/watermark, accounting, instrument spec, price и FX. 
 - Рестарт не освобождает недоказанно завершённый reservation.
 - Ручная broker-позиция учитывается и блокирует опасное открытие.
 - Short и long считаются в gross без взаимного обнуления; signed net доступен для диагностики.
-- Истечение TTL только инициирует сверку: занятый риск сохраняется до доказанного release t-58/t-59.
+- Истечение TTL только инициирует сверку: занятый риск сохраняется до доказанного release t-69/t-59.
 - Падение equity ниже занятого account gross включает account `over_limit`: новые открытия запрещены,
   автоматических закрытий нет, существующие guards risk-reducing close сохраняются.
 - Рост текущей valuation переводит позицию или неисполненный резерв выше symbol/robot-limit → общий
@@ -398,18 +435,18 @@ instrument/FX semantics, атомарного reservation, восстановл�
 ## Зависимости и поставка
 
 1. **t-63** — готовые account ID, account-scoped операции и контракт состава/count.
-2. **t-58, ранняя decimal-фаза** — точные canonical filled quantities до t-50/t-59. Полная t-58
-   предоставляет durable placement outcome и доказательства безопасного release/retry.
-3. **t-50** — typed account-state read, freshness и net/watermark. Net-ядро читает canonical order/trade
+2. **t-58** — точные canonical filled quantities до t-50/t-59.
+3. **t-69** — durable placement outcome и доказательства безопасного release/retry.
+4. **t-50** — typed account-state read и freshness; **t-73** — net/watermark. Net-ядро читает canonical order/trade
    facts и не требует готового active risk или reservation accounting t-59.
-4. **t-59** — готовые store/lock/idempotency primitives и accounting/recovery с доказательствами t-58
-   и покрытием t-50. Реализуется до production-подключения t-36; не зависит от её готового admission.
-5. **t-62** — нормализованные instrument/price/FX/margin контракты; единицы quantity фиксируются до net-сверки.
-6. **t-36** — policy и единая CheckAndReserve операция с готовыми механизмами; подключение всех writers,
+5. **t-59** — готовые store/lock/idempotency primitives и accounting/recovery с доказательствами t-69
+   и покрытием t-73. Реализуется до production-подключения t-36; не зависит от её готового admission.
+6. **t-62** — instrument identity/quantity units; **t-72** — price/FX/margin evaluation.
+7. **t-36** — policy и единая CheckAndReserve операция с готовыми механизмами; подключение всех writers,
    position/draft пути и сквозная приёмка. Production admission включается после готовности всего контура.
 
-Основная цепочка: `t-63 + decimal-фаза t-58 → t-50 net/watermark → t-59 → t-36`.
-Полный t-58 нужен t-59, t-62 — расчёту t-36. Ранний catch-up t-50 для t-41 не ждёт net-этапа.
+Основная цепочка: `t-50 + t-63 + decimal-фаза t-58 + quantity units t-62 → t-73 net/watermark`; t-59 также требует outcome t-69.
+T-69 нужен t-48 и t-59; t-62 задаёт units, а t-72 поставляет valuation для t-36. Ранний catch-up t-50 требуется интеграции t-41; net-этап t-73 не является её предпосылкой.
 Пустая заготовка t-38 не возрождается. Отдельный runtime fallback/flag на фиксированный размер не вводится.
 
 ## Границы
@@ -427,5 +464,23 @@ instrument/FX semantics, атомарного reservation, восстановл�
 - Не блокировать risk-reducing close из-за устаревшего account-state.
 - Не полагаться только на readiness, in-memory lock или локальную книгу как на доказательство состояния
   брокерского счёта.
+- Не выводить календарный запрет из стратегии или фиксированного `Weekday()` условия. Session-calendar
+  provider отдаёт timezone-aware расписание и версию; admission не вызывает broker/network RPC под
+  account или PositionBook lock.
 - Не создавать второй источник account-state или параллельный риск-домен поверх существующего
   `internal/trading_robot/risk_management`.
+
+## Координация freshness с T-41 — 2026-10-12
+
+По [принятым решениям session3 T-41 r16](../t-41.%20price-stream-staleness-closing/scope-review-session3.md)
+её ограниченный recovery проверяет возраст Account: 24 часа (86400с) от ReceivedAt успешно
+применённого валидного кадра текущего поколения, включая dedup без SQL; равенство порогу уже stale.
+Это длительность, не календарные сутки. Смена поколения требует нового live ack независимо от возраста.
+
+T-50 поставляет timestamps/version/generation и apply evidence, T-41 — работающий runtime consumer
+этого evidence без ожидания полной T-36. Политика account_state_max_age и её синхронная проверка при
+risk admission остаются R1 T-36; транспортная readiness не заменяет reserve/admission и net gate T-73.
+При совместной интеграции используется согласованное значение account_state_max_age; отдельный
+неявный default не должен расходиться с принятыми 86400с. Изменение policy остаётся явной конфигурацией.
+Periodic cadence/budget T-41 не являются TTL и не освежают Account после одного successful catch-up.
+Новая блокирующая зависимость T-36 → T-41 не вводится; ownership оценки риска не переносится в transport.
