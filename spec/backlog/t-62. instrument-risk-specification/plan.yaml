@@ -1,0 +1,82 @@
+plan:
+  name: "Instrument provider и step_price для рублёвых фьючерсов"
+  task_id: t-62
+  status: "COMPLETE"
+  revision: 2
+  based_on: "verification.md#SPEC-003"
+  validation:
+    VAL-SOURCE:
+      level: task
+      ac_coverage: [AC-01, AC-02, AC-03, AC-12, AC-15]
+      check: "Закрепить в воспроизводимых fixtures mappings source-contract.md, class/identity и endpoint units; пользовательские правила futures=contracts, min/step=1 и RUB явно отделены от broker evidence; 160 строк manifest уникальны; дополнить их instrument_type/last_day_of_appeal из разрешённого read-only источника без изменения состава."
+    VAL-MIGRATION:
+      level: task
+      ac_coverage: [AC-17, AC-18]
+      check: "На изолированной *_test БД через internal/testdb.URL: nullable NUMERIC, точное decimal-чтение step_price и явное преобразование legacy float8 price_step без изменения колонки, 160 адресных UPDATE literal 1 с отдельными транзакциями, группировка instrument_type ASC NULLS LAST и внутри last_day_of_appeal ASC NULLS LAST, id ASC; fail на K, restart/idempotency, missing/mismatched identity/conflict, отсутствие изменения price_step/посторонних строк; безопасная rollback-политика."
+    VAL-CONTRACT:
+      level: task
+      ac_coverage: [AC-01, AC-02, AC-03, AC-04, AC-05, AC-06, AC-07, AC-08, AC-09, AC-14, AC-16, AC-17]
+      check: "Unit validators/config с fake clock: purpose, RUB, precision/sign/presence, min/step=1, TTL default/invalid/boundary, immutable content versions, static profile rules без TTL и совместимость истории."
+    VAL-PROVIDER:
+      level: task
+      ac_coverage: [AC-01, AC-06, AC-07, AC-08, AC-11, AC-12, AC-13, AC-15, AC-16]
+      check: "Production adapter с fixture transport/store: положительные профили, archived identity, account/purpose isolation, partial failure, timeout/cancellation/Stop, заменённый refresh, restart, успешное authoritative DB чтение обновляет local-source confirmation, cache/restart не обновляют per-source freshness; deterministic concurrency плюс targeted race."
+    VAL-WIRING:
+      level: task
+      ac_coverage: [AC-09, AC-10, AC-14, AC-16, AC-17]
+      check: "Component реального DI/provider с test consumers: явный resolved TTL, доступность без T-36 runtime, net/sizing раздельны; local class/trade_code freshness обязательна также для net, no history writes, no broker scaling; 12.521*1/0.001=12521 как контрактная fixture, не внедрение T-72."
+    VAL-INTEGRATION:
+      level: phase
+      requires: [task-2.2]
+      ac_coverage: [AC-10, AC-15, AC-17, AC-18]
+      check: "Изолированная БД после новых миграций → store → provider → test consumer; positive futures sizing profile, акции identity/units без lot-aware sizing. Legacy readers securities и offline consumers сохраняют поведение."
+    VAL-FINAL:
+      level: final
+      requires: [VAL-SOURCE, VAL-MIGRATION, VAL-CONTRACT, VAL-PROVIDER, VAL-WIRING, VAL-INTEGRATION]
+      check: "Этап 06: сверить все AC и актуальность evidence, сохранённые обязанности reference-data/identity/order-management/account-reconciliation; go vet затронутых пакетов, сборка consumers и make lint. Текущий Makefile не содержит lint: task-2.2 добавляет воспроизводимую проверку форматирования и go vet через make lint без новых зависимостей; существующий lint при наличии сохраняется. git diff --check. Повтор suites только при изменении входов."
+  phases:
+    - id: phase-1
+      name: "Источники, хранение и контракт"
+      tasks:
+        - id: task-1.1
+          name: "Закрепить source mappings и fixtures поддержанных профилей"
+          artifact: ["internal/finam/client", "spec/backlog/t-62. instrument-risk-specification/futures-step-price-manifest.csv", "source evidence и fixtures"]
+          depends_on: []
+          skills_to_load: [domain/finam-grpc-client, core/testing]
+          ac_coverage: [AC-01, AC-02, AC-03, AC-12, AC-15]
+          validation: [VAL-SOURCE]
+        - id: task-1.2
+          name: "Добавить step_price, миграцию заполнения и точное чтение store"
+          artifact: [migrations, internal/store/securities.go, scripts/generate_instrument_step_price.py, "internal/instruments/migration_integration_test.go"]
+          depends_on: [task-1.1]
+          requires: [VAL-SOURCE]
+          skills_to_load: [domain/store, core/testing]
+          ac_coverage: [AC-17, AC-18]
+          validation: [VAL-MIGRATION]
+        - id: task-1.3
+          name: "Типизированный контракт, validators и конфигурация TTL"
+          artifact: ["новый пакет reference-data/instrument spec", internal/config, "unit tests"]
+          depends_on: [task-1.1]
+          skills_to_load: [core/code-style, core/testing, domain/risk-manager]
+          ac_coverage: [AC-01, AC-02, AC-03, AC-04, AC-05, AC-06, AC-07, AC-08, AC-09, AC-14, AC-16, AC-17]
+          validation: [VAL-CONTRACT]
+      validation: []
+    - id: phase-2
+      name: "Рабочий provider и автономная сборка"
+      tasks:
+        - id: task-2.1
+          name: "Реализовать provider, источники и lifecycle"
+          artifact: ["instrument provider", internal/finam/client/services.go, internal/store/securities.go, "component tests"]
+          depends_on: [task-1.2, task-1.3]
+          skills_to_load: [domain/finam-grpc-client, domain/store, core/testing]
+          ac_coverage: [AC-01, AC-06, AC-07, AC-08, AC-11, AC-12, AC-13, AC-15, AC-16]
+          validation: [VAL-PROVIDER]
+        - id: task-2.2
+          name: "Подключить provider и конфигурацию в DI, сохранить существующих consumers"
+          artifact: [internal/di, "test consumers", "инструкция запуска миграций оператором и ограничения scope", "Makefile: воспроизводимая lint-проверка"]
+          depends_on: [task-2.1]
+          skills_to_load: [core/skeleton, core/testing, domain/order-management]
+          ac_coverage: [AC-09, AC-10, AC-14, AC-16, AC-17]
+          validation: [VAL-WIRING]
+      validation: [VAL-INTEGRATION]
+  final_validation: [VAL-FINAL]

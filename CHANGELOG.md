@@ -6,6 +6,15 @@
 
 ## Оглавление
 
+- [t-62 instrument-risk-specification](#t-62)
+  - [Фаза 1 — Источники, хранение и контракт](#t-62-1)
+    - [task-1.1 · закрепить источники и профили](#t-62-1-1)
+    - [task-1.2 · добавить step_price и миграцию](#t-62-1-2)
+    - [task-1.3 · добавить типизированный контракт и TTL](#t-62-1-3)
+  - [Фаза 2 — Provider и автономная сборка](#t-62-2)
+    - [task-2.1 · реализовать provider](#t-62-2-1)
+    - [task-2.2 · подключить provider в DI](#t-62-2-2)
+
 - [infra — spec-worktree-sync](#infra-spec-worktree-sync)
 
 - [infra — explain-findings](#infra-explain-findings)
@@ -705,6 +714,44 @@
 
 
 ---
+
+<a id="t-62"></a>
+## [t-62] instrument-risk-specification
+
+Типизированные identity инструмента и broker quantity units, nullable `step_price` и provider
+для локально поддержанных акций/фьючерсов. [Приёмка](spec/backlog/t-62.%20instrument-risk-specification/final-verification.md): ГОТОВО К ПРИЁМКЕ; код включён в master.
+
+<a id="t-62-1"></a>
+### Фаза 1 — Источники, хранение и контракт
+
+<a id="t-62-1-1"></a>
+#### task-1.1 · закрепить источники и профили
+
+- Зафиксированы source mappings, synthetic fixtures и manifest 160 фьючерсных контрактов.
+
+<a id="t-62-1-2"></a>
+#### task-1.2 · добавить step_price и миграцию
+
+- Добавлены nullable NUMERIC, точное чтение и возобновляемое заполнение отдельными транзакциями.
+
+<a id="t-62-1-3"></a>
+#### task-1.3 · добавить типизированный контракт и TTL
+
+- Добавлены immutable snapshot, purpose-specific validation и конфигурация TTL с default 1h.
+
+<a id="t-62-2"></a>
+### Фаза 2 — Provider и автономная сборка
+
+<a id="t-62-2-1"></a>
+#### task-2.1 · реализовать provider
+
+- Добавлены source freshness, identity/class guards и lifecycle/cancellation tests.
+
+<a id="t-62-2-2"></a>
+#### task-2.2 · подключить provider в DI
+
+- Provider доступен без risk-manager; сохранены отдельные обязанности valuation/admission T-72/T-36 и net reconciliation T-73.
+- Повторная проверка: migration/provider race tests, report fixtures, `make lint` и `go build ./internal/...` — PASS.
 
 <a id="infra-spec-worktree-sync"></a>
 ## [infra] spec-worktree-sync

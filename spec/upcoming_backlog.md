@@ -25,10 +25,10 @@
 | 2 | [t-76 — размер закрытия по Trades](backlog/t-76.%20trade-derived-close-sizing/proposal.md) | BACKLOG / P0 — PRIORITY PROPOSED · REQUIREMENTS NOT READY | Переводит close sizing с order cumulative на все направленные Trade facts позиции; fail-closed при ошибке/неполноте. Приёмка зависит от catch-up t-50, raw trade intake t-53A и decimal path t-58; результат требуется close-пути t-69. Контрактная интеграция с ordering t-65. |
 | 3 | [t-69 — durable placement attempts и safe retry](backlog/t-69.%20durable-placement-attempts/proposal.md) | BACKLOG / P0 | Основной этап: durable intent/attempt, typed outcome, targeted resolver и safe retry open/close с account identity t-63. Потребляет exact-decimal quantities t-58 и trade-derived close size t-76; нужен t-48/t-59. Текущие детальные спецификации унаследованы и требуют ревизии; verification BLOCKED. |
 | 4 | [t-48 — обязательное закрытие по deadline](backlog/t-48.%20independent-close-deadline-guard/proposal.md) | BACKLOG / P0 | Persisted CloseDeadline, свечной и wall-clock триггеры, replay/stale-price аудит и overdue alerts. Safe retry — t-69, account identity — t-63. Полная t-41 не блокирует guard; совместный recovery → close проверяется при интеграции. |
-| 5 | [t-62 — instrument identity и quantity units](backlog/t-62.%20instrument-risk-specification/proposal.md) | BACKLOG / P0 | Только ранний контракт canonical identity, broker quantity units, quantity step/minimum и lot/multiplier; нужен net-сверке t-73 и evaluator t-72. |
-| 6 | [t-72 — instrument valuation и margin evaluator](backlog/t-72.%20instrument-risk-valuation-evaluator/proposal.md) | BACKLOG / P0 | Основная часть бывшей t-62: risk-price, FX, notional/margin evaluation, freshness/versioning, decimal sizing и fail-closed refusal. Потребляет контракт t-62 и policy t-36; результат нужен t-36 admission. |
-| 7 | [t-59 — store и бухгалтерия risk-reservations](backlog/t-59.%20partial-fill-reservation-accounting/proposal.md) | BACKLOG / P0 | Schema/store, account lock, идемпотентная первичная запись, partial-fill/release/recovery. Использует identity t-63, decimal quantities t-58, outcome t-69 и watermark t-73; сохраняет valuation evidence t-72. Поставляет механизм до t-36 и не ждёт готового admission; разрешение и формула размера остаются t-36. |
-| 8 | [t-36 — риск-политика и атомарный допуск открытия](t-36.%20aggregate-risk-limits/proposal.md) | CURRENT / PROPOSAL | Policy, равные бюджеты, gross valuation, лимиты, настраиваемый запрет по дням недели (включая пятницу) и запрет открытия в последнюю торговую сессию перед неторговым периодом, плюс CheckAndReserve через механизм t-59. Календарные правила используют свежий timezone-aware session calendar и блокируют только open. После t-63, net/watermark t-73, placement safety t-69, accounting t-59, quantity contract t-62 и evaluator t-72; затем общий account lock, все writers и сквозная приёмка. |
+| — | [t-62 — instrument identity и quantity units](backlog/t-62.%20instrument-risk-specification/final-verification.md) | DONE / NOT INTEGRATED | Provider и DI, раздельные net/sizing, TTL 1h; nullable step_price и 160 поконтрактных UPDATE. Этап 06 повторно подтверждён; код включён в master. Потребители T-72/T-73 отдельно. |
+| 5 | [t-72 — instrument valuation и margin evaluator](backlog/t-72.%20instrument-risk-valuation-evaluator/proposal.md) | BACKLOG / P0 | Основная часть бывшей t-62: risk-price, FX, notional/margin evaluation, freshness/versioning, decimal sizing и fail-closed refusal. Потребляет контракт t-62 и policy t-36; результат нужен t-36 admission. |
+| 6 | [t-59 — store и бухгалтерия risk-reservations](backlog/t-59.%20partial-fill-reservation-accounting/proposal.md) | BACKLOG / P0 | Schema/store, account lock, идемпотентная первичная запись, partial-fill/release/recovery. Использует identity t-63, decimal quantities t-58, outcome t-69 и watermark t-73; сохраняет valuation evidence t-72. Поставляет механизм до t-36 и не ждёт готового admission; разрешение и формула размера остаются t-36. |
+| 7 | [t-36 — риск-политика и атомарный допуск открытия](t-36.%20aggregate-risk-limits/proposal.md) | CURRENT / PROPOSAL | Policy, равные бюджеты, gross valuation, лимиты, настраиваемый запрет по дням недели (включая пятницу) и запрет открытия в последнюю торговую сессию перед неторговым периодом, плюс CheckAndReserve через механизм t-59. Календарные правила используют свежий timezone-aware session calendar и блокируют только open. После t-63, net/watermark t-73, placement safety t-69, accounting t-59, quantity contract t-62 и evaluator t-72; затем общий account lock, все writers и сквозная приёмка. |
 
 
 ## P1 — согласованность счёта и управление жизненным циклом
@@ -36,25 +36,25 @@
 | Порядок | Задача | Статус | Содержание и зависимости |
 |---:|---|---|---|
 
-| 9 | [t-73 — net-position reconciliation и watermark](backlog/t-73.%20net-position-reconciliation/proposal.md) | BACKLOG / P1 | Основной этап: сверка Σ account-scoped локальных позиций с broker net, state machine/gate и доказательство broker/local coverage. Потребляет catch-up/read API t-50, identity t-63, exact quantities t-58 и units t-62; результат нужен t-51/t-52/t-59/t-36. |
-| 10 | [t-51 — reconciliation protections](backlog/t-51.%20reconciliation-protections/proposal.md) | BACKLOG / P1 | Causal/grace barrier, targeted query, resolver `opening/closing/placement_unknown`, per-symbol isolation и корректный DB retry. Не создаёт второй placement resolver: владельцем unknown остаётся t-69. |
-| 11 | [t-68 — согласованность PositionBook с БД](backlog/t-68.%20position-book-persistence-coherence/proposal.md) | BACKLOG / P1 | Синхронизация persisted-статуса с живым PositionBook, fail-closed close guard и eviction подтверждённых terminal-позиций. Использует account-scoped read contract t-63; deployment основной БД — отдельный rollout gate. Контрактно согласуется с t-51/t-65 и in-flight placement outcome t-69; D1 по in-flight SQL update остаётся открытым. От t-50 не зависит. |
-| 12 | [t-78 — account order ledger и поздняя атрибуция](backlog/t-78.%20account-order-ledger/proposal.md) | BACKLOG / P1 | Durable intake broker order observations до attribution, затем audit/replay attribution. Блокирующие входы: DONE t-63 account identity и DONE t-50 catch-up; координация с t-69/t-74/t-75, потребители t-53/t-73. Приоритет обоснован риском потери account facts/recovery; задача не меняет retry или торговый gate. |
-| 13 | [t-77 — фактические комиссии и финансовый net PnL](backlog/t-77.%20broker-commissions-net-pnl/proposal.md) | BACKLOG / P1 | Единый владелец фаз B–C t-53; реализация не начата: подтверждённый источник комиссий, replay-safe allocation и gross/net completeness. Требует стабилизированного raw ledger Фазы A t-53; не зависит от lifecycle t-52 и не подменяет net-position reconciliation t-73. |
-| 14 | [t-61 — terminal config_missing](backlog/t-61.%20missing-config-terminal-state/proposal.md) | BACKLOG / P1 | Удалённый конфиг не позволяет запуск из старого robots.config. По полному набору старого счёта останавливает и прежнюю identity после смены account/name в t-63; сохраняет торговую историю. Проверка на bootstrap/поддержанном apply, без watcher. Terminal block имеет приоритет над desired state t-57; по D4 межсчётный перенос выполняется оператором в порядке stop/check/start. |
-| 15 | [t-57 — desired/observed state Supervisor](backlog/t-57.%20supervisor-desired-state/proposal.md) | BACKLOG / P1 | Заменяет небезопасное «воскрешать stopped/error» постоянным desired state и отдельным observed state. Потребляет bounded startup retry t-37, account scope t-63 и обязана уважать t-61. |
-| 16 | [t-54 — order scheduling policy](backlog/t-54.%20order-scheduling-policy/proposal.md) | BACKLOG / P1 / ADR | Сначала решить, нужен ли scheduler. Порядок вызовов RPC не гарантирует порядок fills. Если очередь нужна, она должна быть durable, учитывать intent/attempt t-69, close priority и accounting t-59. |
+| 8 | [t-73 — net-position reconciliation и watermark](backlog/t-73.%20net-position-reconciliation/proposal.md) | BACKLOG / P1 | Основной этап: сверка Σ account-scoped локальных позиций с broker net, state machine/gate и доказательство broker/local coverage. Потребляет catch-up/read API t-50, identity t-63, exact quantities t-58 и units t-62; результат нужен t-51/t-52/t-59/t-36. |
+| 9 | [t-51 — reconciliation protections](backlog/t-51.%20reconciliation-protections/proposal.md) | BACKLOG / P1 | Causal/grace barrier, targeted query, resolver `opening/closing/placement_unknown`, per-symbol isolation и корректный DB retry. Не создаёт второй placement resolver: владельцем unknown остаётся t-69. |
+| 10 | [t-68 — согласованность PositionBook с БД](backlog/t-68.%20position-book-persistence-coherence/proposal.md) | BACKLOG / P1 | Синхронизация persisted-статуса с живым PositionBook, fail-closed close guard и eviction подтверждённых terminal-позиций. Использует account-scoped read contract t-63; deployment основной БД — отдельный rollout gate. Контрактно согласуется с t-51/t-65 и in-flight placement outcome t-69; D1 по in-flight SQL update остаётся открытым. От t-50 не зависит. |
+| 11 | [t-78 — account order ledger и поздняя атрибуция](backlog/t-78.%20account-order-ledger/proposal.md) | BACKLOG / P1 | Durable intake broker order observations до attribution, затем audit/replay attribution. Блокирующие входы: DONE t-63 account identity и DONE t-50 catch-up; координация с t-69/t-74/t-75, потребители t-53/t-73. Приоритет обоснован риском потери account facts/recovery; задача не меняет retry или торговый gate. |
+| 12 | [t-77 — фактические комиссии и финансовый net PnL](backlog/t-77.%20broker-commissions-net-pnl/proposal.md) | BACKLOG / P1 | Единый владелец фаз B–C t-53; реализация не начата: подтверждённый источник комиссий, replay-safe allocation и gross/net completeness. Требует стабилизированного raw ledger Фазы A t-53; не зависит от lifecycle t-52 и не подменяет net-position reconciliation t-73. |
+| 13 | [t-61 — terminal config_missing](backlog/t-61.%20missing-config-terminal-state/proposal.md) | BACKLOG / P1 | Удалённый конфиг не позволяет запуск из старого robots.config. По полному набору старого счёта останавливает и прежнюю identity после смены account/name в t-63; сохраняет торговую историю. Проверка на bootstrap/поддержанном apply, без watcher. Terminal block имеет приоритет над desired state t-57; по D4 межсчётный перенос выполняется оператором в порядке stop/check/start. |
+| 14 | [t-57 — desired/observed state Supervisor](backlog/t-57.%20supervisor-desired-state/proposal.md) | BACKLOG / P1 | Заменяет небезопасное «воскрешать stopped/error» постоянным desired state и отдельным observed state. Потребляет bounded startup retry t-37, account scope t-63 и обязана уважать t-61. |
+| 15 | [t-54 — order scheduling policy](backlog/t-54.%20order-scheduling-policy/proposal.md) | BACKLOG / P1 / ADR | Сначала решить, нужен ли scheduler. Порядок вызовов RPC не гарантирует порядок fills. Если очередь нужна, она должна быть durable, учитывать intent/attempt t-69, close priority и accounting t-59. |
 
 ## P2 — развитие и технические улучшения
 
 | Порядок | Задача | Статус | Содержание и зависимости |
 |---:|---|---|---|
-| 17 | [t-52 — account position lifecycle](backlog/t-52.%20account-position-lifecycle/proposal.md) | BACKLOG / P2 | Derived lifecycle и cross-zero из полного raw trade ledger. После t-53 и t-73; synthetic opening balance допускается только как marker, не как fake trade. |
-| 18 | [t-55 — robot control API](backlog/t-55.%20robot-api/proposal.md) | BACKLOG / P2 | Account-scoped start/stop/restart через desired state, без прямого доступа к Runner/Executor/PositionBook. После t-63, t-57 и terminal semantics t-61. |
-| 19 | [t-56 — account robot config packages](backlog/t-56.%20account-robot-config-packages/proposal.md) | BACKLOG / P2 | Manifests/templates, составной ключ (account_id, name) по t-63, локальное name одинаково в YAML и БД, strict typed merge и plan/apply. Не является командой запуска и не меняет desired state. После account identity t-63; lifecycle согласовать с t-57/t-61. |
-| 20 | [t-75 — корреляция order-state с попыткой](backlog/t-75.%20order-state-attempt-correlation/proposal.md) | BACKLOG / P2 | Безопасное применение live order-state без OrderId по уже существующим durable attempt/client token и attempt→OrderRef mapping t-69. Поздние события старой попытки не меняют новую заявку; зависит от t-69, координируется с t-65/t-74 и пунктирно согласуется с сохранением observations T-78. |
-| 21 | [Устранение дублирования trading system/backtest](t-xx.%20trading-system-deduplication/proposal.md) | CURRENT / DRAFT | Отдельный поток работ вне P0/P1 надёжности `trading_robot`. Сначала присвоить свободный t-NN и повторно проверить import-cycle против текущего кода. |
-| 22 | [t-79 — crash-safe применение брокерских сделок](backlog/t-79.%20crash-safe-trade-application/proposal.md) | BACKLOG / P2 / PROPOSAL | Durable apply intent/receipt и recovery между attribution и T-34 PositionBook после простого resolver arbitration T-53. Требует проверки текущего T-34 idempotency/recovery контракта; не блокирует lossless intake T-53. |
+| 16 | [t-52 — account position lifecycle](backlog/t-52.%20account-position-lifecycle/proposal.md) | BACKLOG / P2 | Derived lifecycle и cross-zero из полного raw trade ledger. После t-53 и t-73; synthetic opening balance допускается только как marker, не как fake trade. |
+| 17 | [t-55 — robot control API](backlog/t-55.%20robot-api/proposal.md) | BACKLOG / P2 | Account-scoped start/stop/restart через desired state, без прямого доступа к Runner/Executor/PositionBook. После t-63, t-57 и terminal semantics t-61. |
+| 18 | [t-56 — account robot config packages](backlog/t-56.%20account-robot-config-packages/proposal.md) | BACKLOG / P2 | Manifests/templates, составной ключ (account_id, name) по t-63, локальное name одинаково в YAML и БД, strict typed merge и plan/apply. Не является командой запуска и не меняет desired state. После account identity t-63; lifecycle согласовать с t-57/t-61. |
+| 19 | [t-75 — корреляция order-state с попыткой](backlog/t-75.%20order-state-attempt-correlation/proposal.md) | BACKLOG / P2 | Безопасное применение live order-state без OrderId по уже существующим durable attempt/client token и attempt→OrderRef mapping t-69. Поздние события старой попытки не меняют новую заявку; зависит от t-69, координируется с t-65/t-74 и пунктирно согласуется с сохранением observations T-78. |
+| 20 | [Устранение дублирования trading system/backtest](t-xx.%20trading-system-deduplication/proposal.md) | CURRENT / DRAFT | Отдельный поток работ вне P0/P1 надёжности `trading_robot`. Сначала присвоить свободный t-NN и повторно проверить import-cycle против текущего кода. |
+| 21 | [t-79 — crash-safe применение брокерских сделок](backlog/t-79.%20crash-safe-trade-application/proposal.md) | BACKLOG / P2 / PROPOSAL | Durable apply intent/receipt и recovery между attribution и T-34 PositionBook после простого resolver arbitration T-53. Требует проверки текущего T-34 idempotency/recovery контракта; не блокирует lossless intake T-53. |
 | — | [t-80 — постоянная спецификация системы](backlog/t-80.%20system-contracts/final-verification.md) | DONE подготовки / READY_FOR_INTEGRATION | 22/22 этапа, 18 доменных r01, 299 REQ/AC/CON; 102 [GAP](backlog/t-80.%20system-contracts/requirements_discrepancies.md) RECORDED. Полный пакет в основном checkout проверен на T `c13fd5e`; ранний процесс PROCESS_ACTIVE. Доменные нормы не включены в master; отдельная интеграция — [процедура](backlog/t-80.%20system-contracts/integration.md). Runtime NOT_RUN; [status](backlog/t-80.%20system-contracts/status.md). |
 
 Задачи без присвоенного t-NN:
@@ -199,7 +199,7 @@ flowchart TD
     T76["T-76 · P0<br/>Trade-derived close sizing"]
     T71["T-71 · DONE<br/>Изоляция store integration tests"]
     T50C["T-50 · P1 · DONE<br/>Account catch-up"]
-    T62U["T-62 · P0 · ранний контракт<br/>Instrument identity и quantity units"]
+    T62U["T-62 · DONE · ранний контракт<br/>Instrument identity и quantity units"]
     T58D["T-58 · DONE<br/>Exact decimal quantities live/recovery"]
     T65["T-65 · DONE<br/>Ordering закрытия и terminal cleanup"]
     T63["T-63 · P0 · DONE<br/>Account identity и scoped orders/trades"]
@@ -302,18 +302,18 @@ flowchart TD
     %% Индексы 0–40 — блокирующие зависимости, 41–63 — контрактные связи.
     %% Зелёные 0,1,2,3,4,5,7,8,9,10,11,14,26,27,28,30,33,34,38,39,40 исходят из DONE T-50/T-58/T-63/T-65/T-53; остальные блокирующие — красные.
     linkStyle default stroke:#64748b,stroke-width:1.5px
-    linkStyle 6,12,13,15,16,17,18,19,20,21,22,23,24,25,29,31,32,35,36,37 stroke:#dc2626,stroke-width:2px,color:#ffffff
-    linkStyle 0,1,2,3,4,5,7,8,9,10,11,14,26,27,28,30,33,34,38,39,40 stroke:#15803d,stroke-width:2px,color:#ffffff
+    linkStyle 6,15,16,17,18,19,20,21,22,23,24,25,29,31,32,35,36,37 stroke:#dc2626,stroke-width:2px,color:#ffffff
+    linkStyle 0,1,2,3,4,5,7,8,9,10,11,12,13,14,26,27,28,30,33,34,38,39,40 stroke:#15803d,stroke-width:2px,color:#ffffff
     linkStyle 41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63 stroke:#e6ecfa,stroke-width:2px,stroke-dasharray:6 4,color:#e6ecfa
 
     classDef p0 fill:#fee2e2,stroke:#b91c1c,color:#111827
     classDef p1 fill:#fef3c7,stroke:#b45309,color:#111827
     classDef p2 fill:#dbeafe,stroke:#1d4ed8,color:#111827
     classDef done fill:#dcfce7,stroke:#15803d,color:#14532d,stroke-width:3px
-    class T63,T41,T69,T62U,T72,T59S,T59A,T36,T48,T76,CLOSE p0
+    class T63,T41,T69,T72,T59S,T59A,T36,T48,T76,CLOSE p0
     class T73,T51,T68,T78,T77,T61,T57,T54 p1
     class T52,T55,T56,T75,T79 p2
-    class T50C,T63,T70,T74,T71,T67,T58D,T65,T80,T53A done
+    class T50C,T63,T70,T74,T71,T67,T58D,T65,T80,T53A,T62U done
 ```
 
 Пояснения к последовательности:
@@ -338,7 +338,7 @@ flowchart TD
   готового net/watermark этапа t-73. DONE T-65 поставляет ordering safety для recovery integration t-41.
 - T-65 завершена до полного T-63; пунктирная связь фиксирует совместимость ordering и scoped identity.
   T-65 сохраняет исторические контрактные связи с T-63/T-68/T-76 и блокирующий вход T-41, теперь выполненный.
-- T-62 можно начать с identity/units параллельно трём текущим задачам. Evaluator t-72 подключает price/FX
+- T-62 завершена; её provider и identity/units доступны потребителям T-72/T-73. Evaluator t-72 подключает price/FX
   источники в координации с t-41; граф не означает отсутствие общих файлов.
 - T-59 store/lock можно принять до net/watermark; полная бухгалтерия требует decimal quantities T-58,
   outcome T-69 и net/watermark T-73.
