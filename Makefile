@@ -92,3 +92,11 @@ observability-down:
 
 observability-logs:
 	docker-compose -f deploy/observability/docker-compose.yml logs
+
+# Проверки затронутых T-62 пакетов; набор можно расширить через LINT_PACKAGES.
+LINT_PACKAGES ?= ./internal/instruments ./internal/config ./internal/store ./internal/di
+LINT_FILES ?= internal/instruments internal/config/instrument.go internal/config/instrument_test.go internal/store/securities.go internal/store/deal.go internal/store/report_test.go internal/testdb/report_schema.go internal/di/instruments.go
+.PHONY: lint
+lint:
+	@test -z "$$(gofmt -l $(LINT_FILES))" || (gofmt -l $(LINT_FILES); exit 1)
+	go vet -mod=readonly $(LINT_PACKAGES)

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/pkg/errors"
+	"github.com/shopspring/decimal"
 )
 
 // SecuritiesStoreInterface интерфейс для работы с таблицей securities
@@ -39,13 +40,14 @@ var _ SecuritiesStoreInterface = (*SecuritiesStore)(nil)
 
 type Security struct {
 	ID                 int64
-	Supertype          string     // Тип бумаги
-	InstrumentType     string     // Тип инструмента
-	InstrumentCategory string     // Категория инструмента
-	TradeCode          string     // Тикер,
-	EmitentFullName    *string    // Название
-	LastDayOfAppeal    *time.Time // Название
-	PriceStep          *float64   // Шаг цены
+	Supertype          string           // Тип бумаги
+	InstrumentType     string           // Тип инструмента
+	InstrumentCategory string           // Категория инструмента
+	TradeCode          string           // Тикер,
+	EmitentFullName    *string          // Название
+	LastDayOfAppeal    *time.Time       // Название
+	PriceStep          *float64         // Шаг цены
+	StepPrice          *decimal.Decimal // Денежная стоимость шага; NULL означает неизвестное значение
 }
 
 type SecurityType string
@@ -63,16 +65,16 @@ func NewSecurities(db *sql.DB) *SecuritiesStore {
 }
 
 func (s *SecuritiesStore) GetSecurities(ctx context.Context, supertype string) ([]*Security, error) {
-	query := "select id, supertype, instrument_type, trade_code, emitent_full_name, last_day_of_appeal, price_step from securities where supertype = $1"
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	query := "select id, supertype, instrument_type, trade_code, emitent_full_name, last_day_of_appeal, price_step, step_price from securities where supertype = $1"
 
-	if supertype == "Фьючерсы" {
-		//query += " and last_day_of_appeal > NOW()"
-	}
 	rows, err := s.db.QueryContext(ctx, query, supertype)
 	if err != nil {
 		return nil, errors.Wrapf(err, "failed to get securities")
 	}
 
+	defer rows.Close()
 	var shares []*Security
 	for rows.Next() {
 		security := &Security{}
@@ -84,6 +86,7 @@ func (s *SecuritiesStore) GetSecurities(ctx context.Context, supertype string) (
 			&security.EmitentFullName,
 			&security.LastDayOfAppeal,
 			&security.PriceStep,
+			&security.StepPrice,
 		)
 		if err != nil {
 			return nil, errors.Wrapf(err, "failed to scan security")
@@ -92,7 +95,7 @@ func (s *SecuritiesStore) GetSecurities(ctx context.Context, supertype string) (
 		shares = append(shares, security)
 	}
 
-	return shares, nil
+	return shares, rows.Err()
 }
 
 func (s *SecuritiesStore) RefreshViews(ctx context.Context, viewName string) error {
@@ -130,7 +133,9 @@ func (s *SecuritiesStore) GetAllTickers(ctx context.Context) ([]string, error) {
 
 // FindBy возвращает ценные бумаги по фильтру
 func (s *SecuritiesStore) FindBy(ctx context.Context, filter SecurityFilter) ([]*Security, error) {
-	query := "select id, supertype, instrument_type, instrument_category, trade_code, emitent_full_name, last_day_of_appeal, price_step from securities where 1=1"
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	query := "select id, supertype, instrument_type, instrument_category, trade_code, emitent_full_name, last_day_of_appeal, price_step, step_price from securities where 1=1"
 	args := []interface{}{}
 	argIndex := 1
 
@@ -188,6 +193,7 @@ func (s *SecuritiesStore) FindBy(ctx context.Context, filter SecurityFilter) ([]
 			&security.EmitentFullName,
 			&security.LastDayOfAppeal,
 			&security.PriceStep,
+			&security.StepPrice,
 		)
 		if err != nil {
 			return nil, errors.Wrapf(err, "failed to scan security")

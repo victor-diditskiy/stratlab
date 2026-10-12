@@ -1,0 +1,11 @@
+{
+  "supertype": "Фьючерсы",
+  "ticker": "CRU6",
+  "mic": "RTSX",
+  "board": "RFUD",
+  "id": "future-fixture",
+  "price_step": "0.001",
+  "step_price": "1",
+  "currency": "RUB",
+  "evidence": "source-contract.md; synthetic field-rule fixture, not a live capture"
+}
