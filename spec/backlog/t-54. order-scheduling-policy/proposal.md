@@ -6,7 +6,7 @@
 
 Сначала зафиксировать ADR: какая гарантия действительно нужна при конкурирующих намерениях нескольких
 роботов одного счёта/символа. Только если доменные инварианты требуют scheduler, реализовать устойчивую
-очередь intents с определённой политикой приоритета, восстановления и взаимодействия с t-58/t-59.
+очередь intents с определённой политикой приоритета, восстановления и взаимодействия с t-69/t-59.
 
 Сериализация вызовов `PlaceOrder` не гарантирует порядок принятия, исполнения или появления broker
 events. Поэтому задача не должна обещать «порядок fills» на основании одного mutex/per-symbol FIFO.
@@ -17,7 +17,7 @@ events. Поэтому задача не должна обещать «поря�
   роботами порядок не определён.
 - `Executor.seen` дедуплицирует `RequestID` только в памяти процесса; `PlaceRetry` допускает новый вызов.
 - t-34 идемпотентно применяет order/trade facts, но не упорядочивает внешние исполнения.
-- t-58 проектирует durable intent/attempt identity и блокировку unresolved placement.
+- t-69 проектирует durable intent/attempt identity и блокировку unresolved placement.
 - t-36/t-59 проектируют account-wide reserve и accounting capacity.
 
 ## Этап 1. ADR и критерий решения
@@ -55,7 +55,7 @@ sides, partial fill, unknown placement, crash/takeover и starvation. Решен
 ### R3. Unknown, retry и partial fill
 
 - Элемент с `placement_unknown` не освобождает конфликтующий слот и не отправляется повторно до resolver
-  t-58.
+  t-69.
 - Разрешённый retry создаёт новую attempt того же intent и сохраняет историю предыдущей.
 - Partial fill меняет reservation/capacity через t-59; следующий action использует подтверждённый остаток.
 - Close не обходит durable duplicate guard даже при приоритете risk reduction.
@@ -72,7 +72,7 @@ sides, partial fill, unknown placement, crash/takeover и starvation. Решен
 - ADR явно говорит, нужен ли scheduler и какую гарантию он предоставляет.
 - Два робота одновременно открывают один symbol: admission соответствует выбранной policy и t-36 reserve.
 - Close конкурирует с open: применяется документированный priority без дубля и starvation.
-- Первый placement стал unknown: второй конфликтующий intent не обходит t-58.
+- Первый placement стал unknown: второй конфликтующий intent не обходит t-69.
 - Crash после claim и после broker call не приводит к слепой повторной отправке.
 - Partial fill меняет доступную capacity ровно один раз через t-59.
 - Независимые symbols выполняются параллельно.
@@ -80,7 +80,7 @@ sides, partial fill, unknown placement, crash/takeover и starvation. Решен
 
 ## Зависимости и границы
 
-- Решение принимается после согласования инвариантов t-36, t-58 и t-59.
+- Решение принимается после согласования инвариантов t-36, t-69 и t-59.
 - t-50/t-51 обнаруживают drift и защищают сверку, но не задают порядок торговых намерений.
 - Не входят попытки эмулировать broker matching engine, глобальная очередь всех сервисов и изменение
   стратегии.
