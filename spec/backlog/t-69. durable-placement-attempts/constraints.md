@@ -1,28 +1,39 @@
 # Архитектурные ограничения: Durable placement attempts и безопасный retry (t-69)
 
-> Унаследовано из объединённой постановки t-58. T-58 теперь владеет только точностью decimal filled
-> quantities; T-69 владеет attempt lifecycle, outcome, evidence и resolver. Decimal producer change surface и
-> проверки не относятся к реализации t-69. Требуется пересверка этих CON и зависимостей перед планированием.
+> Унаследовано из объединённой постановки t-58 и в ревизии 2 приведено к модели доменных контрактов:
+> decimal producer path — [order-management r01](../../contracts/order-management/r01.md), guard размещения —
+> [identity r01](../../contracts/identity/r01.md), проекция gate в позицию —
+> [position-lifecycle r01](../../contracts/position-lifecycle/r01.md). T-69 владеет attempt lifecycle/outcome/
+> evidence/resolver как дельта order-management. Зависимости актуализированы (identity r01, t-41 r4, t-65 r3).
 
-Статус: УНАСЛЕДОВАННОЕ; DELTA ДОБАВЛЕНА, ТРЕБУЕТ SPEC-03 T-69
+Статус: РЕВИЗИЯ 2; ГОТОВО К НЕЗАВИСИМОЙ ПРОВЕРКЕ SPEC-03
 Ревизия: 2
 Основано на requirements revision: 2
 Основано на acceptance criteria revision: 2
-Изменения ревизии: CON-OWN-004 фиксирует отдельного владельца targeted evidence и запрет bulk-result substitution; прочие inherited CON требуют пересверки.
+Изменения ревизии: 2026-10-10 — §1 перепривязан на доменные контракты; CON-COMP-002 актуализирован;
+добавлен CON-OWN-004 (COR-001); VER-findings распределены по владельцам (§22). Детали —
+[fixes-and-updates.md](fixes-and-updates.md).
 
-## 1. Базис и применимые skills
+## 1. Базис и применимые источники
+
+Нормативный базис — доменные контракты [spec/contracts](../../contracts/README.md) (кандидаты r01,
+интегрированы, не опубликованы); core-skills остаются практикой реализации. Дельты t-69 по `domain_id`:
+order-management — attempt lifecycle/outcome/resolver/persisted gate; identity — ClientOrderId uniqueness
+и account scope; position-lifecycle — проекция held/blocked в позицию; observability — метрики/логи
+attempt; robot-lifecycle — DI/запуск resolver в RobotProcess.
 
 | Источник | Что наследуется | Task-specific дельта / конфликт |
 |---|---|---|
 | core/code-style | Context first, wrapped errors, consumer-local interfaces, no global config | Placement error становится typed outcome; raw error не определяет reject. |
 | core/skeleton | DI в composite root, store поверх sql.DB | Добавляются process-wide attempt store и resolver. |
 | core/testing | Узкие fakes, barriers/clocks, test DB через internal/testdb.URL(t) | Обязательны controlled crash boundaries и RPC counters; live broker запрещён. |
-| domain/trading-executor | Executor — единственный mutating placement owner, inline call | seen перестаёт быть safety barrier; Success/Critical заменяется typed outcome/attempt identity. Skill обновляется после задачи. |
-| domain/order-management | Тонкий Finam adapter, account-scoped service | Mutating call без auth replay; client ID/token проходят в API/query DTO. Skill устарел в retry/comment части. |
-| domain/trading-position | PositionBook — единственный автор position state; segMu не держится над I/O | Durable attempt gate приоритетнее pending/empty-snapshot heuristic; facade retry удаляется. |
-| domain/store | Repository methods, transactions, FK-safe tests | Новый append-only attempt audit и CAS transitions. |
-| domain/finam-grpc-client | Узкие API interfaces, secret boundary, one client/process | GetOrder только при известном OrderId; внешний API contract gated. |
-| Reviewed t-41 generation contract / t-63 r3 / t-65 r1 | Transport + t-50 publisher boundary / account+OrderRef / terminal ordering | T-41 REQ-REC-010/AC-REC-011 или reviewed successor потребляются после независимого SPEC-03; итоговые signatures — вход, dirty WIP сам по себе не baseline. |
+| [order-management r01](../../contracts/order-management/r01.md) | Placement executor/placer, order-state/GetOrders recovery, decimal quantity (ORDERS-REQ-003..009), пределы L-001/L-006 | Durable attempt/outcome/resolver — дельта order-management; retry по L-001/L-005 небезопасен и заменяется t-69. |
+| [identity r01](../../contracts/identity/r01.md) | Account/robot scope, typed OrderRef, placement guard (IDENTITY-REQ-010/AC-010), provenance | ClientOrderId attempt-уникальность — смежная дельта identity. |
+| [position-lifecycle r01](../../contracts/position-lifecycle/r01.md) | Book/facade transitions, recovery, held-состояние, single terminal writer (POSITIONS-CON-001/002) | Durable attempt gate приоритетнее pending/empty-snapshot heuristic; facade retry удаляется. |
+| [trade-accounting r01](../../contracts/trade-accounting/r01.md) | Trade facts и close sizing | t-69 не пересчитывает close size; сохраняет переданное T-76 quantity. |
+| [broker-transport r01](../../contracts/broker-transport/r01.md) | gRPC, reconnect/auth recovery | t-41 managed transport (requirements r4; stage-03 не закрыт) — вход; generic mutating retry запрещён. |
+| domain/store, domain/finam-grpc-client | Repository/transactions, FK-safe tests; узкие API interfaces, secret boundary | Новый append-only attempt audit и CAS transitions; GetOrder только при известном OrderId; внешний API contract gated. |
+| identity r01 / t-41 r4 / t-65 r3 | Account+OrderRef / transport / terminal ordering | Итоговые signatures — вход; dirty WIP сам по себе не baseline. |
 
 ## 2. Архитектурное резюме
 
@@ -40,7 +51,7 @@ action-gate только по доказанному outcome/order evidence.
 - Контекст: finam_orders существует только после broker identity, а lost response может её не дать.
 - Варианты: расширить finam_orders; хранить in-memory intent; отдельный durable journal.
 - Решение: отдельные placement_attempts и append-only placement_attempt_events, связанные с account,
-  position, logical request и при наличии с typed order identity t-63.
+  position, logical request и при наличии с typed order identity t-63 (identity r01).
 - Причина: pre-dispatch факт и crash windows должны существовать до broker order.
 - Последствия/риски: additive migration и forward-fix rollback; reservation tables не затрагиваются.
 - Связи: REQ-DATA-001..004, REQ-REC-001, AC-DATA-001..003, AC-REC-001/002.
@@ -93,7 +104,7 @@ action-gate только по доказанному outcome/order evidence.
 | CON-OWN-001 | Executor — единственный mutating sender | INV-001 | CONC-001, ERR-001 | ADR-002 |
 | CON-OWN-002 | PositionBook — единственный writer position status | CONC-004 | CONC-004 | t-65 |
 | CON-OWN-003 | Resolver — read-only owner unknown recovery | REC-003 | REC-004 | ADR-005 |
-| CON-OWN-004 | Targeted attempt outcome изолирован от bulk catch-up t-50 | REC-005, FUNC-005/006 | AC-REC-005 | t-50 integration boundary |
+| CON-OWN-004 | Bulk catch-up не разрешает attempt | REC-005 | REC-005 | COR-001 |
 | CON-DATA-001 | Additive attempt/audit schema | DATA-001..004 | DATA-001..003 | ADR-001 |
 | CON-DATA-002 | Atomic CAS transition+audit | STATE/CONC | STATE-001, CONC-001 | ADR-001 |
 | CON-DATA-003 | Stable bounded client correlation | DATA-003 | DATA-002, CONF-002 | ADR-003 |
@@ -110,7 +121,7 @@ action-gate только по доказанному outcome/order evidence.
 | CON-OBS-001 | Metrics/log writers and low cardinality | OBS-001..003 | OBS-001 | monitoring |
 | CON-OBS-002 | Degraded gate and proof-only re-arm | OBS-004 | OBS-002 | DEC-001 |
 | CON-COMP-001 | Legacy/new comment; additive rollout | COMP-001 | COMP-001 | ADR-003 |
-| CON-COMP-002 | Consume t-41/t-63/t-65 revisions | COMP-002..004 | COMP-002 | SCR-58-007 |
+| CON-COMP-002 | Consume identity r01 / t-41 r4 / t-65 r3 | COMP-002..004 | COMP-002 | SCR-58-007 |
 | CON-COMP-003 | Unknown cannot release reservation | COMP-005 | COMP-003 | t-59 boundary |
 | CON-SEC-001 | Account validation and redaction | SEC-001..003 | SEC-001/002 | t-63 |
 | CON-PERF-001 | Bounded per-account work and cleanup | NFR-001/002 | NFR-001/002 | ADR-005 |
@@ -153,14 +164,14 @@ outcome, Executor — initial transition, PositionBook — gate projection.
 Причина: recovery после stop/takeover.
 Связи: REQ-REC-003/004, AC-REC-004, ADR-005.
 
-### CON-OWN-004 — Targeted evidence owner и bulk isolation
+### CON-OWN-004 — Изоляция targeted resolution от bulk catch-up
 
-ОБЯЗАН: только targeted resolver/store формировать attempt-specific query outcome и передавать проверенное
-evidence единственному durable transition owner; bulk t-50 может предоставить лишь коррелируемый факт-кандидат.
-НЕ ДОЛЖЕН: account catch-up, другой account/attempt, несовместимое coverage/window или empty bulk snapshot
-создавать attempt accepted/rejected, absence proof либо retry permission.
-Причина: bulk completeness не равна доказательству исхода одной placement attempt.
-Связи: `REQ-REC-005`, `REQ-FUNC-005/006`, `AC-REC-005`, `CON-OWN-003`, `integration-contract-t50.md`.
+ОБЯЗАН: targeted resolver владеть собственной attempt identity, критериями coverage/freshness и outcome;
+bulk outcome t-50 ограничен его REQ/AC и не несёт attempt-specific proof.
+НЕ ДОЛЖЕН: account-level bulk catch-up разрешать конкретную placement attempt по совпадению позиции,
+account snapshot или bulk result, подменять targeted outcome либо снимать gate.
+Причина: bulk snapshot не доказывает исход конкретной заявки (COR-001).
+Связи: REQ-REC-005, AC-REC-005, [integration-contract-t50.md](integration-contract-t50.md).
 
 ## 6. Data, store и migrations
 
@@ -198,16 +209,19 @@ ID и optional link attempt→OrderRef; collision завершается до cl
 ### CON-DATA-004 — Decimal boundary и monotonic attempt evidence
 
 ОБЯЗАН: T-69 хранить и передавать quantity попытки/evidence как decimal.Decimal без потери точности;
-attempt resolver обязан потреблять monotonic fill facts, поставленные t-58.
+attempt resolver обязан потреблять monotonic fill facts, поставленные по контракту
+[order-management r01](../../contracts/order-management/r01.md) (ORDERS-REQ-003/005; producer —
+реализованная T-58).
 НЕ ДОЛЖЕН: attempt/store/resolver path преобразовывать exact decimal в integer, понижать уже сохранённый
 cumulative fill или превращать malformed upstream fact в zero.
-Владелец broker parsing, live/GetOrders DTO, producer persistence и early-fill ordering — t-58.
+Владелец broker parsing, live/GetOrders DTO, producer persistence и early-fill ordering — order-management
+r01; t-69 не дублирует producer repair.
 Причина: durable attempt использует точное количество и evidence, не дублируя producer repair.
-Связи: REQ-INV-003, REQ-DATA-005/006, REQ-ERR-005, AC-DATA-004/005, AC-ERR-004; prerequisite t-58.
+Связи: REQ-INV-003 (boundary), REQ-DATA-005/006, REQ-ERR-005, AC-DATA-004/005, AC-ERR-004.
 
 ### Migration/rollback contract
 
-Migration ОБЯЗАНА применяться после t-63 и до runtime t-69. Новый runtime fail-fast при отсутствии schema.
+Migration ОБЯЗАНА применяться после identity-схемы t-63 (преемник — identity r01) и до runtime t-69. Новый runtime fail-fast при отсутствии schema.
 Down после записанных attempts НЕ ДОЛЖЕН удалять evidence: применяется forward-fix exception по образцу t-63.
 
 ## 7. Concurrency, ordering и external I/O
@@ -321,10 +335,13 @@ legacy event без него сохраняет attribution без safe-resend s
 Причина: rolling compatibility.
 Связи: REQ-COMP-001, AC-COMP-001.
 
-### CON-COMP-002 — Связанные revisions
+### CON-COMP-002 — Связанные контракты и ревизии
 
-ОБЯЗАН: implementation compile against final t-41 generation contract, t-63 r3, t-65 r1 and retain account, typed identity,
-terminal ordering. Rebase conflict signatures возвращается в verification, не обходится raw-string adapter.
+ОБЯЗАН: implementation compile against identity r01 (кандидат, не опубликован; преемник t-63 r3 по
+переходному правилу методики), t-65 requirements r3 (delta verification PENDING) и t-41 requirements r4
+(независимый stage-03 не закрыт — VER-002), сохраняя account, typed identity и terminal ordering. До
+закрытия соответствующих upstream gates включение приёмки против этих зависимостей остаётся заблокированным;
+rebase conflict signatures возвращается в verification, не обходится raw-string adapter.
 НЕ ДОЛЖЕН: t-69 создавать альтернативные transport retry, OrderRef или terminal writer.
 Причина: overlapping WIP.
 Связи: REQ-COMP-002..004, AC-COMP-002.
@@ -345,7 +362,7 @@ permission. T-69 не пишет reservation state.
 DB keys/FK включают account. Client ID/comment/decimal/status считаются untrusted. Credentials остаются в Finam
 client boundary; evidence/logs/metrics хранят лишь generation/class.
 НЕ ДОЛЖЕН: current config перепривязывать attempt либо secret попадать в errors/fixtures.
-Причина: t-63 and broker boundary.
+Причина: identity r01 (преемник t-63) and broker boundary.
 Связи: REQ-INV-004, REQ-SEC-001..003, AC-SEC-001/002.
 
 ## 14. Performance, backpressure и resources
@@ -367,7 +384,7 @@ attempt/account не останавливает другие.
 order reader, evidence applier, clock/ticker; fakes считают calls, barriers фиксируют interleavings/crash hooks.
 НЕ ДОЛЖЕН: production code иметь test-only branch или AC использовать sleep/live broker.
 Причина: core/testing.
-Связи: AC-HAPPY-001..004, AC-STATE-001/002, AC-CONC-001..004, AC-REC-001..004,
+Связи: AC-HAPPY-001..004, AC-STATE-001/002, AC-CONC-001..004, AC-REC-001..005,
 AC-ERR-001..004, AC-NFR-001/002.
 
 ### CON-TEST-002 — Store/migration safety
@@ -392,6 +409,12 @@ register фиксирует EXT-69-001/002 source/version/date/negative result.
 Связи: REQ-DOC-001/002, AC-DOC-001/002.
 
 ## 17. Change surface
+
+> Примечание r2: строки с decimal-производителем (`internal/events/types.go`, order_stream, order_store,
+> order_identity_store и их тесты) унаследованы от объединённой постановки t-58; producer path реализован
+> T-58 и регулируется order-management r01 (ORDERS-REQ-003/005). В границах t-69 эти файлы затрагиваются
+> только в attempt-boundary части (client ID, attempt link, потребление decimal без преобразования);
+> полный inventory consumers — VER-003, этап 02 планирования.
 
 | Путь | Действие | Ответственность изменения | Связи |
 |---|---|---|---|
@@ -476,8 +499,7 @@ register фиксирует EXT-69-001/002 source/version/date/negative result.
 | REQ-STATE-001..004 | AC-STATE-001/002, AC-REC-001/002 | CON-DATA-001/002, CON-OBS-002 | покрыто |
 | REQ-CONC-001..004 | AC-CONC-001..004 | CON-CONC-001..003, CON-OWN-002 | покрыто |
 | REQ-DATA-001..004 | AC-DATA-001..003 | CON-DATA-001..003 | покрыто |
-| REQ-REC-001..004 | AC-REC-001..004 | CON-DATA-002, CON-LIFE-001, CON-ERR-003/004 | покрыто |
-| REQ-REC-005 | AC-REC-005 | CON-OWN-004, CON-OWN-003 | новая delta; SPEC-03 pending |
+| REQ-REC-001..005 | AC-REC-001..005 | CON-DATA-002, CON-LIFE-001, CON-ERR-003/004, CON-OWN-004 | покрыто |
 | REQ-ERR-001..004/006 | AC-DATA-001, AC-ERR-001..003, AC-EDGE-002 | CON-ERR-001..004 | покрыто |
 | REQ-CONF-001/002 | AC-CONF-001/002 | CON-CONF-001, CON-DATA-003 | покрыто |
 | REQ-OBS-001..004 | AC-OBS-001/002 | CON-OBS-001/002 | покрыто |
@@ -501,9 +523,9 @@ register фиксирует EXT-69-001/002 source/version/date/negative result.
 
 | Зависимость/риск | Проверка | Результат | Влияние |
 |---|---|---|---|
-| t-63 account/OrderRef r3 | Current dirty interfaces/migrations inspected | Реализуемо; consume final revision | Rebase gate |
-| t-41 transport r2 | Placement использует nested RetryUnauthenticated | Локализуется в mutating adapter | Read retry остаётся |
-| t-65 ordering r1 | PositionBook остаётся terminal writer | Реализуемо через common apply | Direct resolver writes forbidden |
+| identity r01 (кандидат, преемник t-63 r3) | Кандидат сверен на T, не опубликован; dirty interfaces/migrations inspected | Реализуемо; consume r01 по переходному правилу | Публикация/rebase gate |
+| t-41 transport r4 | Независимый stage-03 не закрыт (VER-002) | Локализуется в mutating adapter | Read retry остаётся; gate до закрытия stage-03 |
+| t-65 ordering r3 | Delta verification PENDING | Реализуемо через common apply | Direct resolver writes forbidden; gate до закрытия delta verification |
 | EXT-69-001 | Vendored field/limit only | Server semantics unknown | No absence proof |
 | EXT-69-002 | GetOrder требует OrderId; history unknown | Empty result insufficient | Unknown/operator mitigation |
 | Dirty checkout | User WIP overlaps surface | Не blocker authoring | Не откатывать unrelated |
@@ -514,7 +536,7 @@ register фиксирует EXT-69-001/002 source/version/date/negative result.
 
 | Аспект | Применим | CON / почему N/A |
 |---|---|---|
-| Components/ownership | да | CON-ARCH-001, CON-OWN-001..003 |
+| Components/ownership | да | CON-ARCH-001, CON-OWN-001..004 |
 | Data/migrations | да | CON-DATA-001..004 |
 | Concurrency/I/O | да | CON-CONC-001..003 |
 | Lifecycle/DI/background | да | CON-LIFE-001 |
@@ -528,4 +550,18 @@ register фиксирует EXT-69-001/002 source/version/date/negative result.
 
 ## 22. Открытые вопросы и блокеры
 
-- Нет. EXT-69-001/002 остаются evidence gates и residual risks, но не блокируют fail-safe архитектуру.
+Унаследованные VER-findings исторического verification распределены адресно (предположения не выдаются
+за факты; «владелец не назначен» фиксируется явно):
+
+- VER-001 (environment заявлен security boundary, identity model отсутствует) — BLOCKER для
+  REQ-SEC-003/CON-SEC-001/AC-SEC-001. Владелец не назначен: выбор trust model (явная immutable environment
+  identity либо нормативный single-environment `prod`) принадлежит владельцу security-модели; до решения
+  действует fail-closed трактовка.
+- VER-003 (change surface и interface handoff не покрывают всех consumers) — владелец: планирование t-69
+  (этап 02: полный inventory implementers/mocks/consumers и точный Executor→placer handoff до plan).
+- VER-004 (safe explicit broker reject без внешнего evidence/allowlist) — владелец: EXT evidence research
+  (EXT-69-001/002, AC-DOC-002); до evidence действует fail-safe baseline — unknown вместо rejected.
+- VER-006 (WARN-storm неизменного recovery incident) — не принадлежит t-58/t-69 (lifecycle warnings
+  recovery-инкаенда книги); владелец не назначен, кандидаты — position-lifecycle/observability по решению
+  владельца карты доменов; не блокирует attempt-нормы t-69, остаётся открытым GAP.
+- EXT-69-001/002 остаются evidence gates и residual risks, но не блокируют fail-safe архитектуру.

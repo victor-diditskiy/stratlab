@@ -3,6 +3,9 @@
 > Этот review выполнен до разделения ранней decimal-фазы и durable placement stage. Находки SCR-58
 > сохранены как исторические ID; decimal producer path относится к t-58, остальные findings требуют
 > повторной оценки в границах t-69. Отчёт не является review новой постановки и не закрывает её gates.
+> SCR-58-005 уточнён повторным review новой t-58: decimal producer-path пробел повторно открыт в
+> [`t-58/proposal_review.md`](../t-58.%20decimal-filled-quantities/proposal_review.md); тезис о потере
+> early evidence через recovery read path исправлен — `ListKnownOrders` уже применяет max observed fill.
 
 Статус: ИСТОРИЧЕСКИЙ REVIEW ОБЪЕДИНЁННОЙ ПОСТАНОВКИ; НЕ REVIEW T-69.
 Дата: 2026-10-02.
@@ -120,22 +123,27 @@ terminal orders. Это не блокирует безопасную реали�
 
 ### SCR-58-005 — Decimal-фаза не закрывала silent-zero и early-evidence overwrite
 
-- Статус: RESOLVED IN PROPOSAL.
+- Статус: ЧАСТИЧНО УТОЧНЁН ПОСЛЕ SPLIT; producer-path finding повторно открыт в t-58 review.
 - Severity: MAJOR.
 - Тип: пробел постановки / существующий дефект кода.
 - Confidence: HIGH.
 - Где: `events/types.go:115-160`, `executor.go:310-334`, `real_order_streaming.go:118-121`,
   `shared.go:279-287`, `robot_process.go:715-720`, `book_recovery.go:282-303`,
   `order_identity_store.go:253-260`, `order_store.go:115-140`.
-- Evidence: три DTO используют `int64`, несколько путей вызывают `IntPart()`, а invalid decimal становится
-  нулём без ошибки. Ранний cumulative fill хранится в identity evidence, но поздний payload может получить
-  меньшее response value; обычный recovery читает payload отдельно.
-- Контрпример: fill `0.5` превращается в 0; либо stream сохраняет 4, поздний Place response materializes 0,
-  recovery считает остаток 10 вместо 6.
+- Evidence: в границах исходного объединённого review три DTO использовали `int64`, несколько путей
+  вызывали `IntPart()`, а invalid decimal становился нулём без ошибки. Уточнение после split: `ListKnownOrders`
+  накладывает max `observed_filled_quantity`, поэтому recovery через этот read path сохраняет раннее значение;
+  прямой `GetOrderByID` и payload `finam_orders` всё ещё могут вернуть меньшее значение. См. актуальные
+  evidence и line anchors в t-58 `proposal_review.md`.
+- Контрпример: fill `0.5` превращается в 0; либо stream сохраняет 4, поздний Place response materializes 2,
+  recovery через `ListKnownOrders` видит 4, но прямое чтение payload показывает 2.
 - Последствие: неверный close size, повторное закрытие и неправильная capacity downstream.
 - Коррекция: decimal end-to-end, parse error fail-closed, materialization/write-through берёт монотонный max
   одного cumulative fact; order cumulative и trades не суммируются как независимые fills.
-- Проверка закрытия: `0.5`, invalid decimal и перестановка early stream → Place persist → restart.
+- Проверка закрытия producer-path: `0.5`, invalid decimal, atomic snapshot validation и перестановка
+  early stream → Place persist → restart; выполняется в отдельном t-58 review/implementation.
+- Проверка persistence-расхождения: DB payload, `GetOrderByID`, `ListKnownOrders` и restart должны
+  возвращать один монотонный максимум; конкретная коррекция описана в t-58 `proposal_review.md` SCR-58-007.
 
 ### SCR-58-006 — Recovery способен объявить unknown-open failed по пустому snapshot
 

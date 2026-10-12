@@ -27,10 +27,12 @@ TTL, пустой snapshot и одиночный `not found` сами по се�
   унаследованного VER-005 требуется согласовать в requirements/AC.
 - Если контракт Finam не позволяет доказать отсутствие заявки, сохранять unknown и запрещать автоматический
   повтор; не обещать exactly-once.
-- Broker order facts проходят через account-scoped `OrderRef` t-63; транспорт/auth recovery и запрет
-  generic mutating retry принадлежат t-41; position ordering и terminal cleanup принадлежат t-65.
+- Robot intent/attempt и доказательный outcome принадлежат t-69; account-wide raw order ledger и поздняя атрибуция broker observations принадлежат [t-78](../t-78.%20account-order-ledger/proposal.md). T-69 потребляет account-scoped `OrderRef` t-63 и при согласованной интеграции передаёт attempt evidence в t-78; он не сохраняет произвольные неизвестные заявки счёта. Транспорт/auth recovery и запрет generic mutating retry принадлежат t-41; position ordering и terminal cleanup принадлежат t-65.
 - T-69 потребляет точный decimal-контракт filled quantities из t-58 и единицы количества из t-62.
   Producer path дробного fill — область t-58 и не дублируется в t-69.
+- Для close attempt размер вычисляет T-76 по Trade facts; T-69 сохраняет переданный exact quantity в
+  durable intent/attempt и не пересчитывает его из order fills. Эта интеграционная предпосылка относится
+  к приёмке close-пути, а open-placement и общая retry-механика могут разрабатываться независимо.
 - T-59 владеет schema/store и бухгалтерией risk reservations; t-36 — sizing и атомарным admission.
   Broker RPC не выполняется внутри reservation-транзакции.
 
@@ -45,6 +47,8 @@ TTL, пустой snapshot и одиночный `not found` сами по се�
 - Конфликтующие действия одной позиции заблокированы до доказанного outcome; независимые позиции сохраняют
   изоляцию.
 - Exact decimal quantity, поставленный t-58, сохраняется в attempt и используется без усечения.
+- Close attempt сохраняет без изменения trade-derived size из t-76; order cumulative не подменяет
+  размер позиции.
 - Оператор может диагностировать и разрешать unknown только по зафиксированному evidence; автоматический
   resend без достаточной гарантии API запрещён.
 
@@ -52,6 +56,9 @@ TTL, пустой snapshot и одиночный `not found` сами по се�
 
 - T-63 account scope и typed `OrderRef`; t-41 single-shot transport/recovery boundary; t-65 position ordering.
 - T-58 exact decimal fill и t-62 quantity units — входные контракты.
+- T-76 — источник рассчитанного close quantity; T-69 отвечает только за durable placement/outcome этого
+  значения. До готовности T-76 остаётся заблокированной приёмка интегрированного close-size пути, но не
+  начало независимых open-placement и retry работ.
 - T-73/t-51 могут потреблять evidence, но broker-net не доказывает outcome конкретной attempt.
 - T-59 использует outcome/evidence для release; t-48 использует safe retry для обязательного close.
 - Подробные `requirements.md`, `acceptance_criteria.md`, `constraints.md`, `proposal_review.md` и
@@ -59,6 +66,8 @@ TTL, пустой snapshot и одиночный `not found` сами по се�
   verification имеет статус BLOCKED и не является разрешением к планированию или реализации t-69.
 - Исходный combined proposal сохранён в [proposal_combined_history.md](proposal_combined_history.md) для
   traceability; нормативный результат разделения задают этот proposal и backlog.
-- VER-005 разделён по владельцам: decimal parsing/monotonic producer fill — t-58; positive quantity gate и
-  запрет повторять неизменённый deterministic invalid request — t-69. Остальные открытые VER findings
-  сохраняются до пересмотра исходных контрактов и зависимостей.
+- VER-005 разделён по владельцам: decimal parsing/monotonic producer fill — t-58 (норма покрыта
+  order-management r01); positive quantity gate и запрет повторять неизменённый deterministic invalid
+  request — t-69. Остальные унаследованные VER findings распределены адресно (VER-001 — blocker trust/
+  environment model, владелец не назначен; VER-003 — планирование t-69; VER-004 — EXT evidence research;
+  VER-006 — вне t-58/t-69, владелец не назначен): см. открытые блокеры constraints §22.

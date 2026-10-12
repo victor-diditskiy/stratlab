@@ -1,13 +1,18 @@
 # Критерии приёмки: Durable placement attempts и безопасный retry (t-69)
 
-> Унаследовано из объединённой постановки t-58. Критерии сквозной decimal producer-фазы принадлежат t-58;
-> t-69 принимает её как dependency contract. Эти AC требуют разметки по новой границе до implementation;
-> исторический статус ниже не означает, что t-69 прошла gates.
+> Унаследовано из объединённой постановки t-58; в ревизии 2 приведено к модели доменных контрактов:
+> producer-части decimal заменены ссылками на [order-management r01](../../contracts/order-management/r01.md)
+> (ORDERS-AC-003/005/REQ-004), guard размещения — на [identity r01](../../contracts/identity/r01.md)
+> (IDENTITY-AC-010), формула sizing исключена. Восстановленные и изменённые AC ожидают независимой
+> проверки SPEC-03; исторический статус ниже не означает, что t-69 прошла gates.
 
-Статус: УНАСЛЕДОВАННОЕ; DELTA ДОБАВЛЕНА, ТРЕБУЕТ SPEC-03 T-69
+Статус: РЕВИЗИЯ 2; ГОТОВО К НЕЗАВИСИМОЙ ПРОВЕРКЕ SPEC-03
 Ревизия: 2
 Основано на requirements revision: 2
-Изменения ревизии: AC-REC-005 проверяет конкурентный bulk catch-up t-50 и targeted attempt resolution t-69; прежняя матрица остаётся унаследованной и требует пересверки.
+Изменения ревизии: 2026-10-10 — producer-части AC-DATA-004/005 и AC-ERR-004 заменены ссылками на
+ORDERS-AC-003/005/REQ-004; AC-HAPPY-004 переопределён как attempt-boundary (без формулы sizing);
+добавлен AC-REC-005 (COR-001); матрица и профиль синхронизированы. Детали —
+[fixes-and-updates.md](fixes-and-updates.md).
 
 ## 1. Стратегия приёмки
 
@@ -23,8 +28,8 @@
 |---|---|---|---|---|
 | REQ-INV-001 | AC-CONC-001, AC-ERR-001 | concurrency + negative | component | покрыто |
 | REQ-INV-002 | AC-EDGE-001, AC-REC-002 | negative + recovery | component | покрыто |
-| REQ-INV-003 | AC-DATA-004, AC-DATA-005, AC-ERR-004 | boundary + ordering + error | contract/component | покрыто |
-| REQ-INV-004 | AC-SEC-001, AC-COMP-002 | security + compatibility | component/contract | покрыто |
+| REQ-INV-003 | AC-DATA-004, AC-DATA-005, AC-ERR-004 | boundary + ordering + error | contract/component | покрыто (attempt-boundary; producer path — ORDERS-AC-003/005, order-management r01) |
+| REQ-INV-004 | AC-SEC-001, AC-COMP-002 | security + compatibility | component/contract | покрыто (attempt/recovery boundary; guard размещения — IDENTITY-AC-010, identity r01) |
 | REQ-INV-005 | AC-EDGE-002, AC-CONC-002 | partial + ordering | component | покрыто |
 | REQ-FUNC-001 | AC-HAPPY-001, AC-HAPPY-002, AC-HAPPY-003 | all outcomes | unit/component | покрыто |
 | REQ-FUNC-002 | AC-HAPPY-001 | positive | component | покрыто |
@@ -33,7 +38,7 @@
 | REQ-FUNC-005 | AC-HAPPY-003, AC-EDGE-001 | positive + no-proof | component | покрыто |
 | REQ-FUNC-006 | AC-HAPPY-003, AC-EDGE-001 | identity + external gate | contract/component | покрыто |
 | REQ-FUNC-007 | AC-HAPPY-003, AC-CONC-002 | positive + permutations | component | покрыто |
-| REQ-FUNC-008 | AC-HAPPY-004 | math boundary | unit | покрыто |
+| REQ-FUNC-008 | AC-HAPPY-004 | attempt boundary (вход T-76) | unit | покрыто |
 | REQ-STATE-001 | AC-STATE-001 | valid/invalid/idempotent | unit/store-integration | покрыто |
 | REQ-STATE-002 | AC-DATA-001, AC-REC-001 | positive + crash | component/store-integration | покрыто |
 | REQ-STATE-003 | AC-REC-002 | restart negative | store-integration | покрыто |
@@ -52,7 +57,7 @@
 | REQ-REC-002 | AC-REC-003 | empty snapshot | component | покрыто |
 | REQ-REC-003 | AC-REC-004 | runner stop/takeover | component | покрыто |
 | REQ-REC-004 | AC-REC-004, AC-CONC-002 | late/replay | component | покрыто |
-| REQ-REC-005 | AC-REC-005 | bulk/targeted isolation | component + store-integration | новая delta; SPEC-03 pending |
+| REQ-REC-005 | AC-REC-005 | bulk/targeted isolation | contract/component | покрыто |
 | REQ-ERR-001 | AC-DATA-001 | pre-dispatch failure | component | покрыто |
 | REQ-ERR-002 | AC-ERR-002 | DB failure/restart | component/store-integration | покрыто |
 | REQ-ERR-003 | AC-ERR-001 | retry prohibition | component | покрыто |
@@ -71,7 +76,7 @@
 | REQ-NFR-001 | AC-NFR-001 | capacity/lifecycle | component | покрыто |
 | REQ-NFR-002 | AC-NFR-002, AC-CONC-003 | backpressure/isolation | component | покрыто |
 | REQ-COMP-001 | AC-COMP-001 | legacy/new | contract | покрыто |
-| REQ-COMP-002 | AC-COMP-002, AC-SEC-001 | t-63/account | contract/component | покрыто |
+| REQ-COMP-002 | AC-COMP-002, AC-SEC-001 | identity r01/account | contract/component | покрыто |
 | REQ-COMP-003 | AC-COMP-002, AC-ERR-001 | t-41/one RPC | contract/component | покрыто |
 | REQ-COMP-004 | AC-COMP-002, AC-CONC-004 | t-65/terminal owner | contract/component | покрыто |
 | REQ-COMP-005 | AC-COMP-003 | downstream fail-safe | contract | покрыто |
@@ -120,18 +125,20 @@ account/client ID/symbol/side/quantity order
 Оракул: outcome, audit, consumer spy, ноль mutating RPC resolver.
 Детерминизм/evidence: fixture query response.
 
-### AC-HAPPY-004 — Остаток повторного close
+### AC-HAPPY-004 — Сохранение переданного close quantity
 Требования: `REQ-FUNC-008`
 Уровень: unit
 
-ДАНО table cases `open_filled=10`, `confirmed_close_filled=4|10|12`
-КОГДА после доказанного reject/cancel вычисляется следующий close
-ТОГДА quantity равно соответственно `6|0|0` без rounding
-ДОЛЖЕН RPC допускаться только для 6
-НЕ ДОЛЖЕН исходный size 10 отправляться вслепую.
+ДАНО T-76 передаёт close quantity Q (table cases: Q>0, Q=0, размер отсутствует)
+КОГДА t-69 сохраняет attempt
+ТОГДА persisted attempt/evidence содержит Q без изменения и без пересчёта из order fills
+ДОЛЖЕН при Q=0 либо отсутствующем размере mutating RPC быть запрещён, а intent — маршрутизирован в
+unknown/resolution без размещения
+НЕ ДОЛЖЕН размер пересчитываться из order fills в t-69.
 
-Оракул: независимая формула max и число RPC.
-Детерминизм/evidence: table-driven exact decimals.
+Оракул: persisted quantity equality и число RPC.
+Детерминизм/evidence: table-driven exact decimals; расчёт размера проверяется приёмкой T-76
+(trade-accounting) и в t-69 не повторяется.
 
 ## 4. Состояния и переходы
 
@@ -204,29 +211,32 @@ account/client ID/symbol/side/quantity order
 
 ### AC-DATA-004 — Exact decimal attempt quantity
 Требования: `REQ-INV-003`, `REQ-DATA-005`
-Уровень: component + store-integration; T-58 producer contract — dependency
+Уровень: component + store-integration; producer path — order-management r01 (ORDERS-AC-003), dependency
 
-ДАНО подтверждённое t-58 значение filled quantity `0.5`
+ДАНО подтверждённое producer-значение filled quantity `0.5` (норма и oracle producer path — ORDERS-AC-003)
 КОГДА t-69 сохраняет attempt и передаёт значение в outcome/evidence после reload или recovery
 ТОГДА persisted и восстановленное значение строго равно decimal `0.5`
 ДОЛЖНА сохраняться исходная точность без преобразования
 НЕ ДОЛЖНЫ появляться ноль, integer truncation или повторный пересчёт producer quantity.
 
-Оракул: exact decimal equality attempt/evidence values; t-58 отдельно доказывает live/GetOrders producer path.
-Детерминизм/evidence: фиксированная decimal fixture и T-58 prerequisite evidence.
+Оракул: exact decimal equality attempt/evidence values в t-69; producer path отдельно доказан
+order-management r01 (ORDERS-AC-003, final verification T-58 PASS) и в t-69 не проверяется повторно.
+Детерминизм/evidence: фиксированная decimal fixture.
 
 ### AC-DATA-005 — Resolver не понижает уже сохранённый fill
 Требования: `REQ-DATA-006`, `REQ-CONC-002`, `REQ-INV-003`
-Уровень: component + store-integration; monotonic producer update — T-58 dependency
+Уровень: component + store-integration; monotonic producer update — order-management r01 (ORDERS-AC-005)
 
-ДАНО t-58 persistence уже содержит cumulative fill=4 и resolver получает поздний snapshot=0 / replay evidence
+ДАНО canonical identity уже содержит cumulative fill=4 (норма монотонного максимума — ORDERS-AC-005),
+а resolver получает поздний snapshot=0 / replay evidence
 КОГДА t-69 разрешает outcome и восстанавливает attempt
 ТОГДА сохранённое/recovered cumulative остаётся 4 и attempt evidence ссылается на актуальную версию факта
 ДОЛЖЕН итог оставаться равным 4 при повторе resolver
 НЕ ДОЛЖНЫ cumulative=4 и trades суммироваться повторно.
 
-Оракул: exact persisted/recovered fill и отсутствие повторного применения.
-Детерминизм/evidence: barriers/replay fixtures; producer ordering проверяется приёмкой t-58.
+Оракул: exact persisted/recovered fill и отсутствие повторного применения в t-69 path.
+Детерминизм/evidence: barriers/replay fixtures; producer ordering проверен ORDERS-AC-005 (T-58) и в t-69
+не повторяется.
 
 ## 6. Граничные случаи
 
@@ -364,25 +374,21 @@ account/client ID/symbol/side/quantity order
 Оракул: account used, outcome/audit, RPC count.
 Детерминизм/evidence: fixed config generations/events.
 
-### AC-REC-005 — Bulk catch-up не разрешает и не подменяет targeted attempt query
-Требования: `REQ-REC-005`, `REQ-FUNC-005/006`, `REQ-INV-005`
-Уровень: component + store-integration
+### AC-REC-005 — Bulk catch-up не разрешает attempt
+Требования: `REQ-REC-005`
+Уровень: contract + component
 
-ДАНО process-level t-50 bulk catch-up и отдельная unresolved attempt account A с durable `attempt_id`, client
-correlation и outcome `placement_unknown`; targeted resolver начинает собственный ограниченный query.
-КОГДА параллельно завершается bulk catch-up с успешным, но несовместимым coverage/window result, пустым
-snapshot либо фактом другого account/attempt, а targeted query получает недостаточное evidence.
-ТОГДА bulk result остаётся только bulk outcome; attempt сохраняет свой targeted query outcome/coverage и остаётся
-`placement_unknown`; несовместимый факт не попадает в её evidence.
-ДОЛЖЕН matching attempt-specific evidence пройти account/correlation validation и примениться идемпотентно
-через durable outcome transition; bulk факт-кандидат допускается только при тех же доказательствах.
-НЕ ДОЛЖНЫ успешный/пустой bulk snapshot, отсутствие факта, net/position совпадение или несовместимый query
-разрешать `rejected`, absence proof либо повторный mutating RPC.
+ДАНО unknown attempt позиции P и параллельно выполняемый account-level bulk catch-up t-50 с per-source
+outcome
+КОГДА bulk result не содержит доказательства конкретной attempt (совпадение позиции, account snapshot
+или bulk order/trade result)
+ТОГДА attempt остаётся unknown, action-gate сохраняется, mutating RPC не выполняется
+ДОЛЖЕН targeted resolver применять только собственное доказательство attempt
+НЕ ДОЛЖЕН bulk outcome подменять outcome attempt либо снимать gate.
 
-Оракул: persisted attempt/outcome/audit до и после bulk и targeted операций, coverage/correlation rejection,
-число mutating RPC и факт отсутствия bulk→attempt outcome transition.
-Детерминизм/evidence: независимые query fixtures/barriers для обоих путей, account/correlation permutations,
-`*_test` store и process restart между bulk completion и targeted resolution.
+Оракул: attempt outcome/audit и RPC=0 при bulk-only evidence.
+Детерминизм/evidence: contract fake bulk catch-up параллельно targeted resolver; граница t-50 —
+[integration-contract-t50.md](integration-contract-t50.md).
 
 ## 9. Ошибки, retry, cancellation и escalation
 
@@ -425,18 +431,19 @@ snapshot либо фактом другого account/attempt, а targeted query
 Оракул: query count, state, diagnostic kind.
 Детерминизм/evidence: fake clock/context.
 
-### AC-ERR-004 — Invalid decimal fail-closed
+### AC-ERR-004 — Invalid decimal fail-closed (attempt boundary)
 Требования: `REQ-ERR-005`, `REQ-INV-003`
-Уровень: contract + component
+Уровень: component; producer parsing — order-management r01 (ORDERS-AC-003 / ORDERS-AC-004)
 
-ДАНО malformed/overflow/empty broker decimal в live и query adapters
-КОГДА value разбирается
-ТОГДА возвращается explicit validation error, state/fill/gate не разрешаются
+ДАНО producer path вернул QuantityFailure/validated error для malformed/overflow/empty decimal
+(норма и oracle — ORDERS-AC-003/ORDERS-AC-004; в t-69 не повторяются)
+КОГДА attempt/evidence/resolver получают этот failure
+ТОГДА state/fill/gate не разрешаются, placement и resolution не выполняются
 ДОЛЖНА создаться error diagnostic
 НЕ ДОЛЖНО значение превращаться в 0 или разрешать new placement/release.
 
-Оракул: adapter error, unchanged snapshot, diagnostics.
-Детерминизм/evidence: table fixtures.
+Оракул: unchanged snapshot, diagnostics, RPC=0 в t-69 path.
+Детерминизм/evidence: fixture failure от producer boundary.
 
 ## 10. Конфигурация и время
 
@@ -509,14 +516,15 @@ snapshot либо фактом другого account/attempt, а targeted query
 Оракул: parsed identity/confidence.
 Детерминизм/evidence: golden fixtures.
 
-### AC-COMP-002 — Итоговый контракт t-41/t-63/t-65
+### AC-COMP-002 — Итоговый контракт identity/t-41/t-65
 Требования: `REQ-INV-004`, `REQ-CONC-004`, `REQ-COMP-002`, `REQ-COMP-003`, `REQ-COMP-004`
 Уровень: contract + component
 
-ДАНО независимо проверенный t-41 generation contract (`REQ-REC-010`/`AC-REC-011` или их reviewed successor), t-63 r3 и t-65 r1
+ДАНО актуальные контракты identity r01 (кандидат), t-41 requirements r4 (stage-03 не закрыт), t-65
+requirements r3 (delta verification PENDING)
 КОГДА placement/recovery integration собирается и выполняет accepted/unknown paths
 ТОГДА explicit account/typed OrderRef проходят end-to-end, transport не владеет retry, terminal writer один
-ДОЛЖНЫ consumed signatures/revisions быть зафиксированы
+ДОЛЖНЫ consumed signatures/revisions быть зафиксированы (identity r01, t-41 r4, t-65 r3)
 НЕ ДОЛЖНЫ появиться raw unscoped identity или второй `closed` transition.
 
 Оракул: compile-time contracts, adapter spies, final state.
@@ -648,7 +656,7 @@ snapshot либо фактом другого account/attempt, а targeted query
 | Happy + prohibited effect | да | AC-HAPPY-001..004 |
 | State machine | да | AC-STATE-001/002 |
 | Boundaries | да | AC-EDGE-001/002, AC-CONF-001/002 |
-| Concurrency/isolation | да | AC-CONC-001..004, AC-REC-005 |
+| Concurrency/isolation | да | AC-CONC-001..004 |
 | Persistence/replay/crash | да | AC-DATA-001..005, AC-REC-001..005 |
 | Errors/retry/cancellation | да | AC-ERR-001..004 |
 | Config/time | да частично | AC-CONF-001/002; календарь N/A |
