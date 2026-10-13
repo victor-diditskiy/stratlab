@@ -43,7 +43,7 @@ revision 3; исправление этой ссылки остаётся обя
 | [robot-metrics](../../.claude/skills/domain/robot-metrics.md) | Bounded labels и lifecycle существующих collectors | Новые per-request/per-position метрики не вводятся; position size синхронизируется после canonical state |
 | T-63 constraints (основной checkout; путь источника указан в status.md), revision 10 | Явный `AccountID`, `OrderRef.IdentityID`, запрет raw O/E fallback | Единственный production-профиль t-65 сравнивает canonical identity в подтверждённом account |
 | [t-41 constraints](../t-41.%20price-stream-staleness-closing/constraints.md), revision 2 | Managed transport и удаление competing placement retry | T-65 не закрепляет `PlaceRetry`/число попыток и не переносит transition ownership в transport/gate |
-| [этап 02](../../.claude/promts/02-architect-constraints.md) | Delta-only constraints, полный change surface и traceability | После этого документа требуется новая независимая сессия verification |
+| [этап 02](../../.claude/prompts/02-architect-constraints.md) | Delta-only constraints, полный change surface и traceability | После этого документа требуется новая независимая сессия verification |
 
 T-63 завершена (status COMPLETE); её реализация — обязательный production integration baseline для t-65.
 Нормативны ревизии документов выше. Текущая документация
