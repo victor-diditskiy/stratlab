@@ -1,6 +1,7 @@
 # Upcoming backlog — приоритетный реестр задач
 
-Актуализировано: 2026-10-12 (синхронизированы границы T-41 и соседних задач; приоритеты сохранены) по текущим постановкам, архивным результатам и
+Актуализировано: 2026-10-12 (синхронизированы границы T-41 и соседних задач; существующие приоритеты
+сохранены, добавлен proposal T-84 с предложенным P0) по текущим постановкам, архивным результатам и
 [архитектурному ревью](../ARCHTECTURE_REVIEW.md).
 
 Задачи расположены в едином порядке **P0 → P1 → P2 → P3**, независимо от размещения в `spec/`
@@ -25,10 +26,11 @@
 | 2 | [t-76 — размер закрытия по Trades](backlog/t-76.%20trade-derived-close-sizing/proposal.md) | BACKLOG / P0 — PRIORITY PROPOSED · REQUIREMENTS NOT READY | Переводит close sizing с order cumulative на все направленные Trade facts позиции; fail-closed при ошибке/неполноте. Приёмка зависит от catch-up t-50, raw trade intake t-53A и decimal path t-58; результат требуется close-пути t-69. Контрактная интеграция с ordering t-65. |
 | 3 | [t-69 — durable placement attempts и safe retry](backlog/t-69.%20durable-placement-attempts/proposal.md) | BACKLOG / P0 · REVISION 2 / READY FOR INDEPENDENT SPEC-03 | Durable intent/attempt, typed outcome, targeted resolver и safe retry open/close с account identity t-63. Requirements/AC/constraints r2 готовы к независимой SPEC-03-проверке; собственный blocker VER-001 и upstream gates T-41/T-65 остаются открытыми. T-76 блокирует только интегрированный close-size путь, не независимую проработку open-placement/retry. Полный результат нужен T-48/T-59. |
 | 4 | [t-48 — обязательное закрытие по deadline](backlog/t-48.%20independent-close-deadline-guard/proposal.md) | BACKLOG / P0 | Persisted CloseDeadline, свечной и wall-clock триггеры, replay/stale-price аудит и overdue alerts. Safe retry — t-69, account identity — t-63. Полная t-41 не блокирует guard; совместный recovery → close проверяется при интеграции. |
+| 5 | [t-84 — автономная robot-платформа на отдельной ноде](t-84.%20reliable-robot-node/proposal.md) | CURRENT / PROPOSAL + ANALYSIS · P0 предложен | Supervisor/live robots и их operational storage выносятся из локальной среды; цены и offline executions остаются локально. Охватывает изменения кода и схемы БД, изоляцию прав/DSN, CI, логи, автоматизируемое развёртывание, cutover/recovery и эксплуатационный runbook. [Анализ семи направлений](t-84.%20reliable-robot-node/proposal_analyze.md) подготовлен по коду; задана нода Ubuntu 24.04, 1 vCPU / 1 ГБ RAM / 15 ГБ диска с общей robot-БД; сбор/хранение логов и метрик и Grafana также на этой ноде; 20–50 роботов, логи — год, метрики — бессрочно, пока без оповещений; ёмкость для этих сроков и RPO/RTO уточняются. P0 предложен из-за инцидентов очистки/удаления БД и потери связи в локальном контуре; уточнить приоритет и инфраструктурные предпосылки на требованиях. Связи с T-41/T-63/T-69 требуют эксплуатационной координации, пока не являются доказанными блокерами старта. |
 | — | [t-62 — instrument identity и quantity units](backlog/t-62.%20instrument-risk-specification/final-verification.md) | DONE / NOT INTEGRATED | Provider и DI, раздельные net/sizing, TTL 1h; nullable step_price и 160 поконтрактных UPDATE. Этап 06 повторно подтверждён в worktree 689f; код в master не включён. Потребители T-72/T-73 отдельно. |
-| 5 | [t-72 — instrument valuation и margin evaluator](backlog/t-72.%20instrument-risk-valuation-evaluator/proposal.md) | BACKLOG / P0 | Основная часть бывшей t-62: risk-price, FX, notional/margin evaluation, freshness/versioning, decimal sizing и fail-closed refusal. Потребляет контракт t-62 и policy t-36; результат нужен t-36 admission. |
-| 6 | [t-59 — store и бухгалтерия risk-reservations](backlog/t-59.%20partial-fill-reservation-accounting/proposal.md) | BACKLOG / P0 | Schema/store, account lock, идемпотентная первичная запись, partial-fill/release/recovery. Использует identity t-63, decimal quantities t-58, outcome t-69 и watermark t-73; сохраняет valuation evidence t-72. Поставляет механизм до t-36 и не ждёт готового admission; разрешение и формула размера остаются t-36. |
-| 7 | [t-36 — риск-политика и атомарный допуск открытия](t-36.%20aggregate-risk-limits/proposal.md) | CURRENT / PROPOSAL | Policy, равные бюджеты, gross valuation, лимиты, настраиваемый запрет по дням недели (включая пятницу) и запрет открытия в последнюю торговую сессию перед неторговым периодом, плюс CheckAndReserve через механизм t-59. Календарные правила используют свежий timezone-aware session calendar и блокируют только open. После t-63, net/watermark t-73, placement safety t-69, accounting t-59, quantity contract t-62 и evaluator t-72; затем общий account lock, все writers и сквозная приёмка. |
+| 6 | [t-72 — instrument valuation и margin evaluator](backlog/t-72.%20instrument-risk-valuation-evaluator/proposal.md) | BACKLOG / P0 | Основная часть бывшей t-62: risk-price, FX, notional/margin evaluation, freshness/versioning, decimal sizing и fail-closed refusal. Потребляет контракт t-62 и policy t-36; результат нужен t-36 admission. |
+| 7 | [t-59 — store и бухгалтерия risk-reservations](backlog/t-59.%20partial-fill-reservation-accounting/proposal.md) | BACKLOG / P0 | Schema/store, account lock, идемпотентная первичная запись, partial-fill/release/recovery. Использует identity t-63, decimal quantities t-58, outcome t-69 и watermark t-73; сохраняет valuation evidence t-72. Поставляет механизм до t-36 и не ждёт готового admission; разрешение и формула размера остаются t-36. |
+| 8 | [t-36 — риск-политика и атомарный допуск открытия](t-36.%20aggregate-risk-limits/proposal.md) | CURRENT / PROPOSAL | Policy, равные бюджеты, gross valuation, лимиты, настраиваемый запрет по дням недели (включая пятницу) и запрет открытия в последнюю торговую сессию перед неторговым периодом, плюс CheckAndReserve через механизм t-59. Календарные правила используют свежий timezone-aware session calendar и блокируют только open. После t-63, net/watermark t-73, placement safety t-69, accounting t-59, quantity contract t-62 и evaluator t-72; затем общий account lock, все writers и сквозная приёмка. |
 
 
 ## P1 — согласованность счёта и управление жизненным циклом
@@ -193,9 +195,12 @@ raw trade intake T-53 остаётся самостоятельным. Инач�
 Узлы интеграционной проверки обозначают совместную приёмку, а не новые задачи. Карта включает также
 независимые инфраструктурные задачи микросервиса: T-67 относится к метрикам отчётов TradingSystem и
 показана отдельным узлом, поскольку проверенные постановки не задают для неё межзадачных зависимостей.
+T-84 добавлена как независимая ветка проектирования, поставки и автономной эксплуатации robot-платформы;
+эксплуатационная координация с T-41/T-63/T-69 уточняется в требованиях и пока не задаёт блокирующих рёбер.
 
 ```mermaid
 flowchart TD
+    T84["T-84 · P0 предложен<br/>Автономная robot-платформа"]
     T82["T-82 · P1 предложен<br/>Durable history recovery"]
     T70["T-70 · DONE<br/>Position recovery log-noise reduction"]
     T67["T-67 · DONE<br/>TradingSystem report metrics correctness"]
@@ -332,7 +337,7 @@ flowchart TD
     classDef p1 fill:#fef3c7,stroke:#b45309,color:#111827
     classDef p2 fill:#dbeafe,stroke:#1d4ed8,color:#111827
     classDef done fill:#dcfce7,stroke:#15803d,color:#14532d,stroke-width:3px
-    class T63,T41,T69,T72,T59S,T59A,T36,T48,T76,CLOSE p0
+    class T63,T41,T69,T72,T59S,T59A,T36,T48,T76,CLOSE,T84 p0
     class T73,T51,T68,T78,T77,T61,T57,T54 p1
     class T52,T55,T56,T75,T79 p2
     class T50C,T63,T70,T74,T71,T67,T58D,T65,T80,T53A,T62U done
@@ -404,6 +409,7 @@ t-65 DONE → t-41 (ordering safety); T-65 -.- t-63/t-68/t-76 (контракт�
 t-50 catch-up + t-63 + DONE decimal quantities t-58 + identity/units t-62 → t-73 net/watermark
 t-58 + t-63 + t-41/t-65 contracts → t-69 (durable attempts / placement safety)
 t-50 + t-53A + t-58 → t-76 (trade-derived close sizing); t-65 -.- t-76 (согласованный event snapshot)
+T-84 — самостоятельная ветка автономной эксплуатации robot-платформы; подтверждённых блокирующих зависимостей пока нет.
 t-76 → t-69 (durable close attempt с рассчитанным размером)
 t-63 + decimal quantities t-58 + outcome t-69 + watermark t-73 → t-59 store/accounting
 t-62 contract + t-72 evaluator + t-50 freshness + t-63/t-59/t-73 → t-36 active admission
