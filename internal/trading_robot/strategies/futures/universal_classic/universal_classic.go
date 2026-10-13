@@ -27,6 +27,8 @@ import (
 
 const name = "FuturesUniversalClassic"
 
+const signalDelayErrorThresholdMinutes = 5
+
 // bus — узкая шина публикации событий (реализуется *events.AsyncBus в живом роботе, T-22;
 // *events.InMemoryBus — в бектесте/сравнении стратегий).
 type bus interface {
@@ -252,7 +254,7 @@ func (f *FuturesUniversalClassic) HandleCandle(
 	}
 
 	// Открытие сделки: нет позиции и есть валидный koef.
-	if curTimeInMinutes == f.config.OpenDealTime && f.state.koef != nil && position == nil {
+	if curTimeInMinutes >= f.config.OpenDealTime && f.state.koef != nil && position == nil {
 		if cachedCandle {
 			f.logger.Warn("opening skipped: got cached candle",
 				zap.String("symbol", symbol), zap.Int("time_min", curTimeInMinutes),
@@ -284,6 +286,7 @@ func (f *FuturesUniversalClassic) HandleCandle(
 		if err := f.publishSignal(ctx, events.IntentOpen, symbol, openSide, latestCandle.Close, nil); err != nil {
 			return err
 		}
+		f.logSignalDelay("open", symbol, curTimeInMinutes, f.config.OpenDealTime)
 		// Как в исходной логике: после открытия окна SMA сбрасываются (коэффициент отыгран).
 		f.state.startWindowSMA = nil
 		f.state.endWindowSMA = nil
@@ -316,12 +319,15 @@ func (f *FuturesUniversalClassic) HandleCandle(
 
 	// Закрытие сделки: есть ОТКРЫТАЯ позиция (status = open, 26g) на CloseDealTime. По pending
 	// (активная неисполненная заявка) и draft закрытие не генерируется — нет фактического исполнения.
-	if position != nil && position.Status == store.PositionStatusOpen && curTimeInMinutes == f.config.CloseDealTime {
+	if position != nil && position.Status == store.PositionStatusOpen && curTimeInMinutes >= f.config.CloseDealTime {
 		closed, err := f.closeOpenPosition(ctx, symbol, position, cachedCandle, latestCandle.Close)
 		if err != nil {
 			return err
 		}
-		_ = closed
+		if closed {
+			f.logSignalDelay("close", symbol, curTimeInMinutes, f.config.CloseDealTime)
+			return nil
+		}
 	}
 
 	// Форс-закрытие в последний день обращения (t-46): если к 15:00 MSK позиция всё ещё ОТКРЫТА
@@ -341,10 +347,28 @@ func (f *FuturesUniversalClassic) HandleCandle(
 				return err
 			}
 			f.state.forceCloseSent = closed
+			if closed {
+				f.logSignalDelay("close", symbol, curTimeInMinutes, engine.LastDayForceCloseMinute)
+			}
 		}
 	}
 
 	return nil
+}
+
+// logSignalDelay пишет задержку сигнала и не возвращает ошибку в движок.
+func (f *FuturesUniversalClassic) logSignalDelay(signal, symbol string, timeInMinutes, scheduledTimeInMinutes int) {
+	delayMinutes := timeInMinutes - scheduledTimeInMinutes
+	if delayMinutes <= signalDelayErrorThresholdMinutes {
+		return
+	}
+
+	f.logger.Error("trading signal processed more than five minutes after scheduled time",
+		zap.String("signal", signal),
+		zap.String("symbol", symbol),
+		zap.Int("time_min", timeInMinutes),
+		zap.Int("scheduled_time_min", scheduledTimeInMinutes),
+		zap.Int("delay_minutes", delayMinutes))
 }
 
 // forceCloseOpenPosition принудительно закрывает ОТКРЫТУЮ позицию в последний день обращения.

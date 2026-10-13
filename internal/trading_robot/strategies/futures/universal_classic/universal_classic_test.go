@@ -15,6 +15,8 @@ import (
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
+	"go.uber.org/zap/zaptest/observer"
 	"google.golang.org/genproto/googleapis/type/interval"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -359,6 +361,60 @@ func TestUniversalClassic_OpenThenClose(t *testing.T) {
 	require.Nil(t, s.state.koef, "после закрытия koef сбрасывается")
 }
 
+func TestUniversalClassic_LateOpenSignal(t *testing.T) {
+	t.Parallel()
+
+	bt := &recordingBus{}
+	core, logs := observer.New(zapcore.ErrorLevel)
+	cfg := testCfg()
+	s, err := NewFuturesUniversalClassic(bt, newSecurities(), dummySched, cfg, "robot-1", "robot-1", "run-1", zap.New(core))
+	require.NoError(t, err)
+
+	bullish := smaHist(150)
+	require.NoError(t, s.HandleCandle(context.Background(), smaHist(100), candleAt(0, winStart, 100), nil, false))
+	require.NoError(t, s.HandleCandle(context.Background(), bullish, candleAt(0, winEnd, 100), nil, false))
+	require.NoError(t, s.HandleCandle(context.Background(), bullish, candleAt(0, winOpen+6, 100), nil, false))
+
+	require.Equal(t, 1, countIntent(bt, events.IntentOpen), "опоздавший сигнал открытия публикуется")
+	entries := logs.All()
+	require.Len(t, entries, 1, "задержка больше пяти минут логируется без ошибки стратегии")
+	require.Equal(t, "trading signal processed more than five minutes after scheduled time", entries[0].Message)
+	require.Equal(t, "open", entries[0].ContextMap()["signal"])
+	require.EqualValues(t, 6, entries[0].ContextMap()["delay_minutes"])
+}
+
+func TestUniversalClassic_LateCloseSignal(t *testing.T) {
+	t.Parallel()
+
+	bt := &recordingBus{}
+	core, logs := observer.New(zapcore.ErrorLevel)
+	s, err := NewFuturesUniversalClassic(bt, newSecurities(), dummySched, testCfg(), "robot-1", "robot-1", "run-1", zap.New(core))
+	require.NoError(t, err)
+	require.NotNil(t, s)
+
+	require.NoError(t, s.HandleCandle(context.Background(), historyFromCloses(100, 100, 100, 100, 100, 100), candleAt(0, winClose+6, 100), openPos("BUY"), false))
+
+	require.Equal(t, 1, countIntent(bt, events.IntentClose), "опоздавший сигнал закрытия публикуется")
+	entries := logs.All()
+	require.Len(t, entries, 1, "задержка больше пяти минут логируется без ошибки стратегии")
+	require.Equal(t, "close", entries[0].ContextMap()["signal"])
+	require.EqualValues(t, 6, entries[0].ContextMap()["delay_minutes"])
+}
+
+func TestUniversalClassic_SignalDelayThresholdIsStrictlyMoreThanFiveMinutes(t *testing.T) {
+	t.Parallel()
+
+	bt := &recordingBus{}
+	core, logs := observer.New(zapcore.ErrorLevel)
+	s, err := NewFuturesUniversalClassic(bt, newSecurities(), dummySched, testCfg(), "robot-1", "robot-1", "run-1", zap.New(core))
+	require.NoError(t, err)
+
+	require.NoError(t, s.HandleCandle(context.Background(), historyFromCloses(100, 100, 100, 100, 100, 100), candleAt(0, winClose+5, 100), openPos("BUY"), false))
+
+	require.Equal(t, 1, countIntent(bt, events.IntentClose), "пороговая задержка не блокирует закрытие")
+	require.Empty(t, logs.All(), "ровно пять минут не логируется как ошибка")
+}
+
 // TestUniversalClassic_SignalAttributionN1 — N1/Q5 + N5: StrategySignal несёт RobotID всегда,
 // PositionID — ТОЛЬКО на IntentClose (id открытой позиции из снапшота); на IntentOpen PositionID пуст.
 func TestUniversalClassic_SignalAttributionN1(t *testing.T) {
@@ -545,11 +601,11 @@ func countIntent(bus *recordingBus, intent events.Intent) int {
 func TestUniversalClassic_ForceCloseOnLastDayAfter15(t *testing.T) {
 	bt := &recordingBus{}
 	lastDay := time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
-	s := newUC(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityWithLastDay(lastDay)}}}, dummySched, testCfg())
+	s := newUC(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityWithLastDay(lastDay)}}}, dummySched, testCfgWithCloseDealTime(engine.LastDayForceCloseMinute+2))
 	ctx := context.Background()
 	pos := &store.FinamPosition{ID: "pos-42", Side: "BUY", Status: store.PositionStatusOpen}
 
-	// 15:00 MSK (engine.LastDayForceCloseMinute = 900 мин от 00:00); штатный CloseDealTime (720) уже прошёл.
+	// 15:00 MSK; штатное закрытие настроено позже, чтобы изолировать форс-закрытие.
 	require.NoError(t, s.HandleCandle(ctx, smaHist(100), candleAt(0, engine.LastDayForceCloseMinute, 100), pos, false))
 	require.Equal(t, 1, countIntent(bt, events.IntentClose), "форс-закрытие публикует ровно один IntentClose на 15:00")
 	closeSig, ok := lastSignalOf(bt, events.IntentClose)
@@ -567,7 +623,7 @@ func TestUniversalClassic_ForceCloseOnLastDayAfter15(t *testing.T) {
 func TestUniversalClassic_NoForceCloseBefore15(t *testing.T) {
 	bt := &recordingBus{}
 	lastDay := time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
-	s := newUC(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityWithLastDay(lastDay)}}}, dummySched, testCfg())
+	s := newUC(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityWithLastDay(lastDay)}}}, dummySched, testCfgWithCloseDealTime(engine.LastDayForceCloseMinute+2))
 	ctx := context.Background()
 	pos := openPos("BUY")
 
@@ -578,7 +634,7 @@ func TestUniversalClassic_NoForceCloseBefore15(t *testing.T) {
 // TestUniversalClassic_NoForceCloseNonLastDay — в обычный день форс-закрытия нет даже на 15:00.
 func TestUniversalClassic_NoForceCloseNonLastDay(t *testing.T) {
 	bt := &recordingBus{}
-	s := newUC(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityNoLastDay()}}}, dummySched, testCfg())
+	s := newUC(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityNoLastDay()}}}, dummySched, testCfgWithCloseDealTime(engine.LastDayForceCloseMinute+2))
 	ctx := context.Background()
 	pos := openPos("BUY")
 
@@ -591,7 +647,7 @@ func TestUniversalClassic_NoForceCloseNonLastDay(t *testing.T) {
 func TestUniversalClassic_ForceCloseWorksOnCachedCandle(t *testing.T) {
 	bt := &recordingBus{}
 	lastDay := time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC)
-	s := newUC(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityWithLastDay(lastDay)}}}, dummySched, testCfg())
+	s := newUC(bt, &fakeSecurities{set: map[string][]*store.Security{testTicker: {securityWithLastDay(lastDay)}}}, dummySched, testCfgWithCloseDealTime(engine.LastDayForceCloseMinute+2))
 	ctx := context.Background()
 	pos := openPos("BUY")
 
@@ -681,6 +737,12 @@ func TestUniversalClassic_SecurityStoreError(t *testing.T) {
 
 // ---------- Сценарий: раннее закрытие перед неторговым днём (по расписанию finam) ----------
 
+func testCfgWithCloseDealTime(closeDealTime int) *trading_system.FuturesSimpleConfig {
+	cfg := testCfg()
+	cfg.CloseDealTime = closeDealTime
+	return cfg
+}
+
 func testCfgEarlyClose() *trading_system.FuturesSimpleConfig {
 	cfg := testCfg()
 	cfg.CloseBeforeNonTradingDayTime = winEarlyClose
@@ -716,7 +778,7 @@ func TestUniversalClassic_NoEarlyCloseWhenTradingTomorrow(t *testing.T) {
 	nextDay := time.Date(2026, 1, 6, 0, 0, 0, 0, time.UTC)
 	s := newUC(bt, newSecurities(), &stubSchedule{resp: &assets.ScheduleResponse{
 		Sessions: []*assets.ScheduleResponse_Sessions{session("OPEN", nextDay, nextDay.Add(24*time.Hour))},
-	}}, testCfgEarlyClose())
+	}}, testCfgWithCloseDealTime(winEarlyClose+1))
 
 	hist := historyFromCloses(100, 100, 100, 100, 100, 100)
 	ctx := context.Background()
@@ -755,7 +817,7 @@ func TestUniversalClassic_NoEarlyCloseOnThursdayWhenTradingTomorrow(t *testing.T
 	nextDay := time.Date(2026, 1, 9, 0, 0, 0, 0, time.UTC)
 	s := newUC(bt, newSecurities(), &stubSchedule{resp: &assets.ScheduleResponse{
 		Sessions: []*assets.ScheduleResponse_Sessions{session("OPEN", nextDay, nextDay.Add(24*time.Hour))},
-	}}, testCfgEarlyClose())
+	}}, testCfgWithCloseDealTime(winEarlyClose+1))
 
 	err := s.HandleCandle(context.Background(), historyFromCloses(100, 100, 100, 100, 100, 100), candleAt(3, winEarlyClose, 101), openPos("BUY"), false)
 	require.NoError(t, err)
@@ -766,7 +828,7 @@ func TestUniversalClassic_NoEarlyCloseOnThursdayWhenTradingTomorrow(t *testing.T
 // → раннее закрытие выключено (GetSchedule даже не запрашивается).
 func TestUniversalClassic_EarlyCloseDisabled(t *testing.T) {
 	bt := &recordingBus{}
-	s := newUC(bt, newSecurities(), dummySched, testCfg())
+	s := newUC(bt, newSecurities(), dummySched, testCfgWithCloseDealTime(winEarlyClose+1))
 
 	hist := historyFromCloses(100, 100, 100, 100, 100, 100)
 	ctx := context.Background()
