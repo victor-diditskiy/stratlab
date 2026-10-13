@@ -36,7 +36,7 @@ Plan r2 (входы 3/3/7/5) устарел; прежние revisions сохра
 | [executor](../../../.claude/skills/domain/trading-executor.md) | RPC → persist, Critical result, локальный dedup | Account и persisted owner проверяются до RPC; persist-before-RPC не вводится |
 | [order-management](../../../.claude/skills/domain/order-management.md), [Finam](../../../.claude/skills/domain/finam-grpc-client.md) | Adapters, transport и retry owners | Payload account проверяется до конвертации; описание поля не доказывает уникальность ID |
 | [robot-metrics](../../../.claude/skills/domain/robot-metrics.md) | Имена/типы/labels, lifecycle series, db_up | Фильтрация DB counts в SQL; label не заменяет scope |
-| [task flow](../../../.claude/promts/task_flow.md), [этап 02](../../../.claude/promts/02-architect-constraints.md) | Только constraints, остановка; legacy stage-журнал не обновляется | При непройденном technical gate — ЗАБЛОКИРОВАНО |
+| [task flow](../../../.claude/prompts/task_flow.md), [этап 02](../../../.claude/prompts/02-architect-constraints.md) | Только constraints, остановка; legacy stage-журнал не обновляется | При непройденном technical gate — ЗАБЛОКИРОВАНО |
 
 Незакоммиченные изменения main/DI/book/monitoring изучены как текущий checkout, но не объявлены
 утверждённой реализацией t-63. Изменения skills не входят в этот этап; устаревшие global keys,

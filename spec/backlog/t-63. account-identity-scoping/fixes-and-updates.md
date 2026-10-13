@@ -955,7 +955,7 @@ Pre-correction snapshot и его границы — §1.1; он не замен
 БД/миграции/runtime в этом этапе не запускались. Tests в будущей реализации — только internal/testdb.URL(t)
 и *_test; live, production DB, make generate, commit/push не разрешены.
 
-Основание остановки: [07-fixes-and-updates.md, §5.1–5.2](../../../.claude/promts/07-fixes-and-updates.md):
+Основание остановки: [07-fixes-and-updates.md, §5.1–5.2](../../../.claude/prompts/07-fixes-and-updates.md):
 > Он выполняется в новой независимой reviewer-сессии по `03-verification.md`.
 > При необходимости новой verification: подготовь handoff с revisions и closure checks, затем **остановись для новой сессии**.
 
@@ -2093,7 +2093,7 @@ Migrations, generated mock, public interfaces и config values пока read-onl
 | Correction plan E / execution | NOT_STARTED | Не записаны новый plan/status/phase; этот журнал не заменяет план |
 | Новый independent FVER | REQUIRED, NOT_STARTED | Только после corrections/checkpoints |
 
-Для перехода к следующему шагу ожидается `ОДОБРЯЮ T63-CORR-R22` либо `ДОРАБОТКА: …`. Это относится к показанным residual runtime решениям, не повторное разрешение на уже выполненную документационную правку и не отдельный approval неучтённых тестов. Основание остановки — [07-fixes-and-updates.md §1.4/§13](../../../.claude/promts/07-fixes-and-updates.md): «После показа полного пакета запроси одно approval»; «после полного impact-пакета A/B/C — до записи одобренных нормативных revisions». Поскольку normative diff пустой, дополнительных REQ/AC/CON approvals не требуется; следующий production plan остаётся отдельным конкретным gate E.
+Для перехода к следующему шагу ожидается `ОДОБРЯЮ T63-CORR-R22` либо `ДОРАБОТКА: …`. Это относится к показанным residual runtime решениям, не повторное разрешение на уже выполненную документационную правку и не отдельный approval неучтённых тестов. Основание остановки — [07-fixes-and-updates.md §1.4/§13](../../../.claude/prompts/07-fixes-and-updates.md): «После показа полного пакета запроси одно approval»; «после полного impact-пакета A/B/C — до записи одобренных нормативных revisions». Поскольку normative diff пустой, дополнительных REQ/AC/CON approvals не требуется; следующий production plan остаётся отдельным конкретным gate E.
 
 2026-10-03: journal r22 записывает анализ и уточнение документации; история r21 и final-verification r4 сохранены. Ни один OPEN FVER не закрыт этим анализом.
 
@@ -2164,7 +2164,7 @@ REQ **r3** → AC **r3** → CON **r8** → VER **r7 (REUSE)** → действ�
 Сохранить completed tasks и approvals; test-only дополнения вести по §3.4, не создавать отдельную
 phase/FIX только ради них. До записи plan/status показать полный план на gate E; execution отдельно.
 
-Остановка перед E обязательна по [07 §5.2](../../../.claude/promts/07-fixes-and-updates.md):
+Остановка перед E обязательна по [07 §5.2](../../../.claude/prompts/07-fixes-and-updates.md):
 «После результата `ГОТОВО К ПЛАНИРОВАНИЮ`: покажи revision lineage и **остановись** перед correction planning».
 Ожидаемая команда: **ПРОДОЛЖАЙ** — подготовить correction plan в текущей сессии.
 Это не повторный approval T63-CORR-R22: его одобрение уже записано выше.
@@ -6988,7 +6988,7 @@ Checkpoint требует полный semantic ledger 97 AC на итогово
 Approval покрывает показанный план, не выполнение кода. После него записать только `plan.yaml`,
 `status.md`, этот журнал, сохранить полученное evidence и остановиться перед execution.
 
-Основание остановки — [07-fixes-and-updates.md §6.5](../../../.claude/promts/07-fixes-and-updates.md):
+Основание остановки — [07-fixes-and-updates.md §6.5](../../../.claude/prompts/07-fixes-and-updates.md):
 «До записи plan/status: … Покажи … Запроси approval correction plan. … Остановись»;
 «Не начинай execution без отдельной команды пользователя». Это gate нового конкретного плана,
 не повторное одобрение уже согласованного R22 и не отдельное разрешение на минорные test-only поправки.
@@ -7044,7 +7044,7 @@ commit/push — NOT_RUN.
 
 Ожидаемая команда: **НАЧИНАЙ РЕАЛИЗАЦИЮ**. Для новой implementation-сессии:
 «Следуй протоколу AGENTS.md и 05-task-execution.md для t-63, plan r11; начни с task-9.1».
-Основание остановки — [07 §6.5](../../../.claude/promts/07-fixes-and-updates.md):
+Основание остановки — [07 §6.5](../../../.claude/prompts/07-fixes-and-updates.md):
 «После approval запиши только plan.yaml, status.md и fixes-and-updates.md.
 Не начинай execution без отдельной команды пользователя».
 Повторное одобрение R22 или R11 не требуется.
