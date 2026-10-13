@@ -1,0 +1,35 @@
+[plugins."chatzone@ozon"]
+enabled = false
+
+[plugins."codegraph@ozon"]
+enabled = false
+
+[plugins."confluence@ozon"]
+enabled = false
+
+[plugins."gitlab@ozon"]
+enabled = false
+
+[plugins."goland-mcp@ozon"]
+enabled = false
+
+[plugins."itc@ozon"]
+enabled = false
+
+[plugins."jira@ozon"]
+enabled = false
+
+[plugins."jit@ozon"]
+enabled = false
+
+[plugins."logging@ozon"]
+enabled = false
+
+[plugins."ozon-dev@ozon"]
+enabled = false
+
+[plugins."platform-go@ozon"]
+enabled = false
+
+[plugins."republic@ozon"]
+enabled = false
