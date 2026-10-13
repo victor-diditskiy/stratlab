@@ -17,6 +17,7 @@ matador
 /trading_robot_deprecated
 /futures_simple
 /filtered_trend_v1
+bin/
 
 # ---- Local data / scratch ----
 /instrument_list.json
