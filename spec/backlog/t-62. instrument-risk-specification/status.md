@@ -1,12 +1,24 @@
 # Текущий execution T-62
 
-Статус: **COMPLETE**, 2026-10-12. Этап 06: [ГОТОВО К ПРИЁМКЕ](final-verification.md).
+Статус исходного исполнения: **COMPLETE**, 2026-10-12. Этап 06: [ГОТОВО К ПРИЁМКЕ](final-verification.md).
+Correction cycle COR-001 активен; проверка обновлённой миграции ещё не выполнена.
 Входы: REQ r7 / AC r6 / CON r5, source-contract.md; plan r2, SPEC-003.
 Авторизация: «продолжай задачу», затем «выполняй без доп апрува».
 Baseline реализации: b6cecce439f127894cab243e1c6f4942446ee539 и
 /private/tmp/t62-before-implementation.zip. Итоговый снимок: /private/tmp/t62-complete-20261012.zip.
 Master при завершении: f087a4ce3a92a7bc699ad47c8014dd3370bca7be; задача проверена в этом
 checkout, включение в новый master не выполнялось и не заявляется.
+
+## Correction COR-001 — устаревшие ID в manifest миграции
+
+Baseline до correction сохранён в `/private/tmp/t62-correction-baseline-20261012/`.
+Read-only сверка `shares_analyzer` подтвердила 160 уникальных trade_code и текущих id; у 140 строк
+id отличался от manifest, включая GZH0 (manifest 30049, текущая строка 30386). У всех тикеров
+совпали instrument_type, last_day_of_appeal и price_step; все целевые step_price были NULL или 1.
+Manifest обновлён текущими id, миграционный SQL перегенерирован. Основная БД не изменялась.
+
+Проверки интеграционной миграции пока не запускались. Следующий шаг — пройти VAL-MIGRATION только
+на `shares_analyzer_test`, затем закрыть COR-001 и повторно сверить этап 06.
 
 ## Повторная проверка после восстановления — 2026-10-12
 
