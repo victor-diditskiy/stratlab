@@ -52,8 +52,8 @@ HEAD контекста: `1e9c1c06e7c9b95c90ac09337fd9351e0919fcc8`; untracked/W
 ## Сопоставление с существующими источниками
 
 Проверены действующие владельцы процесса: [howto](../../howto.md),
-[task_flow](../../../.claude/promts/task_flow.md),
-[short-task-flow](../../../.claude/promts/short-task-flow.md) и применимые stage prompts.
+[task_flow](../../../.claude/prompts/task_flow.md),
+[short-task-flow](../../../.claude/prompts/short-task-flow.md) и применимые stage prompts.
 Текущее требование чтения всех skills в memory и шаблон нормативных разделов sb-domain ещё не
 соответствуют целевой методике; их адресная правка уже включена в ST-PROCESS. Это вход реализации,
 а не основание считать новый процесс действующим сейчас.
