@@ -21,6 +21,10 @@
 
 - [infra — explain-findings](#infra-explain-findings)
 
+- [infra — refactor-task-spec](#infra-refactor-task-spec)
+
+- [infra — настройки Codex репозитория](#infra-codex-config)
+
 - [t-53 commission-external-trades](#t-53)
   - [Фаза 1](#t-53-1)
     - [task-1.1 · сохранить точные raw facts и source observations](#t-53-1-1)
@@ -774,6 +778,16 @@
   решения с плюсами, минусами, рисками и рекомендацией.
 - AGENTS.md требует автоматического применения; повторные обновления не дублируют полный разбор.
   Скилл не добавляет согласований и не расширяет разрешённую область работы.
+
+<a id="infra-refactor-task-spec"></a>
+## [infra] refactor-task-spec
+
+- Добавлен скилл для перестройки спецификации задачи после изменения методологии и доменных контрактов: проверка владельцев, границ обязанностей, handoff и evidence.
+
+<a id="infra-codex-config"></a>
+## [infra] настройки Codex репозитория
+
+- Добавлена repo-level конфигурация Codex с отключёнными плагинами.
 
 <a id="t-53"></a>
 ## [t-53] commission-external-trades
