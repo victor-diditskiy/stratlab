@@ -1,5 +1,5 @@
 # Core skill: Code style & patterns
-_Для AI-агента. Обновлено: 2026-04-07_
+_Для AI-агента. Обновлено: 2026-10-02 (t-63: consumer interfaces и identity errors)._
 
 ## Версия Go и ключевые зависимости
 Go 1.23.10
@@ -37,12 +37,12 @@ func DownloadData(ticker string, from, to time.Time) ([]byte, error) {
     }
 }
 ```
-// Антипаттерн: возвращать ошибки без контекста (`return nil, err`)
+Сохраняй классификацию sentinel/typed errors через `errors.Is/As`; wrapping не должен терять причину.
+Identity/scope/content/legacy refusal из `internal/types/account_identity.go` не превращай в retryable сбой БД.
 
 ## Интерфейсы
-Интерфейсы не вынесены в отдельный пакет — определяются там же где используются:
-- В `store/store.go` — методы на структуре `Store`
-- Пример: `GetMomentumKoefs(ctx context.Context, ticker string) ([]*MomentumKoefs, error)`
+Узкие интерфейсы определяются у потребителя; store реализует их методами конкретных структур.
+Пример: `orderStore` в `internal/trading_robot/executor/executor.go`; tests используют fakes/gomock.
 
 ## Context
 Контекст передаётся первым параметром во всех методах store и collector:
@@ -54,18 +54,18 @@ func Collect(ctx context.Context, securityType exporter.SecurityType, ticker str
 ## Именование
 - Типы: `CamelCase` (MomentumKoefs, Price1m, PriceCandle)
 - Переменные: `CamelCase`, иногда `snake_case` в SQL (ticker, datetime)
-- Интерфейсы: не используются явно, методы на конкретных типах
+- Интерфейсы: consumer-side, только требуемые потребителю методы
 - Константы: `CamelCase` в group const, `UPPER_SNAKE` для значений
 
 ## Запрещённые подходы
-- Возвращать голый `err` без контекста — всегда wrap
+- Терять причину ошибки при добавлении контекста; специальные sentinel contracts сохранять
 - Использовать глобальные переменные для конфигурации
 - Хардкодить credentials в коде (FinamToken в consts.go — временно)
 
-## Кодогенерация (отсутствует)
-- Нет wire/gen
-- Нет mockgen
-- Нет protoc
+## Кодогенерация
+- Используется targeted `mockgen`, например для `order_management.OrderPlacer`.
+- Source, команда и output должны быть разрешены task artifacts; правила — [[testing]].
+- `make generate` запрещён; наличие `go:generate` само по себе не разрешает запуск.
 
 ## Линтер
 Не обнаружен (нет .golangci.yml)
