@@ -26,8 +26,8 @@ Flow: short-task-flow
 
 | Flow | Инструкция | Где результат и прогресс |
 |---|---|---|
-| `task-flow` | [Основной orchestrator](../.claude/promts/task_flow.md) | REQ/AC/CON/verification/plan, затем status/checkpoints и final verification |
-| `short-task-flow` | [Короткий процесс](../.claude/promts/short-task-flow.md) | `task.md`: результат, приёмка, связи/риски, checklist, проверки |
+| `task-flow` | [Основной orchestrator](../.claude/prompts/task_flow.md) | REQ/AC/CON/verification/plan, затем status/checkpoints и final verification |
+| `short-task-flow` | [Короткий процесс](../.claude/prompts/short-task-flow.md) | `task.md`: результат, приёмка, связи/риски, checklist, проверки |
 
 В полном процессе `task.md` содержит только выбор flow и историю его смены: статус туда не дублируется.
 В коротком процессе этот же файл является единственным рабочим документом; шаблон находится в его инструкции.
