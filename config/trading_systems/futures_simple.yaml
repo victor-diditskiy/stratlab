@@ -1,0 +1,64 @@
+# Каркас ТС: Execute возвращает пустой результат. Сценарии сохраняют пустой прогон.
+# FuturesSimple Trading System Configuration
+# FuturesSimpleTS is a simple trading system for futures with hold days
+name: "FuturesSimple"
+description: "Simple futures trading system"
+
+# Common settings
+enable_saving_execution: true
+enable_saving_deals: true
+risk_free_rate: 0.15 # Явная годовая ставка сохраняет прежнее значение executor
+
+idempotencyKey:
+  - version
+  - date_from
+  - date_to
+  - label
+  - instrument_type
+  - start_capital
+  - absolute_commission
+  - allocation_per_position
+  - start_window_time
+  - end_window_time
+  - open_deal_time
+  - close_deal_time
+  - long_threshold
+  - short_threshold
+  - close_before_weekend
+  - take_profit
+  - stop_loss
+
+label: my-strategies
+version: 1
+instrument_type: "CNY"
+start_capital: 100000
+absolute_commission: 0.45 # 0.45 RUB per contract
+allocation_per_position: 0.5
+# 0.5 = 50%, 2 = 200% allocation per position
+
+# Period
+date_from: "2025-01-01T00:00:00Z"
+date_to: "2026-07-31T00:00:00Z"
+#date_from: "2025-11-01T00:00:00Z"
+#date_to: "2026-08-01T00:00:00Z"
+#date_from: "2025-11-05T00:00:00Z"
+#date_to: "2026-08-01T00:00:00Z"
+#date_from: "2025-04-01T00:00:00Z"
+#date_to: "2025-10-30T00:00:00Z"
+#date_from: "2024-10-01T00:00:00Z"
+#date_to: "2025-05-18T00:00:00Z"
+#date_from: "2024-01-01T00:00:00Z"
+#date_to: "2026-05-18T00:00:00Z"
+
+
+start_window_time: 605
+end_window_time: 870
+open_deal_time: 871
+close_deal_time: 630
+
+long_threshold: 0.004 # 0.4 %
+short_threshold: -0.002 # 0.2 %
+
+close_before_weekend: true
+take_profit:
+stop_loss:

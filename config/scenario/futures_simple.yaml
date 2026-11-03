@@ -1,0 +1,14 @@
+description: Проверка каркаса FuturesSimple
+# До реализации Execute прогрев цен не требуется.
+price_cache: null
+combination_workers: 2
+date_from: "2025-01-01"
+date_to: "2026-07-31"
+scenarios:
+  - name: FuturesSimple
+    status: enabled
+    trading_system: FuturesSimple
+    parameters:
+      - name: start_window_time
+        type: list
+        value: [605, 615]

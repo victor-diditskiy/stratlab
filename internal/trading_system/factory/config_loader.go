@@ -199,3 +199,8 @@ func LoadFundIndexConfig(path string) (*trading_system.FundIndexConfig, error) {
 
 	return &config, nil
 }
+
+// LoadFuturesSimpleConfig загружает конфиг FuturesSimple.
+func LoadFuturesSimpleConfig(path string) (*trading_system.FuturesSimpleConfig, error) {
+	return trading_system.LoadFuturesSimpleConfig(path)
+}

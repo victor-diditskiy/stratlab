@@ -6,6 +6,8 @@
 
 ## Оглавление
 
+- [trading_system — каркас FuturesSimple](#futures-simple-skeleton-20261103)
+
 - [trading_system — переименование FuturesUniversalClassic](#futures-universal-classic-rename-20261103)
 
 - [trading_robot — обработка запоздавших сигналов](#trading-robot-signal-time-gates-20261013)
@@ -722,6 +724,13 @@
 
 
 ---
+
+<a id="futures-simple-skeleton-20261103"></a>
+## [trading_system] Каркас FuturesSimple
+
+- Добавлена отдельная ТС `FuturesSimple` на основе `FuturesUniversalClassic`; `Execute` пока возвращает `nil, "", nil`.
+- Подключены собственный конфиг с независимым клонированием, DI, фабрика, метрики, сценарий и точка запуска `cmd/app/trading_system/futures/futures_simple/main.go`.
+- Целевые тесты проверяют пустой результат, клонирование и применение параметров сценария; сборка обеих ТС и команд запуска проходит.
 
 <a id="futures-universal-classic-rename-20261103"></a>
 ## [trading_system] Переименование FuturesUniversalClassic

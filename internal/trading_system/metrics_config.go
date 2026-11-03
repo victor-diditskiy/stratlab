@@ -202,6 +202,14 @@ func (c *FuturesUniversalClassicConfig) ReportMetricsConfig() MetricsConfigValue
 	return metricConfigValues(c.RiskFreeRate, &capital, c.DateFrom, c.DateTo)
 }
 
+func (c *FuturesSimpleConfig) ReportMetricsConfig() MetricsConfigValues {
+	if c == nil {
+		return MetricsConfigValues{}
+	}
+	capital := c.StartCapital
+	return metricConfigValues(c.RiskFreeRate, &capital, c.DateFrom, c.DateTo)
+}
+
 func (c *FuturesRTCConfig) ReportMetricsConfig() MetricsConfigValues {
 	return (*FuturesUniversalClassicConfig)(c).ReportMetricsConfig()
 }

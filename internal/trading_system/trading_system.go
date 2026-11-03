@@ -8,6 +8,7 @@ import (
 
 // Доступные названия торговых систем
 const (
+	FuturesSimpleSystemName           TradingSystemName = "FuturesSimple"
 	SimpleTradingSystemName           TradingSystemName = "simple"
 	FuturesUniversalClassicSystemName TradingSystemName = "FuturesUniversalClassic"
 	FuturesRTCSystemName              TradingSystemName = "FuturesRTC"

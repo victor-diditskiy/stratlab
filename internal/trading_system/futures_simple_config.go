@@ -1,0 +1,147 @@
+package trading_system
+
+import (
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// FuturesSimpleConfig хранит настройки для FuturesSimpleTS
+type FuturesSimpleConfig struct {
+	Version string `yaml:"version" json:"version"`
+	// Список полей для генерации ключа идемпотентности
+	IdempotencyKey        []string `yaml:"idempotencyKey" json:"idempotencyKey,omitempty"`
+	EnableSavingDeals     bool     `yaml:"enable_saving_deals" json:"enable_saving_deals"`         // Сохранять сделки в БД
+	EnableSavingExecution bool     `yaml:"enable_saving_execution" json:"enable_saving_execution"` // Сохранять executions в БД
+
+	Label *string `yaml:"label" json:"label,omitempty" scenario:"name=label,type=string"`
+
+	// Общие настройки
+	InstrumentType        string   `yaml:"instrument_type" json:"instrument_type" scenario:"name=instrument_type,type=string"` // Тип инструмента
+	StartCapital          float64  `yaml:"start_capital" json:"start_capital" scenario:"name=start_capital,type=float64"`      // начальный капитал
+	RiskFreeRate          *float64 `yaml:"risk_free_rate" json:"risk_free_rate,omitempty" scenario:"name=risk_free_rate,type=float64"`
+	AbsoluteCommission    float64  `yaml:"absolute_commission" json:"absolute_commission" scenario:"name=absolute_commission,type=float64"`             // абсолютная комиссия за контракт
+	AllocationPerPosition float64  `yaml:"allocation_per_position" json:"allocation_per_position" scenario:"name=allocation_per_position,type=float64"` // аллокация на позицию
+
+	// Период
+	DateFrom *time.Time `yaml:"date_from" json:"date_from,omitempty" scenario:"name=date_from,type=time.Time"` // начальная дата
+	DateTo   *time.Time `yaml:"date_to" json:"date_to,omitempty" scenario:"name=date_to,type=time.Time"`       // конечная дата
+
+	// Временные окна (минуты от начала дня)
+	StartWindowTime int `yaml:"start_window_time" json:"start_window_time" scenario:"name=start_window_time,type=int"` // начало окна входа (минуты от 00:00)
+	EndWindowTime   int `yaml:"end_window_time" json:"end_window_time" scenario:"name=end_window_time,type=int"`       // конец окна входа (минуты от 00:00)
+	OpenDealTime    int `yaml:"open_deal_time" json:"open_deal_time" scenario:"name=open_deal_time,type=int"`          // время входа в сделку (минуты от 00:00)
+	CloseDealTime   int `yaml:"close_deal_time" json:"close_deal_time" scenario:"name=close_deal_time,type=int"`       // время выхода из сделки (минуты от 00:00)
+
+	// Пороги
+	LongThreshold        float64 `yaml:"long_threshold" json:"long_threshold" scenario:"name=long_threshold,type=float64"`                     // порог для входа в long
+	ShortThreshold       float64 `yaml:"short_threshold" json:"short_threshold" scenario:"name=short_threshold,type=float64"`                  // порог для входа в short
+	ThresholdAlivePeriod int     `yaml:"threshold_alive_period" json:"threshold_alive_period" scenario:"name=threshold_alive_period,type=int"` // период жизни порога
+
+	CloseBeforeWeekend bool `yaml:"close_before_weekend" json:"close_before_weekend" scenario:"name=close_before_weekend,type=bool"`
+	// Досрочное закрытие перед неторговым днём: если на следующий календарный день торгов нет,
+	// закрываем сделку в это время (минуты от 00:00, напр. 1350 = 22:30). 0 — фича выключена.
+	CloseBeforeNonTradingDayTime int      `yaml:"close_before_non_trading_day_time" json:"close_before_non_trading_day_time" scenario:"name=close_before_non_trading_day_time,type=int"`
+	TakeProfit                   *float64 `yaml:"take_profit" json:"take_profit,omitempty" scenario:"name=take_profit,type=float64"` //
+	StopLoss                     *float64 `yaml:"stop_loss" json:"stop_loss,omitempty" scenario:"name=stop_loss,type=float64"`       //
+}
+
+// Clone создаёт независимый конфиг для параллельных сценариев.
+func (c *FuturesSimpleConfig) Clone() *FuturesSimpleConfig {
+	if c == nil {
+		return nil
+	}
+	cloned := *c
+	cloned.IdempotencyKey = append([]string(nil), c.IdempotencyKey...)
+	if c.Label != nil {
+		value := *c.Label
+		cloned.Label = &value
+	}
+	if c.RiskFreeRate != nil {
+		value := *c.RiskFreeRate
+		cloned.RiskFreeRate = &value
+	}
+	if c.DateFrom != nil {
+		value := *c.DateFrom
+		cloned.DateFrom = &value
+	}
+	if c.DateTo != nil {
+		value := *c.DateTo
+		cloned.DateTo = &value
+	}
+	if c.TakeProfit != nil {
+		value := *c.TakeProfit
+		cloned.TakeProfit = &value
+	}
+	if c.StopLoss != nil {
+		value := *c.StopLoss
+		cloned.StopLoss = &value
+	}
+	return &cloned
+}
+
+// Validate проверяет корректность FuturesSimpleConfig
+func (c *FuturesSimpleConfig) Validate() error {
+	if c == nil {
+		return fmt.Errorf("futures simple config is nil")
+	}
+
+	if c.InstrumentType == "" {
+		return fmt.Errorf("instrument type should be set")
+	}
+
+	if c.StartCapital <= 0 {
+		return fmt.Errorf("start_capital must be greater than 0")
+	}
+
+	return nil
+}
+
+// GenerateKey генерирует ключ идемпотентности на основе списка полей из IdempotencyKey
+func (c *FuturesSimpleConfig) GenerateKey() (string, map[string]interface{}, error) {
+	if c == nil {
+		return "", nil, fmt.Errorf("config is nil")
+	}
+
+	if len(c.IdempotencyKey) == 0 {
+		return "", nil, nil
+	}
+
+	var parts []string
+
+	params := make(map[string]interface{}, len(c.IdempotencyKey))
+	for _, key := range c.IdempotencyKey {
+		value, err := getFieldValue(c, key)
+		if err != nil {
+			return "", nil, err
+		}
+		parts = append(parts, key+"="+value)
+
+		untypedValue, err := getFieldValueV2(c, key)
+		if err != nil {
+			return "", nil, err
+		}
+
+		params[key] = untypedValue
+	}
+
+	return strings.Join(parts, ";"), params, nil
+}
+
+// LoadFuturesSimpleConfig загружает FuturesSimpleConfig из файла
+func LoadFuturesSimpleConfig(path string) (*FuturesSimpleConfig, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read config file: %w", err)
+	}
+
+	var config FuturesSimpleConfig
+	if err := yaml.Unmarshal(data, &config); err != nil {
+		return nil, fmt.Errorf("failed to parse config: %w", err)
+	}
+
+	return &config, nil
+}

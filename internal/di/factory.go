@@ -152,6 +152,19 @@ func BuildContainer() (*Container, error) {
 	}
 	c.Register("futuresUniversalClassicTS", futuresUniversalClassicTS)
 
+	futuresSimpleTS, err := trading_system.NewFuturesSimpleTS(
+		config.FuturesSimpleConfigPath,
+		c.MustResolve("securitiesStore").(*store.SecuritiesStore),
+		dealFactory,
+		gluerInstance,
+		reportGen,
+		c.MustResolve("executionStore").(*store.ExecutionStore),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create FuturesSimpleTS: %w", err)
+	}
+	c.Register("futuresSimpleTS", futuresSimpleTS)
+
 	futuresRTC, err := future_rtc.NewFuturesRTC(
 		config.FuturesRTCConfigPath,
 		c.MustResolve("securitiesStore").(*store.SecuritiesStore),
@@ -222,6 +235,7 @@ func BuildContainer() (*Container, error) {
 	c.Register("filteredTrendV1TS", filteredTrendV1TS)
 
 	tsFactory := tsfactory.NewFactory(
+		futuresSimpleTS,
 		divFarmingTS,
 		divFarmingLongTS,
 		divFarmingMomentumTS,
