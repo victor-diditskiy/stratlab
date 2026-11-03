@@ -16,39 +16,39 @@ import (
 
 const (
 	// PriceSliceLen длина слайсов EntryPrices, ExitPrices
-	PriceSliceLen          = 30
-	eveningClosingPriceIdx = 90
-	futuresSimpleSMAPeriod = 5
+	PriceSliceLen                    = 30
+	eveningClosingPriceIdx           = 90
+	futuresUniversalClassicSMAPeriod = 5
 )
 
-type futuresSimpleSMASampleCount struct {
+type futuresUniversalClassicSMASampleCount struct {
 	StartWindow int `json:"start_window"`
 	EndWindow   int `json:"end_window"`
 }
 
-type futuresSimpleSignal struct {
+type futuresUniversalClassicSignal struct {
 	SignalAt            time.Time
 	StartWindowSMA      float64
 	EndWindowSMA        float64
 	Koef                float64
 	StartWindowPriceIdx int
 	CloseWindowPriceIdx int
-	SMASampleCount      futuresSimpleSMASampleCount
+	SMASampleCount      futuresUniversalClassicSMASampleCount
 }
 
-type futuresSimpleDealMetadata struct {
-	SignalAt        time.Time                   `json:"signal_at"`
-	StartWindowSMA  float64                     `json:"start_window_sma"`
-	EndWindowSMA    float64                     `json:"end_window_sma"`
-	Koef            float64                     `json:"koef"`
-	ShortThreshold  float64                     `json:"short_threshold"`
-	LongThreshold   float64                     `json:"long_threshold"`
-	SMAPeriod       int                         `json:"sma_period"`
-	SMASampleCount  futuresSimpleSMASampleCount `json:"sma_sample_count"`
-	StrategyVersion string                      `json:"strategy_version"`
+type futuresUniversalClassicDealMetadata struct {
+	SignalAt        time.Time                             `json:"signal_at"`
+	StartWindowSMA  float64                               `json:"start_window_sma"`
+	EndWindowSMA    float64                               `json:"end_window_sma"`
+	Koef            float64                               `json:"koef"`
+	ShortThreshold  float64                               `json:"short_threshold"`
+	LongThreshold   float64                               `json:"long_threshold"`
+	SMAPeriod       int                                   `json:"sma_period"`
+	SMASampleCount  futuresUniversalClassicSMASampleCount `json:"sma_sample_count"`
+	StrategyVersion string                                `json:"strategy_version"`
 }
 
-type FutureSimplePosition struct {
+type FuturesUniversalClassicPosition struct {
 	Type                deals.DealType
 	StartWindowPriceIdx int
 	CloseWindowPriceIdx int
@@ -57,10 +57,10 @@ type FutureSimplePosition struct {
 	ExitPriceIdx        int
 	ExitPrices          []*store.PriceCandle
 	Koef                float64
-	Signal              futuresSimpleSignal
+	Signal              futuresUniversalClassicSignal
 }
 
-func NewFutureSimplePosition(koef float64, shortThreshold, longThreshold float64, startWindowPriceIdx, closeWindowPriceIdx int) *FutureSimplePosition {
+func NewFuturesUniversalClassicPosition(koef float64, shortThreshold, longThreshold float64, startWindowPriceIdx, closeWindowPriceIdx int) *FuturesUniversalClassicPosition {
 	var dealType deals.DealType
 	if koef <= shortThreshold {
 		dealType = deals.ShortType
@@ -68,7 +68,7 @@ func NewFutureSimplePosition(koef float64, shortThreshold, longThreshold float64
 		dealType = deals.LongType
 	}
 
-	return &FutureSimplePosition{
+	return &FuturesUniversalClassicPosition{
 		Type:                dealType,
 		Koef:                koef,
 		StartWindowPriceIdx: startWindowPriceIdx,
@@ -76,32 +76,32 @@ func NewFutureSimplePosition(koef float64, shortThreshold, longThreshold float64
 	}
 }
 
-func consumeFuturesSimpleSignal(signal **futuresSimpleSignal, shortThreshold, longThreshold float64) *FutureSimplePosition {
+func consumeFuturesUniversalClassicSignal(signal **futuresUniversalClassicSignal, shortThreshold, longThreshold float64) *FuturesUniversalClassicPosition {
 	if signal == nil || *signal == nil {
 		return nil
 	}
 
 	snapshot := **signal
-	position := NewFutureSimplePosition(snapshot.Koef, shortThreshold, longThreshold, snapshot.StartWindowPriceIdx, snapshot.CloseWindowPriceIdx)
+	position := NewFuturesUniversalClassicPosition(snapshot.Koef, shortThreshold, longThreshold, snapshot.StartWindowPriceIdx, snapshot.CloseWindowPriceIdx)
 	position.Signal = snapshot
 	*signal = nil
 
 	return position
 }
 
-func futuresSimpleSMASampleSize(currentIdx int) int {
-	return min(futuresSimpleSMAPeriod, currentIdx)
+func futuresUniversalClassicSMASampleSize(currentIdx int) int {
+	return min(futuresUniversalClassicSMAPeriod, currentIdx)
 }
 
-func (s futuresSimpleSignal) metadata(config FuturesSimpleConfig) (json.RawMessage, error) {
-	metadata, err := json.Marshal(futuresSimpleDealMetadata{
+func (s futuresUniversalClassicSignal) metadata(config FuturesUniversalClassicConfig) (json.RawMessage, error) {
+	metadata, err := json.Marshal(futuresUniversalClassicDealMetadata{
 		SignalAt:        s.SignalAt,
 		StartWindowSMA:  s.StartWindowSMA,
 		EndWindowSMA:    s.EndWindowSMA,
 		Koef:            s.Koef,
 		ShortThreshold:  config.ShortThreshold,
 		LongThreshold:   config.LongThreshold,
-		SMAPeriod:       futuresSimpleSMAPeriod,
+		SMAPeriod:       futuresUniversalClassicSMAPeriod,
 		SMASampleCount:  s.SMASampleCount,
 		StrategyVersion: config.Version,
 	})
@@ -112,7 +112,7 @@ func (s futuresSimpleSignal) metadata(config FuturesSimpleConfig) (json.RawMessa
 	return metadata, nil
 }
 
-func (f *FutureSimplePosition) IsSkipped() bool {
+func (f *FuturesUniversalClassicPosition) IsSkipped() bool {
 	if f.Type == "" {
 		return true
 	}
@@ -120,40 +120,40 @@ func (f *FutureSimplePosition) IsSkipped() bool {
 	return false
 }
 
-func (f *FutureSimplePosition) IsOpened() bool {
+func (f *FuturesUniversalClassicPosition) IsOpened() bool {
 	return f.EntryPrices != nil
 }
 
-func (f *FutureSimplePosition) IsClosed() bool {
+func (f *FuturesUniversalClassicPosition) IsClosed() bool {
 	return f.ExitPrices != nil
 }
 
-func (f *FutureSimplePosition) IsCompleted() bool {
+func (f *FuturesUniversalClassicPosition) IsCompleted() bool {
 	return f.EntryPrices != nil && f.ExitPrices != nil
 }
 
-// FuturesSimpleTS реализует простую торговую систему для фьючерсов
-type FuturesSimpleTS struct {
+// FuturesUniversalClassicTS реализует простую торговую систему для фьючерсов
+type FuturesUniversalClassicTS struct {
 	name            TradingSystemName
 	securityStore   store.SecuritiesStoreInterface
 	gluedPriceCache *cache.GluedPriceCachePool
 	dealFactory     deals.DealFactory
 	gluer           gluer.Gluer
 	reportGenerator *report.ReportGenerator
-	config          *FuturesSimpleConfig
+	config          *FuturesUniversalClassicConfig
 	executions      *store.ExecutionStore
 }
 
-// NewFuturesSimpleTS создаёт новый экземпляр FuturesSimpleTS с конфигом из файла
-func NewFuturesSimpleTS(
+// NewFuturesUniversalClassicTS создаёт новый экземпляр FuturesUniversalClassicTS с конфигом из файла
+func NewFuturesUniversalClassicTS(
 	configPath string,
 	securityStore store.SecuritiesStoreInterface,
 	dealFactory deals.DealFactory,
 	gluer gluer.Gluer,
 	reportGenerator *report.ReportGenerator,
 	executions *store.ExecutionStore,
-) (*FuturesSimpleTS, error) {
-	config, err := LoadFuturesSimpleConfig(configPath)
+) (*FuturesUniversalClassicTS, error) {
+	config, err := LoadFuturesUniversalClassicConfig(configPath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load futures simple config: %w", err)
 	}
@@ -162,8 +162,8 @@ func NewFuturesSimpleTS(
 		return nil, fmt.Errorf("invalid futures simple config: %w", err)
 	}
 
-	return &FuturesSimpleTS{
-		name:            FuturesSimpleSystemName,
+	return &FuturesUniversalClassicTS{
+		name:            FuturesUniversalClassicSystemName,
 		securityStore:   securityStore,
 		dealFactory:     dealFactory,
 		gluer:           gluer,
@@ -174,7 +174,7 @@ func NewFuturesSimpleTS(
 }
 
 // Execute выполняет простую торговую систему для фьючерсов
-func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*store.Deal, string, error) {
+func (fts *FuturesUniversalClassicTS) Execute(ctx context.Context) ([]*store.Deal, string, error) {
 	config := *fts.config
 	key, _, err := config.GenerateKey()
 	if err != nil {
@@ -236,10 +236,10 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*store.Deal, string,
 	var startWindowSMA, endWindowSMA *float64
 	var startWindowSMASampleCount int
 	var startWindowPriceIdx, closeWindowPriceIdx int
-	var pendingSignal *futuresSimpleSignal
+	var pendingSignal *futuresUniversalClassicSignal
 
 	capital := config.StartCapital
-	var position *FutureSimplePosition
+	var position *FuturesUniversalClassicPosition
 	var maxMFE, maxMAE float64
 	var maxMFEDate, maxMAEDate time.Time
 	for i, price := range gluedPrices {
@@ -248,27 +248,27 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*store.Deal, string,
 		timeInMinutes := fts.getPriceTime(price)
 
 		if timeInMinutes == config.StartWindowTime {
-			startWindowSMA = indicators.CalculateSMA(gluedPrices, i, futuresSimpleSMAPeriod)
-			startWindowSMASampleCount = futuresSimpleSMASampleSize(i)
+			startWindowSMA = indicators.CalculateSMA(gluedPrices, i, futuresUniversalClassicSMAPeriod)
+			startWindowSMASampleCount = futuresUniversalClassicSMASampleSize(i)
 			startWindowPriceIdx = i
 		}
 
 		if timeInMinutes == config.EndWindowTime {
-			endWindowSMA = indicators.CalculateSMA(gluedPrices, i, futuresSimpleSMAPeriod)
+			endWindowSMA = indicators.CalculateSMA(gluedPrices, i, futuresUniversalClassicSMAPeriod)
 			closeWindowPriceIdx = i
 
 			if startWindowSMA != nil && endWindowSMA != nil && *startWindowSMA > 0 {
 				koef := (*endWindowSMA - *startWindowSMA) / *startWindowSMA
-				pendingSignal = &futuresSimpleSignal{
+				pendingSignal = &futuresUniversalClassicSignal{
 					SignalAt:            price.Datetime,
 					StartWindowSMA:      *startWindowSMA,
 					EndWindowSMA:        *endWindowSMA,
 					Koef:                koef,
 					StartWindowPriceIdx: startWindowPriceIdx,
 					CloseWindowPriceIdx: closeWindowPriceIdx,
-					SMASampleCount: futuresSimpleSMASampleCount{
+					SMASampleCount: futuresUniversalClassicSMASampleCount{
 						StartWindow: startWindowSMASampleCount,
-						EndWindow:   futuresSimpleSMASampleSize(i),
+						EndWindow:   futuresUniversalClassicSMASampleSize(i),
 					},
 				}
 				startWindowSMA, endWindowSMA = nil, nil
@@ -283,7 +283,7 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*store.Deal, string,
 			}
 
 			// TODO: подумать над удалением startWindowPriceIdx и closeWindowPriceIdx
-			position = consumeFuturesSimpleSignal(&pendingSignal, config.ShortThreshold, config.LongThreshold)
+			position = consumeFuturesUniversalClassicSignal(&pendingSignal, config.ShortThreshold, config.LongThreshold)
 			position.EntryPriceIdx = i
 			position.EntryPrices = gluedPrices[i:endIdx]
 
@@ -455,10 +455,10 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*store.Deal, string,
 	return dealsList, key, nil
 }
 
-func (fts *FuturesSimpleTS) Clone() TradingSystem {
+func (fts *FuturesUniversalClassicTS) Clone() TradingSystem {
 	dealFactory := fts.dealFactory.Clone().Reset()
 	config := fts.config.Clone()
-	return &FuturesSimpleTS{
+	return &FuturesUniversalClassicTS{
 		name:            fts.name,
 		securityStore:   fts.securityStore,
 		gluedPriceCache: fts.gluedPriceCache,
@@ -470,7 +470,7 @@ func (fts *FuturesSimpleTS) Clone() TradingSystem {
 	}
 }
 
-func (fts *FuturesSimpleTS) getPriceTime(price *store.PriceCandle) int {
+func (fts *FuturesUniversalClassicTS) getPriceTime(price *store.PriceCandle) int {
 	priceHour := price.Datetime.Hour()
 	priceMin := price.Datetime.Minute()
 	timeInMinutes := priceHour*60 + priceMin
@@ -478,17 +478,17 @@ func (fts *FuturesSimpleTS) getPriceTime(price *store.PriceCandle) int {
 }
 
 // GetConfig возвращает текущую торговую конфигурацию
-func (fts *FuturesSimpleTS) GetConfig() interface{} {
+func (fts *FuturesUniversalClassicTS) GetConfig() interface{} {
 	return fts.config
 }
 
 // ShouldSaveDeals возвращает значение из конфига
-func (fts *FuturesSimpleTS) ShouldSaveDeals() bool {
+func (fts *FuturesUniversalClassicTS) ShouldSaveDeals() bool {
 	return getEnableSavingDeals(fts.config)
 }
 
 // ShouldSaveExecution возвращает значение из конфига
-func (fts *FuturesSimpleTS) ShouldSaveExecution() bool {
+func (fts *FuturesUniversalClassicTS) ShouldSaveExecution() bool {
 	if fts.config == nil {
 		return false
 	}
@@ -496,32 +496,32 @@ func (fts *FuturesSimpleTS) ShouldSaveExecution() bool {
 }
 
 // LoadConfig загружает конфиг из файла
-func (fts *FuturesSimpleTS) LoadConfig(path string) (interface{}, error) {
-	return LoadFuturesSimpleConfig(path)
+func (fts *FuturesUniversalClassicTS) LoadConfig(path string) (interface{}, error) {
+	return LoadFuturesUniversalClassicConfig(path)
 }
 
 // Name возвращает название торговой системы
-func (fts *FuturesSimpleTS) Name() TradingSystemName {
+func (fts *FuturesUniversalClassicTS) Name() TradingSystemName {
 	return fts.name
 }
 
 // SetGluedPriceCache устанавливает кэш склеенных цен
-func (fts *FuturesSimpleTS) SetGluedPriceCache(gluedPriceCache *cache.GluedPriceCachePool) {
+func (fts *FuturesUniversalClassicTS) SetGluedPriceCache(gluedPriceCache *cache.GluedPriceCachePool) {
 	fts.gluedPriceCache = gluedPriceCache
 }
 
 // ApplyConfig применяет конфиг к существующей ТС
-func (fts *FuturesSimpleTS) ApplyConfig(config interface{}) error {
-	futuresSimpleConfig, ok := config.(*FuturesSimpleConfig)
+func (fts *FuturesUniversalClassicTS) ApplyConfig(config interface{}) error {
+	futuresUniversalClassicConfig, ok := config.(*FuturesUniversalClassicConfig)
 	if !ok {
-		return fmt.Errorf("invalid config type: expected *FuturesSimpleConfig, got %T", config)
+		return fmt.Errorf("invalid config type: expected *FuturesUniversalClassicConfig, got %T", config)
 	}
-	fts.config = futuresSimpleConfig
+	fts.config = futuresUniversalClassicConfig
 	return nil
 }
 
 // configureDealFactory настраивает deal factory с настройками комиссии
-func (fts *FuturesSimpleTS) configureDealFactory(dealFactory deals.DealFactory, config *FuturesSimpleConfig) {
+func (fts *FuturesUniversalClassicTS) configureDealFactory(dealFactory deals.DealFactory, config *FuturesUniversalClassicConfig) {
 	dealFactory.Reset()
 
 	if config.AbsoluteCommission != 0 {
@@ -530,7 +530,7 @@ func (fts *FuturesSimpleTS) configureDealFactory(dealFactory deals.DealFactory, 
 }
 
 // GetInstrumentType возвращает тип инструмента для кэша склеенных цен
-func (fts *FuturesSimpleTS) GetInstrumentType() string {
+func (fts *FuturesUniversalClassicTS) GetInstrumentType() string {
 	if fts.config == nil {
 		return ""
 	}
@@ -539,7 +539,7 @@ func (fts *FuturesSimpleTS) GetInstrumentType() string {
 
 // GetTickersForCache возвращает тикеры для прогрева кэша цен
 // Использует securityStore для получения списка фьючерсов
-func (fts *FuturesSimpleTS) GetTickersForCache(ctx context.Context) ([]string, error) {
+func (fts *FuturesUniversalClassicTS) GetTickersForCache(ctx context.Context) ([]string, error) {
 	config := fts.config
 	if config == nil {
 		return nil, fmt.Errorf("config is not set")

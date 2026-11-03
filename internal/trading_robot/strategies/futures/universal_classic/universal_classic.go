@@ -53,7 +53,7 @@ type FuturesUniversalClassic struct {
 	bus        bus
 	securities securitiesStore
 	assets     scheduleProvider // торговое расписание (раннее закрытие перед неторговым днём)
-	config     *trading_system.FuturesSimpleConfig
+	config     *trading_system.FuturesUniversalClassicConfig
 	robotID    string // N1/треб. 6: атрибуция сигналов роботу (Q5) — заполняет StrategySignal.RobotID
 	robotName  string // человеко-читаемое имя робота (атрибуция логов/сигналов)
 	runID      string // N1/треб. 6/12: идентификатор запуска (трассировка в логах сигналов)
@@ -87,7 +87,7 @@ type state struct {
 // robotID/runID/robotName (N1, треб. 6/12) — атрибуция сигналов роботу из EnsureRunning/run;
 // robotID заполняется в StrategySignal.RobotID (Q5), robotName — в StrategySignal.RobotName,
 // runID — трассировка. logger необязателен.
-func NewFuturesUniversalClassic(bus bus, securities securitiesStore, assets scheduleProvider, config *trading_system.FuturesSimpleConfig, robotID, robotName, runID string, logger *zap.Logger) (*FuturesUniversalClassic, error) {
+func NewFuturesUniversalClassic(bus bus, securities securitiesStore, assets scheduleProvider, config *trading_system.FuturesUniversalClassicConfig, robotID, robotName, runID string, logger *zap.Logger) (*FuturesUniversalClassic, error) {
 	if securities == nil {
 		return nil, errors.New("securities store is mandatory")
 	}

@@ -139,8 +139,8 @@ func BuildContainer() (*Container, error) {
 	}
 	c.Register("divFarmingMomentumTS", divFarmingMomentumTS)
 
-	futuresSimpleTS, err := trading_system.NewFuturesSimpleTS(
-		config.FutureSimpleConfigPath,
+	futuresUniversalClassicTS, err := trading_system.NewFuturesUniversalClassicTS(
+		config.FuturesUniversalClassicConfigPath,
 		c.MustResolve("securitiesStore").(*store.SecuritiesStore),
 		dealFactory,
 		gluerInstance,
@@ -148,9 +148,9 @@ func BuildContainer() (*Container, error) {
 		c.MustResolve("executionStore").(*store.ExecutionStore),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create FuturesSimpleTS: %w", err)
+		return nil, fmt.Errorf("failed to create FuturesUniversalClassicTS: %w", err)
 	}
-	c.Register("futuresSimpleTS", futuresSimpleTS)
+	c.Register("futuresUniversalClassicTS", futuresUniversalClassicTS)
 
 	futuresRTC, err := future_rtc.NewFuturesRTC(
 		config.FuturesRTCConfigPath,
@@ -184,7 +184,7 @@ func BuildContainer() (*Container, error) {
 		c.MustResolve("executionStore").(*store.ExecutionStore),
 		dealFactory,
 		c.MustResolve("dealStore").(*store.DealStore),
-		futuresSimpleTS,
+		futuresUniversalClassicTS,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create MultiStrategyTS: %w", err)
@@ -225,7 +225,7 @@ func BuildContainer() (*Container, error) {
 		divFarmingTS,
 		divFarmingLongTS,
 		divFarmingMomentumTS,
-		futuresSimpleTS,
+		futuresUniversalClassicTS,
 		futuresRTC,
 		momentumTS,
 		multiStrategyTS,

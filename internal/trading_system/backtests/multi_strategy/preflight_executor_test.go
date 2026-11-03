@@ -54,16 +54,16 @@ func (m *preflightInvocation) PrepareExecution(ctx context.Context) (context.Con
 
 type snapshotNestedTS struct {
 	trading_system.TradingSystem
-	config  *trading_system.FuturesSimpleConfig
-	execute func(*trading_system.FuturesSimpleConfig) ([]*store.Deal, string, error)
+	config  *trading_system.FuturesUniversalClassicConfig
+	execute func(*trading_system.FuturesUniversalClassicConfig) ([]*store.Deal, string, error)
 }
 
 func (s *snapshotNestedTS) Clone() trading_system.TradingSystem {
-	return &snapshotNestedTS{config: &trading_system.FuturesSimpleConfig{}, execute: s.execute}
+	return &snapshotNestedTS{config: &trading_system.FuturesUniversalClassicConfig{}, execute: s.execute}
 }
 func (s *snapshotNestedTS) GetConfig() interface{} { return s.config }
 func (s *snapshotNestedTS) ApplyConfig(config interface{}) error {
-	s.config = config.(*trading_system.FuturesSimpleConfig)
+	s.config = config.(*trading_system.FuturesUniversalClassicConfig)
 	return nil
 }
 func (s *snapshotNestedTS) Execute(context.Context) ([]*store.Deal, string, error) {
@@ -89,7 +89,7 @@ func TestMultiStrategyExecutorPreflightBeforeCacheAndNested(t *testing.T) {
 		reader := newReader()
 		delete(reader.executions, "two")
 		m := newMulti(reader)
-		m.futuresSimpleTS = &snapshotNestedTS{execute: func(*trading_system.FuturesSimpleConfig) ([]*store.Deal, string, error) {
+		m.futuresUniversalClassicTS = &snapshotNestedTS{execute: func(*trading_system.FuturesUniversalClassicConfig) ([]*store.Deal, string, error) {
 			t.Fatal("nested execution before complete preflight")
 			return nil, "", nil
 		}}
@@ -123,7 +123,7 @@ func TestMultiStrategyExecutorPreflightBeforeCacheAndNested(t *testing.T) {
 		reader := newReader()
 		m := newMulti(reader)
 		var versions []string
-		m.futuresSimpleTS = &snapshotNestedTS{execute: func(config *trading_system.FuturesSimpleConfig) ([]*store.Deal, string, error) {
+		m.futuresUniversalClassicTS = &snapshotNestedTS{execute: func(config *trading_system.FuturesUniversalClassicConfig) ([]*store.Deal, string, error) {
 			versions = append(versions, config.Version)
 			require.Equal(t, from, *config.DateFrom)
 			require.Equal(t, to, *config.DateTo)

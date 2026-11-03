@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	assets "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/assets"
 	v1 "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1"
+	assets "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/assets"
 	"go.uber.org/zap"
 	"google.golang.org/genproto/googleapis/type/interval"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -110,7 +110,7 @@ func (alwaysTradingSched) GetSchedule(_ context.Context, _ string) (*assets.Sche
 
 // ============= Прогон на исторических данных =============
 
-func runBacktest(ctx context.Context, glued []*store.PriceCandle, config *trading_system.FuturesSimpleConfig, warmup int, securities store.SecuritiesStoreInterface) []orderRecord {
+func runBacktest(ctx context.Context, glued []*store.PriceCandle, config *trading_system.FuturesUniversalClassicConfig, warmup int, securities store.SecuritiesStoreInterface) []orderRecord {
 	encCfg := zapcore.EncoderConfig{
 		TimeKey:        "ts",
 		LevelKey:       "level",
@@ -178,8 +178,8 @@ func main() {
 	}
 	defer c.DB().Close()
 
-	futuresSimpleTS := c.MustResolve("futuresSimpleTS").(*trading_system.FuturesSimpleTS)
-	config := futuresSimpleTS.GetConfig().(*trading_system.FuturesSimpleConfig)
+	futuresUniversalClassicTS := c.MustResolve("futuresUniversalClassicTS").(*trading_system.FuturesUniversalClassicTS)
+	config := futuresUniversalClassicTS.GetConfig().(*trading_system.FuturesUniversalClassicConfig)
 	dealStore := c.DealStore()
 
 	from := *config.DateFrom

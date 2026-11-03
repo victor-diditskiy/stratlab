@@ -1,4 +1,4 @@
-description: Сценарии для FutureSimple по годам
+description: Сценарии для FuturesUniversalClassic по годам
 price_cache: "futures"
 price_cache_workers: 5
 combination_workers: 5
@@ -7,7 +7,7 @@ date_to: "2026-06-01"
 scenarios:
   - name: TEST
     status: enabled # enabled, disabled - для исключения запуска сценария
-    trading_system: FuturesSimple
+    trading_system: FuturesUniversalClassic
     parameters:
       - name: both
         type: both

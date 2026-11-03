@@ -226,7 +226,7 @@ func TestGetReports_ByTSName(t *testing.T) {
 
 	// Создаем executions с разными TSName
 	exec1 := &store.TradingSystemExecution{
-		TSName:         "FutureSimple",
+		TSName:         "FuturesUniversalClassic",
 		IdempotencyKey: "test_tsname_" + time.Now().Format("20060102150405"),
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
@@ -284,7 +284,7 @@ func TestGetReports_ByTSName(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 
 	t.Run("filters by ts_name", func(t *testing.T) {
-		resp, err := http.Get("http://" + ln + "/api/v1/reports?ts_name=FutureSimple")
+		resp, err := http.Get("http://" + ln + "/api/v1/reports?ts_name=FuturesUniversalClassic")
 		require.NoError(t, err)
 		defer resp.Body.Close()
 
@@ -296,7 +296,7 @@ func TestGetReports_ByTSName(t *testing.T) {
 
 		assert.GreaterOrEqual(t, len(result.Reports), 1)
 		for _, r := range result.Reports {
-			assert.Equal(t, "FutureSimple", r.TSName)
+			assert.Equal(t, "FuturesUniversalClassic", r.TSName)
 		}
 	})
 

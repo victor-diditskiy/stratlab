@@ -508,7 +508,7 @@ func TestStore_FindGeneralByKeyset(t *testing.T) {
 
 	// Use unique TS name to avoid conflicts with existing data
 	uniqueSuffix := time.Now().UnixNano()
-	tsName := "FuturesSimple_" + testFixturePrefix(t)
+	tsName := "FuturesUniversalClassic_" + testFixturePrefix(t)
 
 	// Create multiple executions with reports for pagination testing
 	const numExecutions = 5

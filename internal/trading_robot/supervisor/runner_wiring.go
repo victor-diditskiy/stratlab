@@ -101,7 +101,7 @@ func NewRunnerWithProcessDeps(pd RunnerProcessDeps) *Runner {
 
 // wireStrategyFactory собирает фабрику стратегий со стандартной прод-проводкой: регистрирует
 // FuturesUniversalClassic реальным конструктором поверх общих процессных зависимостей (bus/securities/
-// assets) и per-run robot/runID. Разбирает robot.Config (robots.config JSONB → FuturesSimpleConfig)
+// assets) и per-run robot/runID. Разбирает robot.Config (robots.config JSONB → FuturesUniversalClassicConfig)
 // через trading_robot.ParseConfigJSON и валидирует его перед созданием. Каждый вызов создаёт свежую
 // фабрику (per-robot/рестарт); unknown-тип из конфига — ошибка Create (AC-ERR.8).
 func wireStrategyFactory(pd RunnerProcessDeps) *strategyFactory {

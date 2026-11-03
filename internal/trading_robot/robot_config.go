@@ -21,14 +21,14 @@ func IsSupportedStrategyType(strategyType string) bool {
 
 // RobotConfig — конфигурационный файл робота (R1.6).
 // Верхний уровень — robot-метаданные; вложенный блок `config` — стратегическая
-// конфигурация (FuturesSimpleConfig), которая round-trip'ится через robots.config (JSONB).
+// конфигурация (FuturesUniversalClassicConfig), которая round-trip'ится через robots.config (JSONB).
 type RobotConfig struct {
-	AccountID    string                              `yaml:"account_id" json:"account_id"`
-	Name         string                              `yaml:"name" json:"name"`
-	StrategyType string                              `yaml:"strategy_type" json:"strategy_type"`
-	Symbol       string                              `yaml:"symbol" json:"symbol"`
-	Exchange     string                              `yaml:"exchange,omitempty" json:"exchange,omitempty"`
-	Config       *trading_system.FuturesSimpleConfig `yaml:"config" json:"config"`
+	AccountID    string                                        `yaml:"account_id" json:"account_id"`
+	Name         string                                        `yaml:"name" json:"name"`
+	StrategyType string                                        `yaml:"strategy_type" json:"strategy_type"`
+	Symbol       string                                        `yaml:"symbol" json:"symbol"`
+	Exchange     string                                        `yaml:"exchange,omitempty" json:"exchange,omitempty"`
+	Config       *trading_system.FuturesUniversalClassicConfig `yaml:"config" json:"config"`
 }
 
 // LoadRobotConfig загружает RobotConfig из YAML-файла и валидирует robot-метаданные (R1.6, AC-HAPPY.1/3, AC-ERR.5).
@@ -130,12 +130,12 @@ func (rc *RobotConfig) ConfigJSON() (json.RawMessage, error) {
 	return data, nil
 }
 
-// ParseConfigJSON восстанавливает FuturesSimpleConfig из robots.config (JSONB) при перезапуске (R1.7, R1.8).
-func ParseConfigJSON(raw json.RawMessage) (*trading_system.FuturesSimpleConfig, error) {
+// ParseConfigJSON восстанавливает FuturesUniversalClassicConfig из robots.config (JSONB) при перезапуске (R1.7, R1.8).
+func ParseConfigJSON(raw json.RawMessage) (*trading_system.FuturesUniversalClassicConfig, error) {
 	if len(raw) == 0 {
 		return nil, fmt.Errorf("empty strategy config JSON")
 	}
-	var cfg trading_system.FuturesSimpleConfig
+	var cfg trading_system.FuturesUniversalClassicConfig
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal strategy config: %w", err)
 	}

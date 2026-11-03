@@ -41,11 +41,11 @@ func projectRoot() string {
 func main() {
 	//scenarioConfig := flag.String("config", "config/scenario/div_farming_01.23_06.26.yaml", "Путь к конфигу сценария")
 	//scenarioConfig := flag.String("config", "config/scenario/div_farming_div_size.yaml", "Путь к конфигу сценария")
-	//scenarioConfig := flag.String("config", "config/scenario/future_simple_cny.yaml", "Путь к конфигу сценария")
-	//scenarioConfig := flag.String("config", "config/scenario/future_simple_cny_batches_22_25_and_25+.yaml", "Путь к конфигу сценария")
+	//scenarioConfig := flag.String("config", "config/scenario/futures_universal_classic_cny.yaml", "Путь к конфигу сценария")
+	//scenarioConfig := flag.String("config", "config/scenario/futures_universal_classic_cny_batches_22_25_and_25+.yaml", "Путь к конфигу сценария")
 	// scenarioConfig := flag.String("config", "config/scenario/trend_check_cny.yaml", "Путь к конфигу сценария")
 	//scenarioConfig := flag.String("config", "config/scenario/filtered_trend_v1_with_skipping.yaml", "Путь к конфигу сценария")
-	scenarioConfig := flag.String("config", "config/scenario/futures_simple_many_instruments.yaml", "Путь к конфигу сценария")
+	scenarioConfig := flag.String("config", "config/scenario/futures_universal_classic_many_instruments.yaml", "Путь к конфигу сценария")
 	pprofPort := flag.String("pprof", "localhost:6060", "PPROF HTTP server address")
 	flag.Parse()
 

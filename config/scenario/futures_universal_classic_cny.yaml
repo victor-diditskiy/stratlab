@@ -1,4 +1,4 @@
-description: Сценарии для FutureSimple
+description: Сценарии для FuturesUniversalClassic
 price_cache: "futures"
 price_cache_workers: 5
 combination_workers: 1
@@ -7,7 +7,7 @@ date_to: "2026-06-01"
 scenarios:
   - name: TEST
     status: disabled # enabled, disabled - для исключения запуска сценария
-    trading_system: FuturesSimple
+    trading_system: FuturesUniversalClassic
     parameters:
       - name: instrument_type
         type: list
@@ -52,7 +52,7 @@ scenarios:
   # 8 * 24 * 21 * 2= 8064
   - name: CNY - start_window_time + end_window_time&open_deal_time + close_deal_time #
     status: disabled # enabled, disabled - для исключения запуска сценария
-    trading_system: FuturesSimple
+    trading_system: FuturesUniversalClassic
     parameters:
       - name: instrument_type
         type: list
@@ -98,7 +98,7 @@ scenarios:
   # 4 * 10 * 10 * 2 * 9 = 7200
   - name: CNY - long_threshold + short_threshold + start_window_time & end_window_time & open_deal_time & close_deal_time
     status: disabled # enabled, disabled - для исключения запуска сценария
-    trading_system: FuturesSimple
+    trading_system: FuturesUniversalClassic
     parameters:
       - name: instrument_type
         type: list
@@ -154,7 +154,7 @@ scenarios:
 
   - name: CNY - start_window_time + end_window_time&open_deal_time + close_deal_time #
     status: disabled # enabled, disabled - для исключения запуска сценария
-    trading_system: FuturesSimple
+    trading_system: FuturesUniversalClassic
     parameters:
       - name: instrument_type
         type: list
@@ -200,7 +200,7 @@ scenarios:
   # Кол-во комбинаций: 6 * 12 * 8 * 10 * 2 * 9 * 2 =
   - name: CNY
     status: enabled # enabled, disabled - для исключения запуска сценария
-    trading_system: FuturesSimple
+    trading_system: FuturesUniversalClassic
     parameters:
 
       - name: instrument_type

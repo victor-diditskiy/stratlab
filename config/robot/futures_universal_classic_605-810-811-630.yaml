@@ -1,6 +1,6 @@
 # FuturesUniversalClassic Trading robot Configuration (RobotConfig, R1.6)
 # Верхний уровень — robot-метаданные; блок `config` — стратегическая конфигурация
-# FuturesSimpleConfig, которая хранится в robots.config (JSONB) и восстанавливается при перезапуске.
+# FuturesUniversalClassicConfig, которая хранится в robots.config (JSONB) и восстанавливается при перезапуске.
 
 account_id: "1993176"
 name: "cny-fuc-605-810-811-630"

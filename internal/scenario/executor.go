@@ -466,7 +466,7 @@ func (e *Executor) prewarmGluedPriceCache(ctx context.Context, config *ScenarioC
 		return fmt.Errorf("dates not found in config for glued price cache")
 	}
 
-	// Собираем уникальные instrument_types из всех FuturesSimpleTS сценариев
+	// Собираем уникальные instrument_types из всех FuturesUniversalClassicTS сценариев
 	instrumentTypes := make(map[string]struct{})
 
 	for _, scenario := range config.GetEnabledScenarios() {
@@ -500,7 +500,7 @@ func (e *Executor) prewarmGluedPriceCache(ctx context.Context, config *ScenarioC
 
 	// Создаём GluedPriceCachePool если ещё не создан
 	if e.gluedPriceCache == nil {
-		// Получаем даты из первого сценария с FuturesSimpleTS
+		// Получаем даты из первого сценария с FuturesUniversalClassicTS
 		e.gluedPriceCache = cache.NewGluedPriceCachePool(
 			ctx,
 			e.priceCandleStore,
@@ -525,7 +525,7 @@ func (e *Executor) prewarmGluedPriceCache(ctx context.Context, config *ScenarioC
 
 	log.Printf("Glued price cache prewarming completed")
 
-	// Устанавливаем кэш во все FuturesSimpleTS
+	// Устанавливаем кэш во все FuturesUniversalClassicTS
 	for _, scenario := range config.GetEnabledScenarios() {
 		ts, err := e.getTSByName(scenario.TradingSystem)
 		if err != nil {

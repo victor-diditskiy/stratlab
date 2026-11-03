@@ -8,19 +8,19 @@ import (
 
 // Доступные названия торговых систем
 const (
-	SimpleTradingSystemName      TradingSystemName = "simple"
-	FuturesSimpleSystemName      TradingSystemName = "FuturesSimple"
-	FuturesRTCSystemName         TradingSystemName = "FuturesRTC"
-	MomentumSystem               TradingSystemName = "Momentum"
-	MomentumV2System             TradingSystemName = "MomentumV2"
-	DivFarmingSystemName         TradingSystemName = "DivFarming"
-	DivFarmingLongSystemName     TradingSystemName = "DivFarmingLong"
-	DivFarmingMomentumSystemName TradingSystemName = "DivFarmingMomentum"
-	FundIndexSystemName          TradingSystemName = "FundIndex"
-	TrendCheckSystemName         TradingSystemName = "TrendCheck"
-	SimpleTrendSystemName        TradingSystemName = "SimpleTrend"
-	FilteredTrendV1SystemName    TradingSystemName = "FilteredTrendV1"
-	MultiStrategySystemName      TradingSystemName = "MultiStrategy"
+	SimpleTradingSystemName           TradingSystemName = "simple"
+	FuturesUniversalClassicSystemName TradingSystemName = "FuturesUniversalClassic"
+	FuturesRTCSystemName              TradingSystemName = "FuturesRTC"
+	MomentumSystem                    TradingSystemName = "Momentum"
+	MomentumV2System                  TradingSystemName = "MomentumV2"
+	DivFarmingSystemName              TradingSystemName = "DivFarming"
+	DivFarmingLongSystemName          TradingSystemName = "DivFarmingLong"
+	DivFarmingMomentumSystemName      TradingSystemName = "DivFarmingMomentum"
+	FundIndexSystemName               TradingSystemName = "FundIndex"
+	TrendCheckSystemName              TradingSystemName = "TrendCheck"
+	SimpleTrendSystemName             TradingSystemName = "SimpleTrend"
+	FilteredTrendV1SystemName         TradingSystemName = "FilteredTrendV1"
+	MultiStrategySystemName           TradingSystemName = "MultiStrategy"
 )
 
 // TradingSystemName - тип для идентификаторов торговых систем

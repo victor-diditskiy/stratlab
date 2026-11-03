@@ -90,8 +90,8 @@ func (b *recordingBus) snapshot() []*events.StrategySignal {
 }
 
 // testCfg возвращает базовую конфигурацию стратегии для тестов.
-func testCfg() *trading_system.FuturesSimpleConfig {
-	return &trading_system.FuturesSimpleConfig{
+func testCfg() *trading_system.FuturesUniversalClassicConfig {
+	return &trading_system.FuturesUniversalClassicConfig{
 		StartWindowTime: winStart,
 		EndWindowTime:   winEnd,
 		OpenDealTime:    winOpen,
@@ -111,7 +111,7 @@ func newSecurities() *fakeSecurities {
 
 // newUC оборачивает обязательный error конструктора: тесты не повторяют nil-проверку securities.
 // Параметры robotID/robotName/runID/logger в тестах всегда константны.
-func newUC(bt bus, securities securitiesStore, assets scheduleProvider, cfg *trading_system.FuturesSimpleConfig) *FuturesUniversalClassic {
+func newUC(bt bus, securities securitiesStore, assets scheduleProvider, cfg *trading_system.FuturesUniversalClassicConfig) *FuturesUniversalClassic {
 	s, err := NewFuturesUniversalClassic(bt, securities, assets, cfg, "robot-1", "robot-1", "run-1", nil)
 	if err != nil {
 		panic(err)
@@ -119,7 +119,7 @@ func newUC(bt bus, securities securitiesStore, assets scheduleProvider, cfg *tra
 	return s
 }
 
-func newUniversalClassic(bt *recordingBus) (*FuturesUniversalClassic, *trading_system.FuturesSimpleConfig) {
+func newUniversalClassic(bt *recordingBus) (*FuturesUniversalClassic, *trading_system.FuturesUniversalClassicConfig) {
 	cfg := testCfg()
 	// dummySched — раннее закрытие не задействовано (config.CloseBeforeNonTradingDayTime == 0).
 	return newUC(bt, newSecurities(), dummySched, cfg), cfg
@@ -737,13 +737,13 @@ func TestUniversalClassic_SecurityStoreError(t *testing.T) {
 
 // ---------- Сценарий: раннее закрытие перед неторговым днём (по расписанию finam) ----------
 
-func testCfgWithCloseDealTime(closeDealTime int) *trading_system.FuturesSimpleConfig {
+func testCfgWithCloseDealTime(closeDealTime int) *trading_system.FuturesUniversalClassicConfig {
 	cfg := testCfg()
 	cfg.CloseDealTime = closeDealTime
 	return cfg
 }
 
-func testCfgEarlyClose() *trading_system.FuturesSimpleConfig {
+func testCfgEarlyClose() *trading_system.FuturesUniversalClassicConfig {
 	cfg := testCfg()
 	cfg.CloseBeforeNonTradingDayTime = winEarlyClose
 	return cfg

@@ -44,10 +44,10 @@ func main() {
 		log.Fatal("failed to prewarm glued price cache: %w", err)
 	}
 
-	futuresSimpleTS := container.FuturesSimpleTS()
+	futuresUniversalClassicTS := container.FuturesUniversalClassicTS()
 	ts := container.MultiStrategyTS()
 	log.Printf("Glued price cache prewarming completed")
-	if tsWithGluedCache, ok := futuresSimpleTS.(interface {
+	if tsWithGluedCache, ok := futuresUniversalClassicTS.(interface {
 		SetGluedPriceCache(*cache.GluedPriceCachePool)
 	}); ok {
 		tsWithGluedCache.SetGluedPriceCache(gluedPriceCache)

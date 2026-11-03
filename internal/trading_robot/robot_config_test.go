@@ -91,7 +91,7 @@ func TestLoadRobotConfig_InvalidMissingFields(t *testing.T) {
 func TestRobotConfig_Validate(t *testing.T) {
 	assert.NoError(t, (&RobotConfig{
 		AccountID: "A", Name: "n", StrategyType: string(StrategyFuturesUniversalClassic), Symbol: "x",
-		Config: &trading_system.FuturesSimpleConfig{InstrumentType: "CNY", StartCapital: 1},
+		Config: &trading_system.FuturesUniversalClassicConfig{InstrumentType: "CNY", StartCapital: 1},
 	}).Validate())
 
 	assert.Error(t, (&RobotConfig{}).Validate())
@@ -107,7 +107,7 @@ func TestRobotConfig_DefaultExchange(t *testing.T) {
 }
 
 func TestRobotConfig_ConfigJSONRoundTrip(t *testing.T) {
-	cfg := &trading_system.FuturesSimpleConfig{
+	cfg := &trading_system.FuturesUniversalClassicConfig{
 		Version:               "1",
 		InstrumentType:        "CNY",
 		StartCapital:          100000,

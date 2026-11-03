@@ -1,25 +1,25 @@
-description: Сценарии для FutureSimple
+description: Сценарии для FuturesUniversalClassic
 price_cache: "futures"
 price_cache_workers: 5
 combination_workers: 5
-date_from: "2022-01-01"
-date_to: "2026-06-01"
+date_from: "2022-05-01"
+date_to: "2026-08-01"
 scenarios:
- 
+
   - name: CNY
     status: enabled # enabled, disabled - для исключения запуска сценария
-    trading_system: FuturesSimple
+    trading_system: FuturesUniversalClassic
     parameters:
       - name: both
         type: both
         params:
           - name: date_from
             type: list
-            value: [ '2022-06-01', '2023-06-01',  '2024-06-01', '2025-06-01']
+            value: [ '2022-06-01', '2025-01-01' ]
           - name: date_to
             type: list
-            value: [ '2023-06-01', '2024-06-01',  '2025-06-01', '2026-06-01']
-            
+            value: [ '2024-12-31', '2026-07-31' ]
+
       - name: instrument_type
         type: list
         value: [ CNY ]
@@ -30,45 +30,37 @@ scenarios:
 
       - name: start_window_time
         type: list
-        value: [570, 600, 630, 660, 690, 720]
+        value: [ 570, 600, 615, 630, 645, 660, 675, 690, 705, 720 ]
 
       - name: both
         type: both
         params:
           - name: end_window_time
             type: list
-            value: [750, 810, 870, 930, 990, 1050, 1110]
+            value: [ 750, 810, 870, 930, 990, 1050, 1110 ]
 
           - name: open_deal_time
             type: list
-            value: [751, 811, 871, 931, 991, 1051, 1111]
+            value: [ 751, 811, 871, 931, 991, 1051, 1111 ]
 
       - name: close_deal_time
         type: list
-        value: [570, 605, 630, 660, 720, 780, 810, 870, 930]
+        value: [ 570, 605, 630, 660, 690, 720, 750, 810, 870, 930 ]
 
       - name: long_threshold
         type: progression
         progression: addition
         start_value: 0
         factor: 0.001
-        iterations: 5
+        iterations: 6
 
       - name: short_threshold
         type: progression
         progression: addition
         start_value: 0
         factor: -0.001
-        iterations: 5
+        iterations: 6
 
       - name: close_before_weekend
         type: list
         value: [ true, false ]
-
-      - name: take_profit
-        type: list
-        value: [ null, 0.01, 0.02, 0.03, 0.04, 0.05]
-
-      - name: stop_loss
-        type: list
-        value: [ null, -0.01, -0.02, -0.03, -0.04, -0.05]

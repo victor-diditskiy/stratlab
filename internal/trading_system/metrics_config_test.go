@@ -16,7 +16,7 @@ var (
 	_ MetricsConfigSource     = (*DivFarmingConfig)(nil)
 	_ MetricsConfigSource     = (*DivFarmingLongConfig)(nil)
 	_ MetricsConfigSource     = (*DivFarmingMomentumConfig)(nil)
-	_ MetricsConfigSource     = (*FuturesSimpleConfig)(nil)
+	_ MetricsConfigSource     = (*FuturesUniversalClassicConfig)(nil)
 	_ MetricsConfigSource     = (*FuturesRTCConfig)(nil)
 	_ MetricsConfigSource     = (*FundIndexConfig)(nil)
 	_ MetricsConfigSource     = (*TrendCheckConfig)(nil)
@@ -27,7 +27,7 @@ var (
 	_ IdempotencyKeyRetriever = (*DivFarmingConfig)(nil)
 	_ IdempotencyKeyRetriever = (*DivFarmingLongConfig)(nil)
 	_ IdempotencyKeyRetriever = (*DivFarmingMomentumConfig)(nil)
-	_ IdempotencyKeyRetriever = (*FuturesSimpleConfig)(nil)
+	_ IdempotencyKeyRetriever = (*FuturesUniversalClassicConfig)(nil)
 	_ IdempotencyKeyRetriever = (*FuturesRTCConfig)(nil)
 	_ IdempotencyKeyRetriever = (*FundIndexConfig)(nil)
 	_ IdempotencyKeyRetriever = (*TrendCheckConfig)(nil)
@@ -49,8 +49,8 @@ func TestAdaptMetricsConfigSupportsAllTradingSystemConfigs(t *testing.T) {
 		{name: "div farming", config: &DivFarmingConfig{RiskFreeRate: &zero, StartCapital: &capital, DateFrom: from, DateTo: to}},
 		{name: "div farming long", config: (*DivFarmingLongConfig)(&DivFarmingConfig{RiskFreeRate: &zero, StartCapital: &capital, DateFrom: from, DateTo: to})},
 		{name: "div farming momentum", config: (*DivFarmingMomentumConfig)(&DivFarmingConfig{RiskFreeRate: &zero, StartCapital: &capital, DateFrom: from, DateTo: to})},
-		{name: "futures simple", config: &FuturesSimpleConfig{RiskFreeRate: &zero, StartCapital: capital, DateFrom: &dateFrom, DateTo: &dateTo}},
-		{name: "futures rtc", config: (*FuturesRTCConfig)(&FuturesSimpleConfig{RiskFreeRate: &zero, StartCapital: capital, DateFrom: &dateFrom, DateTo: &dateTo})},
+		{name: "futures simple", config: &FuturesUniversalClassicConfig{RiskFreeRate: &zero, StartCapital: capital, DateFrom: &dateFrom, DateTo: &dateTo}},
+		{name: "futures rtc", config: (*FuturesRTCConfig)(&FuturesUniversalClassicConfig{RiskFreeRate: &zero, StartCapital: capital, DateFrom: &dateFrom, DateTo: &dateTo})},
 		{name: "fund index", config: &FundIndexConfig{RiskFreeRate: &zero, StartCapital: &capital, DateFrom: &dateFrom, DateTo: &dateTo}},
 		{name: "trend check", config: &TrendCheckConfig{RiskFreeRate: &zero, StartCapital: &capital, DateFrom: &dateFrom, DateTo: &dateTo}},
 		{name: "simple trend", config: (*SimpleTrendConfig)(&TrendCheckConfig{RiskFreeRate: &zero, StartCapital: &capital, DateFrom: &dateFrom, DateTo: &dateTo})},
@@ -265,7 +265,7 @@ func TestMetricRateSurvivesConfigClone(t *testing.T) {
 		name  string
 		clone func() *float64
 	}{
-		{name: "futures simple", clone: func() *float64 { return (&FuturesSimpleConfig{RiskFreeRate: &rate}).Clone().RiskFreeRate }},
+		{name: "futures simple", clone: func() *float64 { return (&FuturesUniversalClassicConfig{RiskFreeRate: &rate}).Clone().RiskFreeRate }},
 		{name: "fund index", clone: func() *float64 { return (&FundIndexConfig{RiskFreeRate: &rate}).Clone().RiskFreeRate }},
 		{name: "trend check", clone: func() *float64 { return (&TrendCheckConfig{RiskFreeRate: &rate}).Clone().RiskFreeRate }},
 	}

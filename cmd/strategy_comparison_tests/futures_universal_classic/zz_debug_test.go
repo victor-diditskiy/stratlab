@@ -24,8 +24,8 @@ func TestZZDebugGlue(t *testing.T) {
 		t.Skipf("нет БД: %v", err)
 	}
 	defer c.DB().Close()
-	ts := c.MustResolve("futuresSimpleTS").(*trading_system.FuturesSimpleTS)
-	cfg := ts.GetConfig().(*trading_system.FuturesSimpleConfig)
+	ts := c.MustResolve("futuresUniversalClassicTS").(*trading_system.FuturesUniversalClassicTS)
+	cfg := ts.GetConfig().(*trading_system.FuturesUniversalClassicConfig)
 	from, to := *cfg.DateFrom, *cfg.DateTo
 	cc := cache.NewGluedPriceCachePool(ctx, c.PriceCandleStore(), c.SecuritiesStore(), gluer.New(), from, to)
 	glued, err := cc.Get(ctx, cfg.InstrumentType, from, to)

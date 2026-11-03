@@ -83,7 +83,7 @@ func ensureIntegrationRobot(t *testing.T, svc *RobotService, ctx context.Context
 		StrategyType: "FuturesUniversalClassic",
 		Symbol:       "CRU6@RTSX",
 		Exchange:     "finam",
-		Config:       &trading_system.FuturesSimpleConfig{Version: "1", InstrumentType: "CNY", StartCapital: 100, LongThreshold: 0.5, ShortThreshold: -0.5},
+		Config:       &trading_system.FuturesUniversalClassicConfig{Version: "1", InstrumentType: "CNY", StartCapital: 100, LongThreshold: 0.5, ShortThreshold: -0.5},
 	}
 	r, err := svc.EnsureRunning(ctx, rc)
 	require.NoError(t, err)

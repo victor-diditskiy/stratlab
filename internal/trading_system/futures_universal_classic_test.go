@@ -22,14 +22,14 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/indicators"
 )
 
-// TestFuturesSimpleTS_Execute_FiveConsecutiveDeals проверяет, что 5 сделок создаются последовательно день за днём
-func TestFuturesSimpleTS_Execute_FiveConsecutiveDealsMetadata(t *testing.T) {
+// TestFuturesUniversalClassicTS_Execute_FiveConsecutiveDeals проверяет, что 5 сделок создаются последовательно день за днём
+func TestFuturesUniversalClassicTS_Execute_FiveConsecutiveDealsMetadata(t *testing.T) {
 	ctx := context.Background()
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
 	// Create test config
-	configPath := createFuturesSimpleTestConfigFile(t, `
+	configPath := createFuturesUniversalClassicTestConfigFile(t, `
 future_name: "Тестовый фьючерс"
 version: "v1"
 instrument_type: "Тестовый фьючерс"
@@ -266,10 +266,10 @@ short_threshold: -0.002
 	dealFactory := deals.NewFactory()
 	gluerInstance := gluer.New()
 
-	// Create FuturesSimpleTS
-	fts, err := NewFuturesSimpleTS(configPath, mockSecurityStore, dealFactory, gluerInstance, nil, nil)
+	// Create FuturesUniversalClassicTS
+	fts, err := NewFuturesUniversalClassicTS(configPath, mockSecurityStore, dealFactory, gluerInstance, nil, nil)
 	require.NoError(t, err)
-	setFuturesSimpleTestGluedCache(fts, mockPriceStore, mockSecurityStore, gluerInstance)
+	setFuturesUniversalClassicTestGluedCache(fts, mockPriceStore, mockSecurityStore, gluerInstance)
 
 	// Execute
 	resultDeals, _, err := fts.Execute(ctx)
@@ -293,26 +293,26 @@ short_threshold: -0.002
 		assert.Greater(t, deal.Size, int64(0), "deal %d should have positive size", i)
 	}
 
-	assertFuturesSimpleMetadata(t, resultDeals[0], futuresSimpleDealMetadata{
+	assertFuturesUniversalClassicMetadata(t, resultDeals[0], futuresUniversalClassicDealMetadata{
 		SignalAt:        time.Date(2025, 1, 6, 14, 30, 0, 0, time.UTC),
 		StartWindowSMA:  12.51,
 		EndWindowSMA:    12.58,
 		Koef:            (12.58 - 12.51) / 12.51,
 		ShortThreshold:  -0.002,
 		LongThreshold:   0.004,
-		SMAPeriod:       futuresSimpleSMAPeriod,
-		SMASampleCount:  futuresSimpleSMASampleCount{StartWindow: 5, EndWindow: 5},
+		SMAPeriod:       futuresUniversalClassicSMAPeriod,
+		SMASampleCount:  futuresUniversalClassicSMASampleCount{StartWindow: 5, EndWindow: 5},
 		StrategyVersion: "v1",
 	})
-	assertFuturesSimpleMetadata(t, resultDeals[4], futuresSimpleDealMetadata{
+	assertFuturesUniversalClassicMetadata(t, resultDeals[4], futuresUniversalClassicDealMetadata{
 		SignalAt:        time.Date(2025, 1, 10, 14, 30, 0, 0, time.UTC),
 		StartWindowSMA:  14.51,
 		EndWindowSMA:    14.42,
 		Koef:            (14.42 - 14.51) / 14.51,
 		ShortThreshold:  -0.002,
 		LongThreshold:   0.004,
-		SMAPeriod:       futuresSimpleSMAPeriod,
-		SMASampleCount:  futuresSimpleSMASampleCount{StartWindow: 5, EndWindow: 5},
+		SMAPeriod:       futuresUniversalClassicSMAPeriod,
+		SMASampleCount:  futuresUniversalClassicSMASampleCount{StartWindow: 5, EndWindow: 5},
 		StrategyVersion: "v1",
 	})
 
@@ -325,16 +325,16 @@ short_threshold: -0.002
 	}
 }
 
-// TestFuturesSimpleTS_Execute_SkipDealWhenKoefInThreshold проверяет, что сделка пропускается
+// TestFuturesUniversalClassicTS_Execute_SkipDealWhenKoefInThreshold проверяет, что сделка пропускается
 // когда koef находится между ShortThreshold и LongThreshold
-func TestFuturesSimpleTS_Execute_SkipDealWhenKoefInThreshold(t *testing.T) {
+func TestFuturesUniversalClassicTS_Execute_SkipDealWhenKoefInThreshold(t *testing.T) {
 	ctx := context.Background()
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
 	// Create test config with thresholds: short=-0.002, long=0.004
 	// Koef around 0.001 should be skipped
-	configPath := createFuturesSimpleTestConfigFile(t, `
+	configPath := createFuturesUniversalClassicTestConfigFile(t, `
 future_name: "Тестовый фьючерс"
 instrument_type: "Тестовый фьючерс"
 start_capital: 100000
@@ -534,10 +534,10 @@ short_threshold: -0.002
 	dealFactory := deals.NewFactory()
 	gluerInstance := gluer.New()
 
-	// Create FuturesSimpleTS
-	fts, err := NewFuturesSimpleTS(configPath, mockSecurityStore, dealFactory, gluerInstance, nil, nil)
+	// Create FuturesUniversalClassicTS
+	fts, err := NewFuturesUniversalClassicTS(configPath, mockSecurityStore, dealFactory, gluerInstance, nil, nil)
 	require.NoError(t, err)
-	setFuturesSimpleTestGluedCache(fts, mockPriceStore, mockSecurityStore, gluerInstance)
+	setFuturesUniversalClassicTestGluedCache(fts, mockPriceStore, mockSecurityStore, gluerInstance)
 
 	// Execute
 	resultDeals, _, err := fts.Execute(ctx)
@@ -547,15 +547,15 @@ short_threshold: -0.002
 	assert.Len(t, resultDeals, 0, "expected 0 deals when koef is in threshold range")
 }
 
-// TestFuturesSimpleTS_Execute_SkipDealWhenTickerChanges проверяет, что сделка пропускается
+// TestFuturesUniversalClassicTS_Execute_SkipDealWhenTickerChanges проверяет, что сделка пропускается
 // когда тикер меняется между входом и выходом (например, ролловер контракта)
-func TestFuturesSimpleTS_Execute_SkipDealWhenTickerChanges(t *testing.T) {
+func TestFuturesUniversalClassicTS_Execute_SkipDealWhenTickerChanges(t *testing.T) {
 	ctx := context.Background()
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
 	// Create test config
-	configPath := createFuturesSimpleTestConfigFile(t, `
+	configPath := createFuturesUniversalClassicTestConfigFile(t, `
 future_name: "Тестовый фьючерс"
 instrument_type: "Тестовый фьючерс"
 start_capital: 100000
@@ -778,10 +778,10 @@ short_threshold: -0.002
 	dealFactory := deals.NewFactory()
 	gluerInstance := gluer.New()
 
-	// Create FuturesSimpleTS
-	fts, err := NewFuturesSimpleTS(configPath, mockSecurityStore, dealFactory, gluerInstance, nil, nil)
+	// Create FuturesUniversalClassicTS
+	fts, err := NewFuturesUniversalClassicTS(configPath, mockSecurityStore, dealFactory, gluerInstance, nil, nil)
 	require.NoError(t, err)
-	setFuturesSimpleTestGluedCache(fts, mockPriceStore, mockSecurityStore, gluerInstance)
+	setFuturesUniversalClassicTestGluedCache(fts, mockPriceStore, mockSecurityStore, gluerInstance)
 
 	// Execute
 	resultDeals, _, err := fts.Execute(ctx)
@@ -791,9 +791,9 @@ short_threshold: -0.002
 	assert.Len(t, resultDeals, 0, "expected 0 deals when ticker changes between entry and exit")
 }
 
-// createFuturesSimpleTestConfigFile creates a temporary config file for testing
-func createFuturesSimpleTestConfigFile(t *testing.T, content string) string {
-	tmpFile, err := os.CreateTemp("", "futures_simple_test_*.yaml")
+// createFuturesUniversalClassicTestConfigFile creates a temporary config file for testing
+func createFuturesUniversalClassicTestConfigFile(t *testing.T, content string) string {
+	tmpFile, err := os.CreateTemp("", "futures_universal_classic_test_*.yaml")
 	require.NoError(t, err)
 	defer tmpFile.Close()
 
@@ -803,8 +803,8 @@ func createFuturesSimpleTestConfigFile(t *testing.T, content string) string {
 	return tmpFile.Name()
 }
 
-func setFuturesSimpleTestGluedCache(
-	fts *FuturesSimpleTS,
+func setFuturesUniversalClassicTestGluedCache(
+	fts *FuturesUniversalClassicTS,
 	priceStore store.PriceCandleStoreInterface,
 	securityStore store.SecuritiesStoreInterface,
 	_ gluer.Gluer,
@@ -813,15 +813,15 @@ func setFuturesSimpleTestGluedCache(
 		context.Background(),
 		priceStore,
 		securityStore,
-		futuresSimpleTestGluer{},
+		futuresUniversalClassicTestGluer{},
 		time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
 		time.Date(2025, 12, 31, 23, 59, 59, 0, time.UTC),
 	))
 }
 
-type futuresSimpleTestGluer struct{}
+type futuresUniversalClassicTestGluer struct{}
 
-func (futuresSimpleTestGluer) Glue(groups []gluer.PriceGroup) []*store.PriceCandle {
+func (futuresUniversalClassicTestGluer) Glue(groups []gluer.PriceGroup) []*store.PriceCandle {
 	if len(groups) == 0 {
 		return nil
 	}
@@ -839,7 +839,7 @@ func (futuresSimpleTestGluer) Glue(groups []gluer.PriceGroup) []*store.PriceCand
 	return result
 }
 
-func assertFuturesSimpleMetadata(t *testing.T, deal *store.Deal, expected futuresSimpleDealMetadata) {
+func assertFuturesUniversalClassicMetadata(t *testing.T, deal *store.Deal, expected futuresUniversalClassicDealMetadata) {
 	t.Helper()
 
 	var keys map[string]json.RawMessage
@@ -859,7 +859,7 @@ func assertFuturesSimpleMetadata(t *testing.T, deal *store.Deal, expected future
 		assert.Contains(t, keys, key)
 	}
 
-	var actual futuresSimpleDealMetadata
+	var actual futuresUniversalClassicDealMetadata
 	require.NoError(t, json.Unmarshal(deal.Metadata, &actual))
 	assert.Equal(t, expected.SignalAt, actual.SignalAt)
 	assert.InDelta(t, expected.StartWindowSMA, actual.StartWindowSMA, 1e-12)
@@ -872,7 +872,7 @@ func assertFuturesSimpleMetadata(t *testing.T, deal *store.Deal, expected future
 	assert.Equal(t, expected.StrategyVersion, actual.StrategyVersion)
 }
 
-func TestFuturesSimpleTS_SMASampleCountMetadata(t *testing.T) {
+func TestFuturesUniversalClassicTS_SMASampleCountMetadata(t *testing.T) {
 	prices := []*store.PriceCandle{
 		{Close: 10},
 		{Close: 20},
@@ -883,29 +883,29 @@ func TestFuturesSimpleTS_SMASampleCountMetadata(t *testing.T) {
 		{Close: 777},
 	}
 
-	boundarySMA := indicators.CalculateSMA(prices, 2, futuresSimpleSMAPeriod)
+	boundarySMA := indicators.CalculateSMA(prices, 2, futuresUniversalClassicSMAPeriod)
 	require.NotNil(t, boundarySMA)
-	assert.Equal(t, 2, futuresSimpleSMASampleSize(2))
+	assert.Equal(t, 2, futuresUniversalClassicSMASampleSize(2))
 	assert.Equal(t, 15.0, *boundarySMA, "current candle must be excluded at boundary")
 
-	fullSMA := indicators.CalculateSMA(prices, 6, futuresSimpleSMAPeriod)
+	fullSMA := indicators.CalculateSMA(prices, 6, futuresUniversalClassicSMAPeriod)
 	require.NotNil(t, fullSMA)
-	assert.Equal(t, futuresSimpleSMAPeriod, futuresSimpleSMASampleSize(6))
+	assert.Equal(t, futuresUniversalClassicSMAPeriod, futuresUniversalClassicSMASampleSize(6))
 	assert.Equal(t, (20.0+999.0+30.0+40.0+50.0)/5.0, *fullSMA, "current candle must be excluded for full period")
 }
 
-func TestFuturesSimpleTS_PendingSignalMetadata(t *testing.T) {
-	signal := &futuresSimpleSignal{
+func TestFuturesUniversalClassicTS_PendingSignalMetadata(t *testing.T) {
+	signal := &futuresUniversalClassicSignal{
 		SignalAt:            time.Date(2026, 10, 2, 14, 30, 0, 0, time.UTC),
 		StartWindowSMA:      100.25,
 		EndWindowSMA:        101.50,
 		Koef:                (101.50 - 100.25) / 100.25,
 		StartWindowPriceIdx: 10,
 		CloseWindowPriceIdx: 20,
-		SMASampleCount:      futuresSimpleSMASampleCount{StartWindow: 5, EndWindow: 5},
+		SMASampleCount:      futuresUniversalClassicSMASampleCount{StartWindow: 5, EndWindow: 5},
 	}
 	pending := signal
-	position := consumeFuturesSimpleSignal(&pending, -0.002, 0.004)
+	position := consumeFuturesUniversalClassicSignal(&pending, -0.002, 0.004)
 
 	require.NotNil(t, position)
 	assert.Nil(t, pending, "pending signal must be consumed at OpenDealTime")
@@ -916,39 +916,39 @@ func TestFuturesSimpleTS_PendingSignalMetadata(t *testing.T) {
 	assert.Greater(t, position.Signal.Koef, 0.0, "position must own the signal snapshot")
 }
 
-func TestFuturesSimpleTS_SkipMetadata(t *testing.T) {
-	skippedSignal := &futuresSimpleSignal{
+func TestFuturesUniversalClassicTS_SkipMetadata(t *testing.T) {
+	skippedSignal := &futuresUniversalClassicSignal{
 		SignalAt:       time.Date(2026, 10, 2, 14, 30, 0, 0, time.UTC),
 		StartWindowSMA: 100,
 		EndWindowSMA:   100.1,
 		Koef:           0.001,
 	}
 	pending := skippedSignal
-	skippedPosition := consumeFuturesSimpleSignal(&pending, -0.002, 0.004)
+	skippedPosition := consumeFuturesUniversalClassicSignal(&pending, -0.002, 0.004)
 	require.True(t, skippedPosition.IsSkipped())
 	assert.Nil(t, pending)
 
-	nextSignal := &futuresSimpleSignal{
+	nextSignal := &futuresUniversalClassicSignal{
 		SignalAt:       time.Date(2026, 10, 3, 14, 30, 0, 0, time.UTC),
 		StartWindowSMA: 101,
 		EndWindowSMA:   102,
 		Koef:           (102.0 - 101.0) / 101.0,
 	}
 	pending = nextSignal
-	nextPosition := consumeFuturesSimpleSignal(&pending, -0.002, 0.004)
+	nextPosition := consumeFuturesUniversalClassicSignal(&pending, -0.002, 0.004)
 	require.False(t, nextPosition.IsSkipped())
 	assert.Equal(t, nextSignal.SignalAt, nextPosition.Signal.SignalAt)
 	assert.NotEqual(t, skippedSignal.SignalAt, nextPosition.Signal.SignalAt, "skipped signal must not leak into the next position")
 }
 
-// TestFuturesSimpleTS_Execute_SecurityStoreError проверяет, что возвращается ошибка при сбое securityStore
-func TestFuturesSimpleTS_Execute_SecurityStoreError(t *testing.T) {
+// TestFuturesUniversalClassicTS_Execute_SecurityStoreError проверяет, что возвращается ошибка при сбое securityStore
+func TestFuturesUniversalClassicTS_Execute_SecurityStoreError(t *testing.T) {
 	ctx := context.Background()
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
 	// Create test config
-	configPath := createFuturesSimpleTestConfigFile(t, `
+	configPath := createFuturesUniversalClassicTestConfigFile(t, `
 future_name: "Тестовый фьючерс"
 instrument_type: "Тестовый фьючерс"
 start_capital: 100000
@@ -993,10 +993,10 @@ short_threshold: -0.002
 	dealFactory := deals.NewFactory()
 	gluerInstance := gluer.New()
 
-	// Create FuturesSimpleTS
-	fts, err := NewFuturesSimpleTS(configPath, mockSecurityStore, dealFactory, gluerInstance, nil, nil)
+	// Create FuturesUniversalClassicTS
+	fts, err := NewFuturesUniversalClassicTS(configPath, mockSecurityStore, dealFactory, gluerInstance, nil, nil)
 	require.NoError(t, err)
-	setFuturesSimpleTestGluedCache(fts, mockPriceStore, mockSecurityStore, gluerInstance)
+	setFuturesUniversalClassicTestGluedCache(fts, mockPriceStore, mockSecurityStore, gluerInstance)
 
 	// Execute should return error
 	_, _, err = fts.Execute(ctx)
@@ -1005,14 +1005,14 @@ short_threshold: -0.002
 	assert.Contains(t, err.Error(), "security store error")
 }
 
-// TestFuturesSimpleTS_Execute_DealFactoryError проверяет, что возвращается ошибка при сбое dealFactory
-func TestFuturesSimpleTS_Execute_DealFactoryError(t *testing.T) {
+// TestFuturesUniversalClassicTS_Execute_DealFactoryError проверяет, что возвращается ошибка при сбое dealFactory
+func TestFuturesUniversalClassicTS_Execute_DealFactoryError(t *testing.T) {
 	ctx := context.Background()
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
 	// Create test config
-	configPath := createFuturesSimpleTestConfigFile(t, `
+	configPath := createFuturesUniversalClassicTestConfigFile(t, `
 future_name: "Тестовый фьючерс"
 instrument_type: "Тестовый фьючерс"
 start_capital: 100000
@@ -1250,10 +1250,10 @@ short_threshold: -0.002
 
 	gluerInstance := gluer.New()
 
-	// Create FuturesSimpleTS
-	fts, err := NewFuturesSimpleTS(configPath, mockSecurityStore, mockDealFactory, gluerInstance, nil, nil)
+	// Create FuturesUniversalClassicTS
+	fts, err := NewFuturesUniversalClassicTS(configPath, mockSecurityStore, mockDealFactory, gluerInstance, nil, nil)
 	require.NoError(t, err)
-	setFuturesSimpleTestGluedCache(fts, mockPriceStore, mockSecurityStore, gluerInstance)
+	setFuturesUniversalClassicTestGluedCache(fts, mockPriceStore, mockSecurityStore, gluerInstance)
 
 	// Execute should return error from dealFactory
 	_, _, err = fts.Execute(ctx)
@@ -1262,9 +1262,9 @@ short_threshold: -0.002
 	assert.Contains(t, err.Error(), "deal factory error")
 }
 
-// TestFuturesSimpleTS_Execute_CloseBeforeWeekend проверяет, что сделка закрывается перед выходными
+// TestFuturesUniversalClassicTS_Execute_CloseBeforeWeekend проверяет, что сделка закрывается перед выходными
 // когда включена опция close_before_weekend и следующий торговый день не является следующим календарным днем
-func TestFuturesSimpleTS_Execute_CloseBeforeWeekend(t *testing.T) {
+func TestFuturesUniversalClassicTS_Execute_CloseBeforeWeekend(t *testing.T) {
 	ctx := context.Background()
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
@@ -1272,7 +1272,7 @@ func TestFuturesSimpleTS_Execute_CloseBeforeWeekend(t *testing.T) {
 	// Create test config with CloseBeforeWeekend enabled
 	// Using same dates as FiveConsecutiveDeals but with close_before_weekend
 	// Jan 6-10, 2025 - where Jan 10 (Friday) should close before weekend
-	configPath := createFuturesSimpleTestConfigFile(t, `
+	configPath := createFuturesUniversalClassicTestConfigFile(t, `
 future_name: "Тестовый фьючерс"
 instrument_type: "Тестовый фьючерс"
 start_capital: 100000
@@ -1533,10 +1533,10 @@ close_before_weekend: true
 	dealFactory := deals.NewFactory()
 	gluerInstance := gluer.New()
 
-	// Create FuturesSimpleTS
-	fts, err := NewFuturesSimpleTS(configPath, mockSecurityStore, dealFactory, gluerInstance, nil, nil)
+	// Create FuturesUniversalClassicTS
+	fts, err := NewFuturesUniversalClassicTS(configPath, mockSecurityStore, dealFactory, gluerInstance, nil, nil)
 	require.NoError(t, err)
-	setFuturesSimpleTestGluedCache(fts, mockPriceStore, mockSecurityStore, gluerInstance)
+	setFuturesUniversalClassicTestGluedCache(fts, mockPriceStore, mockSecurityStore, gluerInstance)
 
 	// Execute
 	resultDeals, _, err := fts.Execute(ctx)

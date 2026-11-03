@@ -28,8 +28,8 @@ func main() {
 	log.Println("Подключение к БД установлено")
 
 	// Получаем конфиг из TS
-	futureSimpleTS := c.FuturesSimpleTS()
-	config := futureSimpleTS.GetConfig().(*trading_system.FuturesSimpleConfig)
+	futuresUniversalClassicTS := c.FuturesUniversalClassicTS()
+	config := futuresUniversalClassicTS.GetConfig().(*trading_system.FuturesUniversalClassicConfig)
 
 	// Вывод конфига в формате JSON
 	jsonConfig, err := json.MarshalIndent(config, "", "  ")
@@ -55,23 +55,23 @@ func main() {
 		dateTo,
 	)
 
-	// Downcast к FuturesSimpleTS для вызова SetPriceCache
-	futuresSimpleTSImpl, ok := futureSimpleTS.(*trading_system.FuturesSimpleTS)
+	// Downcast к FuturesUniversalClassicTS для вызова SetPriceCache
+	futuresUniversalClassicTSImpl, ok := futuresUniversalClassicTS.(*trading_system.FuturesUniversalClassicTS)
 	if !ok {
-		log.Fatal("Не удалось преобразовать TradingSystem в FuturesSimpleTS")
+		log.Fatal("Не удалось преобразовать TradingSystem в FuturesUniversalClassicTS")
 	}
 
-	// Передаём кэш в FuturesSimpleTS
-	futuresSimpleTSImpl.SetGluedPriceCache(gluedPriceCache)
+	// Передаём кэш в FuturesUniversalClassicTS
+	futuresUniversalClassicTSImpl.SetGluedPriceCache(gluedPriceCache)
 
-	log.Println("GluedPriceCachePool создан и передан в FuturesSimpleTS")
+	log.Println("GluedPriceCachePool создан и передан в FuturesUniversalClassicTS")
 
 	// Получение Executor и запуск
 	executor := c.TSExecutor()
 
 	// Выполнение торговой системы
-	log.Println("Запуск FutureSimple Trading System...")
-	result, err := executor.Execute(ctx, futureSimpleTS)
+	log.Println("Запуск FuturesUniversalClassic Trading System...")
+	result, err := executor.Execute(ctx, futuresUniversalClassicTS)
 	if err != nil {
 		log.Fatalf("Ошибка выполнения ТС: %v", err)
 	}

@@ -16,14 +16,14 @@ import (
 
 // MultiStrategyTS объединяет сделки из нескольких прогонов (executionIDs).
 // Для каждого executionID извлекает execution.Parameters, клонирует переданный
-// FuturesSimpleTS, применяет параметры и выполняет.
+// FuturesUniversalClassicTS, применяет параметры и выполняет.
 type MultiStrategyTS struct {
-	name            trading_system.TradingSystemName
-	executionStore  executionReader
-	dealStore       *store.DealStore
-	dealFactory     deals.DealFactory
-	futuresSimpleTS trading_system.TradingSystem
-	config          *MultiStrategyConfig
+	name                      trading_system.TradingSystemName
+	executionStore            executionReader
+	dealStore                 *store.DealStore
+	dealFactory               deals.DealFactory
+	futuresUniversalClassicTS trading_system.TradingSystem
+	config                    *MultiStrategyConfig
 }
 
 type executionReader interface {
@@ -95,7 +95,7 @@ func NewMultiStrategyTS(
 	executionStore *store.ExecutionStore,
 	dealFactory deals.DealFactory,
 	dealStore *store.DealStore,
-	futureSimpleTS *trading_system.FuturesSimpleTS,
+	futuresUniversalClassicTS *trading_system.FuturesUniversalClassicTS,
 ) (*MultiStrategyTS, error) {
 	config, err := loadMultiStrategyConfig(configPath)
 	if err != nil {
@@ -107,12 +107,12 @@ func NewMultiStrategyTS(
 	}
 
 	return &MultiStrategyTS{
-		name:            trading_system.MultiStrategySystemName,
-		executionStore:  executionStore,
-		dealFactory:     dealFactory,
-		dealStore:       dealStore,
-		futuresSimpleTS: futureSimpleTS,
-		config:          config,
+		name:                      trading_system.MultiStrategySystemName,
+		executionStore:            executionStore,
+		dealFactory:               dealFactory,
+		dealStore:                 dealStore,
+		futuresUniversalClassicTS: futuresUniversalClassicTS,
+		config:                    config,
 	}, nil
 }
 
@@ -121,7 +121,7 @@ func (m *MultiStrategyTS) Name() trading_system.TradingSystemName {
 }
 
 // Execute для каждого executionID загружает execution, извлекает Parameters,
-// клонирует FuturesSimpleTS, применяет параметры, выполняет.
+// клонирует FuturesUniversalClassicTS, применяет параметры, выполняет.
 func (m *MultiStrategyTS) Execute(ctx context.Context) ([]*store.Deal, string, error) {
 	if m.config == nil {
 		return nil, "", fmt.Errorf("multi strategy config is nil")
@@ -158,19 +158,19 @@ func (m *MultiStrategyTS) Execute(ctx context.Context) ([]*store.Deal, string, e
 			execution.FromDate.Format("2006-01-02"),
 			execution.ToDate.Format("2006-01-02"))
 
-		// 2. Клонируем FuturesSimpleTS (вместе с конфигом)
-		if m.futuresSimpleTS == nil {
+		// 2. Клонируем FuturesUniversalClassicTS (вместе с конфигом)
+		if m.futuresUniversalClassicTS == nil {
 			return nil, "", fmt.Errorf("nested trading system prototype is required")
 		}
-		clonedTS := m.futuresSimpleTS.Clone()
+		clonedTS := m.futuresUniversalClassicTS.Clone()
 		if clonedTS == nil {
 			return nil, "", fmt.Errorf("nested trading system clone is nil")
 		}
 
 		// 3. Получаем клонированный конфиг и настраиваем
-		cfg, ok := clonedTS.GetConfig().(*trading_system.FuturesSimpleConfig)
+		cfg, ok := clonedTS.GetConfig().(*trading_system.FuturesUniversalClassicConfig)
 		if !ok || cfg == nil {
-			return nil, "", fmt.Errorf("nested trading system config must be FuturesSimpleConfig")
+			return nil, "", fmt.Errorf("nested trading system config must be FuturesUniversalClassicConfig")
 		}
 
 		// 4. Применяем параметры из execution.Parameters
@@ -193,7 +193,7 @@ func (m *MultiStrategyTS) Execute(ctx context.Context) ([]*store.Deal, string, e
 		// 6. Выполняем ТС
 		deals, _, err := clonedTS.Execute(ctx)
 		if err != nil {
-			return nil, "", fmt.Errorf("failed to execute FuturesSimpleTS for exec %s: %w", execID, err)
+			return nil, "", fmt.Errorf("failed to execute FuturesUniversalClassicTS for exec %s: %w", execID, err)
 		}
 
 		fmt.Printf("  Получено сделок: %d\n", len(deals))
@@ -269,12 +269,12 @@ func (m *MultiStrategyTS) Clone() trading_system.TradingSystem {
 		config = &copy
 	}
 	return &MultiStrategyTS{
-		name:            m.name,
-		executionStore:  m.executionStore,
-		dealStore:       m.dealStore,
-		dealFactory:     dealFactory,
-		config:          config,
-		futuresSimpleTS: m.futuresSimpleTS,
+		name:                      m.name,
+		executionStore:            m.executionStore,
+		dealStore:                 m.dealStore,
+		dealFactory:               dealFactory,
+		config:                    config,
+		futuresUniversalClassicTS: m.futuresUniversalClassicTS,
 	}
 }
 
@@ -282,7 +282,7 @@ func (m *MultiStrategyTS) Clone() trading_system.TradingSystem {
 func (m *MultiStrategyTS) ApplyConfig(config interface{}) error {
 	multiStrategyConfig, ok := config.(*MultiStrategyConfig)
 	if !ok {
-		return fmt.Errorf("invalid config type: expected *FuturesSimpleConfig, got %T", config)
+		return fmt.Errorf("invalid config type: expected *FuturesUniversalClassicConfig, got %T", config)
 	}
 	m.config = multiStrategyConfig
 	return nil
@@ -308,8 +308,8 @@ func (m *MultiStrategyTS) ShouldSaveExecution() bool {
 	return true
 }
 
-// applyParameters применяет map параметров к FuturesSimpleConfig
-func applyParameters(cfg *trading_system.FuturesSimpleConfig, params map[string]interface{}) {
+// applyParameters применяет map параметров к FuturesUniversalClassicConfig
+func applyParameters(cfg *trading_system.FuturesUniversalClassicConfig, params map[string]interface{}) {
 	if len(params) == 0 {
 		return
 	}

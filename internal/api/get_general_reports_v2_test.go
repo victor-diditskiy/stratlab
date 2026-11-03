@@ -265,7 +265,7 @@ func TestGetGeneralReportsV2_ParametersFilter(t *testing.T) {
 
 	// Создаем executions с разными parameters
 	exec1 := &store.TradingSystemExecution{
-		TSName:         "FuturesSimple",
+		TSName:         "FuturesUniversalClassic",
 		IdempotencyKey: "test_params_1_" + time.Now().Format("20060102150405"),
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
@@ -277,7 +277,7 @@ func TestGetGeneralReportsV2_ParametersFilter(t *testing.T) {
 	require.NoError(t, err)
 
 	exec2 := &store.TradingSystemExecution{
-		TSName:         "FuturesSimple",
+		TSName:         "FuturesUniversalClassic",
 		IdempotencyKey: "test_params_2_" + time.Now().Format("20060102150405"),
 		FromDate:       time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
 		ToDate:         time.Date(2024, 12, 31, 0, 0, 0, 0, time.UTC),
@@ -374,7 +374,7 @@ func TestGetGeneralReportsV2_ParametersFilter(t *testing.T) {
 	})
 
 	t.Run("filters by multiple parameters", func(t *testing.T) {
-		resp, err := http.Get(baseURL + "?parameters=ts=futures&ts_name=FuturesSimple")
+		resp, err := http.Get(baseURL + "?parameters=ts=futures&ts_name=FuturesUniversalClassic")
 		require.NoError(t, err)
 		defer resp.Body.Close()
 

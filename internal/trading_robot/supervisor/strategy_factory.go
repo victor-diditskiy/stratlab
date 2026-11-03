@@ -12,7 +12,7 @@ import (
 // `strategy_type`, напр. "FuturesUniversalClassic").
 type StrategyType = trading_robot.StrategyType
 
-// Единственный на текущий момент тип стратегии (config `FuturesSimpleConfig`).
+// Единственный на текущий момент тип стратегии (config `FuturesUniversalClassicConfig`).
 const (
 	StrategyFuturesUniversalClassic = trading_robot.StrategyFuturesUniversalClassic
 )

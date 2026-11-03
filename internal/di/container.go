@@ -163,9 +163,9 @@ func (c *Container) DivFarmingMomentumTS() trading_system.TradingSystem {
 	return c.MustResolve("divFarmingMomentumTS").(trading_system.TradingSystem)
 }
 
-// FuturesSimpleTS возвращает FuturesSimpleTS
-func (c *Container) FuturesSimpleTS() trading_system.TradingSystem {
-	return c.MustResolve("futuresSimpleTS").(trading_system.TradingSystem)
+// FuturesUniversalClassicTS возвращает FuturesUniversalClassicTS
+func (c *Container) FuturesUniversalClassicTS() trading_system.TradingSystem {
+	return c.MustResolve("futuresUniversalClassicTS").(trading_system.TradingSystem)
 }
 
 // FuturesRTC возвращает FuturesRTC TS

@@ -194,7 +194,7 @@ func (c *DivFarmingMomentumConfig) ReportMetricsConfig() MetricsConfigValues {
 	return (*DivFarmingConfig)(c).ReportMetricsConfig()
 }
 
-func (c *FuturesSimpleConfig) ReportMetricsConfig() MetricsConfigValues {
+func (c *FuturesUniversalClassicConfig) ReportMetricsConfig() MetricsConfigValues {
 	if c == nil {
 		return MetricsConfigValues{}
 	}
@@ -203,7 +203,7 @@ func (c *FuturesSimpleConfig) ReportMetricsConfig() MetricsConfigValues {
 }
 
 func (c *FuturesRTCConfig) ReportMetricsConfig() MetricsConfigValues {
-	return (*FuturesSimpleConfig)(c).ReportMetricsConfig()
+	return (*FuturesUniversalClassicConfig)(c).ReportMetricsConfig()
 }
 
 func (c *FundIndexConfig) ReportMetricsConfig() MetricsConfigValues {

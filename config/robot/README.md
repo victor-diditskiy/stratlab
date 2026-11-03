@@ -14,7 +14,7 @@ strategy_type: "FuturesUniversalClassic" # тип стратегии (фабри
 symbol: "CRU6@RTSX"                      # единый формат тикер@борд (TICKER@MIC)
 exchange: "finam"                        # исполнительная площадка (default "finam")
 
-config:                                   # FuturesSimpleConfig (round-trip через robots.config JSONB)
+config:                                   # FuturesUniversalClassicConfig (round-trip через robots.config JSONB)
   idempotencyKey: [ ... ]                 # набор полей для ключа идемпотентности
   label: cny-classic-robot
   version: 1

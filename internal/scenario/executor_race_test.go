@@ -19,7 +19,7 @@ import (
 )
 
 // =============================================================================
-// RaceTestConfig — тестовый конфиг, воспроизводящий структуру FuturesSimpleConfig
+// RaceTestConfig — тестовый конфиг, воспроизводящий структуру FuturesUniversalClassicConfig
 // Со всеми pointer-полями и scenario-тегами, входящими в IdempotencyKey
 // =============================================================================
 
@@ -52,7 +52,7 @@ type RaceTestConfig struct {
 	StopLoss           *float64 `yaml:"stop_loss" scenario:"name=stop_loss,type=float64"`
 }
 
-// Clone — shallow copy, точно как FuturesSimpleConfig.Clone() (баг!)
+// Clone — shallow copy, точно как FuturesUniversalClassicConfig.Clone() (баг!)
 func (c *RaceTestConfig) Clone() *RaceTestConfig {
 	return &RaceTestConfig{
 		Version:               c.Version,
@@ -84,7 +84,7 @@ func (c *RaceTestConfig) Clone() *RaceTestConfig {
 	}
 }
 
-// GenerateKey — как FuturesSimpleConfig.GenerateKey()
+// GenerateKey — как FuturesUniversalClassicConfig.GenerateKey()
 func (c *RaceTestConfig) GenerateKey() (string, map[string]interface{}, error) {
 	if c == nil {
 		return "", nil, fmt.Errorf("config is nil")
@@ -212,7 +212,7 @@ func raceFormatValueV2(v reflect.Value) interface{} {
 }
 
 // =============================================================================
-// mockTradingSystemRace — мок TradingSystem с shallow Clone (как FuturesSimpleTS)
+// mockTradingSystemRace — мок TradingSystem с shallow Clone (как FuturesUniversalClassicTS)
 // =============================================================================
 
 type mockTradingSystemRace struct {
@@ -260,7 +260,7 @@ func (m *mockTradingSystemRace) ShouldSaveExecution() bool {
 	return true
 }
 
-// Clone — shallow clone, как FuturesSimpleTS.Clone() (баг)
+// Clone — shallow clone, как FuturesUniversalClassicTS.Clone() (баг)
 func (m *mockTradingSystemRace) Clone() trading_system.TradingSystem {
 	return &mockTradingSystemRace{
 		name:   m.name,
@@ -656,7 +656,7 @@ func TestParallelIdempotencyKey_Sanity(t *testing.T) {
 	}
 
 	// Go's %v for float64 uses scientific notation for large numbers: 1500000 -> 1.5e+06
-	// Real FuturesSimpleConfig.GenerateKey() has the same behavior (formatValue uses %v too)
+	// Real FuturesUniversalClassicConfig.GenerateKey() has the same behavior (formatValue uses %v too)
 	expectedKey := "start_capital=1.5e+06;instrument_type=CNY"
 	if key != expectedKey {
 		t.Errorf("Expected key %q, got %q", expectedKey, key)

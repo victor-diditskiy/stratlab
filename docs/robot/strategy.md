@@ -33,7 +33,7 @@
 
 ### Конструктор и обязательный securities
 
-`NewFuturesUniversalClassic` возвращает `(*FuturesUniversalClassic, error)`; при `securities == nil` возвращается ошибка — стратегия **не работает без реестра инструментов** (решение t-41 из верификации). Call-сайты: `runner_wiring.go`, `cmd/strategy_comparison_tests/futures_simple/main.go`, тесты.
+`NewFuturesUniversalClassic` возвращает `(*FuturesUniversalClassic, error)`; при `securities == nil` возвращается ошибка — стратегия **не работает без реестра инструментов** (решение t-41 из верификации). Call-сайты: `runner_wiring.go`, `cmd/strategy_comparison_tests/futures_universal_classic/main.go`, тесты.
 
 ## 3. Сигналы
 

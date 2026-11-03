@@ -29,7 +29,7 @@ type Robot struct {
 	Symbol       string          // единый формат тикер@борд (например CRU6@RTSX)
 	Exchange     string          // исполнительная площадка/брокер, по умолчанию "finam"
 	Status       RobotStatus     // текущий статус
-	Config       json.RawMessage // маршализованная стратегическая конфигурация (FuturesSimpleConfig)
+	Config       json.RawMessage // маршализованная стратегическая конфигурация (FuturesUniversalClassicConfig)
 	Metadata     json.RawMessage // произвольные метаданные (JSONB)
 	LastRunAt    *time.Time      // время последнего запуска
 	LastError    *string         // текст последней ошибки

@@ -1,4 +1,4 @@
-description: Сценарии для FutureSimple по годам
+description: Сценарии для FuturesUniversalClassic по годам
 price_cache: "futures"
 price_cache_workers: 1
 combination_workers: 1
@@ -7,7 +7,7 @@ date_to: "2026-08-19"
 scenarios:
   - name: Проверка разных инструментов
     status: enabled # enabled, disabled - для исключения запуска сценария
-    trading_system: FuturesSimple
+    trading_system: FuturesUniversalClassic
     parameters:
 
       - name: label
@@ -64,7 +64,7 @@ scenarios:
 
   - name: Проверка инструментов - фондовые фьючи
     status: enabled # enabled, disabled - для исключения запуска сценария
-    trading_system: FuturesSimple
+    trading_system: FuturesUniversalClassic
     parameters:
 
       - name: label
@@ -126,7 +126,7 @@ scenarios:
 
   - name: Проверка инструментов - золото и серебро
     status: enabled # enabled, disabled - для исключения запуска сценария
-    trading_system: FuturesSimple
+    trading_system: FuturesUniversalClassic
     parameters:
 
       - name: both

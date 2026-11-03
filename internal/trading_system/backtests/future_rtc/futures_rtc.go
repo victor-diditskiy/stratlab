@@ -357,7 +357,7 @@ func (fts *FuturesRTC) Execute(ctx context.Context) ([]*store.Deal, string, erro
 
 func (fts *FuturesRTC) Clone() trading_system.TradingSystem {
 	dealFactory := fts.dealFactory.Clone().Reset()
-	config := (*trading_system.FuturesRTCConfig)((*trading_system.FuturesSimpleConfig)(fts.config).Clone())
+	config := (*trading_system.FuturesRTCConfig)((*trading_system.FuturesUniversalClassicConfig)(fts.config).Clone())
 	return &FuturesRTC{
 		name:            fts.name,
 		securityStore:   fts.securityStore,

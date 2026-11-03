@@ -1,6 +1,6 @@
-# FuturesSimple Trading System Configuration
-# FuturesSimpleTS is a simple trading system for futures with hold days
-name: "FuturesSimple"
+# FuturesUniversalClassic Trading System Configuration
+# FuturesUniversalClassicTS is a simple trading system for futures with hold days
+name: "FuturesUniversalClassic"
 description: "Simple futures trading system"
 
 # Common settings

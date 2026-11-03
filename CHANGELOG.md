@@ -6,6 +6,8 @@
 
 ## Оглавление
 
+- [trading_system — переименование FuturesUniversalClassic](#futures-universal-classic-rename-20261103)
+
 - [trading_robot — обработка запоздавших сигналов](#trading-robot-signal-time-gates-20261013)
 
 - [t-62 instrument-risk-specification](#t-62)
@@ -720,6 +722,13 @@
 
 
 ---
+
+<a id="futures-universal-classic-rename-20261103"></a>
+## [trading_system] Переименование FuturesUniversalClassic
+
+- Переименована ТС `FuturesSimple` в `FuturesUniversalClassic`: типы, конфигурация, DI, сценарии и связанные потребители.
+- Точка запуска перенесена в `cmd/app/trading_system/futures/futures_universal_classic/main.go`; YAML-файлы используют префикс `futures_universal_classic`.
+- Торговая логика сохранена; исторические записи БД не мигрируются.
 
 <a id="trading-robot-signal-time-gates-20261013"></a>
 ## [trading_robot] обрабатывать запоздавшие сигналы по времени

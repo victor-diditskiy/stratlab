@@ -105,7 +105,7 @@ type metricsData map[string]*metricData
 
 func main() {
 	batchSize := flag.Int("batch", 50000, "batch size for loading data")
-	tsName := flag.String("ts", "FuturesSimple", "trading system name")
+	tsName := flag.String("ts", "FuturesUniversalClassic", "trading system name")
 	flag.Parse()
 
 	ctx := context.Background()

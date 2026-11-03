@@ -417,8 +417,8 @@ func formatValueV2(v reflect.Value) interface{} {
 	}
 }
 
-// FuturesSimpleConfig хранит настройки для FuturesSimpleTS
-type FuturesSimpleConfig struct {
+// FuturesUniversalClassicConfig хранит настройки для FuturesUniversalClassicTS
+type FuturesUniversalClassicConfig struct {
 	Version string `yaml:"version" json:"version"`
 	// Список полей для генерации ключа идемпотентности
 	IdempotencyKey        []string `yaml:"idempotencyKey" json:"idempotencyKey,omitempty"`
@@ -457,8 +457,8 @@ type FuturesSimpleConfig struct {
 	StopLoss                     *float64 `yaml:"stop_loss" json:"stop_loss,omitempty" scenario:"name=stop_loss,type=float64"`       //
 }
 
-func (c *FuturesSimpleConfig) Clone() *FuturesSimpleConfig {
-	return &FuturesSimpleConfig{
+func (c *FuturesUniversalClassicConfig) Clone() *FuturesUniversalClassicConfig {
+	return &FuturesUniversalClassicConfig{
 		Version:                      c.Version,
 		IdempotencyKey:               c.IdempotencyKey,
 		EnableSavingDeals:            c.EnableSavingDeals,
@@ -483,8 +483,8 @@ func (c *FuturesSimpleConfig) Clone() *FuturesSimpleConfig {
 	}
 }
 
-// Validate проверяет корректность FuturesSimpleConfig
-func (c *FuturesSimpleConfig) Validate() error {
+// Validate проверяет корректность FuturesUniversalClassicConfig
+func (c *FuturesUniversalClassicConfig) Validate() error {
 	if c == nil {
 		return fmt.Errorf("futures simple config is nil")
 	}
@@ -501,7 +501,7 @@ func (c *FuturesSimpleConfig) Validate() error {
 }
 
 // GenerateKey генерирует ключ идемпотентности на основе списка полей из IdempotencyKey
-func (c *FuturesSimpleConfig) GenerateKey() (string, map[string]interface{}, error) {
+func (c *FuturesUniversalClassicConfig) GenerateKey() (string, map[string]interface{}, error) {
 	if c == nil {
 		return "", nil, fmt.Errorf("config is nil")
 	}
@@ -531,14 +531,14 @@ func (c *FuturesSimpleConfig) GenerateKey() (string, map[string]interface{}, err
 	return strings.Join(parts, ";"), params, nil
 }
 
-// LoadFuturesSimpleConfig загружает FuturesSimpleConfig из файла
-func LoadFuturesSimpleConfig(path string) (*FuturesSimpleConfig, error) {
+// LoadFuturesUniversalClassicConfig загружает FuturesUniversalClassicConfig из файла
+func LoadFuturesUniversalClassicConfig(path string) (*FuturesUniversalClassicConfig, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read config file: %w", err)
 	}
 
-	var config FuturesSimpleConfig
+	var config FuturesUniversalClassicConfig
 	if err := yaml.Unmarshal(data, &config); err != nil {
 		return nil, fmt.Errorf("failed to parse config: %w", err)
 	}
@@ -546,8 +546,8 @@ func LoadFuturesSimpleConfig(path string) (*FuturesSimpleConfig, error) {
 	return &config, nil
 }
 
-// FuturesRTCConfig хранит настройки для FuturesRTC TS (копия FuturesSimpleConfig)
-type FuturesRTCConfig FuturesSimpleConfig
+// FuturesRTCConfig хранит настройки для FuturesRTC TS (копия FuturesUniversalClassicConfig)
+type FuturesRTCConfig FuturesUniversalClassicConfig
 
 // Validate проверяет корректность FuturesRTCConfig
 func (c *FuturesRTCConfig) Validate() error {
