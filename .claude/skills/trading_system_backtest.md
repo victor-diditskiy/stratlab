@@ -44,7 +44,7 @@ type TradingSystem interface {
 
 ```go
 SimpleSystemName            TradingSystemName = "Simple"
-FuturesSimpleSystemName     TradingSystemName = "FuturesSimple"
+FuturesUniversalClassicSystemName     TradingSystemName = "FuturesUniversalClassic"
 FuturesRTCSystemName        TradingSystemName = "FuturesRTC"
 MomentumSystemName          TradingSystemName = "Momentum"
 MomentumV2SystemName        TradingSystemName = "MomentumV2"
@@ -69,21 +69,21 @@ DivFarmingMomentumSystemName TradingSystemName = "DivFarmingMomentum"
 Устаревшее расположение: `internal/trading_system/`
 - `backtests/future_*/` — каждая ТС в отдельной папке без группировки по категориям
 
-## FuturesSimpleTS (эталонная реализация)
+## FuturesUniversalClassicTS (эталонная реализация)
 
-**Файл:** `internal/trading_system/futures_simple.go`
+**Файл:** `internal/trading_system/futures_universal_classic.go`
 
 ### Поля структуры
 
 ```go
-type FuturesSimpleTS struct {
+type FuturesUniversalClassicTS struct {
     name            TradingSystemName
     securityStore   store.SecuritiesStoreInterface
     gluedPriceCache *cache.GluedPriceCachePool
     dealFactory     deals.DealFactory
     gluer           gluer.Gluer
     reportGenerator *report.ReportGenerator
-    config          *FuturesSimpleConfig
+    config          *FuturesUniversalClassicConfig
     executions      *store.ExecutionStore
 }
 ```
@@ -108,10 +108,10 @@ type FuturesSimpleTS struct {
 ### Clone()
 
 ```go
-func (fts *FuturesSimpleTS) Clone() TradingSystem {
+func (fts *FuturesUniversalClassicTS) Clone() TradingSystem {
     dealFactory := fts.dealFactory.Clone().Reset()
     config := fts.config.Clone()
-    return &FuturesSimpleTS{
+    return &FuturesUniversalClassicTS{
         name:            fts.name,
         securityStore:   fts.securityStore,
         gluedPriceCache: fts.gluedPriceCache,
@@ -128,7 +128,7 @@ func (fts *FuturesSimpleTS) Clone() TradingSystem {
 
 ---
 
-## FuturesSimpleConfig
+## FuturesUniversalClassicConfig
 
 **Файл:** `internal/trading_system/ts_config.go`
 
@@ -145,12 +145,12 @@ type IdempotencyKeyRetriever interface {
 }
 ```
 
-`FuturesSimpleConfig` не реализует других интерфейсов — `Clone()` и `Validate()` это вспомогательные методы структуры, не продиктованные интерфейсом.
+`FuturesUniversalClassicConfig` не реализует других интерфейсов — `Clone()` и `Validate()` это вспомогательные методы структуры, не продиктованные интерфейсом.
 
 ### Поля структуры
 
 ```go
-type FuturesSimpleConfig struct {
+type FuturesUniversalClassicConfig struct {
     Version               string    `yaml:"version"`
     IdempotencyKey        []string  `yaml:"idempotencyKey"`
     EnableSavingDeals     bool      `yaml:"enable_saving_deals"`
@@ -189,16 +189,16 @@ type FuturesSimpleConfig struct {
 
 ## FuturesRTCConfig
 
-Тип-алиас `FuturesSimpleConfig`:
+Тип-алиас `FuturesUniversalClassicConfig`:
 ```go
-type FuturesRTCConfig FuturesSimpleConfig
+type FuturesRTCConfig FuturesUniversalClassicConfig
 ```
 Имеет собственный `GenerateKey()`, своя TS `FuturesRTC`.
 
-**Важно:** методы `FuturesSimpleConfig` (например, `Clone()`) не наследуются типом-алиасом `FuturesRTCConfig`. Для клонирования нужно явное преобразование:
+**Важно:** методы `FuturesUniversalClassicConfig` (например, `Clone()`) не наследуются типом-алиасом `FuturesRTCConfig`. Для клонирования нужно явное преобразование:
 ```go
 cloned := (*trading_system.FuturesRTCConfig)(
-    (*trading_system.FuturesSimpleConfig)(config).Clone(),
+    (*trading_system.FuturesUniversalClassicConfig)(config).Clone(),
 )
 ```
 
@@ -209,7 +209,7 @@ cloned := (*trading_system.FuturesRTCConfig)(
 **Файл:** `internal/trading_system/config/config.go`
 
 ```go
-const FutureSimpleConfigPath = "config/trading_systems/futures_simple.yaml"
+const FuturesUniversalClassicConfigPath = "config/trading_systems/futures_universal_classic.yaml"
 ```
 
 Все пути конфигов:
@@ -217,10 +217,10 @@ const FutureSimpleConfigPath = "config/trading_systems/futures_simple.yaml"
 - `DivFarmingLongConfigPath`
 - `DivFarmingMomentumConfigPath`
 - `MomentumConfigPath`
-- `FutureSimpleConfigPath`  /* обрати внимание: Future, не Futures */
+- `FuturesUniversalClassicConfigPath`
 - `FuturesRTCConfigPath`
 
-**Пример конфига:** `config/trading_systems/futures_simple.yaml`
+**Пример конфига:** `config/trading_systems/futures_universal_classic.yaml`
 
 ```yaml
 version: "1"
@@ -255,7 +255,7 @@ idempotencyKey:
 **Файл:** `internal/trading_system/factory/config_loader.go`
 
 ```go
-func LoadFuturesSimpleConfig(path string) (*FuturesSimpleConfig, error)  // парсит YAML
+func LoadFuturesUniversalClassicConfig(path string) (*FuturesUniversalClassicConfig, error)  // парсит YAML
 func LoadFuturesRTCConfig(path string) (*FuturesRTCConfig, error)        // парсит YAML
 ```
 
@@ -290,10 +290,10 @@ result, err := executor.Execute(ctx, clone)
 
 **Файл:** `internal/di/factory.go`
 
-FuturesSimpleTS регистрируется так:
+FuturesUniversalClassicTS регистрируется так:
 ```go
-futuresSimpleTS, err := trading_system.NewFuturesSimpleTS(
-    config.FutureSimpleConfigPath,
+futuresUniversalClassicTS, err := trading_system.NewFuturesUniversalClassicTS(
+    config.FuturesUniversalClassicConfigPath,
     securitiesStore,
     dealFactory,
     gluer,
@@ -301,12 +301,12 @@ futuresSimpleTS, err := trading_system.NewFuturesSimpleTS(
     executionStore,
 )
 if err != nil { return nil, err }
-container.Register("FuturesSimpleTS", futuresSimpleTS)
+container.Register("FuturesUniversalClassicTS", futuresUniversalClassicTS)
 ```
 
 Фабрика создаётся со всеми TS:
 ```go
-tsFactory := factory.NewFactory(divFarmingTS, momentumTS, futuresSimpleTS, futuresRTC, ...)
+tsFactory := factory.NewFactory(divFarmingTS, momentumTS, futuresUniversalClassicTS, futuresRTC, ...)
 ```
 
 ---
