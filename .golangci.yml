@@ -1,0 +1,49 @@
+# Конфигурация golangci-lint v2. Версия исполняемого файла закрепляется отдельно в CI.
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+  modules-download-mode: readonly
+  relative-path-mode: cfg
+  issues-exit-code: 1
+
+linters:
+  # Явный набор сохраняет состав проверок при обновлении golangci-lint.
+  default: none
+  enable:
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+    - bodyclose
+    - sqlclosecheck
+    - rowserrcheck
+    - noctx
+    - errorlint
+    - nilerr
+    - durationcheck
+    - testifylint
+    - nolintlint
+  settings:
+    nolintlint:
+      allow-unused: false
+      require-explanation: true
+      require-specific: true
+  exclusions:
+    # Исключаем только файлы со стандартным маркером Go generated code.
+    generated: strict
+    warn-unused: true
+    # Нет общих подавлений ошибок и исключения всего тестового кода.
+    presets: []
+    rules: []
+    paths: []
+
+issues:
+  # Полный отчёт, включая одинаковые замечания и несколько замечаний на строке.
+  max-issues-per-linter: 0
+  max-same-issues: 0
+  uniq-by-line: false
+  new: false
+  fix: false

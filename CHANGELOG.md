@@ -6,6 +6,8 @@
 
 ## Оглавление
 
+- [infra — конфигурация golangci-lint v2](#infra-golangci-lint-config)
+
 - [infra — обязательный golangci-lint для агентов](#infra-golangci-lint-agents)
 
 - [Поставка накопленных изменений: T-41, Momentum и инфраструктура](#pending-work-delivery-20261104)
@@ -729,6 +731,16 @@
 
 ---
 
+
+<a id="infra-golangci-lint-config"></a>
+## [infra] Конфигурация golangci-lint v2
+
+- Добавлен автоматически обнаруживаемый `.golangci.yml`: 14 проверок корректности,
+  ресурсов, SQL/HTTP, ошибок и тестов; обязательное объяснение адресных `nolint`.
+- Включены анализ тестов, readonly dependencies, timeout 5m и полный вывод замечаний.
+  Generated-код исключается по стандартному маркеру; общих подавлений и автоисправлений нет.
+- `config verify` — PASS; автоматическое обнаружение `.golangci.yml` подтверждено.
+- Первый полный прогон: typecheck FAIL — повторное объявление ConvertData в daily_prices, включая существующий untracked data_converter.go; остальные проверки полного проекта не подтверждены.
 
 <a id="infra-golangci-lint-agents"></a>
 ## [infra] Обязательный golangci-lint для агентов
