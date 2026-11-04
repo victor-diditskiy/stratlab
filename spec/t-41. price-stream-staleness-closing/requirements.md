@@ -1,8 +1,19 @@
 # Требования: Восстановление потоков и транспорта Finam (T-41)
 
 Статус: DELTA ДОБАВЛЕНА; ТРЕБУЕТ НЕЗАВИСИМОГО SPEC-03
-Ревизия: 4
-Изменения ревизии: REQ-REC-010 конкретизирует runtime-публикацию полной generation identity в t-50 и trigger catch-up; предыдущие решения сохранены.
+Ревизия: 16
+Изменения r16: domain predicate отсутствующих local orders перенесён в T-51; T-41 потребляет текущий source outcome.
+История r15: принято окно Trades семь суток от фактического старта pass; актуализирован поставленный raw-only API T-53.
+История r14: устранены противоречия r12/r13 по retention; проверенный explicit Trades request включён как evidence, подготовлен независимый handoff.
+История r13: доступная выдача Finam и перекрёстная сверка вместо требования полной истории по датам.
+История r12: raw intake остаётся T-53; принята вся доступная история GetTrades в бюджете 30с/15 RPC.
+История r11: метрики stream ingress/processing/backpressure/recovery и Account dedup freshness.
+История r10: приняты periodic 30м ±60с, бюджет 30с/15 RPC; добавлена наблюдаемость кастомного клиента.
+История r9: пользователь установил Account max_age = 24 часа; успешно обработанные дубликаты обновляют freshness.
+История r8: принят DEC-41-013; raw-only late intake отделён от business apply, добавлены проверяемые границы.
+История r6 (2026-10-11, детальная проработка): уточнены drain до публикации, cutover при неполном catch-up, ack timeout и достаточность recovery evidence; лишние ownership gates сняты без передачи доменных норм. На момент r6 DEC-41-011/012/013 были открыты; актуальный выбор — в r7.
+История r5: уточнены границы activation/apply, доказательство price delivery и сохранение контрактов T-53/T-62; открытые решения не приняты автоматически. Независимый SPEC-03 по дельте не выполнен.
+История r4: REQ-REC-010 конкретизирует runtime-публикацию полной generation identity в t-50 и trigger catch-up; предыдущие решения сохранены.
 
 ## 1. Резюме
 
@@ -30,9 +41,9 @@ account identity schema/store/query contract T-63 и не дублирует е�
 | EVD-010 | Account payload не имеет causal sequence, позволяющего упорядочить unary `GetAccount` и live `SubscribeAccount` frame. | generated Finam API и T-50 contract; T41-R03 | Unary `GetAccount` исключён из catch-up; live freshness требует canonical reducer apply ack. |
 | EVD-011 | Startup создаёт client от `context.Background()`, а shutdown не владеет полным lifecycle price provider/client/refresher. | DI factory, `cmd/trading_robot/main.go`; T41-R08 | Частичный startup способен оставить уже созданные ресурсы. |
 | EVD-012 | Root module использует `github.com/Ruvad39/go-finam-grpc v0.8.1`; обычный `go test ./...` из root не обходит отдельный nested Go module. | root `go.mod`, Go module semantics; T41-R09 | Nested module требует отдельного build boundary. |
-| EVD-013 | Health registry допускает потерю параллельных flags при общем snapshot/mutate/set; store inventory полнее списка активных Runner. | health registry и supervisor paths; T41-R13 | Уже добавленный field-level `SetSupervisorAlive` является незавершённым пользовательским изменением и должен быть сохранён. |
-| EVD-014 | Legacy `ReconcileFromTrades` ограничен `sync.Once`, поэтому первый неуспех нельзя корректно повторить; часть Runner имеет собственные периодические account retry. В рабочем дереве уже существует `ReconcileFromTradesForCatchUp` без `sync.Once` с account scope — coordinator-путь T-50 частично реализован (CODE_ONLY, соответствует RECON-REQ-006). | trade recovery и Runner paths; `internal/trading_robot/position/trade_recovery.go:57,65-81`; proposal §2 | T-50 должен остаться единственным владельцем account catch-up/retry; REQ-REC-005/REQ-DATA-003 базис частично CODE_ONLY, PASS не заявлен. |
-| EVD-015 | Пререквизит T-63 частично реализован в рабочем дереве: `positionColumns` содержит `account_id`, `FinamPosition` сканирует `AccountID`, `GetHeldPositionsByAccount` читает held inventory по `account_id` (статусы `open/closing/opening`) с вызовами из trade recovery и shared recovery paths. Исходная миграция `20260826000003_create_finam_positions.sql` `account_id` не содержит; в дереве присутствует более поздняя WIP-миграция. PASS T-63 не заявлен; T-63 constraints revision 10 — «ГОТОВО К ВЕРИФИКАЦИИ» и определяют account identity schema, backfill, integrity и account-scoped store contract. | `internal/store/position_store.go:109,112-133,405-425` с вызовами из `trade_recovery.go` и `shared.go`; `migrations/20260826000003_create_finam_positions.sql`; `spec/backlog/t-63. account-identity-scoping/{requirements,acceptance_criteria,constraints}.md` | Process-wide `FINAM_ACCOUNT_ID` не доказывает принадлежность исторической позиции; дублировать migration в T-41 запрещено решением владельца. Граница актуальности: срез рабочего дерева, не HEAD; до независимой верификации T-63 PASS не считается. |
+| EVD-013 | Whole-snapshot health updates требуют проверки каждого writer; `SetSupervisorAlive` уже включён в HEAD и обновляет поле отдельно. | `internal/monitoring/health_registry.go`; T-50 status/final-verification | Это сохранённый baseline, не незавершённый WIP; runtime повторно не проверялся. |
+| EVD-014 | `ReconcileFromTradesForCatchUp` без `sync.Once`, coordinator и production source wiring уже входят в HEAD b6cecce; legacy entrypoint по-прежнему отдельный. | `internal/trading_robot/position/trade_recovery.go:65`; `internal/trading_robot/account_reconciler/coordinator.go`; T-50 status/final-verification | T-50 COMPLETE; runtime publisher T-41, scheduler и TTL из этого факта не следуют. Source effects не fenced одной проверкой returned result. |
+| EVD-015 | Account identity и `GetHeldPositionsByAccount` включены в HEAD b6cecce; T-63 final-verification r5 имеет «ГОТОВО К ПРИЁМКЕ», status COMPLETE. | `internal/store/position_store.go:405`; `migrations/20261001000001_t63_account_identity.sql`; `spec/backlog/t-63. account-identity-scoping/final-verification.md` | Prerequisite поставлен в код/spec; это не новая runtime-проверка и не подтверждение схемы рабочей БД. T-41 проверяет своего inventory consumer и не повторяет migration/backfill. |
 
 ## 3. Термины, участники и владельцы
 
@@ -69,7 +80,7 @@ account identity schema/store/query contract T-63 и не дублирует е�
 | DEC-009 | Account identity schema/store/query часть T-63 является ранней зависимостью account-scoped persisted inventory T-41; T-41 не переносит и не дублирует migration/backfill T-63. | Вариант 1, принят владельцем после architectural review | REQ-COMP-010; порядок поставки раздела 19. |
 | DEC-010 | Unary `AccountService.GetAccount` исключён из T-50 catch-up; Order/Trade catch-up не подменяет canonical live Account frame и его apply ack. | Вариант A, принят владельцем 2026-10-05 | REQ-DATA-004/005, REQ-REC-004/005/010, AC-DATA-004—006, AC-REC-004/011. |
 
-Неподтверждённых допущений, меняющих нормативный контракт, нет. Ограничения внешнего API отражены как
+Принятые DEC-001…010 сохраняются. Новые неопределённости границ перечислены в §22 и повторном review от 2026-10-11; они не являются принятыми решениями. Ограничения внешнего API отражены как
 evidence и остаточные риски, а не как скрытые предположения.
 
 ## 5. Область задачи
@@ -101,7 +112,7 @@ evidence и остаточные риски, а не как скрытые пр�
 
 | ID | Риск | До какого события действует | Наблюдаемость/mitigation | Владелец |
 |---|---|---|---|---|
-| RISK-001 | Silent half-open Order/Trade нельзя доказать по молчанию; пропущенные факты обнаруживаются catch-up. Account silence также не является transport failure; его freshness истекает по t-50 TTL и не продлевается probe. | Появление broker heartbeat/planned rotation либо иного delivery evidence | Периодический Order/Trade catch-up; Account freshness fail-closed после TTL и live apply ack после восстановления. | T-41/T-50; будущее transport improvement. |
+| RISK-001 | Silent half-open Order/Trade нельзя доказать по молчанию; пропущенные факты обнаруживаются catch-up. Account silence также не является transport failure; его freshness должна истекать по policy TTL и не продлевается probe; механизм T-41 определён REQ-REC-012. | Появление broker heartbeat/planned rotation либо иного delivery evidence | Периодический Order/Trade catch-up; Account freshness fail-closed после TTL и live apply ack после восстановления. | T-41/T-50; будущее transport improvement. |
 | RISK-002 | При необходимости full reconnect production может оставаться degraded длительно. | Приёмка durable-фазы T-69 и отдельное включение флага | Placement admission закрыт; alert/readiness/exhausted state; local reconnect и auth refresh продолжаются. | T-69 + rollout. |
 | RISK-003 | T-41 не гарантирует закрытие позиции без цены и не ограничивает market exposure wall-clock deadline. | Приёмка T-48 | Critical stale-position alert; T-48 независимо исполняет deadline guard. | T-48. |
 | RISK-004 | Local fork до публикации сопровождается внутри monorepo. | Отдельная миграция в репозиторий | Стабильный module path, provenance/allowlist и автономный CI nested module. | Будущая задача fork release. |
@@ -341,8 +352,17 @@ Task-local дельта: providers и Runner ОБЯЗАНЫ подавать з�
 
 ### REQ-CONC-006 — Make-before-break ordering
 
-N+1 events ОБЯЗАНЫ оставаться в bounded quarantine до fencing N и применения catch-up; после activation они
-сливаются source-specific идемпотентно, а N и N+1 НЕ ДОЛЖНЫ одновременно доставляться business handlers.
+N+1 events ОБЯЗАНЫ оставаться в bounded quarantine до fencing N и применения Order/Trade catch-up.
+Затем разрешается source-specific merge и dispatch N+1 при ещё закрытом open-gate; live Account frame
+может пройти canonical reducer и получить apply ack. Возврат readiness/open — отдельная, последняя
+граница после обязательных ack. Ожидать Account apply ack при запрещённом Account dispatch нельзя.
+N и N+1 НЕ ДОЛЖНЫ одновременно доставляться business handlers.
+
+Уточнение неуспешной ветки: если Order/Trade catch-up вернул incomplete/error, требуемое применение не
+считается завершённым и quarantine не снимается по timeout. Ожидание ограничено общим budget/capacity;
+исчерпание завершает recovery наблюдаемым degraded outcome без открытия gate и без бесконечного роста
+буфера. Следующая попытка принадлежит прежнему owner/budget. Разрешение live dispatch для лечения
+неполного catch-up потребовало бы отдельной дельты поведения и здесь не вводится.
 
 ### REQ-CONC-007 — Field-level health updates
 
@@ -375,6 +395,11 @@ subscription generations как immutable identity, а не извлекать �
 
 Единицей дедупликации history/live price является `(account scope, symbol, timeframe, broker timestamp)`;
 слияние НЕ ДОЛЖНО повторно доставлять уже подтверждённо обработанный interval.
+Подтверждение приёма в queue, обработки consumer и размещения заявки — разные исходы. Для watermark
+обработки нужен ack именно consumer processing/dedup; `void SendPrice` и enqueue его не заменяют.
+Ack ссылается на конкретные consumer incarnation, generation и interval. Ack старого/отцепленного
+consumer не продвигает watermark нового. Timeout ожидания ack означает неизвестный исход, а не
+разрешение повторно вызвать стратегию или broker RPC; сохраняются правила существующего торгового пути.
 
 ### REQ-DATA-003 — Source-specific account merge
 
@@ -472,6 +497,17 @@ freshness и readiness закрытыми.
 Все три generation counter ОБЯЗАНЫ начинаться с ненулевого значения; `0` зарезервирован как uninitialized.
 Consumer НЕ ДОЛЖЕН считать default/нулевую identity валидной current identity.
 
+Уточнение границы apply: проверка identity только после возврата source callback не обеспечивает
+REQ-INV-002. Cutover ОБЯЗАН быть сериализован с допуском Order/Trade business apply и его незавершёнными
+effects; old source, задержанный между read и apply, не получает разрешение примениться после fencing.
+Начало cutover закрывает допуск новых apply N, но не объявляет уже начатую запись завершённой.
+Атомарная публикация N+1 как current разрешена только после завершения допущенных business apply N;
+при исчерпании drain deadline либо неизвестном исходе записи переход не считается успешным, admission
+остаётся закрытым. Committed до публикации факты не откатываются. Старый source, ещё не вошедший в apply,
+отклоняется; изменения счёта B не ждут account-local drain счёта A. Одна отмена context без проверки/сериализации на effect
+boundary недостаточна. Это интеграционная обязанность T-41 поверх coordinator T-50, не второй catch-up.
+Исключение для raw-only intake старого Trade принято: REQ-COMP-013, DEC-41-013; business fencing сохраняется.
+
 Успешная смена credentials увеличивает auth generation; замена client/ClientConn увеличивает transport
 generation; каждое новое account stream handle, включая local resubscribe, получает новую subscription
 generation. Publisher ОБЯЗАН атомарно опубликовать новый snapshot до допуска кадров нового handle. Каждый
@@ -480,7 +516,11 @@ handle фиксирует snapshot при открытии и прикладыв
 
 Startup и каждый recovery incident от Order/Trade/Account stream loss/overflow либо auth/transport/subscription
 cutover ОБЯЗАНЫ инициировать один T-50 coordinator call для соответствующей полной identity; дублирующие
-signals одного incident должны coalesce в один вызов. T-41 ОБЯЗАНА проверить identity после catch-up до снятия
+signals одного incident должны coalesce в один вызов.
+Присоединение к уже начатому pass не доказывает покрытие более позднего incident. Result сохраняет
+identity/revision реальной работы, а не присоединившегося caller. Если входы incident не покрыты
+текущим pass, нужен последующий реальный read/apply через тот же coordinator до снятия reason;
+отображение handles/incident определено REQ-REC-013 (DEC-41-012 принято). T-41 ОБЯЗАНА проверить identity после catch-up до снятия
 причин degraded; Order/Trade apply acknowledgement не заменяет live Account frame apply ack. Старое поколение,
 отсутствующий publisher, ошибка публикации или гонка cutover ОБЯЗАНЫ завершаться fail-closed без допуска
 старого результата к readiness.
@@ -669,9 +709,11 @@ robot identity, symbol, position и age; deadline/overdue сигнал T-48 ос
 
 ### REQ-OBS-008 — Metric cardinality и совместимость
 
-Во всех новых Vec metrics `account` ОБЯЗАН быть первым dynamic label; consumer имеет bounded identity, а
+В новых account-scoped Vec metrics `account` ОБЯЗАН быть первым dynamic label; consumer имеет bounded identity, а
 incident/request/order/run ID и error text запрещены как labels. Изменение существующего label set требует
 нового metric name и синхронной миграции dashboard/alert consumer.
+Исключение по scope: process-level client RPC и агрегаты catch-up REQ-OBS-009/010 не имеют account label;
+managed-stream метрики REQ-OBS-011 используют bounded account scope и не дублируют process counters.
 
 ## 15. Security, trust boundaries и account isolation
 
@@ -791,6 +833,25 @@ effects ОБЯЗАНЫ использовать завершённый schema/st
 реализованы, включены или приняты до выполнения зависимости и НЕ ДОЛЖНЫ использовать вместо неё global
 `FINAM_ACCOUNT_ID`, robot-only lookup либо допущение «один account на DB».
 
+### REQ-COMP-011 — Сохранение raw trade boundary T-53
+
+При совместной интеграции T-41 ОБЯЗАНА сохранить raw envelope до legacy numeric conversion в live и
+GetTrades path: presence, исходные numeric strings и parse outcome не восстанавливаются из float64/zero.
+Durable intake, attribution и robot apply остаются у T-53/T-34; raw success не является T-50 completeness.
+Per-pass provenance T-53 и transport/auth/subscription identity T-41 — разные значения; их равенство
+или числовое упорядочение НЕ ДОЛЖНЫ использоваться для допуска effects. Идентификатор source pass
+закрепляется за своим событием/handle до очереди; поздний callback не выбирает текущий pass другого handle.
+Окончание старого handle не завершает pass нового. Shutdown hooks имеют bounded context.
+Это сохранение принятой дельты T-53, не заявление о готовности её WIP; raw-only late intake — §22.
+
+### REQ-COMP-012 — Граница с T-62
+
+T-41 поставляет bounded generation-bound Asset facade; instrument identity/quantity units, metadata
+validation/version/freshness и опциональный provider принадлежат T-62. Transport validation не подменяет
+их lot/step/default conversion и не ставит готовность T-62 условием сохранения raw Trade. Новый provider,
+если принят в T-62, ОБЯЗАН входить в inventory live consumers manager; новый RPC добавляется в selective
+surface только по фактическому consumer. T-41 и T-62 не являются взаимными блокирующими зависимостями.
+
 ## 18. Документация и эксплуатация
 
 ### REQ-DOC-001 — Operator recovery contract
@@ -823,13 +884,17 @@ price-provider, order-management и robot-supervisor либо называть �
   Остальной transport/fork scope T-41 не обязан ждать полного завершения T-63.
 - Migration/backfill/integrity и базовый account-scoped position store contract остаются scope T-63; T-41
   потребляет их и НЕ ДОЛЖНА создавать competing migration или fallback на process-global account.
-- Для production-интеграции recovery T-41 требуется ранний account catch-up coordinator T-50; полный
+- Для production-интеграции recovery T-41 используется уже поставленный account catch-up coordinator T-50; полный
   net/watermark scope T-73 не является предпосылкой managed lifecycle.
 - T-48 может развиваться независимо и позднее потребляет восстановление price и directional close gate.
 - T-69 не блокирует реализацию full reconnect, но блокирует его production enablement; unsafe generic
   placement retry устраняется уже в T-41.
 - T-36/T-50 потребляют generation/loss evidence; transport success не заменяет их freshness/consistency.
 - Публикация local fork и удаление local replace выполняются только отдельной будущей задачей.
+
+- T-53 и T-62 требуют контрактной координации, не ожидания полного завершения обеих задач:
+  `REQ-COMP-011/012`. Изменения T-53 в DI/trade provider/recovery нельзя затереть переносом T-41;
+  точный handoff и сравненный WIP — [proposal_review.md](proposal_review.md#review-20261011).
 
 ## 20. Трассировка источников
 
@@ -861,7 +926,7 @@ price-provider, order-management и robot-supervisor либо называть �
 | T41-R13 / EVD-013 | review | Readiness writers и persisted inventory | REQ-FUNC-016/017, REQ-CONC-007, REQ-OBS-006/007 | покрыто |
 | T41-R14 | review | State metric/consumer identity | REQ-OBS-003—005/008 | покрыто |
 | T41-R15 / DEC-008 | review/decision | Обязательное обновление skill | REQ-DOC-003/004 | покрыто |
-| architectural BLOCKER-001 / EVD-015 / DEC-009 | baseline/decision/dependency | Persisted inventory не имеет account identity; выбран ранний prerequisite T-63 без переноса migration в T-41 | REQ-INV-006, REQ-FUNC-017, REQ-OBS-007, REQ-SEC-002, REQ-COMP-010 | покрыто; consumed T-63 constraints r10 («ГОТОВО К ВЕРИФИКАЦИИ»); реализация T-63 в рабочем дереве частичная, PASS не заявлен |
+| architectural BLOCKER-001 / EVD-015 / DEC-009 | baseline/decision/dependency | Исторический baseline не имел account identity; выбран ранний prerequisite T-63 без переноса migration в T-41 | REQ-INV-006, REQ-FUNC-017, REQ-OBS-007, REQ-SEC-002, REQ-COMP-010 | покрыто; consumed T-63 constraints r10 («ГОТОВО К ВЕРИФИКАЦИИ»); T-63 COMPLETE по final-verification r5; повторный runtime PASS этим review не заявляется |
 | T-48 | outside scope | Deadline и обязательное закрытие | RISK-003, REQ-COMP-008 | deferred владельцу |
 | T-50 | dependency/outside scope | Order/Trade catch-up implementation и Account read/freshness | REQ-REC-004—006, REQ-REC-010, RISK-001 | runtime publisher/trigger и production integration проверяются AC-REC-011 |
 | T-73 | dependency/outside scope | Broker/local net consistency, watermark и net gate | RISK-005 | Open gate остаётся закрытым до доказанной net-сверки |
@@ -886,15 +951,20 @@ price-provider, order-management и robot-supervisor либо называть �
 
 ## 22. Открытые вопросы
 
-- Владелец session checker (ADR-006, interval-based checker) не назначен картой доменов: кандидаты —
-  `reference-data` (торговый календарь/расписание) и `robot-lifecycle` (supervisor health/readiness).
-  Решение требуется до/в SPEC-03; до него package `internal/trading_robot/session` остаётся task-local
-  обязанностью T-41, без переноса в доменный контракт.
-- Владелец пакета TradingGate (ADR-005, композитный gate) не определён картой доменов: admission-часть
-  частично пересекается с `risk-admission`, при этом reason keys transport/catch-up/price/account
-  распределены по владельцам корректно (REQ-FUNC-016). Решение о владельце пакета требуется до/в SPEC-03.
+- ADR-005/006 не блокируют T-41: task-local owner реализации TradingGate и session checker уже T-41.
+  Helper packages остаются выбранными ADR; policy/reason owners соседей не меняются. Публикация
+  будущей постоянной нормы проходит методику контрактов отдельно и не требует сейчас нового выбора
+  домена или второго runtime owner. `reference-data/r01` исключает realtime schedule из своего
+  покрытия; автоматически передавать туда эту норму нельзя.
 - Дельта к действующим кандидатам доменных контрактов broker-transport (TRANSPORT-REQ-001) и
   order-management (ORDERS-REQ-001/L-001) ожидает независимого SPEC-03 — см. раздел 12.
+
+- Исторический review до ответа пользователя обнаружил открытые решения: DEC-41-011 (scheduler/TTL и владелец),
+  DEC-41-012 (scope subscription identity), DEC-41-013 (raw-only late Trade). Варианты и последствия —
+  [proposal_review.md](proposal_review.md#decisions-20261011). До ответа пользователя спорный вариант
+  не становится нормой; AC-EDGE-003 и затронутые generation/raw AC не объявляются готовыми.
+- AC-CONC-009/REQ-REC-010 требуют проверки effect boundary, а не только `Result.Stale`.
+  RECON-REQ-006 сохраняет своё фактическое ограничение; stronger T-41 integration не заявляется готовой.
 
 ## 23. Область изменений
 
@@ -905,3 +975,276 @@ price-provider, order-management и robot-supervisor либо называть �
   contracts T-48/T-50/T-69 сохраняют указанное ownership.
 - Внешние зависимости: Finam gRPC API как trust boundary/upstream source. Изменение Finam backend или других
   сервисов не требуется.
+
+## Решения пользователя 2026-10-11 — r7
+
+**DEC-41-011 ПРИНЯТО:** полноценное durable history recovery выделено в
+[T-82](../backlog/t-82.%20durable-trade-history-recovery/proposal.md); T-41 ограничена минимальным
+runtime recovery ниже. T-82 не является условием завершения T-41.
+**DEC-41-012 ПРИНЯТО простое решение:** единый account recovery epoch и пересоздание всех трёх
+Order/Trade/Account handles при account recovery; новый Account apply ack обязателен.
+Приняты решения постановки, не реализация и не runtime PASS. DEC-41-013 ПРИНЯТО пользователем
+2026-10-11: рекомендованный raw-only intake позднего Trade с исходным provenance; последующий
+актуальный resolver получает новый apply permit. Нормативная редакция — r16.
+
+### REQ-REC-012 — Ограниченное восстановление T-41
+
+T-41 ОБЯЗАНА вызывать существующий coordinator T-50 из единой periodic/event orchestration с
+конечным budget, coalescing и shutdown cancellation. Каждый реальный source pass ОБЯЗАН вычислять
+новый end окна на старте; retries сохраняют окно, overlap дедуплицируется. Retention брокера сам по себе не даёт incomplete: доступная выдача сверяется с локальными facts
+по REQ-REC-015. Неразрешённые обязательства/ошибки дают incomplete/degraded, не universal history success. Durable cursor, pagination с
+restart recovery и доказательство всей доступной истории принадлежат T-82.
+Account freshness ОБЯЗАНА учитывать возраст ReceivedAt успешно применённого текущего frame:
+max_age = 24 часа (86400 секунд), принято пользователем; возраст >= max_age означает stale; probe/queue/persisted reread не освежают timestamp.
+Невалидное/будущее время не даёт fresh. Policy принадлежит T-36, но работающий T-36 не prerequisite;
+Account TTL зафиксирован: 24 часа. Periodic catch-up: 30 минут с jitter ±60 секунд;
+общий бюджет каждого реального account catch-up pass — 30 секунд и 15 broker RPC attempts.
+Успешно обработанный дубликат текущего поколения ОБЯЗАН обновлять ReceivedAt/freshness даже без
+записи event/snapshot. Последний persisted timestamp НЕ ДОЛЖЕН подменять время такого кадра.
+24 часа — длительность, не календарные сутки; смена поколения по-прежнему требует нового Account ack.
+
+### REQ-REC-013 — Единое поколение счёта
+
+Любое восстановление Order/Trade/Account ОБЯЗАНО отзывать общий account subscription epoch,
+пересоздавать все три handles и получать новый Account reducer ack после catch-up/dispatch.
+Связанные callbacks одного incident coalesce; ожидаемое закрытие старых handles не порождает
+рекурсивный reconnect. Новый реальный incident не закрывается успехом старого pass.
+Локальное account recovery НЕ ДОЛЖНО повышать process auth/transport counters; global auth change
+сохраняет fencing всех затронутых handles, включая price. Порядок fence/drain/publication REQ-REC-010
+сохраняется. Periodic catch-up без stream recovery сам по себе не требует пересоздания handles.
+
+### REQ-COMP-013 — Принятый raw-only late Trade
+
+После fencing старый Trade ОБЯЗАН передаваться в lossless raw intake T-53, если account подтверждён
+payload/subscription evidence. Исходные numerical strings/presence и immutable transport/pass provenance
+сохраняются; current generation/pass подставлять запрещено. Отсутствующий provenance отражается явно
+как неразрешённый, без attribution/apply; недоказанный account не попадает в ledger другого счёта.
+Разрешены только идемпотентные raw insert/dedup и provenance/diagnostic outcome. Старый callback
+НЕ ДОЛЖЕН менять orders/positions, финансовые расчёты, freshness/gates/readiness, запускать inline
+resolver/ApplyTrade или broker RPC. Late End закрывает только исходный pass, никогда текущий N+1.
+Позже актуальный resolver/catch-up проверяет attribution/external disposition и получает новый
+apply permit по REQ-REC-010; исходный generation ID не становится разрешением на business apply.
+Ошибка/unknown raw persist не даёт business success; повтор идемпотентен. Ошибка одного payload
+не теряет прочие валидные facts batch. T-41 использует bounded raw intake T-53 без отдельной очереди; overflow/shutdown/persist
+failure явно диагностируются как неподтверждённый intake, а не полнота recovery. Redaction сохраняется.
+Гарантия не распространяется на crash до durable intake и не закрывает окно T-79.
+
+### REQ-REC-014 — Periodic cadence и общий бюджет прохода
+
+ПРИНЯТО пользователем: интервал 30 минут, jitter ±60 секунд, deadline 30 секунд, максимум 15 RPC.
+Account-local scheduler выбирает смещение в диапазоне [-60с, +60с] для следующего periodic tick
+от предыдущего запланированного tick (29–31 минута); пропущенные ticks не накапливаются.
+Startup/loss trigger не ждёт periodic tick. Один реальный pass обслуживает joined callers без
+сброса бюджета; новая попытка/страница/source не получает отдельные дополнительные 30с/15 RPC.
+Deadline отсчитывается от старта реального pass по монотонным часам, включает ожидания, backoff,
+source read и apply. Каждый unary RPC имеет timeout не больше оставшегося deadline.
+15 — общий предел фактически начатых broker RPC attempts обоих sources, включая retries/pages,
+а не 15 на метод. Расход слота атомарен перед отправкой: 16-й запрос запрещён даже при concurrency.
+Вложенные broker вызовы, выполняемые для этого pass, также расходуют его бюджет; скрытые retries
+транспорта запрещены без учёта каждого attempt. DB-запросы и frames уже открытого stream не RPC attempts.
+Независимые price/stream/auth recovery имеют свои бюджеты, не расходуют чужой account pass;
+если pass ожидает shared refresh, ожидание входит в его deadline. Бюджет pass не заменяет global quota.
+15-й запрос может завершить pass успешно, если все обязательные результаты получены до deadline;
+если нужен 16-й либо deadline исчерпан, результат incomplete/degraded с причиной rpc_budget/deadline.
+При deadline отменяется дальнейшая работа; неизвестный исход уже начатой записи не объявляется
+rollback/success, применяются effect barrier и unknown-outcome правила REQ-REC-010.
+Числа задаются конфигурацией с указанными defaults и startup validation; выбранные настройки
+не доказывают, что любой объём broker history помещается в pass (граница T-82 сохраняется).
+
+### REQ-OBS-009 — Метрики RPC кастомного клиента
+
+Все исходящие broker RPC кастомного клиента, включая auth, unary sources, probes и Subscribe,
+ОБЯЗАНЫ проходить одну инструментируемую transport boundary. Метрики не дублируют один attempt
+между wrapper/interceptor; retry учитывается отдельным attempt. Уже существующие collectors сохраняются.
+
+| Метрика | Тип | Семантика |
+|---|---|---|
+| `ozon_finam_client_rpc_started_total` | counter | Один increment на фактическое начало RPC attempt |
+| `ozon_finam_client_rpc_completed_total` | counter | Один terminal outcome на attempt, labels `code`, `reason` |
+| `ozon_finam_client_rpc_duration_seconds` | histogram | Unary: от начала attempt до результата/error; stream: lifetime до terminal, различаются `rpc_type` |
+| `ozon_finam_client_rpc_in_flight` | gauge | Начатые, ещё не завершённые attempts/streams; освобождается на всех terminal paths |
+| `ozon_finam_client_rpc_errors_total` | counter | Один неуспешный terminal outcome; те же `code`, `reason`; не дополнительный retry |
+| `ozon_finam_client_stream_first_message_duration_seconds` | histogram | От открытия stream attempt до первого сообщения, только если сообщение получено |
+| `ozon_finam_client_stream_messages_total` | counter | Полученные сообщения до application dedup; label `direction` из фиксированного набора |
+
+Общие labels: `method` из конечного allowlist gRPC methods и `rpc_type` (`unary`, `stream`).
+`code` — конечный набор gRPC status codes; `reason` — `success`, `remote_error`, `deadline`,
+`caller_cancel`, `shutdown`, `eof`, `transport_error`, `unknown`. Нормальный EOF — успешное
+завершение RPC, но не доказательство здорового бесконечного stream; reconnect решает recovery owner.
+Expected shutdown/caller cancellation выделяются из remote failures в панелях/error rate.
+Ошибка открытия stream завершает attempt один раз; успешное открытие не завершает lifetime.
+Первое сообщение не равно завершению handshake; Recv latency не выдаётся за unary RPC latency.
+Обёртка Send/Recv/Close/context cancellation арбитрирует один terminal observation, без двойного
+error counter и без утечек in-flight; instrumentation не добавляет retries и не удерживает locks в I/O.
+Labels НЕ содержат account, robot, symbol, generation, request ID, URL, error text или секреты.
+Histogram имеет не более 12 buckets; unary и stream lifetime используют подходящие раздельные границы.
+Отклонение до отправки (например, rpc_budget) не увеличивает started/errors broker RPC.
+
+### REQ-OBS-010 — Метрики catch-up budget и эксплуатационное описание
+
+Для account catch-up публикуются `ozon_finam_catchup_passes_total{outcome,reason}`,
+`ozon_finam_catchup_pass_duration_seconds{outcome}` и `ozon_finam_catchup_pass_rpc_attempts{outcome}`.
+Outcome: `success`, `incomplete`, `error`, `cancelled`; reason — ограниченный перечислимый набор,
+включая `rpc_budget`, `deadline`, `source_incomplete`, `source_error`, `stale_generation`, `shutdown`,
+`none`, `unknown`. Joined callers не создают дополнительные observations прохода.
+Histograms — не более 12 buckets; account/pass/generation IDs не labels.
+Документация метрик и dashboard ОБЯЗАНЫ показывать RPC rate, error rate по code/reason,
+unary p50/p95/p99, streams in-flight/terminal outcomes и catch-up budget exhaustion.
+Stream lifetime не смешивается с unary latency. Панели различают отсутствие данных и нулевые ошибки.
+Связи: REQ-REC-014, REQ-OBS-008, AC-OBS-010/011, CON-OBS-006.
+
+### REQ-OBS-011 — Диагностика managed streams
+
+Метрики ОБЯЗАНЫ различать broker ingress, application delivery, processing и readiness. Типы потоков:
+`price`, `order`, `trade`, `account`. RPC lifecycle/error/timing из REQ-OBS-009 используется повторно;
+новые business-stream counters не объявляются дополнительными RPC attempts.
+Все имена ниже имеют префикс `ozon_finam_stream_`. Общие labels: bounded configured `account`, затем
+`kind`; для process-shared price scope фиксированное `account="shared"`, кадр ingress считается один раз,
+а не на каждого подписчика. Per-consumer наблюдения имеют bounded configured consumer slot, не run ID.
+Symbol/handle/generation/pass/incident ID в новых labels запрещены; точная identity остаётся в redacted logs.
+
+| Суффикс метрики | Тип | Значение и место обновления |
+|---|---|---|
+| `active_handles` | gauge | Фактически открытые handles, включая draining старого поколения; active не означает ready |
+| `subscriptions{state}` | gauge | Количество логических подписок в mutually exclusive `opening`, `recovering`, `ready`, `degraded`, `closed`; сумма сохраняет учёт каждой подписки |
+| `received_total` | counter | Все data frames на raw Recv до валидации, dedup и application queue, включая late/invalid |
+| `processed_total{outcome}` | counter | Один terminal processing outcome: `applied`, `deduped`, `raw_only`, `rejected`, `error`; queue overflow отдельно |
+| `rejected_total{reason}` | counter | Подмножество received, отклонённое с конечной причиной `stale_generation`, `invalid_payload`, `account_mismatch`, `overflow`, `shutdown`; не двойной processed outcome |
+| `queue_messages{stage}` | gauge | Суммарная depth стадии `dispatch`, `quarantine`, `raw_intake`; не число RPC |
+| `queue_capacity_messages{stage}` | gauge | Суммарная текущая capacity тех же queues для интерпретации saturation |
+| `queue_oldest_age_seconds{stage}` | gauge | Максимальный возраст ожидающего кадра среди queues scope; 0 только для пустых очередей |
+| `queue_wait_seconds{stage}` | histogram | От enqueue до dequeue, отдельно от handler time |
+| `processing_duration_seconds{outcome}` | histogram | От начала handler до его ack/error, включая нужный persist; raw success отдельно от business apply |
+| `queue_overflows_total{stage,action}` | counter | Overflow с фиксированной принятой action `reject`, `replace`, `degrade`; метрика не разрешает новую drop policy |
+| `recovery_attempts_total{reason}` | counter | Реальные попытки managed recovery; coalesced запросы не новые попытки |
+| `recoveries_total{outcome,reason}` | counter | Завершение incident `success`, `exhausted`, `cancelled`; причина ограниченного набора |
+| `recovery_duration_seconds{outcome}` | histogram | От начала incident до readiness текущего поколения либо terminal failure, не только Subscribe success |
+
+Для cohort с несколькими handles метрики `receive_age_seconds_max` и `process_age_seconds_max`
+показывают максимальный возраст соответственно последнего валидного текущего frame и успешного ack
+по подпискам, для которых эти evidence уже есть. Счётчики-gauges `awaiting_first_frame` и
+`awaiting_first_ack` явно показывают подписки без evidence; отсутствие sample не равно возрасту 0.
+Один активный symbol не скрывает молчащий другой: нельзя использовать общий last=max(timestamp).
+Отдельный `awaiting_first_age_seconds_max{stage}` показывает максимальное время ожидания первого
+frame/ack. Для per-consumer diagnostics действуют те же правила агрегации; прошлое поколение не
+обновляет текущие age gauges. Raw received_total при этом фиксирует физическое получение late frame.
+Смена поколения сбрасывает evidence в awaiting, а не в ложное fresh. Empty scope удаляется;
+reconnect не сбрасывает накопленные counters процесса и не создаёт generation-labelled series.
+Histogram buckets <=12; queue/processing секунды и счётчики сообщений документируются раздельно.
+
+### REQ-OBS-012 — Account freshness, dedup и диагностические панели
+
+Account успешный dedup текущего поколения обновляет process age так же, как applied frame;
+ошибка persist, старый frame и raw-only Trade не обновляют Account freshness. Для Account доступны
+`ozon_finam_account_freshness_age_seconds` (только при наличии ack текущего поколения),
+`ozon_finam_account_freshness_max_age_seconds` (=86400),
+`ozon_finam_account_freshness_valid` (0/1) и `ozon_finam_account_awaiting_ack` (0/1), labels только account.
+Age вычисляется от ReceivedAt успешно обработанного frame; задержка обработки не делает старый frame
+свежим. Persisted event/snapshot timestamp не заменяет этот источник.
+Панели показывают ingress rate vs processing rate, dedup/raw-only/reject/error rates, queue saturation,
+oldest age, processing p95/p99, current-evidence age/awaiting, recovery duration/outcomes и active handles.
+Доля dedup вычисляется относительно applied+deduped, zero denominator отображается как нет данных.
+При error/stale raw-only counter не интерпретируется как successful business recovery.
+
+Диагностика обязана различать:
+- Нет received и растёт receive age: отсутствие доставки; для тихих Order/Trade/Account это ещё не
+  доказательство transport failure. Самостоятельный alert «нет Trade» запрещён без принятой policy.
+- Received растёт, queue/oldest age растут, ack не движется: downstream stall/backpressure.
+- Dedup растёт и Account age мал: поток доставляет frames, редкие записи БД нормальны.
+- Late/stale callbacks растут после reconnect: транспортный шум/fencing, не свежесть нового поколения.
+- Subscribe успешен, awaiting ack/recovery остаётся: recovery не завершён.
+
+Existing price session-aware stale rules сохраняются; raw silence вне торговой сессии не объявляется
+аварией автоматически. Account invalid/age>=24ч отображается отдельно от transport loss. Thresholds
+новых warning alerts, кроме принятых policy, не выдумываются: dashboards и diagnostic queries входят
+в поставку, новые автоматические reconnect/gate действия из метрик не создаются.
+Связи: REQ-OBS-005/008/009, REQ-COMP-013, AC-OBS-012/013, CON-OBS-007.
+
+### REQ-REC-015 — Доступная выдача и перекрёстная сверка
+
+GetOrders ОБЯЗАН читать всю доступную выдачу без дат; AccountsService.Trades — всю доступную
+выдачу за последние семь суток от фактического старта pass, с merge локальных durable facts.
+Для Trades end=время старта фактического source pass в UTC, start=end−168 часов. Retry сохраняет
+границы pass; следующий pass пересчитывает обе. Это скользящие семь суток, не начало недели
+и не время construction процесса. Прежний выбор без lookback уточнён пользователем 2026-10-12. Успех не требует полного календарного архива: правила r13 ниже.
+Исчезновение resolved старого объекта не ошибка; отсутствие pending объекта не terminal proof.
+Domain-проверка отсутствующих local orders и targeted resolver принадлежат T-51; T-41 потребляет
+существующий verdict T-50/T-53 без обещания исправить domain predicate. Net-сверка остаётся T-73.
+Рабочий explicit interval + limit=1000 подтверждён E41-API-20261012-01. Проверка nil interval/limit=0
+не обязательна для этого варианта. Если реализация выбирает иной режим, его семантика подтверждается
+до wiring; protobuf defaults сами по себе не доказывают «всю историю». Бюджет REQ-REC-014 сохраняется.
+
+## История r12 — заменена уточнением r13 и REQ-REC-015; не текущая норма
+
+Исправлено избыточное расширение T-41: raw intake/store/attribution, timeout DB-записей и Finish
+при shutdown принадлежат T-53 (constraints, распределение владельцев и уточнения CON-002/006/011).
+Отдельную raw-only очередь и её capacity/DB timeout/drain T-41 не проектирует и не требует как
+самостоятельное открытое решение. T-41 передаёт исходный envelope/pass token в T-53, сохраняет
+bounded transport handoff/shutdown и не запускает business apply старого поколения. Если интеграция
+выявит недостающий API T-53, фиксируется конкретный контрактный gap у владельца, не второй intake.
+
+Пользователь выбрал всю доступную брокерскую историю GetTrades, без искусственного lookback.
+На каждом реальном pass upper bound фиксируется на старте; начало — самая ранняя доступная по
+контракту брокера история. Поддерживаемое представление запроса «вся история» проверяется по API,
+произвольная дата начала не подставляется. Повторное чтение дедуплицируется T-53; retry сохраняет bounds.
+30с/15 RPC остаются жёстким общим бюджетом. Если API ограничивает выдачу/retention или все страницы
+не получены в бюджете, coverage неполно: incomplete/degraded, не success на последней усечённой странице.
+Доступная история не означает историю за пределами retention брокера. Durable cursor/progress,
+продолжение между проходами/после restart и полноценное доказательство pagination boundary — T-82.
+T-41 не обязана доставить полный механизм T-82: поставляет полный доступный запрос и честную оценку
+его ограничений. Риск выбора: повторные большие чтения могут постоянно исчерпывать бюджет и держать
+recovery incomplete до T-82; уменьшать глубину молча или открывать gate по недоказанному coverage нельзя.
+
+Открытых числовых решений о raw intake/lookback у T-41 больше нет. Предстоят проверка API GetTrades
+на выразимость полного запроса и усечение, проверка интеграционного контракта T-53 и независимый
+SPEC-03 r12. Реализация/runtime tests этим уточнением не выполнялись.
+
+## r13 — Конкретный Finam API и перекрёстная сверка, 2026-10-12
+
+Основание: vendored FinamWeb tradeapi в основном checkout, accounts_service.pb.go TradesRequest/
+TradesResponse и orders_service.pb.go OrdersRequest/OrdersResponse. GetOrders: account_id → orders;
+дат, limit, cursor и pagination metadata нет. AccountsService.Trades (GetTrades в Ruvad39 wrapper):
+account_id, limit, interval → trades; next_page/cursor/has_more/total нет. Wrapper всегда создаёт Interval;
+структура proto сама не доказывает, что nil Interval/limit=0 означает всю доступную выдачу: точную
+server semantics нужно подтвердить документацией, без предположения о «20 страницах».
+Проверка go doc была недоступна, сигнатуры прочитаны из vendor основного checkout; live API не вызывался.
+
+Принято уточнение пользователя: Finam в неопределённый момент убирает старые объекты, включая
+вчерашние заявки. Catch-up читает всю доступную выдачу и перекрёстно проверяет с durable локальными
+фактами; не требует восстановления календарного архива и не связывает success с датой retention.
+Старые нормативные формулировки r12 о доказательстве полного временного coverage заменены этим правилом.
+
+Перекрёстная сверка:
+1. GetOrders account snapshot + AccountsService.Trades доступная выдача читаются в бюджете 30с/15 RPC;
+   базовый проход — два source RPC без retries. Конкретные дополнительные запросы расходуют тот же бюджет;
+   не вводить выдуманную пагинацию. Dates технического запроса, если API требует их, не evidence completeness.
+2. Merge с локальными persisted orders/fills/raw facts по account и broker identity. Присутствующий
+   broker object обновляет evidence по существующим монотонным правилам; dedup T-53 сохраняется.
+3. Исчезновение локально terminal/resolved order или уже сохранённой сделки из API не удаляет их,
+   не отменяет исполнения, не означает ошибку catch-up и не создаёт вечный degraded только из-за retention.
+4. Для pending/active/ambiguous local order отсутствие в GetOrders не доказывает cancel/reject/fill.
+   Сопоставить имеющиеся order/trade evidence; при необходимости доступен точечный GetOrder(account,id),
+   но даже NotFound сам по себе не terminal proof. Не разрешать новые placement/retry по одному отсутствию.
+5. Известный executed quantity сопоставляется с суммой сохранённых уникальных fills; unresolved missing
+   fills/противоречивые evidence/неразрешённый attribution дают конкретный incomplete по контракту T-50/T-53.
+   Совпадение known fills не доказывает отсутствие неизвестных external trades; raw evidence остаётся T-53.
+6. Success означает успешную обработку доступной выдачи и выполнение существующих критериев сверки
+   релевантного локального состояния. Это НЕ полнота всей когда-либо существовавшей истории брокера.
+   Budget/read/apply errors остаются error/incomplete. Ровно limit строк — сигнал возможного ограничения,
+   а не доказательство утраты истории; отсутствие cursor не выдумывает следующую страницу.
+7. Account snapshot используется только в пределах существующего Account evidence/ack контракта;
+   общая broker/local net reconciliation и external exposure policy остаются T-73, не переносятся в T-41.
+
+Известный риск сохраняется: сделка, не сохранённая локально и уже удалённая из доступной broker выдачи,
+не восстанавливается ни датой начала, ни cursor. T-82 также не может гарантировать её возврат; source
+progress — история наблюдений, не доказательство полноты изменчивого брокерского архива.
+T-41 сохраняет границу T-50/T-53; отдельный новый resolver или net engine не вводится.
+
+## r16 — Перенос отсутствующих local orders в T-51
+
+2026-10-12 пользователь перенёс domain-проверку отсутствующих в GetOrders локальных заявок в
+[T-51, уточнение R2/R3](../backlog/t-51.%20reconciliation-protections/proposal.md).
+T-51 сохраняет P1 и существующий порядок. Новое блокирующее ребро T-51 → T-41 не вводится.
+В T-41 остаются вызов текущего source contract и корректное потребление его результатов с fencing.
+T-41 не реализует targeted GetOrder/resolver и не обещает устранение существующего domain gap.
+Прежние предложения r13…r15 о реализации этой проверки внутри T-41 заменены данным переносом.

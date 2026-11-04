@@ -1,10 +1,21 @@
 # Архитектурные ограничения: Восстановление потоков и транспорта Finam (T-41)
 
 Статус: DELTA ДОБАВЛЕНА; ТРЕБУЕТ НЕЗАВИСИМОГО SPEC-03
-Ревизия: 4
-Основано на requirements revision: 4
-Основано на acceptance criteria revision: 4
-Изменения ревизии: CON-OWN-006 закрепляет generation publisher, handle binding и порядок вызова T-50; предыдущие ограничения сохранены.
+Ревизия: 16
+Основано на requirements revision: 16
+Основано на acceptance criteria revision: 16
+Изменения r16: domain predicate отсутствующих local orders перенесён в T-51; T-41 потребляет текущий source outcome.
+История r15: принято окно Trades семь суток от фактического старта pass; актуализирован поставленный raw-only API T-53.
+История r14: устранены противоречия r12/r13 по retention; проверенный explicit Trades request включён как evidence, подготовлен независимый handoff.
+История r13: доступная выдача Finam и перекрёстная сверка вместо требования полной истории по датам.
+История r12: raw intake остаётся T-53; принята вся доступная история GetTrades в бюджете 30с/15 RPC.
+История r11: метрики stream ingress/processing/backpressure/recovery и Account dedup freshness.
+История r10: приняты periodic 30м ±60с, бюджет 30с/15 RPC; добавлена наблюдаемость кастомного клиента.
+История r9: пользователь установил Account max_age = 24 часа; успешно обработанные дубликаты обновляют freshness.
+История r8: принят DEC-41-013; raw-only late intake отделён от business apply, добавлены проверяемые границы.
+История r6 (2026-10-11, детальная проработка): уточнены drain до публикации, cutover при неполном catch-up, ack timeout и достаточность recovery evidence; лишние ownership gates сняты без передачи доменных норм. На момент r6 DEC-41-011/012/013 были открыты; актуальный выбор — в r7.
+История r5: уточнены границы activation/apply, доказательство price delivery и сохранение контрактов T-53/T-62; открытые решения не приняты автоматически. Независимый SPEC-03 по дельте не выполнен.
+История r4: CON-OWN-006 закрепляет generation publisher, handle binding и порядок вызова T-50; предыдущие ограничения сохранены.
 
 ## 1. Базис и применимые skills
 
@@ -20,7 +31,7 @@
 | `.claude/skills/domain/robot-metrics.md` | Prometheus naming/cardinality/lifecycle | Добавляются bounded recovery/freshness/generation series и явные production writers. |
 | `.claude/skills/domain/trading-executor.md` | Execution pipeline и result propagation | `ExecutionRequest` получает явный intent; placement attempt содержит один mutating RPC. |
 | `.claude/skills/domain/trading-position.md` | PositionBook и persisted held states | Account-scoped inventory T-41 потребляет завершённый T-63 store contract и не выводит ownership из process-global account. |
-| `spec/backlog/t-63. account-identity-scoping/constraints.md` revision 10 («ГОТОВО К ВЕРИФИКАЦИИ») | Нормативный account identity/schema/store contract prerequisite | T-41 не переносит migration/backfill/store ownership; dependency order закреплён REQ-COMP-010/AC-COMP-010. PASS реализации T-63 не заявлен. |
+| `spec/backlog/t-63. account-identity-scoping/constraints.md` revision 10 («ГОТОВО К ВЕРИФИКАЦИИ») | Нормативный account identity/schema/store contract prerequisite | T-41 не переносит migration/backfill/store ownership; dependency order закреплён REQ-COMP-010/AC-COMP-010. T-63 COMPLETE по final-verification r5; потребляемое API уже в HEAD b6cecce. Этот review не повторяет runtime validations. |
 | `spec/contracts/account-reconciliation/r01.md` (RECON-REQ-005/006, RECON-AC-005/006) | Действующий candidate: generation lock/apply ack/Fresh и catch-up singleflight/budget | T-41 потребляет их ссылками (REQ-CONC-005, REQ-DATA-005, REQ-REC-005); task-local дельты перечислены в requirements. |
 | `spec/contracts/broker-transport/r01.md` (TRANSPORT-REQ-001) | Действующий candidate: generic unary auth retry `RetryUnauthenticated` | Дельта T-41 запрещает generic retry для mutating RPC; будущая ревизия контракта обязана это зафиксировать — SPEC-03 pending (requirements, раздел 12). |
 | `spec/contracts/order-management/r01.md` (ORDERS-REQ-001/L-001) | Действующий candidate: `PlaceRetry` как поведение-дефект | Дельта T-41 удаляет `PlaceRetry` из live-path; будущая ревизия контракта обязана это зафиксировать — SPEC-03 pending (requirements, раздел 12). |
@@ -326,8 +337,21 @@ replacement — один serialized owner; ожидания прерываютс
 
 ### CON-CONC-003 — Fencing и activation ordering
 
-ОБЯЗАН: make-before-break сначала создать/quarantine новое generation, выполнить required ack/catch-up,
-атомарно активировать и только затем отменить/drain старое; timer/callback сверяет generation.
+ОБЯЗАН: различать publication/fencing, допуск dispatch и re-arm readiness. Сначала создать/quarantine
+N+1, закрыть open admission, fence N на source effect boundary и опубликовать актуальную identity;
+после Order/Trade catch-up разрешить merge/dispatch N+1 при закрытом open-gate. Только затем отдельный
+live Account apply ack позволяет снять соответствующий reason. Нельзя ждать этого ack до допуска
+кадра в reducer. Cancel/drain N не подменяет fencing и имеет свой bound; timer/callback сверяет identity.
+Old Order/Trade source сериализуется с cutover на границе business effects: post-check coordinator
+сам по себе недостаточен (RECON-REQ-006). Отзыв новых apply и ожидание уже допущенных apply — разные
+действия. Полный effect scope включает SQL commit, in-memory apply, metrics и gate updates владельца,
+а не только вход в метод. При неизвестном исходе/timeout drain current N+1 не публикуется как успешно
+активированный; degraded сохраняется. Не держать общий manager/map mutex во время ожидания или I/O;
+граница account-local, сетевое чтение не выполняется внутри DB transaction.
+
+Если catch-up incomplete/error, quarantine и gate не снимаются по истечению времени. У операции конечный
+budget, при исчерпании — terminal/degraded outcome. Новый режим «dispatch до complete для исцеления
+catch-up» не включён: он потребовал бы отдельно согласованного source-ordering контракта.
 НЕ ДОЛЖЕН: старый timer/outcome/lease воздействовать после cutover.
 Причина: ровно один active business source.
 Связи: `REQ-INV-008`, `REQ-CONC-004`, `REQ-CONC-006`, `AC-CONC-006`, `AC-CONC-009`.
@@ -486,7 +510,7 @@ gap-fill имеет deadline/page/horizon/quarantine bounds.
 
 ОБЯЗАН: owner обновлять one-hot `healthy|degraded|recovering|exhausted`, attempts и current generations;
 обнулять previous state и удалять series при owner removal.
-НЕ ДОЛЖЕН: labels содержать incident/request/order/run ID или error text; `account` первый dynamic label.
+НЕ ДОЛЖЕН: labels содержать incident/request/order/run ID или error text; `account` первый dynamic label в account-scoped метриках; process-level исключение — REQ-OBS-008.
 Причина: bounded cardinality и корректный lifecycle.
 Связи: `REQ-OBS-003`, `REQ-OBS-004`, `REQ-OBS-008`.
 
@@ -764,7 +788,7 @@ concurrency tests задают interleaving, `-race` только дополня
 
 ## 19. Трассировка REQ/AC → constraints
 
-Полная per-REQ связь `REQ → AC` наследуется из раздела 2 `acceptance_criteria.md` revision 4; ниже каждая
+Полная per-REQ связь `REQ → AC` наследуется из раздела 2 `acceptance_criteria.md` revision 6; ниже каждая
 нормативная группа дополнительно привязана к task-specific архитектурному контракту. Account-scoped inventory
 покрыт явным prerequisite contract T-63. Новая runtime-generation delta отдельно ожидает SPEC-03.
 
@@ -829,8 +853,8 @@ concurrency tests задают interleaving, `-race` только дополня
 | Raw client elimination | Проверены DI, price, Order/Trade/Account, placement, refresh call sites | Реализуемо через manager facades | Широкая, но конечная migration surface |
 | Retry ownership | Прослежен placement и stream/auth paths | `RetryUnauthenticated`/`PlaceRetry` обязаны быть удалены | Нет blocker |
 | Session boundary | Проверен cached bool в supervisor | Общий interval checker устраняет inclusive end/stale cache | Нет blocker |
-| Account-scoped persisted inventory | Проверены schema, `store.FinamPosition`, `PositionStore`, T-63 constraints r10 и DEC-009 | Исходный baseline недостаточен; в рабочем дереве T-63 частично реализован (`GetHeldPositionsByAccount` по `account_id`), PASS не заявлен; принят обязательный predecessor T-63 без переноса store scope | CON-COMP-005; blocker закрыт |
-| T-50 catch-up | Сверены требования T-41 и соседний ownership | T-41 зависит от раннего coordinator contract, но не реализует merge | Планировочная dependency |
+| Account-scoped persisted inventory | Проверены schema, `store.FinamPosition`, `PositionStore`, T-63 constraints r10 и DEC-009 | Prerequisite T-63 включён в HEAD b6cecce; final-verification r5 — ГОТОВО К ПРИЁМКЕ; новая интеграция consumer T-41 ещё не проверена | CON-COMP-005; blocker закрыт |
+| T-50 catch-up | Сверены требования T-41 и соседний ownership | T-50 COMPLETE; повторно используется coordinator, effect fencing/production publisher — дельта T-41 | Не ждать повторной реализации T-50 |
 | T-69 full reconnect | Сверены D2/config/placement boundary | Реализация допустима, production enablement запрещён | Residual degraded risk принят |
 | T-48 close deadline | Сверен deferred scope | Не является частью T-41 | Отдельный alert/reason namespace |
 
@@ -852,16 +876,14 @@ concurrency tests задают interleaving, `-race` только дополня
 
 ## 22. Открытые вопросы и блокеры
 
-- Владелец session checker (ADR-006, interval-based checker) не назначен картой доменов: кандидаты —
-  `reference-data` (торговый календарь/расписание) и `robot-lifecycle` (supervisor health). Решение
-  требуется до/в SPEC-03; до него `internal/trading_robot/session` остаётся task-local обязанностью T-41.
-- Владелец пакета TradingGate (ADR-005, композитный gate) не определён картой доменов: admission-часть
-  частично пересекается с `risk-admission`; reason keys transport/catch-up/price/account распределены
-  по владельцам корректно (REQ-FUNC-016, CON-OWN-004). Решение о владельце пакета требуется до/в SPEC-03.
+- ADR-005/006: дополнительного approval о владельце helper package не требуется. Выбранные пакеты
+  и task-local owner T-41 сохраняются; нормы соседних доменов и их reason keys не перераспределяются.
+  Будущая передача постоянной нормы не блокирует текущую постановку. Realtime schedule не покрыт
+  reference-data/r01 — учитывать task-local fallback вместо вымышленного доменного владельца.
 - Дельта к действующим кандидатам доменных контрактов broker-transport (TRANSPORT-REQ-001) и
   order-management (ORDERS-REQ-001/L-001) ожидает независимого SPEC-03; до публикации их будущих ревизий
   кандидаты остаются действующими по переходному правилу (requirements, раздел 12).
-- Открытых blocker нет.
+- Постановка пока не готова к планированию: независимый SPEC-03 r14; конкретные API/handoff риски перечислены в spec-review-handoff.md — см. [review](proposal_review.md#review-20261011). Прежний BLOCKER-001 не переоткрывается.
 
 ### BLOCKER-001 — RESOLVED: account-scoped persisted inventory пересекается с T-63
 
@@ -873,5 +895,157 @@ concurrency tests задают interleaving, `-race` только дополня
   (`AC-HAPPY-008`, `AC-COMP-010`), `ADR-009`, `CON-COMP-005`.
 - Остаточный delivery risk: inventory-dependent tasks и финальная приёмка T-41 ждут prerequisite evidence
   T-63; transport/fork scope может выполняться независимо.
-- Обновление evidence 2026-10-10: пререквизит T-63 частично реализован в рабочем дереве (EVD-015
-  requirements); consumed revision — constraints r10 «ГОТОВО К ВЕРИФИКАЦИИ»; PASS реализации T-63 не заявлен.
+- Срез 2026-10-10 был устаревшим: на HEAD b6cecce T-63 уже включена и имеет final-verification r5.
+  Prerequisite не создаётся заново; сохраняются account-scoped consumer tests T-41 и запрет competing migration.
+
+## 23. Уточнение межзадачных границ r5
+
+`REQ-COMP-011/012` и `AC-COMP-011/012`: T-53 сохраняет raw intake/provenance/attribution,
+T-62 — instrument semantics/metadata provider, T-41 — managed transport и lifecycle.
+T-53 source-pass ID не становится RECON identity. Hooks start/end должны быть handle-bound;
+текущий account-keyed keeper WIP не доказывает совместимость с make-before-break.
+T-41 не реализует raw ledger, resolver, instrument catalog или valuation вместо этих владельцев.
+T-53/T-62 — контрактные связи; совместная приёмка изменяемой границы обязательна при интеграции.
+
+Price ack (`AC-HAPPY-002/003`): per-consumer delivery/processed watermark не выводится из void
+`Engine.SendPrice`; отказ и успешное принятие должны различаться. Точный private API выбирается при
+реализации, но queue enqueue/strategy completion не смешиваются. Речь о delivery/history, не о новом
+протоколе durable exactly-once торговых решений.
+
+ADR-005/006 уточнены как task-local решения реализации T-41, без нового этапа/approval о helper
+package. Постоянные нормы не переданы автоматически reference-data или risk-admission; их публикация
+следует методике контрактов. Это снятие искусственного blocker, не принятие новой domain policy.
+
+## Решения пользователя 2026-10-11 — r7
+
+**DEC-41-011 ПРИНЯТО:** полноценное durable history recovery выделено в
+[T-82](../backlog/t-82.%20durable-trade-history-recovery/proposal.md); T-41 ограничена минимальным
+runtime recovery ниже. T-82 не является условием завершения T-41.
+**DEC-41-012 ПРИНЯТО простое решение:** единый account recovery epoch и пересоздание всех трёх
+Order/Trade/Account handles при account recovery; новый Account apply ack обязателен.
+Приняты решения постановки, не реализация и не runtime PASS. DEC-41-013 ПРИНЯТО пользователем
+2026-10-11: рекомендованный raw-only intake позднего Trade с исходным provenance; последующий
+актуальный resolver получает новый apply permit. Нормативная редакция — r16.
+
+### CON-REC-012 — Владельцы и принятый компромисс
+
+Один account epoch используется всеми тремя account handles и RECON identity; независимые
+per-handle recovery generations не являются выбранной моделью. Сохраняются immutable provenance,
+effect barrier и bounded orchestration. Принятый компромисс: дополнительные Subscribe/catch-up,
+расход quota и сброс freshness здорового Account; тихий новый Account продлевает блокировку open.
+T-82 владеет durable source progress, T-53 — raw ledger, T-73 — net watermark, T-79 — robot apply.
+T-41 не создаёт дубли этих механизмов и не зависит от исполнения T-36 ради age predicate.
+
+### CON-DATA-006 — Разделение raw intake и business apply
+
+DEC-41-013 — узкое исключение из запрета эффектов старого поколения: допускаются только immutable
+raw insert/dedup и provenance/diagnostic outcome T-53. REQ-INV-002 и CON-DATA-001 продолжают запрещать
+старые business effects и RPC. Transport callback не вызывает business handler через общий raw API;
+pass token передаётся явно, CurrentOrBegin/FinishCurrent не подменяют provenance старого callback.
+Пределы raw intake/DB timeout/Finish задаются владельцем T-53; T-41 сохраняет bounded handoff
+и transport shutdown без отдельной raw очереди. Отдельный raw ledger,
+бесконечный drain и перенос обязанностей T-79/T-82 в T-41 запрещены.
+Связи: REQ-COMP-011/013, AC-COMP-013, REQ-REC-010.
+
+Account max_age = 24 часа по решению пользователя; это длительность от ReceivedAt последнего
+успешно обработанного текущего кадра, включая dedup. Persisted event/snapshot не является TTL clock.
+
+### CON-OBS-006 — Единая instrumentation boundary
+
+Один owner в кастомном клиенте владеет attempt metrics; exporter использует существующий registry
+без повторной регистрации collectors на reconnect. Broker RPC budget и started counter наблюдают
+одну фактическую dispatch boundary, включая retries. Метрики сами не меняют retry/admission policy.
+Unary timing заканчивается на return; stream lifetime — один раз на terminal/cancellation, не на
+возврате Subscribe. Нельзя получать статистику RPC из business-event persistence после dedup.
+Схемы новых метрик имеют префикс ozon_, ограниченные labels и <=12 histogram buckets;
+существующие metric names/labels не ломаются. Норма пока task-local T-41; автоматической передачи
+постоянных обязанностей broker-transport/observability не происходит.
+Связи: REQ-REC-014, REQ-OBS-009/010, AC-REC-014, AC-OBS-010/011.
+
+### CON-OBS-007 — Владельцы stream наблюдений
+
+Recv boundary владеет raw received, reducer/handler — processing outcome/ack, bounded queue —
+depth/oldest/wait/overflow, recovery owner — attempts/readiness duration. Нельзя собирать эти фазы из
+числа persisted events: dedup не пишет БД. Account freshness exporter читает подтверждённый reducer
+snapshot, а не pre-persist gauges. Processing errors и reject reasons имеют конечный классификатор.
+Raw metrics и current-generation freshness — разные observers; stale callback не освежает current.
+Process-shared streams не копируют ingress на каждый account. Агрегаты нескольких handles используют
+max age и awaiting count, не timestamp последнего самого активного handle. Детальная identity — в
+логах; bounded consumer slots и account scopes ограничивают cardinality. Новая instrumentation
+переиспользует collectors при совпадающей семантике и сохраняет совместимость существующих метрик.
+Связи: REQ-OBS-011/012, AC-OBS-012/013, CON-OBS-002/003/006.
+
+## История r12 — заменена уточнением r13 и REQ-REC-015; не текущая норма
+
+Исправлено избыточное расширение T-41: raw intake/store/attribution, timeout DB-записей и Finish
+при shutdown принадлежат T-53 (constraints, распределение владельцев и уточнения CON-002/006/011).
+Отдельную raw-only очередь и её capacity/DB timeout/drain T-41 не проектирует и не требует как
+самостоятельное открытое решение. T-41 передаёт исходный envelope/pass token в T-53, сохраняет
+bounded transport handoff/shutdown и не запускает business apply старого поколения. Если интеграция
+выявит недостающий API T-53, фиксируется конкретный контрактный gap у владельца, не второй intake.
+
+Пользователь выбрал всю доступную брокерскую историю GetTrades, без искусственного lookback.
+На каждом реальном pass upper bound фиксируется на старте; начало — самая ранняя доступная по
+контракту брокера история. Поддерживаемое представление запроса «вся история» проверяется по API,
+произвольная дата начала не подставляется. Повторное чтение дедуплицируется T-53; retry сохраняет bounds.
+30с/15 RPC остаются жёстким общим бюджетом. Если API ограничивает выдачу/retention или все страницы
+не получены в бюджете, coverage неполно: incomplete/degraded, не success на последней усечённой странице.
+Доступная история не означает историю за пределами retention брокера. Durable cursor/progress,
+продолжение между проходами/после restart и полноценное доказательство pagination boundary — T-82.
+T-41 не обязана доставить полный механизм T-82: поставляет полный доступный запрос и честную оценку
+его ограничений. Риск выбора: повторные большие чтения могут постоянно исчерпывать бюджет и держать
+recovery incomplete до T-82; уменьшать глубину молча или открывать gate по недоказанному coverage нельзя.
+
+Открытых числовых решений о raw intake/lookback у T-41 больше нет. Предстоят проверка API GetTrades
+на выразимость полного запроса и усечение, проверка интеграционного контракта T-53 и независимый
+SPEC-03 r12. Реализация/runtime tests этим уточнением не выполнялись.
+
+## r13 — Конкретный Finam API и перекрёстная сверка, 2026-10-12
+
+Основание: vendored FinamWeb tradeapi в основном checkout, accounts_service.pb.go TradesRequest/
+TradesResponse и orders_service.pb.go OrdersRequest/OrdersResponse. GetOrders: account_id → orders;
+дат, limit, cursor и pagination metadata нет. AccountsService.Trades (GetTrades в Ruvad39 wrapper):
+account_id, limit, interval → trades; next_page/cursor/has_more/total нет. Wrapper всегда создаёт Interval;
+структура proto сама не доказывает, что nil Interval/limit=0 означает всю доступную выдачу: точную
+server semantics нужно подтвердить документацией, без предположения о «20 страницах».
+Проверка go doc была недоступна, сигнатуры прочитаны из vendor основного checkout; live API не вызывался.
+
+Принято уточнение пользователя: Finam в неопределённый момент убирает старые объекты, включая
+вчерашние заявки. Catch-up читает всю доступную выдачу и перекрёстно проверяет с durable локальными
+фактами; не требует восстановления календарного архива и не связывает success с датой retention.
+Старые нормативные формулировки r12 о доказательстве полного временного coverage заменены этим правилом.
+
+Перекрёстная сверка:
+1. GetOrders account snapshot + AccountsService.Trades доступная выдача читаются в бюджете 30с/15 RPC;
+   базовый проход — два source RPC без retries. Конкретные дополнительные запросы расходуют тот же бюджет;
+   не вводить выдуманную пагинацию. Dates технического запроса, если API требует их, не evidence completeness.
+2. Merge с локальными persisted orders/fills/raw facts по account и broker identity. Присутствующий
+   broker object обновляет evidence по существующим монотонным правилам; dedup T-53 сохраняется.
+3. Исчезновение локально terminal/resolved order или уже сохранённой сделки из API не удаляет их,
+   не отменяет исполнения, не означает ошибку catch-up и не создаёт вечный degraded только из-за retention.
+4. Для pending/active/ambiguous local order отсутствие в GetOrders не доказывает cancel/reject/fill.
+   Сопоставить имеющиеся order/trade evidence; при необходимости доступен точечный GetOrder(account,id),
+   но даже NotFound сам по себе не terminal proof. Не разрешать новые placement/retry по одному отсутствию.
+5. Известный executed quantity сопоставляется с суммой сохранённых уникальных fills; unresolved missing
+   fills/противоречивые evidence/неразрешённый attribution дают конкретный incomplete по контракту T-50/T-53.
+   Совпадение known fills не доказывает отсутствие неизвестных external trades; raw evidence остаётся T-53.
+6. Success означает успешную обработку доступной выдачи и выполнение существующих критериев сверки
+   релевантного локального состояния. Это НЕ полнота всей когда-либо существовавшей истории брокера.
+   Budget/read/apply errors остаются error/incomplete. Ровно limit строк — сигнал возможного ограничения,
+   а не доказательство утраты истории; отсутствие cursor не выдумывает следующую страницу.
+7. Account snapshot используется только в пределах существующего Account evidence/ack контракта;
+   общая broker/local net reconciliation и external exposure policy остаются T-73, не переносятся в T-41.
+
+Известный риск сохраняется: сделка, не сохранённая локально и уже удалённая из доступной broker выдачи,
+не восстанавливается ни датой начала, ни cursor. T-82 также не может гарантировать её возврат; source
+progress — история наблюдений, не доказательство полноты изменчивого брокерского архива.
+T-41 сохраняет границу T-50/T-53; отдельный новый resolver или net engine не вводится.
+
+## r16 — Перенос отсутствующих local orders в T-51
+
+2026-10-12 пользователь перенёс domain-проверку отсутствующих в GetOrders локальных заявок в
+[T-51, уточнение R2/R3](../backlog/t-51.%20reconciliation-protections/proposal.md).
+T-51 сохраняет P1 и существующий порядок. Новое блокирующее ребро T-51 → T-41 не вводится.
+В T-41 остаются вызов текущего source contract и корректное потребление его результатов с fencing.
+T-41 не реализует targeted GetOrder/resolver и не обещает устранение существующего domain gap.
+Прежние предложения r13…r15 о реализации этой проверки внутри T-41 заменены данным переносом.

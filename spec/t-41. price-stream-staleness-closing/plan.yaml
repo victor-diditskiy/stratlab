@@ -1,0 +1,124 @@
+plan:
+  name: "Восстановление потоков и транспорта Finam"
+  task_id: "t-41"
+  status: "ГОТОВО К РЕАЛИЗАЦИИ"
+  revision: 1
+  based_on: "verification.md#SPEC-002"
+
+  decisions:
+    - "T-50 остаётся единственным владельцем catch-up; T-41 владеет transport generation, scheduler, source pass trigger и корректным потреблением source verdict."
+    - "Для late Trade старого поколения transport path вызывает только существующий raw intake T-53 с исходным SourcePass; ApplyStored/resolver inline не вызывается."
+    - "Recovery использует принятые account epoch, 24-часовой Account freshness, cadence 30 минут ±60 секунд, budget 30 секунд/15 RPC attempts и Trades interval [start pass −168ч, start pass]."
+    - "Проверка отсутствующих local pending orders остаётся у T-51; durable history progress — у T-82; account inventory — у DONE T-63. Ни одна из этих работ не добавляет блокирующее ребро завершения T-41."
+    - "SPEC-002 проверял постановку и статический source path, но не runtime; все будущие runtime validations выполняются в изолированных fake/test окружениях без live broker и production DB."
+
+  validation:
+    VAL-TRANSPORT-LOCAL:
+      level: task
+      ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-004", "AC-HAPPY-005", "AC-STATE-001", "AC-STATE-002", "AC-STATE-003", "AC-STATE-004", "AC-STATE-005", "AC-STATE-007", "AC-STATE-008", "AC-CONC-001", "AC-CONC-002", "AC-CONC-003", "AC-CONC-004", "AC-CONC-006", "AC-CONC-009", "AC-ERR-001", "AC-ERR-004", "AC-ERR-005", "AC-ERR-006", "AC-ERR-007", "AC-ERR-010", "AC-ERR-011", "AC-ERR-012", "AC-ERR-013", "AC-COMP-001", "AC-COMP-002", "AC-COMP-003", "AC-COMP-004", "AC-COMP-005", "AC-COMP-006", "AC-COMP-007", "AC-COMP-012", "AC-CONF-001", "AC-CONF-002", "AC-CONF-003", "AC-CONF-004"]
+      check: "Целевые unit/component проверки transport manager, managed stream и nested module подтверждают однозначные lifecycle/outcome, auth singleflight, generation cutover/fencing, config defaults, selective API surface, upstream provenance и независимую сборку fork. Проверить только заявленные в AC коды и defaults; live RPC не использовать."
+
+    VAL-RECOVERY-LOCAL:
+      level: task
+      ac_coverage: ["AC-REC-001", "AC-REC-002", "AC-REC-005", "AC-REC-006", "AC-REC-007", "AC-REC-008", "AC-REC-009", "AC-REC-010", "AC-ERR-002", "AC-ERR-003", "AC-ERR-008", "AC-ERR-009", "AC-TIME-001", "AC-TIME-002", "AC-TIME-003", "AC-TIME-004", "AC-TIME-005", "AC-CONF-005", "AC-CONF-006"]
+      check: "Fake clock, fake broker и barriers подтверждают local recovery до escalation, session-aware idle, bounded gap-fill/quarantine, backoff/limits, точные границы времени и finite queue behavior; повторные attempts не превышают настроенные пределы."
+
+    VAL-PRICE-DELIVERY:
+      level: task
+      ac_coverage: ["AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-NFR-002", "AC-NFR-004"]
+      check: "Детерминированная проверка на двух consumers и нескольких поколениях доказывает received/delivered separation, per-consumer acknowledgement/watermark, монотонный bounded gap-fill, dedup, quarantine invalid/replayed frames и изоляцию медленного consumer без потери подтверждённой истории."
+
+    VAL-ACCOUNT-RECOVERY:
+      level: task
+      ac_coverage: ["AC-HAPPY-006", "AC-HAPPY-007", "AC-HAPPY-008", "AC-STATE-006", "AC-DATA-001", "AC-DATA-002", "AC-DATA-003", "AC-DATA-004", "AC-DATA-005", "AC-DATA-006", "AC-DATA-007", "AC-EDGE-003", "AC-CONC-005", "AC-CONC-007", "AC-CONC-008", "AC-CONC-010", "AC-REC-003", "AC-REC-004", "AC-REC-011", "AC-REC-012", "AC-REC-013", "AC-REC-014", "AC-REC-015", "AC-SEC-001", "AC-SEC-002", "AC-SEC-003", "AC-SEC-004", "AC-COMP-008", "AC-COMP-009", "AC-COMP-010", "AC-COMP-011", "AC-COMP-013"]
+      requires: ["T-50 DONE typed catch-up contract", "T-63 DONE account-scoped inventory contract", "T-53 raw intake API present at implementation baseline"]
+      check: "Component/integration tests через source fakes, barriers и изолированный test DB подтверждают единый account epoch, immutable SourcePass, fresh Account apply ack, bounded periodic/manual pass, exact interval/budget, корректное потребление success/incomplete/error/stale verdict, account isolation и raw-only поздний Trade. Для AC-COMP-013 отдельно доказать raw/provenance insert и нулевую business/gate/freshness/readiness/broker delta; stale callback не вызывает ApplyStored/resolver. Не выводить completeness из числа строк ответа."
+
+    VAL-OBSERVABILITY:
+      level: task
+      ac_coverage: ["AC-OBS-001", "AC-OBS-002", "AC-OBS-003", "AC-OBS-004", "AC-OBS-005", "AC-OBS-006", "AC-OBS-007", "AC-OBS-008", "AC-OBS-009", "AC-OBS-010", "AC-OBS-011", "AC-OBS-012", "AC-OBS-013", "AC-NFR-005", "AC-NFR-006"]
+      check: "Fake clock/transport и изолированный registry подтверждают exact counter/gauge lifecycle, bounded labels/cardinality, одна terminal запись на outcome, secret redaction, разделение transport ingress и application ack, budget accounting и согласованность METRICS.md/dashboard queries."
+
+    VAL-BOOT-SHUTDOWN:
+      level: task
+      ac_coverage: ["AC-HAPPY-009", "AC-HAPPY-010", "AC-NFR-001", "AC-NFR-003", "AC-NFR-007"]
+      check: "Lifecycle tests с контролируемыми зависимыми ресурсами подтверждают rollback частичного startup, bounded shutdown при blocked Recv/consumer, явный overflow outcome, закрытие goroutines/queues/metric series и отсутствие повторного terminal accounting."
+
+    VAL-SECURITY-DELTA:
+      level: phase
+      requires: ["task-2.1"]
+      ac_coverage: ["AC-SEC-003", "AC-COMP-011", "AC-COMP-013"]
+      check: "На фактической live wiring границе повторно доказать устранение T41-R21: валидный scoped Trade может сохраниться только как raw факт; invalid/foreign identity не атрибутируется; freshness, readiness, gates, orders, positions и financial effects не меняются; fenced callback не вызывает business apply inline."
+
+    VAL-RECOVERY-JOINT:
+      level: phase
+      requires: ["task-2.1"]
+      ac_coverage: ["AC-DATA-003", "AC-DATA-004", "AC-DATA-005", "AC-DATA-006", "AC-REC-011", "AC-REC-013", "AC-REC-015"]
+      check: "Сквозной fake scenario проходит generation publisher → managed streams → T-50 catch-up/source apply → Account ack → readiness/gate. Старый SourcePass и incomplete/error outcomes не закрывают новый incident; неуспешная интеграция не маскируется локальными unit PASS."
+
+    VAL-OBSERVABILITY-JOINT:
+      level: phase
+      requires: ["task-3.1", "task-3.2"]
+      ac_coverage: ["AC-OBS-006", "AC-OBS-012", "AC-OBS-013", "AC-NFR-006"]
+      check: "На combined recovery/shutdown сценариях gauges, current evidence/awaiting-ack и cleanup соответствуют фактическому lifecycle; active handle не скрывает stale соседний handle, terminal series очищаются ровно владельцем."
+
+    VAL-DOCUMENTATION:
+      level: phase
+      ac_coverage: ["AC-DOC-001", "AC-DOC-002", "AC-DOC-003", "AC-DOC-004"]
+      check: "Operator runbook, fork provenance/maintenance и затронутые skills отражают реализованные outcomes/API; пройти штатный skill-builder knowledge update и проверить ссылки/соответствие текущим contracts."
+
+    VAL-FINAL:
+      level: final
+      requires: ["VAL-SECURITY-DELTA", "VAL-RECOVERY-JOINT", "VAL-OBSERVABILITY-JOINT", "VAL-DOCUMENTATION"]
+      check: "В 06 повторно сверить все REQ/AC/CON и SPEC-002 findings с фактическим кодом, caller→adapter→DI→effect paths, границы T-48/T-50/T-51/T-53/T-63/T-69/T-82, ошибки/частичные эффекты/concurrency/shutdown и актуальность каждого evidence. Build/test/race команды запускать только из одобренной реализации; production DB, migrations и live broker не использовать."
+
+  phases:
+    - id: phase-1
+      name: "Transport manager, managed streams и module boundary"
+      tasks:
+        - id: task-1.1
+          name: "Selective transport module, auth manager и lifecycle managed stream"
+          artifact: ["вложенный transport module", "internal/finam/client", "managed stream adapters", "targeted unit/component tests"]
+          depends_on: []
+          skills_to_load: ["core/code-style", "core/testing", "domain/finam-grpc-client"]
+          ac_coverage: ["AC-HAPPY-001", "AC-HAPPY-004", "AC-HAPPY-005", "AC-STATE-001", "AC-STATE-002", "AC-STATE-003", "AC-STATE-004", "AC-STATE-005", "AC-STATE-007", "AC-STATE-008", "AC-CONC-001", "AC-CONC-002", "AC-CONC-003", "AC-CONC-004", "AC-CONC-006", "AC-CONC-009", "AC-ERR-001", "AC-ERR-004", "AC-ERR-005", "AC-ERR-006", "AC-ERR-007", "AC-ERR-010", "AC-ERR-011", "AC-ERR-012", "AC-ERR-013", "AC-COMP-001", "AC-COMP-002", "AC-COMP-003", "AC-COMP-004", "AC-COMP-005", "AC-COMP-006", "AC-COMP-007", "AC-COMP-012", "AC-CONF-001", "AC-CONF-002", "AC-CONF-003", "AC-CONF-004"]
+          validation: ["VAL-TRANSPORT-LOCAL"]
+
+    - id: phase-2
+      name: "Generation fencing, catch-up, account safety и startup/shutdown wiring"
+      tasks:
+        - id: task-2.1
+          name: "Provider recovery, account coordinator integration, raw-only stale handoff и RobotProcess wiring"
+          artifact: ["internal/price/provider", "internal/trading_robot/order_stream", "internal/trading_robot/raw_intake adapter boundary", "internal/trading_robot/account_reconciler integration", "internal/di/robot_process.go", "targeted tests"]
+          depends_on: ["task-1.1"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/price-provider", "domain/finam-grpc-client", "domain/robot-supervisor", "domain/order-management"]
+          ac_coverage: ["AC-HAPPY-006", "AC-HAPPY-007", "AC-HAPPY-008", "AC-HAPPY-009", "AC-HAPPY-010", "AC-STATE-006", "AC-DATA-001", "AC-DATA-002", "AC-DATA-003", "AC-DATA-004", "AC-DATA-005", "AC-DATA-006", "AC-DATA-007", "AC-CONC-005", "AC-CONC-007", "AC-CONC-008", "AC-CONC-010", "AC-REC-003", "AC-REC-004", "AC-REC-011", "AC-REC-012", "AC-REC-013", "AC-REC-014", "AC-REC-015", "AC-SEC-001", "AC-SEC-002", "AC-SEC-003", "AC-SEC-004", "AC-COMP-008", "AC-COMP-009", "AC-COMP-010", "AC-COMP-011", "AC-COMP-013", "AC-NFR-001", "AC-NFR-003", "AC-NFR-007"]
+          requires: ["T-50 DONE typed catch-up contract", "T-63 DONE account-scoped inventory contract", "T-53 raw intake API present at implementation baseline"]
+          validation: ["VAL-ACCOUNT-RECOVERY", "VAL-BOOT-SHUTDOWN"]
+        - id: task-2.2
+          name: "Связный provider-local recovery, price delivery и bounded consumer queues"
+          artifact: ["internal/price/provider recovery/delivery paths", "price consumer queue/watermark tests"]
+          depends_on: ["task-1.1"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/price-provider"]
+          ac_coverage: ["AC-HAPPY-002", "AC-HAPPY-003", "AC-EDGE-001", "AC-EDGE-002", "AC-ERR-002", "AC-ERR-003", "AC-ERR-008", "AC-ERR-009", "AC-REC-001", "AC-REC-002", "AC-REC-005", "AC-REC-006", "AC-REC-007", "AC-REC-008", "AC-REC-009", "AC-REC-010", "AC-TIME-001", "AC-TIME-002", "AC-TIME-003", "AC-TIME-004", "AC-TIME-005", "AC-CONF-005", "AC-CONF-006", "AC-NFR-002", "AC-NFR-004"]
+          validation: ["VAL-RECOVERY-LOCAL", "VAL-PRICE-DELIVERY"]
+
+    - id: phase-3
+      name: "Observability, эксплуатационные документы и полная приёмка"
+      tasks:
+        - id: task-3.1
+          name: "Metrics/logging lifecycle, бюджет и dashboard contract"
+          artifact: ["internal/monitoring", "docs/robot/METRICS.md", "dashboard/query assets"]
+          depends_on: ["task-2.1", "task-2.2"]
+          skills_to_load: ["core/code-style", "core/testing", "domain/robot-metrics", "core/logger"]
+          ac_coverage: ["AC-OBS-001", "AC-OBS-002", "AC-OBS-003", "AC-OBS-004", "AC-OBS-005", "AC-OBS-006", "AC-OBS-007", "AC-OBS-008", "AC-OBS-009", "AC-OBS-010", "AC-OBS-011", "AC-OBS-012", "AC-OBS-013", "AC-NFR-005", "AC-NFR-006"]
+          validation: ["VAL-OBSERVABILITY"]
+        - id: task-3.2
+          name: "Runbook, fork maintenance и domain skills"
+          artifact: ["docs/robot recovery runbook", "fork provenance/maintenance docs", "релевантные .claude/skills и .agents/skills"]
+          depends_on: ["task-2.1", "task-2.2", "task-3.1"]
+          skills_to_load: ["core/code-style", "core/task-analysis", "skill-builder"]
+          ac_coverage: ["AC-DOC-001", "AC-DOC-002", "AC-DOC-003", "AC-DOC-004"]
+      validation: ["VAL-SECURITY-DELTA", "VAL-RECOVERY-JOINT", "VAL-OBSERVABILITY-JOINT", "VAL-DOCUMENTATION"]
+
+  final_validation: ["VAL-FINAL"]

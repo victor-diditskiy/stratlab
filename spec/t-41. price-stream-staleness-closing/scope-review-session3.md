@@ -10,7 +10,7 @@
 Они не переносились в основной checkout. Собственные ошибочные добавки status/backlog отменены
 без изменения импортированного WIP. Этот файл сохраняет историю исправления первоначального отчёта.
 
-Актуальная session3 находится в `/Users/vdiditskiy/.o3-cli/o3_plugin_agent/codex/worktrees/69b7/finam-downloader/spec/t-41. price-stream-staleness-closing`: REQ/AC/CON r16,
+На момент проверки session3 находилась в worktree `69b7`; её REQ/AC/CON r16,
 status с принятыми DEC-41-011/012/013 и независимый SPEC-001 с единственным OPEN T41-R21.
 Main и текущий 7a03 содержат r4. Более новые документы session3 не копировались поверх старых:
 это проверка границ, а не массовая синхронизация или переаттестация всех требований.
@@ -73,10 +73,8 @@ AC-SEC-003: недопустимый envelope/account и допустимый ra
 
 ## Источники и проверки
 
-- [Актуальный status](/Users/vdiditskiy/.o3-cli/o3_plugin_agent/codex/worktrees/69b7/finam-downloader/spec/t-41. price-stream-staleness-closing/status.md), [REQ r16](/Users/vdiditskiy/.o3-cli/o3_plugin_agent/codex/worktrees/69b7/finam-downloader/spec/t-41. price-stream-staleness-closing/requirements.md),
-  [AC r16](/Users/vdiditskiy/.o3-cli/o3_plugin_agent/codex/worktrees/69b7/finam-downloader/spec/t-41. price-stream-staleness-closing/acceptance_criteria.md), [независимый SPEC-001](/Users/vdiditskiy/.o3-cli/o3_plugin_agent/codex/worktrees/69b7/finam-downloader/spec/t-41. price-stream-staleness-closing/verification.md),
-  [handoff](/Users/vdiditskiy/.o3-cli/o3_plugin_agent/codex/worktrees/69b7/finam-downloader/spec/t-41. price-stream-staleness-closing/spec-review-handoff.md).
-- T-51: `/Users/vdiditskiy/.o3-cli/o3_plugin_agent/codex/worktrees/69b7/finam-downloader/spec/t-41. price-stream-staleness-closing/../backlog/t-51. reconciliation-protections/proposal.md`, уточнение R2/R3.
+- [Текущий status](status.md), [текущие требования](requirements.md), [критерии приёмки](acceptance_criteria.md), [независимый SPEC-001](verification.md) и [handoff](spec-review-handoff.md) перенесены в текущий worktree.
+- T-51: [proposal с уточнением R2/R3](../backlog/t-51.%20reconciliation-protections/proposal.md).
 - T-82 proposal, T-50 REQ r7 / CON r6, T-36 proposal R1 и текущий код 7a03 HEAD
   `0c0eec38e71ad09f9cbf9d2f1c614d37baf11a5f` прочитаны статически.
 - Tests/build/race/БД/broker: NOT_RUN. Принадлежность scope подтверждена документами;
