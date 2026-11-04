@@ -13,7 +13,7 @@ import (
 	"time"
 
 	accounts_service "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/accounts"
-	finam "github.com/Ruvad39/go-finam-grpc"
+	finam "github.com/victor-diditskiy/go-finam-grpc"
 	"go.uber.org/zap"
 )
 
@@ -53,10 +53,6 @@ func NewRealAccountStreaming(client *finam.Client, logger *zap.Logger) *RealAcco
 	}
 	return &RealAccountStreaming{
 		client: client, logger: logger,
-		streamFactory: func(ctx context.Context, accountID string) (AccountStreamHandle, <-chan *accounts_service.GetAccountResponse) {
-			rawStream, rawCh := client.NewAccountStreamStreamWithChannel(ctx, accountID)
-			return accountStreamHandleCloser{s: rawStream}, rawCh
-		},
 	}
 }
 
@@ -72,18 +68,38 @@ func (a *RealAccountStreaming) SetGenerationProvider(provider func(string) Gener
 // вендором на транзиентных разрывах (вендор сам переподключается внутри); закрытие исходящего канала —
 // по ctx.Done/Close, граница reconnect остаётся у провайдера (AC-HAPPY.1/AC-ERR.1).
 func (a *RealAccountStreaming) NewAccountStream(ctx context.Context, accountID string) (AccountStreamHandle, <-chan *AccountFrame) {
-	var h AccountStreamHandle
-	var rawCh <-chan *accounts_service.GetAccountResponse
-	if a.streamFactory != nil {
-		h, rawCh = a.streamFactory(ctx, accountID)
-	} else {
-		rawStream, responseCh := a.client.NewAccountStreamStreamWithChannel(ctx, accountID)
-		h, rawCh = accountStreamHandleCloser{s: rawStream}, responseCh
-	}
 	identity := GenerationIdentity{}
 	if a.generation != nil {
 		identity = a.generation(accountID)
 	}
+	if a.streamFactory == nil {
+		attemptIdentity := finam.StreamIdentity{
+			AccountID: accountID, AuthGeneration: identity.AuthGeneration,
+			TransportGeneration: identity.TransportGeneration, SubscriptionGeneration: identity.SubscriptionGeneration,
+		}
+		attempt := a.client.NewAccountAttempt(ctx, accountID, attemptIdentity)
+		stateCh := make(chan *AccountFrame, 100)
+		go func() {
+			defer close(stateCh)
+			for event := range attempt.Events() {
+				state := FromProtoResponse(event.Payload)
+				if state == nil {
+					continue
+				}
+				frame := &AccountFrame{State: state, Identity: identity, ReceivedAt: event.ReceivedAt}
+				select {
+				case stateCh <- frame:
+				case <-ctx.Done():
+					return
+				}
+			}
+		}()
+		return finam.NewManagedStreamHandle(attempt), stateCh
+	}
+
+	var h AccountStreamHandle
+	var rawCh <-chan *accounts_service.GetAccountResponse
+	h, rawCh = a.streamFactory(ctx, accountID)
 
 	stateCh := make(chan *AccountFrame, 100)
 	go func() {

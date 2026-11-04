@@ -5,7 +5,7 @@ go 1.26.2
 require (
 	github.com/FinamWeb/finam-trade-api/go v0.0.0-20260813094515-ac0abddcd07d
 	github.com/Masterminds/squirrel v1.5.4
-	github.com/Ruvad39/go-finam-grpc v0.8.1
+	github.com/victor-diditskiy/go-finam-grpc v0.0.0
 	github.com/charmbracelet/bubbles v1.0.0
 	github.com/charmbracelet/bubbletea v1.3.10
 	github.com/charmbracelet/lipgloss v1.1.0
@@ -31,6 +31,8 @@ require (
 	gopkg.in/natefinch/lumberjack.v2 v2.2.1
 	gopkg.in/yaml.v3 v3.0.1
 )
+
+replace github.com/victor-diditskiy/go-finam-grpc => ./third_party/go-finam-grpc
 
 require (
 	github.com/KyleBanks/depth v1.2.1 // indirect

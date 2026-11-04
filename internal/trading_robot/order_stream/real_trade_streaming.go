@@ -15,17 +15,11 @@ import (
 	"fmt"
 
 	v1 "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1"
-	"github.com/Ruvad39/go-finam-grpc"
+	"github.com/victor-diditskiy/go-finam-grpc"
 	"go.uber.org/zap"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
 )
-
-// tradeStreamHandleCloser — вендорный *finam.TradeStream, приведённый к TradeStreamHandle.
-type tradeStreamHandleCloser struct{ s *finam.TradeStream }
-
-func (h tradeStreamHandleCloser) Start() { h.s.Start() }
-func (h tradeStreamHandleCloser) Close() { h.s.Close() }
 
 // RealTradeStreaming — транспорт TradeStreaming поверх finam.Client (прод-проводка).
 type RealTradeStreaming struct {
@@ -45,34 +39,16 @@ func NewRealTradeStreaming(client *finam.Client, logger *zap.Logger) *RealTradeS
 // Под капотом — вендорный TradeStreamWithCallback с конвертацией AccountTrade → TradeEvent
 // (id сделки, заявки, метка comment, цена float, размер decimal, направление, время).
 func (a *RealTradeStreaming) NewTradeStream(ctx context.Context, accountID string) (TradeStreamHandle, <-chan *events.TradeEvent) {
+	attempt := a.client.NewTradeAttempt(ctx, accountID, finam.StreamIdentity{AccountID: accountID})
 	evCh := make(chan *events.TradeEvent, 100)
-	convertedCh := make(chan *events.TradeEvent, 100)
-
-	stream := a.client.NewTradeStreamWithCallback(ctx, accountID, a.eventCallback(ctx, accountID, evCh))
-	h := tradeStreamHandleCloser{s: stream}
-
-	// Мост callback → исходящий канал: закрываем convertedCh, когда вендорский стрим завершился
-	// (ctx отменён / Close); граница reconnect/попыток остаётся у провайдера.
 	go func() {
-		defer close(convertedCh)
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case ev, ok := <-evCh:
-				if !ok {
-					return
-				}
-				select {
-				case convertedCh <- ev:
-				case <-ctx.Done():
-					return
-				}
-			}
+		defer close(evCh)
+		callback := a.eventCallback(ctx, accountID, evCh)
+		for event := range attempt.Events() {
+			callback(event.Payload)
 		}
 	}()
-
-	return h, convertedCh
+	return finam.NewManagedStreamHandle(attempt), evCh
 }
 
 // ToTradeEvent — экспортируемая конвертация AccountTrade → TradeEvent (t-34, фаза 5). Используется

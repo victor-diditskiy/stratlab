@@ -8,8 +8,8 @@ import (
 	"github.com/golang/mock/gomock"
 	"google.golang.org/genproto/googleapis/type/decimal"
 
-	finam "github.com/Ruvad39/go-finam-grpc"
 	clientmock "github.com/victor-diditskiy/finam-downloader/internal/finam/client/mock"
+	finam "github.com/victor-diditskiy/go-finam-grpc"
 )
 
 func TestLatestCandlesProvider_ForLastDays(t *testing.T) {

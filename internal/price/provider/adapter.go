@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/marketdata"
-	finam "github.com/Ruvad39/go-finam-grpc"
+	finam "github.com/victor-diditskiy/go-finam-grpc"
 	"google.golang.org/genproto/googleapis/type/decimal"
 
 	finamclient "github.com/victor-diditskiy/finam-downloader/internal/finam/client"
@@ -29,15 +29,15 @@ func NewRealClientAdapter(client *finam.Client) *RealClientAdapter {
 
 // NewBarStreamWithChannel — потоковые свечи (конвертирует finam.Bar → store.PriceCandle)
 func (a *RealClientAdapter) NewBarStreamWithChannel(ctx context.Context, symbol string, timeframe marketdata.TimeFrame) (BarStreamer, <-chan *store.PriceCandle) {
-	stream, ch := a.client.NewBarStreamWithChannel(ctx, symbol, timeframe)
+	attempt := a.client.NewBarAttempt(ctx, symbol, timeframe, finam.StreamIdentity{})
 	tf := toStoreTimeframe(timeframe)
 
 	barChan := make(chan *store.PriceCandle, 100)
 
 	go func() {
 		defer close(barChan)
-		for bar := range ch {
-			converted := createCandleFromFinamStreamingBar(symbol, tf, bar)
+		for event := range attempt.Events() {
+			converted := createCandleFromFinamStreamingBar(symbol, tf, event.Payload)
 			select {
 			case barChan <- converted:
 			case <-ctx.Done():
@@ -46,7 +46,7 @@ func (a *RealClientAdapter) NewBarStreamWithChannel(ctx context.Context, symbol 
 		}
 	}()
 	/**/
-	return stream, barChan
+	return finam.NewManagedStreamHandle(attempt), barChan
 }
 
 // GetBars — получение исторических баров (обертка над MarketDataClient.GetBars)

@@ -4,9 +4,9 @@ import (
 	"context"
 	v1 "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1"
 	"github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/orders"
-	"github.com/Ruvad39/go-finam-grpc"
 	"github.com/pkg/errors"
 	"github.com/shopspring/decimal"
+	"github.com/victor-diditskiy/go-finam-grpc"
 	decimalpb "google.golang.org/genproto/googleapis/type/decimal"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/config"
@@ -86,14 +86,9 @@ func (o *orderPlacer) place(ctx context.Context, order *orders.Order) (*orders.O
 	// Ограничиваем время ожидания ответа брокера, чтобы стратегия не зависла навсегда в
 	// ожидании исполнения (AC-ERR): движок не может прервать текущий HandleCandle извне.
 	// Замыкание создаёт свежий контекст с таймаутом для каждой попытки.
-	var orderState *orders.OrderState
-	err := finamclient.RetryUnauthenticated(ctx, o.finamClient, 1, func() error {
-		placeCtx, cancel := context.WithTimeout(ctx, config.OrderPlaceTimeout)
-		defer cancel()
-		var e error
-		orderState, e = o.finamClient.NewOrderServiceClient().PlaceOrder(placeCtx, order)
-		return e
-	})
+	placeCtx, cancel := context.WithTimeout(ctx, config.OrderPlaceTimeout)
+	defer cancel()
+	orderState, err := o.finamClient.NewOrderServiceClient().PlaceOrder(placeCtx, order)
 	if err != nil {
 		return nil, nil, errors.Wrapf(err, "failed to place order %s, side %s, size %s", order.Symbol, order.Side, order.Quantity)
 	}

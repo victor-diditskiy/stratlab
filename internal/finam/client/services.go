@@ -2,7 +2,7 @@
 // потребителями (движок, провайдеры, стратегии), и gomock-моки для них.
 //
 // Реализации (конкретные gRPC-клиенты finam.AssetServiceClient и т.п.) находятся
-// во внешнем пакете github.com/Ruvad39/go-finam-grpc и удовлетворяют этим интерфейсам
+// во внешнем пакете github.com/victor-diditskiy/go-finam-grpc и удовлетворяют этим интерфейсам
 // структурно.
 package client
 

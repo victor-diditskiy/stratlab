@@ -4,8 +4,8 @@ import (
 	"database/sql"
 	"sync"
 
-	finam "github.com/Ruvad39/go-finam-grpc"
 	trading "github.com/victor-diditskiy/finam-downloader/internal/trading_system/factory"
+	finam "github.com/victor-diditskiy/go-finam-grpc"
 
 	"github.com/pkg/errors"
 	"github.com/victor-diditskiy/finam-downloader/internal/account_stream"

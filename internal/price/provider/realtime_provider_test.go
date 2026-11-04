@@ -1489,26 +1489,30 @@ func TestProvider_SharedOwners_BroadcastOnLost(t *testing.T) {
 // spyPriceStreamMetrics — шпион ценовых метрик: фиксирует эмиссии по владельцам (robotID, symbol).
 // Реализует PriceStreamMetrics структурно, чтобы провайдер эмиттил на него во время reconnect/исчерпания.
 type spyPriceStreamMetrics struct {
-	mu         sync.Mutex
-	lost       []string     // "robotID/symbol"
-	reconnect  []string
-	exhausted  []string
+	mu        sync.Mutex
+	lost      []string // "robotID/symbol"
+	reconnect []string
+	exhausted []string
 }
 
 func (s *spyPriceStreamMetrics) StreamLost(robotID, symbol string) {
-	s.mu.Lock(); defer s.mu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.lost = append(s.lost, robotID+"/"+symbol)
 }
 func (s *spyPriceStreamMetrics) StreamReconnected(robotID, symbol string) {
-	s.mu.Lock(); defer s.mu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.reconnect = append(s.reconnect, robotID+"/"+symbol)
 }
 func (s *spyPriceStreamMetrics) StreamReconnectExhausted(robotID, symbol string) {
-	s.mu.Lock(); defer s.mu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.exhausted = append(s.exhausted, robotID+"/"+symbol)
 }
 func (s *spyPriceStreamMetrics) snapshot() (lost, rec, exh []string) {
-	s.mu.Lock(); defer s.mu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return append([]string(nil), s.lost...), append([]string(nil), s.reconnect...), append([]string(nil), s.exhausted...)
 }
 
@@ -1539,7 +1543,9 @@ func TestProviderMetrics_LostReconnected(t *testing.T) {
 		NewBarStreamWithChannel(gomock.Any(), gomock.Any(), gomock.Any()).
 		DoAndReturn(func(ctx context.Context, symbol string, timeframe marketdata.TimeFrame) (BarStreamer, <-chan *store.PriceCandle) {
 			ch := make(chan *store.PriceCandle, 10)
-			mu.Lock(); channels = append(channels, ch); mu.Unlock()
+			mu.Lock()
+			channels = append(channels, ch)
+			mu.Unlock()
 			return barStream, ch
 		}).
 		AnyTimes()
@@ -1553,8 +1559,10 @@ func TestProviderMetrics_LostReconnected(t *testing.T) {
 
 	// Два владельца на ОДИН символ (shared-stream) — должна получить события потери/реконнекта ОБА.
 	// ВАЖНО: у каждого робота СВОЙ ctx (attachOwner дедуплицирует по ctx — как в реальном runner).
-	ctxA, _ := context.WithCancel(context.Background())
-	ctxB, _ := context.WithCancel(context.Background())
+	ctxA, cancelA := context.WithCancel(context.Background())
+	defer cancelA()
+	ctxB, cancelB := context.WithCancel(context.Background())
+	defer cancelB()
 	if err := provider.Run(ctxA, symbol, tf, "robot-A", nil); err != nil {
 		t.Fatalf("run A: %v", err)
 	}
@@ -1564,13 +1572,17 @@ func TestProviderMetrics_LostReconnected(t *testing.T) {
 	defer provider.Stop()
 
 	// Разрыв первого стрима → ожидаем реконнект.
-	mu.Lock(); first := channels[0]; mu.Unlock()
+	mu.Lock()
+	first := channels[0]
+	mu.Unlock()
 	close(first)
 
 	// Дождаться успешного реконнекта (появился новый стрим).
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		mu.Lock(); n := len(channels); mu.Unlock()
+		mu.Lock()
+		n := len(channels)
+		mu.Unlock()
 		if n >= 2 {
 			break
 		}
@@ -1611,7 +1623,9 @@ func TestProviderMetrics_Exhausted(t *testing.T) {
 		NewBarStreamWithChannel(gomock.Any(), gomock.Any(), gomock.Any()).
 		DoAndReturn(func(ctx context.Context, symbol string, timeframe marketdata.TimeFrame) (BarStreamer, <-chan *store.PriceCandle) {
 			ch := make(chan *store.PriceCandle, 10)
-			mu.Lock(); channels = append(channels, ch); mu.Unlock()
+			mu.Lock()
+			channels = append(channels, ch)
+			mu.Unlock()
 			return barStream, ch
 		}).
 		AnyTimes()
@@ -1624,10 +1638,14 @@ func TestProviderMetrics_Exhausted(t *testing.T) {
 	tf := marketdata.TimeFrame_TIME_FRAME_M1
 	var lostCalled int
 	var lostMu sync.Mutex
-	ctxA, _ := context.WithCancel(context.Background())
-	ctxB, _ := context.WithCancel(context.Background())
+	ctxA, cancelA := context.WithCancel(context.Background())
+	defer cancelA()
+	ctxB, cancelB := context.WithCancel(context.Background())
+	defer cancelB()
 	if err := provider.Run(ctxA, symbol, tf, "robot-A", func() {
-		lostMu.Lock(); lostCalled++; lostMu.Unlock()
+		lostMu.Lock()
+		lostCalled++
+		lostMu.Unlock()
 	}); err != nil {
 		t.Fatalf("run A: %v", err)
 	}
@@ -1640,9 +1658,13 @@ func TestProviderMetrics_Exhausted(t *testing.T) {
 	closedIdx := 0
 	deadline := time.Now().Add(3 * time.Second)
 	for provider.IsRunning(symbol) {
-		mu.Lock(); n := len(channels); mu.Unlock()
+		mu.Lock()
+		n := len(channels)
+		mu.Unlock()
 		if n > closedIdx {
-			mu.Lock(); ch := channels[closedIdx]; mu.Unlock()
+			mu.Lock()
+			ch := channels[closedIdx]
+			mu.Unlock()
 			close(ch)
 			closedIdx++
 			continue
@@ -1660,7 +1682,9 @@ func TestProviderMetrics_Exhausted(t *testing.T) {
 			t.Errorf("StreamReconnectExhausted для %s не эмитчен", key)
 		}
 	}
-	lostMu.Lock(); got := lostCalled; lostMu.Unlock()
+	lostMu.Lock()
+	got := lostCalled
+	lostMu.Unlock()
 	if got != 1 {
 		t.Errorf("onLost вызван %d раз, ожидался 1", got)
 	}

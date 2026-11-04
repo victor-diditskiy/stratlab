@@ -11,8 +11,8 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/futures/trends"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/multi_strategy"
 
-	finam "github.com/Ruvad39/go-finam-grpc"
 	_ "github.com/lib/pq"
+	finam "github.com/victor-diditskiy/go-finam-grpc"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/account_stream"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/gluer"
