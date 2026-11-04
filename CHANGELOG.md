@@ -6,6 +6,8 @@
 
 ## Оглавление
 
+- [infra — использование MCP gopls](#infra-gopls-process)
+
 - [infra — конфигурация golangci-lint v2](#infra-golangci-lint-config)
 
 - [infra — обязательный golangci-lint для агентов](#infra-golangci-lint-agents)
@@ -731,6 +733,14 @@
 
 ---
 
+
+<a id="infra-gopls-process"></a>
+## [infra] Использование MCP gopls
+
+- В AGENTS и core/code-style закреплены проверка workspace конкретного checkout,
+  семантический анализ связей, переименование и актуальная диагностика Go-кода.
+- Определены ограничения анализа вложенных модулей, evidence и fallback при недоступности MCP;
+  обязательные тесты и golangci-lint сохраняются. Runtime-код и docs pin не изменены.
 
 <a id="infra-golangci-lint-config"></a>
 ## [infra] Конфигурация golangci-lint v2

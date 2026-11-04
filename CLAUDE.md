@@ -46,7 +46,7 @@
 ## Skills
 | Когда                     | Файл |
 |---------------------------|-----|
-| Всегда                    | .claude/skills/core/code-style.md |
+| Всегда; Go-код — также MCP gopls | .claude/skills/core/code-style.md |
 | Всегда                    | .claude/skills/core/skeleton.md |
 | Тесты                     | .claude/skills/core/testing.md |
 | Логгер (zap, порядок полей) | .claude/skills/core/logger.md |
