@@ -372,7 +372,7 @@ func (mts *MomentumTS) GetTopMomentumStocks(ctx context.Context, date time.Time)
 
 	// Пробуем получить данные моментума на конкретную дату с фильтром по Ratio
 	filter := store.NewMomentumFilter().
-		WithDateRange(date, date).
+		WithDateRange(date, date.Add(24*time.Hour)).
 		WithRatios([]store.MomentumRatio{storeRatio})
 
 	allMomentums, err = mts.momentumStore.GetBy(ctx, filter)
