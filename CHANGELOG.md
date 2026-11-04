@@ -6,6 +6,8 @@
 
 ## Оглавление
 
+- [Поставка накопленных изменений: T-41, Momentum и инфраструктура](#pending-work-delivery-20261104)
+
 - [trading_system — каркас FuturesSimple](#futures-simple-skeleton-20261103)
 
 - [trading_system — переименование FuturesUniversalClassic](#futures-universal-classic-rename-20261103)
@@ -724,6 +726,16 @@
 
 
 ---
+
+<a id="pending-work-delivery-20261104"></a>
+## Поставка накопленных изменений — 2026-11-04
+
+- **T-41, постановка и checkpoint:** сохранены требования, критерии, ограничения, независимое review, план revision 1 и история исполнения. Задача остаётся `IN_PROGRESS`; полная приёмка не заявлена.
+- **T-41, phase-1/task-1.1, промежуточная реализация:** добавлены selective fork Finam gRPC, one-attempt managed streams, auth manager и адаптеры потоков; обновлены импорты и зависимости. Автоповтор `PlaceOrder` после `Unauthenticated` убран. Transport/client-view boundary и последующие фазы остаются незавершёнными.
+- **Инфраструктура:** `spec/go.mod` исключает архивные исходники спецификаций из корневой Go-сборки.
+- **Momentum:** выборка данных расширена до `date + 24h`; конфиг запуска задаёт период 2026-08-06 — 2026-10-14 и отключает сохранение executions.
+- **Swagger UI:** сохранена локальная YAML-спецификация во вложенном репозитории и обновлена его ссылка в основном checkout.
+- Проверки при поставке: целевые тесты Finam client, account stream, price provider, order management/stream и Momentum — PASS; тесты вложенного fork — PASS; race-проверки AuthManager и fork — PASS; целевой `go vet` — PASS; DI — compile-only PASS. Полная приёмка T-41 и DB-интеграционные проверки не подтверждались этой поставкой.
 
 <a id="futures-simple-skeleton-20261103"></a>
 ## [trading_system] Каркас FuturesSimple
