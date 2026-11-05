@@ -6,6 +6,8 @@
 
 ## Оглавление
 
+- [console — устранение дублирования SecurityTypeScreen](#matador-security-type-duplicate)
+
 - [infra — Go-проверки в sandbox с временными кэшами](#infra-go-sandbox-cache)
 
 - [sl-85 — минутная SMA/EMA и суточный реверс FuturesSimple](#sl-85)
@@ -740,6 +742,16 @@
 
 
 ---
+
+<a id="matador-security-type-duplicate"></a>
+## [console] Устранить дублирование SecurityTypeScreen
+
+- Единственная реализация экрана находится в security_type_screen.go; дублирующий fallback
+  security_type.go удалён. Сохранены локальная реализация выбора типа, сброс старого выбора
+  и переход к датам после загрузки списка фьючерсов.
+- Проверена сборка Matador без запуска приложения и подключения к БД.
+  Полный lint двух пакетов сохраняет 22 прежних замечания; новых нет.
+
 
 <a id="infra-go-sandbox-cache"></a>
 ## [infra] Запуск Go-проверок в sandbox
