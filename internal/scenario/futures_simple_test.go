@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
@@ -14,7 +15,9 @@ import (
 
 type futuresSimpleScenarioExecutor struct {
 	mu      sync.Mutex
-	windows []int
+	periods []int
+	froms   []time.Time
+	deals   []int
 }
 
 func (e *futuresSimpleScenarioExecutor) Execute(ctx context.Context, ts trading_system.TradingSystem) (*trading_system.ExecutionResult, error) {
@@ -23,21 +26,63 @@ func (e *futuresSimpleScenarioExecutor) Execute(ctx context.Context, ts trading_
 		return nil, err
 	}
 	e.mu.Lock()
-	e.windows = append(e.windows, ts.GetConfig().(*trading_system.FuturesSimpleConfig).StartWindowTime)
-	e.mu.Unlock()
+	defer e.mu.Unlock()
+	cfg := ts.GetConfig().(*trading_system.FuturesSimpleConfig)
+	e.periods = append(e.periods, cfg.MovingAveragePeriod)
+	e.froms = append(e.froms, *cfg.DateFrom)
+	e.deals = append(e.deals, len(result))
 	return &trading_system.ExecutionResult{Deals: result, Execution: &store.TradingSystemExecution{TSName: string(ts.Name())}}, nil
 }
 
+type simpleScenarioSecurities struct {
+	store.SecuritiesStoreInterface
+	security *store.Security
+}
+
+func (s simpleScenarioSecurities) FindBy(_ context.Context, f store.SecurityFilter) ([]*store.Security, error) {
+	if f.InstrumentType != "CNY" {
+		return nil, nil
+	}
+	return []*store.Security{s.security}, nil
+}
+
+type simpleScenarioPrices struct {
+	store.PriceCandleStoreInterface
+	prices []store.PriceCandle
+}
+
+func (s simpleScenarioPrices) FindBy(_ context.Context, f store.PriceCandleFilter) ([]store.PriceCandle, error) {
+	var result []store.PriceCandle
+	for _, p := range s.prices {
+		if p.Ticker == *f.Ticker && !p.Datetime.Before(*f.FromDate) && p.Datetime.Before(*f.ToDate) {
+			result = append(result, p)
+		}
+	}
+	return result, nil
+}
 func TestFuturesSimpleScenario(t *testing.T) {
-	simple, err := trading_system.NewFuturesSimpleTS("../../config/trading_systems/futures_simple.yaml", nil, deals.NewFactory(), nil, nil, nil)
+	expiry, step := time.Date(2025, 3, 20, 0, 0, 0, 0, time.UTC), 1.0
+	securities := simpleScenarioSecurities{security: &store.Security{TradeCode: "A", Supertype: string(store.FuturesSecurityType), PriceStep: &step, LastDayOfAppeal: &expiry}}
+	var prices []store.PriceCandle
+	start := time.Date(2025, 1, 3, 2, 30, 0, 0, time.FixedZone("MSK", 10800))
+	for i := 0; i < 752; i++ {
+		close := 100.0
+		if i >= 750 {
+			close = 110
+		}
+		prices = append(prices, store.PriceCandle{Ticker: "A", Timeframe: store.Timeframe1m, Datetime: start.Add(time.Duration(i) * time.Minute), Open: close, High: close, Low: close, Close: close})
+	}
+	simple, err := trading_system.NewFuturesSimpleTS("../../config/trading_systems/futures_simple.yaml", securities, deals.NewFactory(), nil, nil, nil)
 	require.NoError(t, err)
 	classic, err := trading_system.NewFuturesUniversalClassicTS("../../config/trading_systems/futures_universal_classic.yaml", nil, deals.NewFactory(), nil, nil, nil)
 	require.NoError(t, err)
 	factory := tsfactory.NewFactory(simple, classic)
 	config, err := Load("../../config/scenario/futures_simple.yaml")
 	require.NoError(t, err)
+	// Дата scenario должна дойти до клона, а не оставаться в исходном ApplyConfig.
+	config.DateFrom = "2025-01-02"
 	recorder := &futuresSimpleScenarioExecutor{}
-	executor := NewExecutorWithTSExecutor(nil, nil, nil, recorder, factory)
+	executor := NewExecutorWithTSExecutor(securities, nil, simpleScenarioPrices{prices: prices}, recorder, factory)
 	selected, err := executor.getTSByName("FuturesSimple")
 	require.NoError(t, err)
 	require.Same(t, simple, selected)
@@ -45,10 +90,12 @@ func TestFuturesSimpleScenario(t *testing.T) {
 	require.NoError(t, err)
 	require.Same(t, classic, selected)
 	require.NoError(t, executor.Execute(context.Background(), config))
-	require.ElementsMatch(t, []int{605, 615}, recorder.windows)
-	require.Equal(t, 605, simple.GetConfig().(*trading_system.FuturesSimpleConfig).StartWindowTime)
+	require.Equal(t, []int{750}, recorder.periods)
+	require.Equal(t, []int{1}, recorder.deals)
+	require.Equal(t, 2, recorder.froms[0].Day())
+	require.Equal(t, 1, simple.GetConfig().(*trading_system.FuturesSimpleConfig).DateFrom.Day())
 	clone := simple.Clone()
-	require.NoError(t, ApplyParams(clone.GetConfig(), map[string]interface{}{"threshold_alive_period": 3}))
-	require.Equal(t, 3, clone.GetConfig().(*trading_system.FuturesSimpleConfig).ThresholdAlivePeriod)
-	require.Zero(t, simple.GetConfig().(*trading_system.FuturesSimpleConfig).ThresholdAlivePeriod)
+	require.NoError(t, ApplyParams(clone.GetConfig(), map[string]interface{}{"moving_average_period": 3}))
+	require.Equal(t, 3, clone.GetConfig().(*trading_system.FuturesSimpleConfig).MovingAveragePeriod)
+	require.Equal(t, 750, simple.GetConfig().(*trading_system.FuturesSimpleConfig).MovingAveragePeriod)
 }
