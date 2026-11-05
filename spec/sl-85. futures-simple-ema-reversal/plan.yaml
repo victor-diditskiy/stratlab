@@ -1,0 +1,48 @@
+plan:
+  name: FuturesSimple — минутная скользящая и суточный реверс
+  task_id: sl-85
+  status: COMPLETE
+  revision: 1
+  based_on: verification.md#SPEC-002
+  validation:
+    VAL-INDICATORS:
+      level: task
+      ac_coverage: [AC-HAPPY-001, AC-EDGE-001]
+      check: go test -mod=readonly ./internal/trading_system/indicators/...
+    VAL-STRATEGY:
+      level: task
+      ac_coverage: [AC-HAPPY-002, AC-EDGE-002, AC-HAPPY-003, AC-HAPPY-004, AC-EDGE-003, AC-ERR-001]
+      check: Unit/component FuturesSimple и rollover с реальной фабрикой, фейковыми stores; без БД.
+    VAL-WIRING:
+      level: phase
+      ac_coverage: [AC-HAPPY-005, AC-EDGE-004, AC-ERR-002]
+      check: CLI/scenario, Execute/executor, identity, Clone, конфиги; regression SMA/стандартного gluer.
+    VAL-FINAL:
+      level: final
+      requires: [VAL-INDICATORS, VAL-STRATEGY, VAL-WIRING]
+      accepted_exception: "2026-11-05: пользователь принял прежний lint FAIL для SL-85; E85-LINT-03 остаётся FAIL, новых замечаний нет."
+      check: Целевая race-проверка, golangci-lint затронутых пакетов, diff/контракты; замечания baseline отдельно от новой дельты.
+  phases:
+    - id: phase-1
+      name: Реализация и подключение
+      tasks:
+        - id: task-1.1
+          name: Добавить потоковую SMA/EMA с полным прогревом
+          artifact: [internal/trading_system/indicators]
+          depends_on: []
+          ac_coverage: [AC-HAPPY-001, AC-EDGE-001]
+          validation: [VAL-INDICATORS]
+        - id: task-1.2
+          name: Минутный цикл, изолированный rollover и реальные сделки
+          artifact: [internal/trading_system/futures_simple.go, internal/trading_system/futures_simple_config.go, internal/price/cache, internal/price/gluer]
+          depends_on: [task-1.1]
+          ac_coverage: [AC-HAPPY-002, AC-EDGE-002, AC-HAPPY-003, AC-HAPPY-004, AC-EDGE-003, AC-ERR-001]
+          validation: [VAL-STRATEGY]
+        - id: task-1.3
+          name: Подключить CLI/scenario, identity и конфиги
+          artifact: [internal/scenario, internal/trading_system/executor.go, cmd/app/trading_system/futures/futures_simple, config/trading_systems/futures_simple.yaml, config/scenario/futures_simple.yaml]
+          depends_on: [task-1.2]
+          ac_coverage: [AC-HAPPY-005, AC-EDGE-004, AC-ERR-002]
+          validation: []
+      validation: [VAL-WIRING]
+  final_validation: [VAL-FINAL]
