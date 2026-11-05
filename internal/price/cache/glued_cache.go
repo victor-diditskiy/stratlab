@@ -20,6 +20,17 @@ type GluedPriceCachePool struct {
 	from, to         time.Time
 	mu               sync.RWMutex
 	caches           map[string]*GluedCache
+	calendarRollover *GluedPriceCachePool
+}
+
+// ForCalendarRollover разделяет хранилища, но изолирует политику и кэш FuturesSimple.
+func (g *GluedPriceCachePool) ForCalendarRollover() *GluedPriceCachePool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.calendarRollover == nil {
+		g.calendarRollover = NewGluedPriceCachePool(g.ctx, g.priceCandleStore, g.securityStore, gluer.CalendarRollover{}, g.from, g.to)
+	}
+	return g.calendarRollover
 }
 
 // GluedCache кэш склеенных цен для одного instrument_type
@@ -101,10 +112,20 @@ func (g *GluedPriceCachePool) Get(ctx context.Context, instrumentType string, fr
 	}
 
 	// Получаем все securities для данного instrument_type
-	securities, err := g.securityStore.FindBy(ctx, store.SecurityFilter{
+	filter := store.SecurityFilter{
 		InstrumentType:      instrumentType,
 		LastDayOfAppealFrom: &from,
+	}
+	validator, validateRaw := g.gluer.(interface {
+		ValidateGroups([]gluer.PriceGroup) error
 	})
+	if validateRaw {
+		filter.LastDayOfAppealFrom = nil
+	}
+	if validateRaw {
+		from, to = g.from, g.to
+	}
+	securities, err := g.securityStore.FindBy(ctx, filter)
 	if err != nil {
 		return nil, err
 	}
@@ -117,6 +138,14 @@ func (g *GluedPriceCachePool) Get(ctx context.Context, instrumentType string, fr
 	// Собираем группы цен для склейки
 	var priceGroups []gluer.PriceGroup
 	for _, security := range securities {
+		if validateRaw {
+			if err := validator.ValidateGroups([]gluer.PriceGroup{{Security: security}}); err != nil {
+				return nil, err
+			}
+			if !gluer.RolloverBoundary(*security.LastDayOfAppeal).After(from) {
+				continue
+			}
+		}
 		// Запрашиваем цены напрямую из store
 		ticker := security.TradeCode
 		timeframe := store.Timeframe1m
@@ -130,7 +159,7 @@ func (g *GluedPriceCachePool) Get(ctx context.Context, instrumentType string, fr
 			return nil, fmt.Errorf("failed to find prices for %s: %w", security.TradeCode, err)
 		}
 
-		if len(storePrices) == 0 {
+		if len(storePrices) == 0 && !validateRaw {
 			continue
 		}
 
@@ -139,6 +168,14 @@ func (g *GluedPriceCachePool) Get(ctx context.Context, instrumentType string, fr
 			Security: security,
 			Prices:   storePrices,
 		})
+	}
+	if validateRaw {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if err := validator.ValidateGroups(priceGroups); err != nil {
+			return nil, err
+		}
 	}
 
 	// Склеиваем цены

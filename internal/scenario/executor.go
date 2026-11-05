@@ -318,11 +318,6 @@ func (e *Executor) executeCombination(
 		return fmt.Errorf("apply parameters: %w", err)
 	}
 
-	err = ts.ApplyConfig(clonedConfig)
-	if err != nil {
-		return fmt.Errorf("apply config to TS %s: %w", ts.Name(), err)
-	}
-
 	dateFromStr, ok := combo.Params["date_from"]
 	if ok {
 		from, err = e.parseDate(dateFromStr.(string))
@@ -348,6 +343,11 @@ func (e *Executor) executeCombination(
 	// TODO: здесь парсин дат из конфига сценария и прокинуть в конфиг ТС
 	if err := ApplyParams(clonedConfig, dateParams); err != nil {
 		return fmt.Errorf("apply date parameters: %w", err)
+	}
+
+	err = ts.ApplyConfig(clonedConfig)
+	if err != nil {
+		return fmt.Errorf("apply config to TS %s: %w", ts.Name(), err)
 	}
 
 	// Выполняем ТС через executor

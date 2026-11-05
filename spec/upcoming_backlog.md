@@ -52,6 +52,7 @@
 | Задача | Статус | Содержание и зависимости |
 |---|---|---|
 | [T-82 — устойчивое восстановление истории](backlog/t-82.%20durable-trade-history-recovery/proposal.md) | PROPOSAL / P1 предложен | По решению пользователя выделена из T-41. Durable progress, bounded pagination, restart и доказательство source coverage. Приёмка зависит от DONE T-50 и raw intake T-53; контрактная связь с ограниченным recovery T-41 (окно 168ч, без durable progress). Не блокирует T-41. |
+| [sl-85 — суточный реверс FuturesSimple по скользящей](sl-85.%20futures-simple-ema-reversal/task.md) | DONE | SMA/EMA по минуткам, тип и период в конфиге (ema/750), независимые времена входа/выхода (15:00 МСК), удержание при совпадении и реверс; смена контракта за день до LastDayOfAppeal. Реализация и целевые race-проверки готовы; пользователь принял полный lint FAIL (173 прежних замечания, новых нет). Межзадачные блокирующие зависимости не подтверждены. Приоритет предложен как развитие бектестов, порядок P0/P1 не меняется. |
 
 ## P2 — развитие и технические улучшения
 
@@ -200,6 +201,7 @@ T-84 добавлена как независимая ветка проекти�
 
 ```mermaid
 flowchart TD
+    SL85["sl-85 · DONE<br/>FuturesSimple · SMA/EMA реверс"]
     T84["T-84 · P0 предложен<br/>Автономная robot-платформа"]
     T82["T-82 · P1 предложен<br/>Durable history recovery"]
     T70["T-70 · DONE<br/>Position recovery log-noise reduction"]
@@ -340,10 +342,13 @@ flowchart TD
     class T63,T41,T69,T72,T59S,T59A,T36,T48,T76,CLOSE,T84 p0
     class T73,T51,T68,T78,T77,T61,T57,T54 p1
     class T52,T55,T56,T75,T79 p2
-    class T50C,T63,T70,T74,T71,T67,T58D,T65,T80,T53A,T62U done
+    class T50C,T63,T70,T74,T71,T67,T58D,T65,T80,T53A,T62U,SL85 done
 ```
 
 Пояснения к последовательности:
+
+- sl-85 — DONE: самостоятельная offline-задача FuturesSimple; SMA/EMA, период и времена задаются конфигом. Прежний lint FAIL принят пользователем; новых зависимостей нет.
+  Использует существующие cache/DealFactory/executor; блокирующие связи с live-задачами не установлены.
 
 - T-51 сохраняет P1 и текущий порядок: отсутствующие local pending orders/targeted GetOrder переданы
   ей из T-41 r16. Связь T-41—T-51 контрактная; блокирующего ребра T-51 → T-41 нет.
