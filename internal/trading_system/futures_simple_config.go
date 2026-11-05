@@ -2,6 +2,7 @@ package trading_system
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"strings"
 	"time"
@@ -11,7 +12,9 @@ import (
 
 // FuturesSimpleConfig хранит настройки для FuturesSimpleTS
 type FuturesSimpleConfig struct {
-	Version string `yaml:"version" json:"version"`
+	Version             string `yaml:"version" json:"version"`
+	MovingAverageType   string `yaml:"moving_average_type" json:"moving_average_type" scenario:"name=moving_average_type,type=string"`
+	MovingAveragePeriod int    `yaml:"moving_average_period" json:"moving_average_period" scenario:"name=moving_average_period,type=int"`
 	// Список полей для генерации ключа идемпотентности
 	IdempotencyKey        []string `yaml:"idempotencyKey" json:"idempotencyKey,omitempty"`
 	EnableSavingDeals     bool     `yaml:"enable_saving_deals" json:"enable_saving_deals"`         // Сохранять сделки в БД
@@ -92,6 +95,32 @@ func (c *FuturesSimpleConfig) Validate() error {
 	if c.InstrumentType == "" {
 		return fmt.Errorf("instrument type should be set")
 	}
+	if c.Version != "2" {
+		return fmt.Errorf("FuturesSimple requires config version 2; update legacy config")
+	}
+	if c.MovingAverageType != "sma" && c.MovingAverageType != "ema" {
+		return fmt.Errorf("moving_average_type must be sma or ema")
+	}
+	if c.MovingAveragePeriod <= 0 {
+		return fmt.Errorf("moving_average_period must be positive")
+	}
+	if c.OpenDealTime < 0 || c.OpenDealTime > 1439 || c.CloseDealTime < 0 || c.CloseDealTime > 1439 {
+		return fmt.Errorf("deal times must be in 0..1439 MSK")
+	}
+	if c.DateFrom == nil || c.DateTo == nil || c.DateFrom.IsZero() || c.DateTo.IsZero() || !c.DateFrom.Before(*c.DateTo) {
+		return fmt.Errorf("invalid date_from/date_to interval")
+	}
+	if c.StartWindowTime != 0 || c.EndWindowTime != 0 || c.LongThreshold != 0 || c.ShortThreshold != 0 || c.ThresholdAlivePeriod != 0 || c.CloseBeforeWeekend || c.CloseBeforeNonTradingDayTime != 0 || c.TakeProfit != nil || c.StopLoss != nil {
+		return fmt.Errorf("legacy FuturesSimple settings are incompatible with version 2")
+	}
+	for _, value := range []float64{c.StartCapital, c.AllocationPerPosition} {
+		if value <= 0 || math.IsNaN(value) || math.IsInf(value, 0) {
+			return fmt.Errorf("capital/allocation must be finite and positive")
+		}
+	}
+	if c.AbsoluteCommission < 0 || math.IsNaN(c.AbsoluteCommission) || math.IsInf(c.AbsoluteCommission, 0) {
+		return fmt.Errorf("absolute_commission must be finite and nonnegative")
+	}
 
 	if c.StartCapital <= 0 {
 		return fmt.Errorf("start_capital must be greater than 0")
@@ -104,6 +133,9 @@ func (c *FuturesSimpleConfig) Validate() error {
 func (c *FuturesSimpleConfig) GenerateKey() (string, map[string]interface{}, error) {
 	if c == nil {
 		return "", nil, fmt.Errorf("config is nil")
+	}
+	if err := c.Validate(); err != nil {
+		return "", nil, err
 	}
 
 	if len(c.IdempotencyKey) == 0 {
@@ -143,5 +175,8 @@ func LoadFuturesSimpleConfig(path string) (*FuturesSimpleConfig, error) {
 		return nil, fmt.Errorf("failed to parse config: %w", err)
 	}
 
+	if err := config.Validate(); err != nil {
+		return nil, err
+	}
 	return &config, nil
 }

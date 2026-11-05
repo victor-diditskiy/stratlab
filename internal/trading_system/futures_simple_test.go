@@ -9,10 +9,10 @@ import (
 )
 
 func TestFuturesSimpleEmptyExecution(t *testing.T) {
-	// Пустое тело не должно обращаться к зависимостям или конфигурации.
+	// Прямой Execute не обходит валидацию конфигурации.
 	ts := &FuturesSimpleTS{}
 	result, key, err := ts.Execute(context.Background())
-	require.NoError(t, err)
+	require.Error(t, err)
 	require.Nil(t, result)
 	require.Empty(t, key)
 }
@@ -32,7 +32,7 @@ func TestFuturesSimpleConfigAndClone(t *testing.T) {
 	require.Equal(t, "version", ts.config.IdempotencyKey[0])
 	require.Equal(t, "my-strategies", *ts.config.Label)
 	require.Equal(t, 2025, ts.config.DateFrom.Year())
-	require.Equal(t, 0.15, *ts.config.RiskFreeRate)
+	require.InDelta(t, 0.15, *ts.config.RiskFreeRate, 1e-9)
 	_, _, err = ts.config.GenerateKey()
 	require.NoError(t, err)
 	_, err = AdaptMetricsConfig(ts.config)
