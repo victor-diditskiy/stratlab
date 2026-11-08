@@ -43,9 +43,8 @@ func (s *SecurityTypeScreen) Update(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		securityTypes := [...]exporter.SecurityType{exporter.Shares, exporter.Futures, exporter.Index}
 		selected := securityTypes[s.selected]
 		if selected != s.model.SelectedSecurityType {
+			s.model.resetForNewLoad()
 			s.model.SelectedSecurityType = selected
-			s.model.SelectedTickers = nil
-			s.model.ManualTickerScreen = nil
 		}
 		s.model.Screen = common.ScreenTickers
 		if selected == exporter.Futures {

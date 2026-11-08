@@ -127,6 +127,10 @@ func (s *ConfirmScreen) View() string {
 			s.model.To.Format("2006-01-02"))
 	}
 
+	if s.model.instrumentGroups != nil {
+		info = fmt.Sprintf("Тип ЦБ: %s\ninstrument_type: %s\n%s", s.model.supertype(), s.model.SelectedInstrumentType, info)
+	}
+
 	return fmt.Sprintf("%s\n\n%s\n\n%s\n\n%s",
 		header,
 		info,

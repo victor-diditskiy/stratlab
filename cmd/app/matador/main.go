@@ -129,6 +129,8 @@ func main() {
 	// Создание модели
 	model := matador.NewModel(priceLoader, tradingDateCalc, securitiesStore, smaCalculator, momentumCalculator, dividendStore, tsFactory, priceCandleStore, priceProvider)
 
+	model.InstrumentGroups = store.NewInstrumentGroupReader(db)
+
 	p := tea.NewProgram(model)
 
 	// Канал для обработки сигналов завершения

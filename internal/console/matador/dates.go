@@ -50,7 +50,11 @@ func (s *DatesScreen) Update(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case key.Matches(msg, common.Keys.Down):
 		s.selected = min(len(s.options)-1, s.selected+1)
 	case key.Matches(msg, common.Keys.Back):
-		s.model.SetScreen(common.ScreenTickers)
+		if s.model.instrumentGroups != nil {
+			s.model.returnToInstrumentGroups()
+		} else {
+			s.model.SetScreen(common.ScreenTickers)
+		}
 	}
 	return s.model, nil
 }

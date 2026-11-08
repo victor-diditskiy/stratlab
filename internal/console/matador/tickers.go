@@ -27,6 +27,7 @@ func NewTickerScreen(m *Model) *TickerScreen {
 			"Загрузить по всем тикерам из Securities",
 			"Выбрать тикеры вручную",
 			"Рассчитать торговые даты",
+			"Загрузить по instrument_type",
 		},
 	}
 }
@@ -39,7 +40,11 @@ func (s *TickerScreen) Update(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case key.Matches(msg, common.Keys.Up):
 		s.selected = max(0, s.selected-1)
 	case key.Matches(msg, common.Keys.Down):
-		s.selected = min(len(s.options)-1, s.selected+1)
+		limit := len(s.options) - 1
+		if s.model.Command != common.CommandPriceLoad {
+			limit--
+		}
+		s.selected = min(limit, s.selected+1)
 	case key.Matches(msg, common.Keys.Back):
 		// Возврат в главное меню
 		s.model.Screen = common.ScreenMainMenu
@@ -52,6 +57,7 @@ func (s *TickerScreen) Update(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (s *TickerScreen) handleEnter() (tea.Model, tea.Cmd) {
 	switch s.selected {
 	case 0: // Выбор типа инструмента
+		s.model.SecurityTypeScreen = NewSecurityTypeScreen(s.model)
 		s.model.Screen = common.ScreenSelectSecurityType
 	case 1: // Все тикеры - загружаем из SecuritiesStore
 		tickers, err := s.model.LoadAllTickers("Акции")
@@ -69,6 +75,10 @@ func (s *TickerScreen) handleEnter() (tea.Model, tea.Cmd) {
 		s.model.Screen = common.ScreenDates
 	case 2: // Ручной выбор
 		s.model.Screen = common.ScreenManualTickers
+	case 4:
+		if s.model.Command == common.CommandPriceLoad {
+			return s.model, s.model.openInstrumentGroups()
+		}
 	case 3: // Торговые даты
 		s.model.Screen = common.ScreenTradingDates
 	}
@@ -91,6 +101,9 @@ func (s *TickerScreen) View() string {
 
 	options := []string{option0, "Загрузить по всем тикерам из Securities", "Выбрать тикеры вручную", "Рассчитать торговые даты"}
 
+	if s.model.Command == common.CommandPriceLoad {
+		options = append(options, "Загрузить по instrument_type")
+	}
 	var displayOptions []string
 	for i, opt := range options {
 		if i == s.selected {

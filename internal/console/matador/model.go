@@ -27,6 +27,11 @@ import (
 
 // Model состояние приложения
 type Model struct {
+	InstrumentGroups       InstrumentGroupReader
+	SelectedInstrumentType string
+	instrumentGroups       *instrumentGroupScreen
+	groupRequestID         uint64
+
 	Screen               common.Screen
 	Command              common.Command
 	SelectedTickers      []string
@@ -189,6 +194,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 
 	switch msg := msg.(type) {
+	case instrumentGroupResult:
+		return m.acceptInstrumentGroups(msg)
 	case debugMsg:
 		m.DebugMessages = append(m.DebugMessages, string(msg))
 		if len(m.DebugMessages) > 50 {
@@ -259,6 +266,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			cmd := m.MainMenu.Update(msg, m)
 			return m, cmd
+		case common.ScreenInstrumentGroups:
+			return m.updateInstrumentGroups(msg)
 		case common.ScreenTickers:
 			return m.TickerScreen.Update(msg)
 		case common.ScreenSelectSecurityType:
@@ -347,6 +356,8 @@ func (m *Model) View() string {
 			m.MainMenu = menu.NewMainMenu()
 		}
 		content = m.MainMenu.View()
+	case common.ScreenInstrumentGroups:
+		content = m.instrumentGroupsView()
 	case common.ScreenTickers:
 		content = m.TickerScreen.View()
 	case common.ScreenSelectSecurityType:
@@ -518,6 +529,19 @@ func (m *Model) updateResult(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 // resetForNewLoad сбрасывает состояние для новой загрузки
 func (m *Model) resetForNewLoad() {
+	if m.TickerScreen != nil {
+		m.TickerScreen.selected = 0
+	}
+	m.leaveInstrumentGroups()
+	m.clearLoadSelection()
+}
+
+// clearLoadSelection сбрасывает данные запуска, сохраняя курсор экрана групп.
+func (m *Model) clearLoadSelection() {
+	m.LastLoadDate = nil
+	m.ManualTickerScreen = nil
+	m.ManualDatesScreen = NewManualDatesScreen(m)
+	m.DatesScreen = NewDatesScreen(m)
 	m.SelectedTickers = nil
 	m.From = nil
 	m.To = nil
