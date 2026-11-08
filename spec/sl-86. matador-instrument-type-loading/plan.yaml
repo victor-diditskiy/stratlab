@@ -1,0 +1,44 @@
+plan:
+  name: "Matador — загрузка по instrument_type"
+  task_id: sl-86
+  status: "ГОТОВО К РЕАЛИЗАЦИИ"
+  revision: 1
+  based_on: "verification.md#SPEC-002"
+  validation:
+    VAL-READER:
+      level: task
+      ac_coverage: [AC-EDGE-005]
+      check: "TEST_DATABASE_URL=test-only go test -mod=readonly ./internal/store -run '^TestInstrumentGroupReader' -count=1 -v; обязательный реальный SQL без SKIP, NULL/пустые/точные фильтры, безопасные fixtures, неизменный FindBy"
+    VAL-TUI:
+      level: task
+      ac_coverage: [AC-HAPPY-001, AC-HAPPY-002, AC-EDGE-001, AC-EDGE-002, AC-EDGE-003, AC-ERR-001, AC-EDGE-004, AC-COMPAT-001]
+      check: "go test -mod=readonly -race ./internal/console/matador -run '^TestInstrumentGroup' -count=1 -v; реальная Model.Update/View, детерминированные поздние ответы, сброс и старые маршруты"
+    VAL-LOAD:
+      level: phase
+      requires: [task-1.1, task-1.2]
+      ac_coverage: [AC-HAPPY-003]
+      check: "go test -mod=readonly -race ./internal/console/matador -run '^TestGroupLoad' -count=1 -v; реальный confirm/loader, fake provider/store, готовые/ручные даты, все supertype, данные/пусто/ошибка, прогресс и результат; go test -mod=readonly ./internal/price/candle_calculator ./internal/price/candle_num_calculator"
+    VAL-FINAL:
+      level: final
+      requires: [VAL-READER, VAL-TUI, VAL-LOAD]
+      check: "go build -mod=readonly -o /tmp/sl86-matador ./cmd/app/matador; make lint с LINT_PACKAGES для matador/common/store/cmd и LINT_FILES только SL-86; golangci-lint по пакетам с отдельным учётом baseline и delta; gopls diagnostics для изменённых файлов; diff/style и актуальность AC/evidence в 06"
+  phases:
+    - id: phase-1
+      name: "Выбор группы с безопасным чтением и существующей загрузкой"
+      tasks:
+        - id: task-1.1
+          name: "Отдельный SQL reader групп/тикеров и интеграционные проверки"
+          artifact: [internal/store/instrument_group_reader.go, internal/store/instrument_group_reader_test.go]
+          depends_on: []
+          skills_to_load: [core/code-style, core/testing, domain/store]
+          ac_coverage: [AC-EDGE-005]
+          validation: [VAL-READER]
+        - id: task-1.2
+          name: "Асинхронный выбор, состояние, DI и проверки реального TUI/loader"
+          artifact: [internal/console/matador, internal/console/common/types.go, cmd/app/matador/main.go]
+          depends_on: [task-1.1]
+          skills_to_load: [core/code-style, core/testing, domain/console-app]
+          ac_coverage: [AC-HAPPY-001, AC-HAPPY-002, AC-HAPPY-003, AC-EDGE-001, AC-EDGE-002, AC-EDGE-003, AC-ERR-001, AC-EDGE-004, AC-COMPAT-001]
+          validation: [VAL-TUI]
+      validation: [VAL-LOAD]
+  final_validation: [VAL-FINAL]

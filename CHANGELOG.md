@@ -6,6 +6,11 @@
 
 ## Оглавление
 
+- [sl-86 Matador — загрузка по instrument_type](#sl-86)
+  - [Фаза 1 — Выбор группы и загрузка](#sl-86-1)
+    - [task-1.1 · SQL reader](#sl-86-1-1)
+    - [task-1.2 · TUI и DI](#sl-86-1-2)
+
 - [console — устранение дублирования SecurityTypeScreen](#matador-security-type-duplicate)
 
 - [infra — Go-проверки в sandbox с временными кэшами](#infra-go-sandbox-cache)
@@ -742,6 +747,28 @@
 
 
 ---
+
+<a id="sl-86"></a>
+## [sl-86] Matador — загрузка по instrument_type
+
+Новый способ выбора группы внутри текущего supertype перед существующей загрузкой цен.
+Постановка и evidence: [SL-86](spec/sl-86.%20matador-instrument-type-loading/status.md).
+
+<a id="sl-86-1"></a>
+### Фаза 1 — Выбор группы и загрузка
+
+<a id="sl-86-1-1"></a>
+#### task-1.1 · SQL reader
+
+- Отдельные проекции типов и тикеров с точными фильтрами и обработкой NULL, без изменения FindBy.
+- Реальный SQL-сценарий на изолированной тестовой БД (AC-EDGE-005).
+
+<a id="sl-86-1-2"></a>
+#### task-1.2 · TUI и DI
+
+- Новый пункт загрузки цен, фоновое чтение, повтор/возврат, сброс выбора и отбрасывание поздних ответов.
+- Выбранная группа и supertype на подтверждении; прежний loader, даты, прогресс и результаты.
+- Component/race-проверки всех трёх supertype, навигации, отказов и реального confirm/loader.
 
 <a id="matador-security-type-duplicate"></a>
 ## [console] Устранить дублирование SecurityTypeScreen
