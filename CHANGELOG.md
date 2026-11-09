@@ -6,6 +6,8 @@
 
 ## Оглавление
 
+- [frontend — публичный npm registry](#frontend-public-npm-registry)
+
 - [sl-86 Matador — загрузка по instrument_type](#sl-86)
   - [Фаза 1 — Выбор группы и загрузка](#sl-86-1)
     - [task-1.1 · SQL reader](#sl-86-1-1)
@@ -747,6 +749,13 @@
 
 
 ---
+
+<a id="frontend-public-npm-registry"></a>
+## [frontend] Публичный npm registry
+
+- Убраны закреплённые URL Artifactory из package-lock.json; версии и integrity сохранены.
+- Registry проекта явно задан в frontend/.npmrc как https://registry.npmjs.org/.
+- Проверка: npm ci --ignore-scripts в чистом временном каталоге, PASS; обращений к Artifactory нет.
 
 <a id="sl-86"></a>
 ## [sl-86] Matador — загрузка по instrument_type
