@@ -170,14 +170,25 @@ func (c *FuturesSimpleConfig) GenerateKey() (string, map[string]interface{}, err
 		return "", nil, err
 	}
 
+	c = c.normalized()
 	if len(c.IdempotencyKey) == 0 {
 		return "", nil, nil
 	}
 
 	var parts []string
 
-	params := make(map[string]interface{}, len(c.IdempotencyKey))
+	params, err := effectiveResultConfig(c)
+	if err != nil {
+		return "", nil, err
+	}
+	if c.Label != nil {
+		params["label"] = *c.Label
+	}
+	parts = append(parts, fmt.Sprintf("logic_variant=%s", c.LogicVariant), fmt.Sprintf("logic_revision=%d", c.LogicRevision))
 	for _, key := range c.IdempotencyKey {
+		if key == "logic_variant" || key == "logic_revision" {
+			continue
+		}
 		value, err := getFieldValue(c, key)
 		if err != nil {
 			return "", nil, err
