@@ -149,12 +149,17 @@ func (g *GluedPriceCachePool) Get(ctx context.Context, instrumentType string, fr
 		// Запрашиваем цены напрямую из store
 		ticker := security.TradeCode
 		timeframe := store.Timeframe1m
-		storePrices, err := g.priceCandleStore.FindBy(ctx, store.PriceCandleFilter{
+		priceFilter := store.PriceCandleFilter{
 			Ticker:    &ticker,
 			Timeframe: &timeframe,
 			FromDate:  &from,
 			ToDate:    &to,
-		})
+		}
+		if validateRaw {
+			// Валидатор требует хронологический порядок; default store — datetime DESC.
+			priceFilter.OrderBy = "datetime ASC"
+		}
+		storePrices, err := g.priceCandleStore.FindBy(ctx, priceFilter)
 		if err != nil {
 			return nil, fmt.Errorf("failed to find prices for %s: %w", security.TradeCode, err)
 		}
