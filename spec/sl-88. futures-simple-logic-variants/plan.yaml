@@ -1,0 +1,149 @@
+plan:
+  name: Переключаемые реализации FuturesSimple
+  task_id: sl-88
+  status: COMPLETE
+  revision: 1
+  based_on: verification.md#SPEC-002
+  validation:
+    VAL-BASELINE:
+      level: task
+      ac_coverage: [AC-002, AC-005, AC-009]
+      check: >-
+        До извлечения закрепить исходные файлы и fixtures. Существующие FuturesSimple и
+        Classic unit-тесты плюс ручные oracle недостающих границ. Отдельно сохранить
+        lint baseline затрагиваемых пакетов; известные ошибки не считать PASS.
+    VAL-MA:
+      level: task
+      requires: [VAL-BASELINE]
+      ac_coverage: [AC-001, AC-002, AC-004, AC-009]
+      check: >-
+        Старый конфиг v2 и явный ma_reversal/1 совпадают по oracle; новая цепочка
+        выполняет SL85 AC-ERR-001/002; повтор/Clone/race не разделяют состояние.
+    VAL-IDENTITY:
+      level: task
+      requires: [VAL-MA]
+      ac_coverage: [AC-001, AC-003, AC-007]
+      check: >-
+        GenerateKey и fingerprint используют каноническую пару и полный эффективный
+        конфиг, явный и нормализованный конфиги эквивалентны. Короткий список ключа
+        не теряет параметры; пустой ключ сохраняет прежний запрет публикации.
+        Сохранение и чтение JSONB проверяет VAL-PERSISTENCE после подключения обоих вариантов.
+    VAL-CLASSIC:
+      level: task
+      requires: [VAL-BASELINE, VAL-IDENTITY]
+      ac_coverage: [AC-001, AC-004, AC-005, AC-008]
+      check: >-
+        daily_window/1 и исходный Classic совпадают на успешных fixtures, включая metadata,
+        clock/Location, частичный SMA-5, pendingSignal, отсутствующие минуты, TP/SL/weekend,
+        смену тикера, окна исполнения и конец ряда. Хвост TP/SL <30 возвращает ошибку
+        без чтения за len, partial result или panic, также при cap>len.
+    VAL-CACHE:
+      level: task
+      requires: [VAL-CLASSIC]
+      ac_coverage: [AC-004, AC-005]
+      check: >-
+        Оба варианта после ApplyConfig получают свою склейку и точный диапазон при
+        холодном/прогретом cache, узкий→широкий и широкий→узкий диапазон, непересечение.
+        Стандартный потребитель Classic и ma_reversal не влияют друг на друга.
+    VAL-WIRING:
+      level: phase
+      requires: [VAL-CACHE]
+      ac_coverage: [AC-001, AC-004, AC-006, AC-008, AC-009]
+      check: >-
+        CLI -config и реальный scenario→TSExecutor выполняют оба варианта на fixtures
+        или отдельной *_test БД; saving=false/false не требует фиктивного Execution.
+        Ошибки адаптера и отмена возвращаются без публикации. Параллельные комбинации
+        используют независимые конфиги и состояние; каталог совпадает с реестром.
+    VAL-PERSISTENCE:
+      level: phase
+      requires: [VAL-CLASSIC]
+      ac_coverage: [AC-003, AC-007]
+      check: >-
+        Отдельная изолированная *_test БД и штатный publisher: сохранить/прочитать
+        parameters обоих вариантов при idempotencyKey=[version], изменить значимый
+        параметр вне списка и сверить fingerprint/JSONB. Повтор не смешивает identity;
+        legacy rows неизменны. Настоящие транзакции; SKIP не считается PASS.
+    VAL-FINAL:
+      accepted_exception: "2026-11-13: пользователь поручил завершить SL-88; прежние 326 lint diagnostics приняты при отсутствии новых, фактический lint FAIL сохраняется."
+      level: final
+      requires: [VAL-MA, VAL-IDENTITY, VAL-CLASSIC, VAL-CACHE, VAL-WIRING, VAL-PERSISTENCE]
+      check: >-
+        Проверить итоговую дельту и покрытие AC-001…009; go test -mod=readonly -race
+        целевых unit/component тестов trading_system, cache/gluer, scenario и CLI;
+        golangci-lint run --modules-download-mode=readonly --timeout=5m на всех
+        затронутых пакетах с тестами, включая неизменённых потребителей общих частей.
+        GOCACHE/GOLANGCI_LINT_CACHE во временном каталоге. Сравнить baseline и новые
+        замечания, зафиксировать фактический статус; не наследовать прежнее разрешение
+        lint FAIL SL85 как автоматическую приёмку SL88. Рабочую БД/live не использовать.
+  phases:
+    - id: phase-1
+      name: Сохранение текущей логики и выбор реализации
+      tasks:
+        - id: task-1.1
+          name: Закрепить исходное поведение и контрольные сценарии
+          artifact: [internal/trading_system/futures_simple_execution_test.go, internal/trading_system/futures_universal_classic_test.go, internal/trading_system/testdata]
+          depends_on: []
+          ac_coverage: [AC-002, AC-005, AC-009]
+          validation: [VAL-BASELINE]
+        - id: task-1.2
+          name: Выделить ma_reversal/1, контракт решений и общий исполнитель
+          artifact: [internal/trading_system/futures_simple.go, internal/trading_system/futures_simple_config.go, internal/trading_system/futures_simple_variants.go]
+          depends_on: [task-1.1]
+          requires: [VAL-BASELINE]
+          ac_coverage: [AC-001, AC-002, AC-004, AC-009]
+          validation: [VAL-MA]
+          implementation_notes: >-
+            Реестр фабрик и state-per-run; нормализация старого v2 без обоих полей,
+            ошибка неполной/неизвестной пары; единый порядок close→capital→open.
+            Контракт не ограничивает исполнение одним баром и не превращается в DSL.
+            Load/Apply/Execute/Clone проверяют конфиг; состояние factory не разделяется.
+        - id: task-1.3
+          name: Канонизировать identity и полный снимок параметров FuturesSimple
+          artifact: [internal/trading_system/futures_simple_config.go, internal/trading_system/metrics_config.go, internal/trading_system/executor.go]
+          depends_on: [task-1.2]
+          ac_coverage: [AC-001, AC-003, AC-007]
+          validation: [VAL-IDENTITY]
+          implementation_notes: >-
+            Нормализовать до GetConfig→GenerateKey→fingerprint→lookup, независимо от
+            точки входа. Snapshot params не зависит от пользовательского списка ключа;
+            служебные saving-поля не меняют математическую identity. Новые поля в JSONB,
+            без миграций и без изменения исторических executions. Чужие конфиги не менять.
+      validation: []
+    - id: phase-2
+      name: Второй вариант и сквозное переключение
+      tasks:
+        - id: task-2.1
+          name: Подключить daily_window/1 через общие торговые части Classic
+          artifact: [internal/trading_system/futures_universal_classic.go, internal/trading_system/futures_simple_variants.go, internal/trading_system/futures_simple_config.go]
+          depends_on: [task-1.3]
+          ac_coverage: [AC-001, AC-004, AC-005, AC-008]
+          validation: [VAL-CLASSIC]
+          implementation_notes: >-
+            Извлечь переиспользуемую логику, не копировать всю ТС. Старый вход остаётся;
+            adapter задаёт отличие отказа при неполном TP/SL-окне. Закрепить прежний
+            strategy_version в metadata явно в совместимом профиле, не подменяя его
+            logic_revision. Новые MA-поля не должны незаметно влиять на дневной алгоритм.
+        - id: task-2.2
+          name: Выбирать и изолировать поток цен по текущему варианту и диапазону
+          artifact: [internal/trading_system/futures_simple.go, internal/price/cache/glued_cache.go, internal/scenario/executor.go]
+          depends_on: [task-2.1]
+          ac_coverage: [AC-004, AC-005]
+          validation: [VAL-CACHE]
+          implementation_notes: >-
+            Setter сохраняет исходный provider; выбор после ApplyConfig, а не навсегда
+            при prewarm. Исправления диапазонов локализовать для новых вариантов;
+            если меняется общий cache, проверить прежнего потребителя Classic отдельно.
+        - id: task-2.3
+          name: Подключить CLI/scenario и документировать варианты
+          artifact: [cmd/app/trading_system/futures/futures_simple, internal/scenario, config/trading_systems, config/scenario, docs/trading_system]
+          depends_on: [task-2.2]
+          ac_coverage: [AC-001, AC-006, AC-008, AC-009]
+          validation: []
+          implementation_notes: >-
+            Реальный executor при saving=false возвращает nil Execution: сценарный
+            путь должен принимать успешный вычислительный результат, сохраняя ошибки
+            отсутствующего результата при ожидаемой публикации. Покрыть оба режима,
+            не маскировать несовместимость stub Execution. Каталог и примеры для двух
+            пар, правила новой ревизии, reset и пределы воспроизводимости.
+      validation: [VAL-WIRING, VAL-PERSISTENCE]
+  final_validation: [VAL-FINAL]

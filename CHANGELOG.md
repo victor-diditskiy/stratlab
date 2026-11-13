@@ -6,6 +6,8 @@
 
 ## Оглавление
 
+- [sl-88 — переключаемые реализации FuturesSimple](#sl-88-variants)
+
 - [sl-87 — перспектива композиции правил FuturesSimple](#sl-87-proposal)
 
 - [infra — Go-проверки в sandbox с временными кэшами](#infra-go-sandbox-cache)
@@ -740,6 +742,18 @@
 
 
 ---
+
+<a id="sl-88-variants"></a>
+## [sl-88] Переключаемые реализации FuturesSimple
+
+Добавлены ma_reversal/1 и daily_window/1 с общим исполнением сделок, изолированными
+политиками/диапазонами cache и выбором в CLI/scenario. Старые конфиги v2 сохраняют MA-поведение;
+пара варианта и полные расчётные параметры сохраняются в identity/parameters без изменения истории.
+Дневной адаптер использует общую логику Classic и явно отказывает на неполном TP/SL-окне.
+262 tests/subtests с race, изолированный publisher и оба CLI smoke PASS;
+полный lint FAIL на 326 прежних замечаниях, новых нет. Исключение принято 2026-11-13, задача завершена.
+Каталог: docs/trading_system/futures-simple-variants.md; задача spec/sl-88. futures-simple-logic-variants.
+
 
 <a id="sl-87-proposal"></a>
 ## [sl-87] Композиция правил FuturesSimple — постановка
