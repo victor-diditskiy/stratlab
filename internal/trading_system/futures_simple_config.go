@@ -12,13 +12,16 @@ import (
 
 // FuturesSimpleConfig хранит настройки для FuturesSimpleTS
 type FuturesSimpleConfig struct {
-	Version             string `yaml:"version" json:"version"`
-	MovingAverageType   string `yaml:"moving_average_type" json:"moving_average_type" scenario:"name=moving_average_type,type=string"`
-	MovingAveragePeriod int    `yaml:"moving_average_period" json:"moving_average_period" scenario:"name=moving_average_period,type=int"`
+	LogicVariant           string `yaml:"logic_variant" json:"logic_variant" scenario:"name=logic_variant,type=string"`
+	LogicRevision          int    `yaml:"logic_revision" json:"logic_revision" scenario:"name=logic_revision,type=int"`
+	ClassicStrategyVersion string `yaml:"classic_strategy_version" json:"classic_strategy_version" scenario:"name=classic_strategy_version,type=string"`
+	Version                string `yaml:"version" json:"version"`
+	MovingAverageType      string `yaml:"moving_average_type" json:"moving_average_type" scenario:"name=moving_average_type,type=string"`
+	MovingAveragePeriod    int    `yaml:"moving_average_period" json:"moving_average_period" scenario:"name=moving_average_period,type=int"`
 	// Список полей для генерации ключа идемпотентности
 	IdempotencyKey        []string `yaml:"idempotencyKey" json:"idempotencyKey,omitempty"`
-	EnableSavingDeals     bool     `yaml:"enable_saving_deals" json:"enable_saving_deals"`         // Сохранять сделки в БД
-	EnableSavingExecution bool     `yaml:"enable_saving_execution" json:"enable_saving_execution"` // Сохранять executions в БД
+	EnableSavingDeals     bool     `yaml:"enable_saving_deals" json:"enable_saving_deals" scenario:"name=enable_saving_deals,type=bool"`             // Сохранять сделки в БД
+	EnableSavingExecution bool     `yaml:"enable_saving_execution" json:"enable_saving_execution" scenario:"name=enable_saving_execution,type=bool"` // Сохранять executions в БД
 
 	Label *string `yaml:"label" json:"label,omitempty" scenario:"name=label,type=string"`
 
@@ -92,17 +95,15 @@ func (c *FuturesSimpleConfig) Validate() error {
 		return fmt.Errorf("futures simple config is nil")
 	}
 
+	c = c.normalized()
+	if _, err := newFuturesSimpleLogic(c.LogicVariant, c.LogicRevision); err != nil {
+		return err
+	}
 	if c.InstrumentType == "" {
 		return fmt.Errorf("instrument type should be set")
 	}
 	if c.Version != "2" {
 		return fmt.Errorf("FuturesSimple requires config version 2; update legacy config")
-	}
-	if c.MovingAverageType != "sma" && c.MovingAverageType != "ema" {
-		return fmt.Errorf("moving_average_type must be sma or ema")
-	}
-	if c.MovingAveragePeriod <= 0 {
-		return fmt.Errorf("moving_average_period must be positive")
 	}
 	if c.OpenDealTime < 0 || c.OpenDealTime > 1439 || c.CloseDealTime < 0 || c.CloseDealTime > 1439 {
 		return fmt.Errorf("deal times must be in 0..1439 MSK")
@@ -110,8 +111,39 @@ func (c *FuturesSimpleConfig) Validate() error {
 	if c.DateFrom == nil || c.DateTo == nil || c.DateFrom.IsZero() || c.DateTo.IsZero() || !c.DateFrom.Before(*c.DateTo) {
 		return fmt.Errorf("invalid date_from/date_to interval")
 	}
-	if c.StartWindowTime != 0 || c.EndWindowTime != 0 || c.LongThreshold != 0 || c.ShortThreshold != 0 || c.ThresholdAlivePeriod != 0 || c.CloseBeforeWeekend || c.CloseBeforeNonTradingDayTime != 0 || c.TakeProfit != nil || c.StopLoss != nil {
-		return fmt.Errorf("legacy FuturesSimple settings are incompatible with version 2")
+	if c.LogicVariant == "ma_reversal" {
+		if c.MovingAverageType != "sma" && c.MovingAverageType != "ema" {
+			return fmt.Errorf("moving_average_type must be sma or ema")
+		}
+		if c.MovingAveragePeriod <= 0 {
+			return fmt.Errorf("moving_average_period must be positive")
+		}
+		if c.StartWindowTime != 0 || c.EndWindowTime != 0 || c.LongThreshold != 0 || c.ShortThreshold != 0 || c.ThresholdAlivePeriod != 0 || c.CloseBeforeWeekend || c.CloseBeforeNonTradingDayTime != 0 || c.TakeProfit != nil || c.StopLoss != nil {
+			return fmt.Errorf("legacy FuturesSimple settings are incompatible with version 2")
+		}
+		if c.ClassicStrategyVersion != "" {
+			return fmt.Errorf("classic_strategy_version requires daily_window")
+		}
+	} else {
+		if c.MovingAverageType != "" || c.MovingAveragePeriod != 0 {
+			return fmt.Errorf("moving average settings require ma_reversal")
+		}
+		if c.StartWindowTime < 0 || c.StartWindowTime > 1439 || c.EndWindowTime < 0 || c.EndWindowTime > 1439 {
+			return fmt.Errorf("window times must be in 0..1439")
+		}
+		if c.ThresholdAlivePeriod != 0 || c.CloseBeforeNonTradingDayTime != 0 {
+			return fmt.Errorf("daily_window/1 does not implement threshold lifetime or non-trading-day time")
+		}
+		for _, v := range []float64{c.LongThreshold, c.ShortThreshold} {
+			if math.IsNaN(v) || math.IsInf(v, 0) {
+				return fmt.Errorf("threshold must be finite")
+			}
+		}
+		for _, v := range []*float64{c.TakeProfit, c.StopLoss} {
+			if v != nil && (math.IsNaN(*v) || math.IsInf(*v, 0)) {
+				return fmt.Errorf("TP/SL must be finite")
+			}
+		}
 	}
 	for _, value := range []float64{c.StartCapital, c.AllocationPerPosition} {
 		if value <= 0 || math.IsNaN(value) || math.IsInf(value, 0) {
@@ -178,5 +210,20 @@ func LoadFuturesSimpleConfig(path string) (*FuturesSimpleConfig, error) {
 	if err := config.Validate(); err != nil {
 		return nil, err
 	}
-	return &config, nil
+	return config.normalized(), nil
+}
+
+// normalized возвращает независимый канонический конфиг без изменения исходного.
+func (c *FuturesSimpleConfig) normalized() *FuturesSimpleConfig {
+	n := c.Clone()
+	if n == nil {
+		return nil
+	}
+	if n.Version == "2" && n.LogicVariant == "" && n.LogicRevision == 0 {
+		n.LogicVariant, n.LogicRevision = "ma_reversal", 1
+	}
+	if n.LogicVariant == "daily_window" && n.ClassicStrategyVersion == "" {
+		n.ClassicStrategyVersion = "1"
+	}
+	return n
 }

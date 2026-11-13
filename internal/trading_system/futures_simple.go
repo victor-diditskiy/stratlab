@@ -2,15 +2,12 @@ package trading_system
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/cache"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/gluer"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/indicators"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/report"
-	"math"
 	"time"
 )
 
@@ -59,7 +56,7 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*store.Deal, string,
 	if err := ctx.Err(); err != nil {
 		return nil, "", err
 	}
-	cfg := fts.config.Clone()
+	cfg := fts.config.normalized()
 	if err := cfg.Validate(); err != nil {
 		return nil, "", err
 	}
@@ -70,7 +67,15 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*store.Deal, string,
 	if fts.gluedPriceCache == nil || fts.securityStore == nil || fts.dealFactory == nil {
 		return nil, "", fmt.Errorf("FuturesSimple requires cache, securities and deal factory")
 	}
-	prices, err := fts.gluedPriceCache.Get(ctx, cfg.InstrumentType, *cfg.DateFrom, *cfg.DateTo)
+	logic, err := newFuturesSimpleLogic(cfg.LogicVariant, cfg.LogicRevision)
+	if err != nil {
+		return nil, "", err
+	}
+	pool := fts.gluedPriceCache
+	if logic.calendar() {
+		pool = pool.ForCalendarRollover()
+	}
+	prices, err := pool.Get(ctx, cfg.InstrumentType, *cfg.DateFrom, *cfg.DateTo)
 	if err != nil {
 		return nil, "", err
 	}
@@ -108,112 +113,7 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*store.Deal, string,
 		filtered = append(filtered, p)
 		previous = minute
 	}
-	return fts.executeMinutes(ctx, cfg, filtered, byTicker, key)
-}
-
-type simplePosition struct {
-	index     int
-	size      int64
-	direction deals.DealType
-	metadata  json.RawMessage
-}
-
-func (fts *FuturesSimpleTS) executeMinutes(ctx context.Context, cfg *FuturesSimpleConfig, prices []*store.PriceCandle, securities map[string]*store.Security, key string) ([]*store.Deal, string, error) {
-	average, err := indicators.NewMovingAverage(cfg.MovingAverageType, cfg.MovingAveragePeriod)
-	if err != nil {
-		return nil, "", err
-	}
-	msk := time.FixedZone("MSK", 3*60*60)
-	capital := cfg.StartCapital
-	var position *simplePosition
-	var result []*store.Deal
-	lastOpen, lastClose := "", ""
-	factory := fts.dealFactory.Clone()
-	closePosition := func(index int) error {
-		if position == nil {
-			return nil
-		}
-		entry, exit := prices[position.index], prices[index]
-		deal, err := factory.Reset().WithAbsoluteCommission(cfg.AbsoluteCommission).
-			WithInPrice([]*store.PriceCandle{entry}).WithOutPrice([]*store.PriceCandle{exit}).
-			WithPositionPrices(prices[position.index+1:index+1]).WithBars(index-position.index).
-			WithSize(position.size).WithSecurity(securities[entry.Ticker]).WithMetadata(position.metadata).
-			MakeDeal(entry.Ticker, position.direction)
-		if err != nil {
-			return err
-		}
-		if deal == nil || math.IsNaN(deal.Profit) || math.IsInf(deal.Profit, 0) {
-			return fmt.Errorf("invalid deal factory result")
-		}
-		capital += deal.Profit
-		if math.IsNaN(capital) || math.IsInf(capital, 0) {
-			return fmt.Errorf("capital overflow")
-		}
-		result = append(result, deal)
-		position = nil
-		return nil
-	}
-	for i, p := range prices {
-		if err := ctx.Err(); err != nil {
-			return nil, "", err
-		}
-		if i == 0 || prices[i-1].Ticker != p.Ticker {
-			average, err = indicators.NewMovingAverage(cfg.MovingAverageType, cfg.MovingAveragePeriod)
-			if err != nil {
-				return nil, "", err
-			}
-		}
-		value, ready := average.Value()
-		local := p.Datetime.In(msk)
-		date, minute := local.Format("2006-01-02"), local.Hour()*60+local.Minute()
-		terminal := i == len(prices)-1 || prices[i+1].Ticker != p.Ticker
-		if terminal {
-			if err := closePosition(i); err != nil {
-				return nil, "", err
-			}
-		} else {
-			var direction deals.DealType
-			if ready && p.Close > value {
-				direction = deals.LongType
-			}
-			if ready && p.Close < value {
-				direction = deals.ShortType
-			}
-			openDue := minute == cfg.OpenDealTime && lastOpen != date
-			closeDue := minute == cfg.CloseDealTime && lastClose != date
-			if closeDue {
-				lastClose = date
-				if cfg.OpenDealTime != cfg.CloseDealTime || (ready && direction != "" && position != nil && direction != position.direction) {
-					if err := closePosition(i); err != nil {
-						return nil, "", err
-					}
-				}
-			}
-			if openDue {
-				lastOpen = date
-				if ready && direction != "" && position == nil {
-					quantity := math.Floor(capital * cfg.AllocationPerPosition / (p.Close / *securities[p.Ticker].PriceStep))
-					if math.IsNaN(quantity) || math.IsInf(quantity, 0) || quantity >= float64(math.MaxInt64) {
-						return nil, "", fmt.Errorf("position size overflow")
-					}
-					if quantity >= 1 {
-						metadata, err := json.Marshal(map[string]any{"moving_average_type": cfg.MovingAverageType, "moving_average_period": cfg.MovingAveragePeriod, "moving_average_value": value})
-						if err != nil {
-							return nil, "", err
-						}
-						position = &simplePosition{index: i, size: int64(quantity), direction: direction, metadata: metadata}
-					}
-				}
-			}
-		}
-		if err := average.Add(p.Close); err != nil {
-			return nil, "", err
-		}
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, "", err
-	}
-	return result, key, nil
+	return logic.execute(ctx, cfg, filtered, byTicker, key, fts.dealFactory)
 }
 
 func (fts *FuturesSimpleTS) Clone() TradingSystem {
@@ -265,7 +165,7 @@ func (fts *FuturesSimpleTS) SetGluedPriceCache(gluedPriceCache *cache.GluedPrice
 		fts.gluedPriceCache = nil
 		return
 	}
-	fts.gluedPriceCache = gluedPriceCache.ForCalendarRollover()
+	fts.gluedPriceCache = gluedPriceCache
 }
 
 // ApplyConfig применяет конфиг к существующей ТС
@@ -277,7 +177,7 @@ func (fts *FuturesSimpleTS) ApplyConfig(config interface{}) error {
 	if err := futuresSimpleConfig.Validate(); err != nil {
 		return err
 	}
-	fts.config = futuresSimpleConfig.Clone()
+	fts.config = futuresSimpleConfig.normalized()
 	return nil
 }
 
