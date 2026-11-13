@@ -238,3 +238,15 @@ func (c *FuturesSimpleConfig) normalized() *FuturesSimpleConfig {
 	}
 	return n
 }
+
+func (c *FuturesSimpleConfig) classicConfig() FuturesUniversalClassicConfig {
+	return FuturesUniversalClassicConfig{
+		Version: c.ClassicStrategyVersion, InstrumentType: c.InstrumentType,
+		StartCapital: c.StartCapital, RiskFreeRate: c.RiskFreeRate,
+		AbsoluteCommission: c.AbsoluteCommission, AllocationPerPosition: c.AllocationPerPosition,
+		DateFrom: c.DateFrom, DateTo: c.DateTo, StartWindowTime: c.StartWindowTime,
+		EndWindowTime: c.EndWindowTime, OpenDealTime: c.OpenDealTime, CloseDealTime: c.CloseDealTime,
+		LongThreshold: c.LongThreshold, ShortThreshold: c.ShortThreshold,
+		CloseBeforeWeekend: c.CloseBeforeWeekend, TakeProfit: c.TakeProfit, StopLoss: c.StopLoss,
+	}
+}

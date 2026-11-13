@@ -1,9 +1,49 @@
 package trading_system
 
 import (
-	"github.com/stretchr/testify/require"
+	"context"
 	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
 )
+
+func dailyFixture(t *testing.T) (*FuturesSimpleTS, *FuturesSimpleConfig, []*store.PriceCandle) {
+	t.Helper()
+	var prices []store.PriceCandle
+	for i := 0; i < 60; i++ {
+		close := 100.0
+		if i >= 6 {
+			close = 110
+		}
+		if i >= 20 {
+			close = 120
+		}
+		p := simpleCandle(1, 9, i, close)
+		p.Date = p.Datetime.Format(time.DateOnly)
+		prices = append(prices, p)
+	}
+	ts, c := simpleFixture(t, prices)
+	c.LogicVariant = "daily_window"
+	c.LogicRevision = 1
+	c.MovingAverageType = ""
+	c.MovingAveragePeriod = 0
+	c.StartWindowTime = 545
+	c.EndWindowTime = 550
+	c.OpenDealTime = 551
+	c.CloseDealTime = 560
+	c.LongThreshold = .01
+	c.ShortThreshold = -.01
+	c.IdempotencyKey = []string{"version"}
+	require.NoError(t, ts.ApplyConfig(c))
+	var pointers []*store.PriceCandle
+	for i := range prices {
+		pointers = append(pointers, &prices[i])
+	}
+	return ts, c, pointers
+}
 
 func TestFuturesSimpleVariantsCanonicalIdentity(t *testing.T) {
 	ts, old := simpleFixture(t, simpleReversalPrices())
@@ -47,4 +87,98 @@ func TestFuturesSimpleVariantsCanonicalIdentity(t *testing.T) {
 	key, _, err = old.GenerateKey()
 	require.NoError(t, err)
 	require.Empty(t, key)
+}
+
+func TestFuturesSimpleDailyWindowOracle(t *testing.T) {
+	ts, c, prices := dailyFixture(t)
+	ds, key, err := ts.Execute(context.Background())
+	require.NoError(t, err)
+	require.Len(t, ds, 1)
+	require.Contains(t, key, "logic_variant=daily_window")
+	require.Equal(t, store.DealTypeLong, ds[0].Type)
+	require.Equal(t, simpleTime(1, 9, 11), ds[0].InDate)
+	require.Equal(t, simpleTime(1, 9, 20), ds[0].OutDate)
+	require.InDelta(t, 110.0, ds[0].InPrice, 0)
+	require.InDelta(t, 120.0, ds[0].OutPrice, 0)
+	require.Equal(t, int64(9), ds[0].Size)
+	require.InDelta(t, 90.0, ds[0].Profit, 1e-9)
+	require.JSONEq(t, `{"signal_at":"2026-11-01T09:10:00+03:00","start_window_sma":100,"end_window_sma":108,"koef":0.08,"short_threshold":-0.01,"long_threshold":0.01,"sma_period":5,"sma_sample_count":{"start_window":5,"end_window":5},"strategy_version":"1"}`, string(ds[0].Metadata))
+	securities, err := ts.securityStore.FindBy(context.Background(), store.SecurityFilter{})
+	require.NoError(t, err)
+	classic := c.normalized().classicConfig()
+	before, _, err := executeClassicPrices(context.Background(), classic, prices, map[string]*store.Security{"A": securities[0]}, deals.NewFactory(), "baseline", false)
+	require.NoError(t, err)
+	require.Equal(t, before, ds)
+	// Отдельный вход Classic остаётся доступен, а ма-реверс не принимает его параметры.
+	legacy := &FuturesUniversalClassicTS{config: &classic, securityStore: ts.securityStore, dealFactory: deals.NewFactory(), gluedPriceCache: ts.gluedPriceCache}
+	actual, _, err := legacy.Execute(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, ds, actual)
+	c.LogicVariant = "ma_reversal"
+	require.Error(t, c.Validate())
+}
+
+func TestFuturesSimpleDailyWindowIncompleteExit(t *testing.T) {
+	for _, tp := range []bool{true, false} {
+		for _, capacity := range []int{25, 80} {
+			ts, c, all := dailyFixture(t)
+			c.CloseDealTime = 600
+			threshold := .05
+			if tp {
+				c.TakeProfit = &threshold
+			} else {
+				threshold = .5
+				c.StopLoss = &threshold
+			}
+			prices := make([]*store.PriceCandle, 25, capacity)
+			copy(prices, all)
+			secs, err := ts.securityStore.FindBy(context.Background(), store.SecurityFilter{})
+			require.NoError(t, err)
+			ds, key, err := (dailyWindowV1{}).execute(context.Background(), c.normalized(), prices, map[string]*store.Security{"A": secs[0]}, "key", deals.NewFactory())
+			require.ErrorContains(t, err, "incomplete TP/SL exit window")
+			require.Nil(t, ds)
+			require.Empty(t, key)
+		}
+	}
+}
+
+func TestFuturesSimpleDailyWindowFullExitsAndClock(t *testing.T) {
+	for _, takeProfit := range []bool{true, false} {
+		ts, c, prices := dailyFixture(t)
+		c.CloseDealTime = 600
+		threshold := .05
+		expected := 90.0
+		if takeProfit {
+			c.TakeProfit = &threshold
+		} else {
+			threshold = -.05
+			c.StopLoss = &threshold
+			expected = -90
+			for i := 20; i < len(prices); i++ {
+				prices[i].Open = 100
+				prices[i].High = 100
+				prices[i].Low = 100
+				prices[i].Close = 100
+			}
+		}
+		secs, err := ts.securityStore.FindBy(context.Background(), store.SecurityFilter{})
+		require.NoError(t, err)
+		byTicker := map[string]*store.Security{"A": secs[0]}
+		normalized := c.normalized()
+		actual, _, err := (dailyWindowV1{}).execute(context.Background(), normalized, prices, byTicker, "key", deals.NewFactory())
+		require.NoError(t, err)
+		require.Len(t, actual, 1)
+		require.Equal(t, simpleTime(1, 9, 20), actual[0].OutDate)
+		require.InDelta(t, expected, actual[0].Profit, 1e-9)
+		legacy, _, err := executeClassicPrices(context.Background(), normalized.classicConfig(), prices, byTicker, deals.NewFactory(), "key", false)
+		require.NoError(t, err)
+		require.Equal(t, legacy, actual)
+		// Те же мгновения в UTC не попадают в заданное локальное окно Classic.
+		for _, p := range prices {
+			p.Datetime = p.Datetime.UTC()
+		}
+		actual, _, err = (dailyWindowV1{}).execute(context.Background(), normalized, prices, byTicker, "key", deals.NewFactory())
+		require.NoError(t, err)
+		require.Empty(t, actual)
+	}
 }

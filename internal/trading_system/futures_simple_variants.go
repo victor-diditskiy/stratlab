@@ -23,6 +23,8 @@ func newFuturesSimpleLogic(variant string, revision int) (futuresSimpleLogic, er
 		switch variant {
 		case "ma_reversal":
 			return maReversalV1{}, nil
+		case "daily_window":
+			return dailyWindowV1{}, nil
 		}
 	}
 	return nil, fmt.Errorf("unknown FuturesSimple logic %q revision %d", variant, revision)
