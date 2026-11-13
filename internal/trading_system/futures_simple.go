@@ -71,10 +71,7 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*store.Deal, string,
 	if err != nil {
 		return nil, "", err
 	}
-	pool := fts.gluedPriceCache
-	if logic.calendar() {
-		pool = pool.ForCalendarRollover()
-	}
+	pool := fts.gluedPriceCache.ForFuturesSimple(logic.calendar(), *cfg.DateFrom, *cfg.DateTo)
 	prices, err := pool.Get(ctx, cfg.InstrumentType, *cfg.DateFrom, *cfg.DateTo)
 	if err != nil {
 		return nil, "", err

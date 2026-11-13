@@ -181,7 +181,7 @@ func TestFuturesSimpleRolloverThroughRealCache(t *testing.T) {
 			ts.SetGluedPriceCache(standard)
 			// Выбор политики теперь происходит после ApplyConfig, при Execute.
 			require.Same(t, standard, ts.gluedPriceCache)
-			require.NotSame(t, standard, ts.gluedPriceCache.ForCalendarRollover())
+			require.NotSame(t, standard, ts.gluedPriceCache.ForFuturesSimple(true, *cfg.DateFrom, *cfg.DateTo))
 			ds, _, err := ts.Execute(context.Background())
 			require.NoError(t, err)
 			if missing {

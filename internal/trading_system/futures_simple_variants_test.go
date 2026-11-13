@@ -142,6 +142,83 @@ func TestFuturesSimpleDailyWindowIncompleteExit(t *testing.T) {
 	}
 }
 
+func TestFuturesSimpleVariantSwitchAndRange(t *testing.T) {
+	ts, daily, _ := dailyFixture(t)
+	expected, _, err := ts.Execute(context.Background())
+	require.NoError(t, err)
+	ma := daily.Clone()
+	ma.LogicVariant = "ma_reversal"
+	ma.ClassicStrategyVersion = ""
+	ma.StartWindowTime = 0
+	ma.EndWindowTime = 0
+	ma.LongThreshold = 0
+	ma.ShortThreshold = 0
+	ma.MovingAverageType = "ema"
+	ma.MovingAveragePeriod = 2
+	require.NoError(t, ts.ApplyConfig(ma))
+	_, _, err = ts.Execute(context.Background())
+	require.NoError(t, err)
+	require.NoError(t, ts.ApplyConfig(daily))
+	again, _, err := ts.Execute(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, expected, again)
+	narrow := daily.Clone()
+	end := simpleTime(1, 9, 15)
+	narrow.DateTo = &end
+	require.NoError(t, ts.ApplyConfig(narrow))
+	empty, _, err := ts.Execute(context.Background())
+	require.NoError(t, err)
+	require.Empty(t, empty)
+	require.NoError(t, ts.ApplyConfig(daily))
+	again, _, err = ts.Execute(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, expected, again)
+	for _, c := range []*FuturesSimpleConfig{ma, daily} {
+		c := c.Clone()
+		t.Run(c.LogicVariant, func(t *testing.T) {
+			t.Parallel()
+			clone := ts.Clone()
+			require.NoError(t, clone.ApplyConfig(c))
+			a, _, err := clone.Execute(context.Background())
+			require.NoError(t, err)
+			b, _, err := clone.Execute(context.Background())
+			require.NoError(t, err)
+			require.Equal(t, a, b)
+		})
+	}
+}
+
+func TestFuturesSimpleVariantColdRangeAndExamples(t *testing.T) {
+	for _, name := range []string{"futures_simple.yaml", "futures_simple_daily_window.yaml"} {
+		cfg, err := LoadFuturesSimpleConfig("../../config/trading_systems/" + name)
+		require.NoError(t, err)
+		require.NoError(t, cfg.Validate())
+	}
+	ts, full, _ := dailyFixture(t)
+	narrow := full.Clone()
+	end := simpleTime(1, 9, 15)
+	narrow.DateTo = &end
+	require.NoError(t, ts.ApplyConfig(narrow))
+	ds, _, err := ts.Execute(context.Background())
+	require.NoError(t, err)
+	require.Empty(t, ds)
+	require.NoError(t, ts.ApplyConfig(full))
+	ds, _, err = ts.Execute(context.Background())
+	require.NoError(t, err)
+	require.Len(t, ds, 1)
+	empty := full.Clone()
+	from := simpleTime(2, 0, 0)
+	empty.DateFrom = &from
+	require.NoError(t, ts.ApplyConfig(empty))
+	ds, _, err = ts.Execute(context.Background())
+	require.NoError(t, err)
+	require.Empty(t, ds)
+	require.NoError(t, ts.ApplyConfig(full))
+	ds, _, err = ts.Execute(context.Background())
+	require.NoError(t, err)
+	require.Len(t, ds, 1)
+}
+
 func TestFuturesSimpleDailyWindowFullExitsAndClock(t *testing.T) {
 	for _, takeProfit := range []bool{true, false} {
 		ts, c, prices := dailyFixture(t)
