@@ -356,8 +356,11 @@ func (e *Executor) executeCombination(
 		return errors.Wrapf(err, "failed to execute ts %s for combination %s", ts.Name(), strings.Replace(combo.Code, "\n", "; ", -1))
 	}
 
-	if result.Execution == nil {
-		return errors.New("no execution, probably saving execution disabled")
+	if result == nil {
+		return errors.New("TS executor returned no result")
+	}
+	if result.Execution == nil && ts.ShouldSaveExecution() && result.IdempotencyKey != "" {
+		return errors.New("TS executor returned no persisted execution")
 	}
 
 	isSkipped := result.IsSkipped

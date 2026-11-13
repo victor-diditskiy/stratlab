@@ -21,6 +21,8 @@ type GluedPriceCachePool struct {
 	mu               sync.RWMutex
 	caches           map[string]*GluedCache
 	calendarRollover *GluedPriceCachePool
+	variantPools     map[string]*GluedPriceCachePool
+	ordered          bool
 }
 
 // ForCalendarRollover разделяет хранилища, но изолирует политику и кэш FuturesSimple.
@@ -149,12 +151,17 @@ func (g *GluedPriceCachePool) Get(ctx context.Context, instrumentType string, fr
 		// Запрашиваем цены напрямую из store
 		ticker := security.TradeCode
 		timeframe := store.Timeframe1m
-		storePrices, err := g.priceCandleStore.FindBy(ctx, store.PriceCandleFilter{
+		priceFilter := store.PriceCandleFilter{
 			Ticker:    &ticker,
 			Timeframe: &timeframe,
 			FromDate:  &from,
 			ToDate:    &to,
-		})
+		}
+		if validateRaw || g.ordered {
+			// Валидатор требует хронологический порядок; default store — datetime DESC.
+			priceFilter.OrderBy = "datetime ASC"
+		}
+		storePrices, err := g.priceCandleStore.FindBy(ctx, priceFilter)
 		if err != nil {
 			return nil, fmt.Errorf("failed to find prices for %s: %w", security.TradeCode, err)
 		}
@@ -235,4 +242,26 @@ func (g *GluedPriceCachePool) From() time.Time {
 // To возвращает конечную дату периода кэша
 func (g *GluedPriceCachePool) To() time.Time {
 	return g.to
+}
+
+// ForFuturesSimple изолирует склейку и полный диапазон запуска от других вариантов.
+// При повторе того же диапазона используется отдельный прогретый pool.
+func (g *GluedPriceCachePool) ForFuturesSimple(calendar bool, from, to time.Time) *GluedPriceCachePool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.variantPools == nil {
+		g.variantPools = make(map[string]*GluedPriceCachePool)
+	}
+	key := fmt.Sprintf("%t/%s/%s", calendar, from.UTC().Format(time.RFC3339Nano), to.UTC().Format(time.RFC3339Nano))
+	if pool := g.variantPools[key]; pool != nil {
+		return pool
+	}
+	var policy gluer.Gluer = gluer.New()
+	if calendar {
+		policy = gluer.CalendarRollover{}
+	}
+	pool := NewGluedPriceCachePool(g.ctx, g.priceCandleStore, g.securityStore, policy, from, to)
+	pool.ordered = true
+	g.variantPools[key] = pool
+	return pool
 }

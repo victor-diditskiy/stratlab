@@ -57,6 +57,8 @@
 
 ## P2 — развитие и технические улучшения
 
+[sl-88 — переключаемые реализации FuturesSimple](sl-88.%20futures-simple-logic-variants/proposal.md) — DONE; 262 tests/subtests PASS, прежний lint принят 2026-11-13, новых замечаний нет. Поставляет реестр вариантов и контракт исполнения для sl-87.
+
 | Порядок | Задача | Статус | Содержание и зависимости |
 |---:|---|---|---|
 | 16 | [t-52 — account position lifecycle](backlog/t-52.%20account-position-lifecycle/proposal.md) | BACKLOG / P2 | Derived lifecycle и cross-zero из полного raw trade ledger. После t-53 и t-73; synthetic opening balance допускается только как marker, не как fake trade. |
@@ -117,6 +119,10 @@
 
 ## P3 — рефакторинг
 
+| Задача | Статус | Содержание и зависимости |
+|---|---|---|
+| [sl-87 — композиция правил FuturesSimple](backlog/sl-87.%20futures-simple-rule-composition/proposal.md) | BACKLOG / P3 предложен | Отложенный вариант 3: именованные профили из правил сигнала, расписания, позиции и rollover. Для приёмки нужен реестр самостоятельных вариантов (выбранный сейчас вариант 2); реестр поставлен в sl-88, композиция ещё не реализована. |
+
 ### Декомпозиция PositionBook и Supervisor по политикам
 
 - **Статус:** UNASSIGNED / REFACTORING.
@@ -126,6 +132,10 @@
 - **Ограничение:** не делать отдельный big-bang refactoring до закрытия P0/P1 рисков.
 
 ## Зависимости и рекомендуемый порядок исполнения
+
+Предпосылка SL-87 выполнена: самостоятельные варианты FuturesSimple поставлены в sl-88.
+Композиция SL-87 остаётся отложенной по решению пользователя. Узел FSVariants обозначает завершённую задачу sl-88. Контракт реестра и контрольные сценарии нужны для приёмки композиции;
+планирование можно вести раньше. Приоритеты существующих задач не меняются.
 
 Приоритет задачи и готовность её предпосылок учитываются раздельно. Ранний catch-up этап t-50
 выполняется для production recovery t-41, хотя основной net-контур t-73 имеет приоритет P1.
@@ -203,6 +213,8 @@ T-84 добавлена как независимая ветка проекти�
 ```mermaid
 flowchart TD
     SL86["sl-86 · DONE<br/>Matador · загрузка по instrument_type"]
+    FSVariants["sl-88 · DONE<br/>Реестр вариантов"]
+    SL87["sl-87 · P3 предложен<br/>Композиция торговых правил"]
     SL85["sl-85 · DONE<br/>FuturesSimple · SMA/EMA реверс"]
     T84["T-84 · P0 предложен<br/>Автономная robot-платформа"]
     T82["T-82 · P1 предложен<br/>Durable history recovery"]
@@ -325,6 +337,13 @@ flowchart TD
     T41 -.-|"raw envelope и handle-bound pass"| T53A
     T41 -.-|"generation-bound Asset facade"| T62U
     T41 -.-|"Account freshness evidence и policy"| T36
+
+    FSVariants -->|"реестр, контракт исполнения и контрольные сценарии"| SL87
+    %% Ребро 71 — выполненная предпосылка композиции; прежние индексы сохранены.
+    linkStyle 71 stroke:#15803d,stroke-width:2px,color:#ffffff
+    classDef p3 fill:#f3e8ff,stroke:#7e22ce,color:#111827
+    class FSVariants done
+    class SL87 p3
 
     %% Рёбра 64–65 — блокирующие из DONE; 66–70 — контрактная координация.
     linkStyle 64 stroke:#15803d,stroke-width:2px,color:#ffffff

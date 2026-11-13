@@ -1,0 +1,23 @@
+# Сохранённая логика дневного окна; исполнение по правилам Classic.
+version: "2"
+logic_variant: daily_window
+logic_revision: 1
+classic_strategy_version: "1"
+enable_saving_execution: false
+enable_saving_deals: false
+risk_free_rate: 0.15
+label: futures-simple-daily-window
+instrument_type: CNY
+start_capital: 100000
+absolute_commission: 0.45
+allocation_per_position: 0.5
+date_from: "2025-01-01T00:00:00Z"
+date_to: "2026-07-31T00:00:00Z"
+start_window_time: 605
+end_window_time: 870
+open_deal_time: 871
+close_deal_time: 630
+long_threshold: 0.004
+short_threshold: -0.002
+close_before_weekend: true
+idempotencyKey: [version, logic_variant, date_from, date_to, label, instrument_type]
