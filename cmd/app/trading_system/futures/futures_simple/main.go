@@ -3,8 +3,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"flag"
 	"fmt"
 	"log"
+	"os"
 	"time"
 
 	_ "github.com/lib/pq"
@@ -12,10 +15,18 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/price/cache"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/gluer"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
+	tsconfig "github.com/victor-diditskiy/finam-downloader/internal/trading_system/config"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
 )
 
 func main() {
+	loadedConfig, err := loadConfig(os.Args[1:])
+	if errors.Is(err, flag.ErrHelp) {
+		return
+	}
+	if err != nil {
+		log.Fatalf("Ошибка загрузки конфигурации: %v", err)
+	}
 	// Получение списка тикеров
 	ctx := context.Background()
 	// Создание контейнера зависимостей
@@ -23,12 +34,19 @@ func main() {
 	if err != nil {
 		log.Fatalf("Ошибка создания контейнера: %v", err)
 	}
-	defer c.DB().Close()
+	defer func() {
+		if err := c.DB().Close(); err != nil {
+			log.Printf("Ошибка закрытия БД: %v", err)
+		}
+	}()
 
 	log.Println("Подключение к БД установлено")
 
 	// Получаем конфиг из TS
 	futuresSimpleTS := c.FuturesSimpleTS()
+	if err := futuresSimpleTS.ApplyConfig(loadedConfig); err != nil {
+		log.Fatalf("Ошибка применения конфигурации: %v", err)
+	}
 	config := futuresSimpleTS.GetConfig().(*trading_system.FuturesSimpleConfig)
 
 	// Вывод конфига в формате JSON
@@ -77,7 +95,7 @@ func main() {
 	}
 
 	if result.Execution != nil {
-		log.Println(fmt.Sprintf("Прогон %s выполнен", result.Execution.ID))
+		log.Printf("Прогон %s выполнен", result.Execution.ID)
 	}
 	// Проверяем, был ли прогон пропущен
 	if result.IsSkipped {
@@ -96,7 +114,7 @@ func main() {
 	fmt.Println("\n=== Сделки ===")
 	inc := int(0)
 
-	header := fmt.Sprintf("\nNo\tDate\t\tCapital\t\tP/L\tComs\tSlip")
+	header := "\nNo\tDate\t\tCapital\t\tP/L\tComs\tSlip"
 	println(header)
 	for _, group := range dg {
 		var commission float64
@@ -187,6 +205,19 @@ func main() {
 		totalMFE/(config.StartCapital)*100,
 		totalMAE/(config.StartCapital)*100,
 	)
+}
+
+// loadConfig проверяет аргументы и конфиг до подключения к БД.
+func loadConfig(args []string) (*trading_system.FuturesSimpleConfig, error) {
+	flags := flag.NewFlagSet("futures_simple", flag.ContinueOnError)
+	path := flags.String("config", tsconfig.FuturesSimpleConfigPath, "Путь к конфигурации FuturesSimple")
+	if err := flags.Parse(args); err != nil {
+		return nil, err
+	}
+	if flags.NArg() != 0 {
+		return nil, fmt.Errorf("неожиданные аргументы; используйте -config <путь>")
+	}
+	return trading_system.LoadFuturesSimpleConfig(*path)
 }
 
 type DealsGroup struct {
