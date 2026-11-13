@@ -1,0 +1,23 @@
+description: FuturesSimple — дневное окно, без сохранения результатов
+price_cache: futures
+combination_workers: 2
+date_from: "2025-01-01"
+date_to: "2026-07-31"
+scenarios:
+  - name: FuturesSimpleDailyWindow
+    status: enabled
+    trading_system: FuturesSimple
+    parameters:
+      - {name: logic_variant, type: list, value: [daily_window]}
+      - {name: logic_revision, type: list, value: [1]}
+      - {name: classic_strategy_version, type: list, value: ["1"]}
+      - {name: moving_average_type, type: list, value: [""]}
+      - {name: moving_average_period, type: list, value: [0]}
+      - {name: start_window_time, type: list, value: [545]}
+      - {name: end_window_time, type: list, value: [550]}
+      - {name: open_deal_time, type: list, value: [551]}
+      - {name: close_deal_time, type: list, value: [560]}
+      - {name: long_threshold, type: list, value: [0.01]}
+      - {name: short_threshold, type: list, value: [-0.01]}
+      - {name: enable_saving_execution, type: list, value: [false]}
+      - {name: enable_saving_deals, type: list, value: [false]}

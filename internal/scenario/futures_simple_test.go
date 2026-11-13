@@ -21,7 +21,7 @@ type futuresSimpleScenarioExecutor struct {
 }
 
 func (e *futuresSimpleScenarioExecutor) Execute(ctx context.Context, ts trading_system.TradingSystem) (*trading_system.ExecutionResult, error) {
-	result, _, err := ts.Execute(ctx)
+	result, err := trading_system.NewTradingSystemExecutor(nil, nil, nil, nil, nil).Execute(ctx, ts)
 	if err != nil {
 		return nil, err
 	}
@@ -30,8 +30,8 @@ func (e *futuresSimpleScenarioExecutor) Execute(ctx context.Context, ts trading_
 	cfg := ts.GetConfig().(*trading_system.FuturesSimpleConfig)
 	e.periods = append(e.periods, cfg.MovingAveragePeriod)
 	e.froms = append(e.froms, *cfg.DateFrom)
-	e.deals = append(e.deals, len(result))
-	return &trading_system.ExecutionResult{Deals: result, Execution: &store.TradingSystemExecution{TSName: string(ts.Name())}}, nil
+	e.deals = append(e.deals, len(result.Deals))
+	return result, nil
 }
 
 type simpleScenarioSecurities struct {
@@ -74,6 +74,10 @@ func TestFuturesSimpleScenario(t *testing.T) {
 	}
 	simple, err := trading_system.NewFuturesSimpleTS("../../config/trading_systems/futures_simple.yaml", securities, deals.NewFactory(), nil, nil, nil)
 	require.NoError(t, err)
+	simpleConfig := simple.GetConfig().(*trading_system.FuturesSimpleConfig).Clone()
+	simpleConfig.EnableSavingExecution = false
+	simpleConfig.EnableSavingDeals = false
+	require.NoError(t, simple.ApplyConfig(simpleConfig))
 	classic, err := trading_system.NewFuturesUniversalClassicTS("../../config/trading_systems/futures_universal_classic.yaml", nil, deals.NewFactory(), nil, nil, nil)
 	require.NoError(t, err)
 	factory := tsfactory.NewFactory(simple, classic)
@@ -98,4 +102,31 @@ func TestFuturesSimpleScenario(t *testing.T) {
 	require.NoError(t, ApplyParams(clone.GetConfig(), map[string]interface{}{"moving_average_period": 3}))
 	require.Equal(t, 3, clone.GetConfig().(*trading_system.FuturesSimpleConfig).MovingAveragePeriod)
 	require.Equal(t, 750, simple.GetConfig().(*trading_system.FuturesSimpleConfig).MovingAveragePeriod)
+}
+
+// Реальный executor возвращает вычисленный результат без сохранённого Execution.
+func TestFuturesSimpleDailyScenarioWithoutSaving(t *testing.T) {
+	expiry, step := time.Date(2025, 3, 20, 0, 0, 0, 0, time.UTC), 1.0
+	securities := simpleScenarioSecurities{security: &store.Security{TradeCode: "A", Supertype: string(store.FuturesSecurityType), PriceStep: &step, LastDayOfAppeal: &expiry}}
+	var prices []store.PriceCandle
+	start := time.Date(2025, 1, 3, 9, 0, 0, 0, time.FixedZone("MSK", 10800))
+	for i := 0; i < 60; i++ {
+		close := 100.0
+		if i >= 6 {
+			close = 110
+		}
+		if i >= 20 {
+			close = 120
+		}
+		dt := start.Add(time.Duration(i) * time.Minute)
+		prices = append(prices, store.PriceCandle{Ticker: "A", Timeframe: store.Timeframe1m, Datetime: dt, Date: dt.Format(time.DateOnly), Open: close, High: close, Low: close, Close: close})
+	}
+	simple, err := trading_system.NewFuturesSimpleTS("../../config/trading_systems/futures_simple.yaml", securities, deals.NewFactory(), nil, nil, nil)
+	require.NoError(t, err)
+	config, err := Load("../../config/scenario/futures_simple_daily_window.yaml")
+	require.NoError(t, err)
+	recorder := &futuresSimpleScenarioExecutor{}
+	executor := NewExecutorWithTSExecutor(securities, nil, simpleScenarioPrices{prices: prices}, recorder, tsfactory.NewFactory(simple))
+	require.NoError(t, executor.Execute(context.Background(), config))
+	require.Equal(t, []int{1}, recorder.deals)
 }

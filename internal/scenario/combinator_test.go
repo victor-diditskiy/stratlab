@@ -403,7 +403,7 @@ func TestOrParamWithOtherParams(t *testing.T) {
 }
 
 func TestOrLoadFromYAML(t *testing.T) {
-	cfg, err := Load("/home/claude/workspace/da3ef8/finam-downloader/config/scenario/test_or.yaml")
+	cfg, err := Load("../../config/scenario/test_or.yaml")
 	if err != nil {
 		t.Fatalf("failed to load config: %v", err)
 	}
