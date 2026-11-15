@@ -1,17 +1,20 @@
-package trading_system
+package universal_classic
 
 import (
 	"context"
 	"fmt"
+	"time"
+
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
+	dealexecution "github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/futures/internal/execution"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/indicators"
-	"time"
 )
 
-// executeClassicPrices — общий алгоритм старого входа Classic и daily_window/1.
+// ExecutePrices — общий алгоритм старого входа Classic и daily_window/1.
 // strict задаёт отказ адаптера на неполном TP/SL-окне вместо исторического panic.
-func executeClassicPrices(ctx context.Context, config FuturesUniversalClassicConfig, gluedPrices []*store.PriceCandle, securityMap map[string]*store.Security, localDealFactory deals.DealFactory, key string, strict bool) ([]*store.Deal, string, error) {
+func ExecutePrices(ctx context.Context, config trading_system.FuturesUniversalClassicConfig, gluedPrices []*store.PriceCandle, securityMap map[string]*store.Security, localDealFactory deals.DealFactory, key string, strict bool) ([]*store.Deal, string, error) {
 	dealsList := make([]*deals.Deal, 0)
 	// map[price.Datetime.Format(RFC3339)]*store.PriceCandle*
 	// var priceMap map[string]*store.PriceCandle
@@ -22,7 +25,7 @@ func executeClassicPrices(ctx context.Context, config FuturesUniversalClassicCon
 	var startWindowPriceIdx, closeWindowPriceIdx int
 	var pendingSignal *futuresUniversalClassicSignal
 
-	execution := &futuresDealExecution{factory: localDealFactory, capital: config.StartCapital}
+	execution := &dealexecution.Execution{Factory: localDealFactory, Capital: config.StartCapital}
 	var position *FuturesUniversalClassicPosition
 	var maxMFE, maxMAE float64
 	var maxMFEDate, maxMAEDate time.Time
@@ -198,7 +201,7 @@ func executeClassicPrices(ctx context.Context, config FuturesUniversalClassicCon
 
 				ticker := position.EntryPrices[0].Ticker
 
-				capitalPerPosition := execution.capital * config.AllocationPerPosition
+				capitalPerPosition := execution.Capital * config.AllocationPerPosition
 
 				security := securityMap[price.Ticker]
 
@@ -227,11 +230,11 @@ func executeClassicPrices(ctx context.Context, config FuturesUniversalClassicCon
 					return nil, "", err
 				}
 
-				deal, err := execution.apply(futuresDealRequest{
-					ticker: ticker, direction: position.Type, entry: position.EntryPrices,
-					exit: position.ExitPrices, history: history, size: size, security: security,
-					metadata: metadata, excursions: true, mfe: maxMFE, mae: maxMAE,
-					mfeDate: maxMFEDate, maeDate: maxMAEDate,
+				deal, err := execution.Apply(dealexecution.Request{
+					Ticker: ticker, Direction: position.Type, Entry: position.EntryPrices,
+					Exit: position.ExitPrices, History: history, Size: size, Security: security,
+					Metadata: metadata, Excursions: true, Mfe: maxMFE, Mae: maxMAE,
+					MfeDate: maxMFEDate, MaeDate: maxMAEDate,
 				})
 
 				if err != nil {
@@ -251,17 +254,4 @@ func executeClassicPrices(ctx context.Context, config FuturesUniversalClassicCon
 		}
 	}
 	return dealsList, key, nil
-}
-
-// dailyWindowV1 сохраняет алгоритм Classic, включая Location свечи и pendingSignal.
-type dailyWindowV1 struct{}
-
-func (dailyWindowV1) calendar() bool { return false }
-func (dailyWindowV1) execute(ctx context.Context, cfg *FuturesSimpleConfig, prices []*store.PriceCandle, securities map[string]*store.Security, key string, factory deals.DealFactory) ([]*store.Deal, string, error) {
-	classic := cfg.classicConfig()
-	f := factory.Clone().Reset()
-	if cfg.AbsoluteCommission != 0 {
-		f.WithAbsoluteCommission(cfg.AbsoluteCommission)
-	}
-	return executeClassicPrices(ctx, classic, prices, securities, f, key, true)
 }

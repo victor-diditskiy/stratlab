@@ -95,8 +95,8 @@ func (c *FuturesSimpleConfig) Validate() error {
 		return fmt.Errorf("futures simple config is nil")
 	}
 
-	c = c.normalized()
-	if _, err := newFuturesSimpleLogic(c.LogicVariant, c.LogicRevision); err != nil {
+	c = c.Normalized()
+	if err := ValidateFuturesSimpleLogic(c.LogicVariant, c.LogicRevision); err != nil {
 		return err
 	}
 	if c.InstrumentType == "" {
@@ -170,7 +170,7 @@ func (c *FuturesSimpleConfig) GenerateKey() (string, map[string]interface{}, err
 		return "", nil, err
 	}
 
-	c = c.normalized()
+	c = c.Normalized()
 	if len(c.IdempotencyKey) == 0 {
 		return "", nil, nil
 	}
@@ -221,11 +221,11 @@ func LoadFuturesSimpleConfig(path string) (*FuturesSimpleConfig, error) {
 	if err := config.Validate(); err != nil {
 		return nil, err
 	}
-	return config.normalized(), nil
+	return config.Normalized(), nil
 }
 
-// normalized возвращает независимый канонический конфиг без изменения исходного.
-func (c *FuturesSimpleConfig) normalized() *FuturesSimpleConfig {
+// Normalized возвращает независимый канонический конфиг без изменения исходного.
+func (c *FuturesSimpleConfig) Normalized() *FuturesSimpleConfig {
 	n := c.Clone()
 	if n == nil {
 		return nil
@@ -239,7 +239,8 @@ func (c *FuturesSimpleConfig) normalized() *FuturesSimpleConfig {
 	return n
 }
 
-func (c *FuturesSimpleConfig) classicConfig() FuturesUniversalClassicConfig {
+// ClassicConfig отображает параметры daily_window на общий алгоритм Classic.
+func (c *FuturesSimpleConfig) ClassicConfig() FuturesUniversalClassicConfig {
 	return FuturesUniversalClassicConfig{
 		Version: c.ClassicStrategyVersion, InstrumentType: c.InstrumentType,
 		StartCapital: c.StartCapital, RiskFreeRate: c.RiskFreeRate,
@@ -249,4 +250,12 @@ func (c *FuturesSimpleConfig) classicConfig() FuturesUniversalClassicConfig {
 		LongThreshold: c.LongThreshold, ShortThreshold: c.ShortThreshold,
 		CloseBeforeWeekend: c.CloseBeforeWeekend, TakeProfit: c.TakeProfit, StopLoss: c.StopLoss,
 	}
+}
+
+// ValidateFuturesSimpleLogic проверяет поддерживаемую пару варианта и ревизии.
+func ValidateFuturesSimpleLogic(variant string, revision int) error {
+	if revision == 1 && (variant == "ma_reversal" || variant == "daily_window") {
+		return nil
+	}
+	return fmt.Errorf("unknown FuturesSimple logic %q revision %d", variant, revision)
 }

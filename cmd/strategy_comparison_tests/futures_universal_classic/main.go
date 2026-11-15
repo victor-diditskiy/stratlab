@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"go.uber.org/zap/zapcore"
 	"log"
 	"os"
 	"strings"
@@ -12,10 +11,6 @@ import (
 
 	v1 "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1"
 	assets "github.com/FinamWeb/finam-trade-api/go/grpc/tradeapi/v1/assets"
-	"go.uber.org/zap"
-	"google.golang.org/genproto/googleapis/type/interval"
-	"google.golang.org/protobuf/types/known/timestamppb"
-
 	"github.com/victor-diditskiy/finam-downloader/internal/di"
 	"github.com/victor-diditskiy/finam-downloader/internal/events"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/cache"
@@ -24,6 +19,11 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/engine"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/strategies/futures/universal_classic"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
+	classicbacktest "github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/futures/universal_classic"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
+	"google.golang.org/genproto/googleapis/type/interval"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // execID — идентификатор прогона (executionID). По нему достаются сделки из trades_test_1.txt.
@@ -178,7 +178,7 @@ func main() {
 	}
 	defer c.DB().Close()
 
-	futuresUniversalClassicTS := c.MustResolve("futuresUniversalClassicTS").(*trading_system.FuturesUniversalClassicTS)
+	futuresUniversalClassicTS := c.MustResolve("futuresUniversalClassicTS").(*classicbacktest.FuturesUniversalClassicTS)
 	config := futuresUniversalClassicTS.GetConfig().(*trading_system.FuturesUniversalClassicConfig)
 	dealStore := c.DealStore()
 

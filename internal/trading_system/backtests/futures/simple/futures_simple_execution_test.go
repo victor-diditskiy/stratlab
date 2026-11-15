@@ -1,4 +1,4 @@
-package trading_system
+package simple
 
 import (
 	"context"
@@ -13,6 +13,7 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/price/cache"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/gluer"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
 	dealmocks "github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals/mocks"
 )
@@ -48,12 +49,12 @@ func simpleTime(day, hour, minute int) time.Time {
 func simpleCandle(day, hour, minute int, close float64) store.PriceCandle {
 	return store.PriceCandle{Ticker: "A", Timeframe: store.Timeframe1m, Datetime: simpleTime(day, hour, minute), Open: close, High: close, Low: close, Close: close}
 }
-func simpleFixture(t *testing.T, prices []store.PriceCandle) (*FuturesSimpleTS, *FuturesSimpleConfig) {
+func simpleFixture(t *testing.T, prices []store.PriceCandle) (*FuturesSimpleTS, *trading_system.FuturesSimpleConfig) {
 	t.Helper()
 	from, to, expiry, step := simpleTime(1, 0, 0), simpleTime(15, 0, 0), simpleTime(20, 0, 0), 1.0
-	cfg := &FuturesSimpleConfig{Version: "2", InstrumentType: "test", StartCapital: 1000, AllocationPerPosition: 1, DateFrom: &from, DateTo: &to, MovingAverageType: "ema", MovingAveragePeriod: 2, OpenDealTime: 900, CloseDealTime: 900, IdempotencyKey: []string{"version", "moving_average_type", "moving_average_period", "open_deal_time", "close_deal_time"}}
+	cfg := &trading_system.FuturesSimpleConfig{Version: "2", InstrumentType: "test", StartCapital: 1000, AllocationPerPosition: 1, DateFrom: &from, DateTo: &to, MovingAverageType: "ema", MovingAveragePeriod: 2, OpenDealTime: 900, CloseDealTime: 900, IdempotencyKey: []string{"version", "moving_average_type", "moving_average_period", "open_deal_time", "close_deal_time"}}
 	securities := simpleSecurities{securities: []*store.Security{{TradeCode: "A", Supertype: string(store.FuturesSecurityType), LastDayOfAppeal: &expiry, PriceStep: &step}}}
-	ts := &FuturesSimpleTS{name: FuturesSimpleSystemName, config: cfg, securityStore: securities, dealFactory: deals.NewFactory()}
+	ts := &FuturesSimpleTS{name: trading_system.FuturesSimpleSystemName, config: cfg, securityStore: securities, dealFactory: deals.NewFactory()}
 	ts.SetGluedPriceCache(cache.NewGluedPriceCachePool(context.Background(), simplePrices{prices: prices}, securities, gluer.New(), from, to))
 	return ts, cfg
 }
@@ -201,10 +202,10 @@ func TestFuturesSimpleRolloverThroughRealCache(t *testing.T) {
 func TestFuturesSimpleValidationAndIdentity(t *testing.T) {
 	ts, cfg := simpleFixture(t, simpleReversalPrices())
 	original := cfg.Clone()
-	for _, change := range []func(*FuturesSimpleConfig){
-		func(c *FuturesSimpleConfig) { c.Version = "1" }, func(c *FuturesSimpleConfig) { c.MovingAverageType = "other" }, func(c *FuturesSimpleConfig) { c.MovingAveragePeriod = 0 },
-		func(c *FuturesSimpleConfig) { c.OpenDealTime = -1 }, func(c *FuturesSimpleConfig) { c.CloseDealTime = 1440 }, func(c *FuturesSimpleConfig) { c.DateTo = c.DateFrom },
-		func(c *FuturesSimpleConfig) { c.StartCapital = math.Inf(1) }, func(c *FuturesSimpleConfig) { c.AllocationPerPosition = 0 }, func(c *FuturesSimpleConfig) { c.AbsoluteCommission = -1 }, func(c *FuturesSimpleConfig) { c.LongThreshold = 0.1 },
+	for _, change := range []func(*trading_system.FuturesSimpleConfig){
+		func(c *trading_system.FuturesSimpleConfig) { c.Version = "1" }, func(c *trading_system.FuturesSimpleConfig) { c.MovingAverageType = "other" }, func(c *trading_system.FuturesSimpleConfig) { c.MovingAveragePeriod = 0 },
+		func(c *trading_system.FuturesSimpleConfig) { c.OpenDealTime = -1 }, func(c *trading_system.FuturesSimpleConfig) { c.CloseDealTime = 1440 }, func(c *trading_system.FuturesSimpleConfig) { c.DateTo = c.DateFrom },
+		func(c *trading_system.FuturesSimpleConfig) { c.StartCapital = math.Inf(1) }, func(c *trading_system.FuturesSimpleConfig) { c.AllocationPerPosition = 0 }, func(c *trading_system.FuturesSimpleConfig) { c.AbsoluteCommission = -1 }, func(c *trading_system.FuturesSimpleConfig) { c.LongThreshold = 0.1 },
 	} {
 		bad := original.Clone()
 		change(bad)
@@ -331,7 +332,7 @@ func TestFuturesSimpleFactoryErrorDiscardsPartialResult(t *testing.T) {
 }
 
 type simpleIdentitySpy struct {
-	executionIdentityStore
+	*store.ExecutionStore
 	calls int
 }
 
@@ -343,13 +344,13 @@ func TestFuturesSimpleExecutorBoundary(t *testing.T) {
 	ts, cfg := simpleFixture(t, simpleReversalPrices())
 	rate := 0.15
 	cfg.RiskFreeRate = &rate
-	executor := &TradingSystemExecutor{}
+	executor := trading_system.NewTradingSystemExecutor(nil, nil, nil, nil, nil)
 	result, err := executor.Execute(context.Background(), ts)
 	require.NoError(t, err)
 	require.Len(t, result.Deals, 2)
 	require.False(t, result.IsSkipped)
 	spy := &simpleIdentitySpy{}
-	executor.execStore = spy
+	executor = trading_system.NewTradingSystemExecutor(spy, nil, nil, nil, nil)
 	cfg.EnableSavingExecution = true
 	cfg.Version = "1"
 	result, err = executor.Execute(context.Background(), ts)

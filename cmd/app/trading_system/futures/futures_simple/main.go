@@ -15,6 +15,7 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/price/cache"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/gluer"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/futures/simple"
 	tsconfig "github.com/victor-diditskiy/finam-downloader/internal/trading_system/config"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
 )
@@ -74,7 +75,7 @@ func main() {
 	)
 
 	// Downcast к FuturesSimpleTS для вызова SetPriceCache
-	futuresSimpleTSImpl, ok := futuresSimpleTS.(*trading_system.FuturesSimpleTS)
+	futuresSimpleTSImpl, ok := futuresSimpleTS.(*simple.FuturesSimpleTS)
 	if !ok {
 		log.Fatal("Не удалось преобразовать TradingSystem в FuturesSimpleTS")
 	}

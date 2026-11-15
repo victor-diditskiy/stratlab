@@ -1,25 +1,27 @@
-package trading_system
+package simple
 
 import (
 	"context"
 	"fmt"
+	"time"
+
 	"github.com/victor-diditskiy/finam-downloader/internal/price/cache"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/gluer"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/report"
-	"time"
 )
 
 // FuturesSimpleTS — offline-реверс по минутной скользящей и московскому расписанию.
 type FuturesSimpleTS struct {
-	name            TradingSystemName
+	name            trading_system.TradingSystemName
 	securityStore   store.SecuritiesStoreInterface
 	gluedPriceCache *cache.GluedPriceCachePool
 	dealFactory     deals.DealFactory
 	gluer           gluer.Gluer
 	reportGenerator *report.ReportGenerator
-	config          *FuturesSimpleConfig
+	config          *trading_system.FuturesSimpleConfig
 	executions      *store.ExecutionStore
 }
 
@@ -32,7 +34,7 @@ func NewFuturesSimpleTS(
 	reportGenerator *report.ReportGenerator,
 	executions *store.ExecutionStore,
 ) (*FuturesSimpleTS, error) {
-	config, err := LoadFuturesSimpleConfig(configPath)
+	config, err := trading_system.LoadFuturesSimpleConfig(configPath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load futures simple config: %w", err)
 	}
@@ -42,7 +44,7 @@ func NewFuturesSimpleTS(
 	}
 
 	return &FuturesSimpleTS{
-		name:            FuturesSimpleSystemName,
+		name:            trading_system.FuturesSimpleSystemName,
 		securityStore:   securityStore,
 		dealFactory:     dealFactory,
 		gluer:           gluer,
@@ -56,7 +58,7 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*store.Deal, string,
 	if err := ctx.Err(); err != nil {
 		return nil, "", err
 	}
-	cfg := fts.config.normalized()
+	cfg := fts.config.Normalized()
 	if err := cfg.Validate(); err != nil {
 		return nil, "", err
 	}
@@ -113,7 +115,7 @@ func (fts *FuturesSimpleTS) Execute(ctx context.Context) ([]*store.Deal, string,
 	return logic.execute(ctx, cfg, filtered, byTicker, key, fts.dealFactory)
 }
 
-func (fts *FuturesSimpleTS) Clone() TradingSystem {
+func (fts *FuturesSimpleTS) Clone() trading_system.TradingSystem {
 	dealFactory := fts.dealFactory.Clone().Reset()
 	config := fts.config.Clone()
 	return &FuturesSimpleTS{
@@ -135,7 +137,7 @@ func (fts *FuturesSimpleTS) GetConfig() interface{} {
 
 // ShouldSaveDeals возвращает значение из конфига
 func (fts *FuturesSimpleTS) ShouldSaveDeals() bool {
-	return getEnableSavingDeals(fts.config)
+	return fts.config != nil && fts.config.EnableSavingDeals
 }
 
 // ShouldSaveExecution возвращает значение из конфига
@@ -148,11 +150,11 @@ func (fts *FuturesSimpleTS) ShouldSaveExecution() bool {
 
 // LoadConfig загружает конфиг из файла
 func (fts *FuturesSimpleTS) LoadConfig(path string) (interface{}, error) {
-	return LoadFuturesSimpleConfig(path)
+	return trading_system.LoadFuturesSimpleConfig(path)
 }
 
 // Name возвращает название торговой системы
-func (fts *FuturesSimpleTS) Name() TradingSystemName {
+func (fts *FuturesSimpleTS) Name() trading_system.TradingSystemName {
 	return fts.name
 }
 
@@ -167,14 +169,14 @@ func (fts *FuturesSimpleTS) SetGluedPriceCache(gluedPriceCache *cache.GluedPrice
 
 // ApplyConfig применяет конфиг к существующей ТС
 func (fts *FuturesSimpleTS) ApplyConfig(config interface{}) error {
-	futuresSimpleConfig, ok := config.(*FuturesSimpleConfig)
+	futuresSimpleConfig, ok := config.(*trading_system.FuturesSimpleConfig)
 	if !ok {
 		return fmt.Errorf("invalid config type: expected *FuturesSimpleConfig, got %T", config)
 	}
 	if err := futuresSimpleConfig.Validate(); err != nil {
 		return err
 	}
-	fts.config = futuresSimpleConfig.normalized()
+	fts.config = futuresSimpleConfig.Normalized()
 	return nil
 }
 

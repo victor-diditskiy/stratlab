@@ -56,6 +56,8 @@
 
 ## P2 — развитие и технические улучшения
 
+[T-89 — пакеты фьючерсных бэктестов](t-89.%20futures-backtest-packages/task.md) — DONE / принято исключение lint baseline; перенос Simple/Classic без изменения торговой логики, 100 tests/subtests PASS, P2 предложен. Независимая структурная задача.
+
 [sl-88 — переключаемые реализации FuturesSimple](sl-88.%20futures-simple-logic-variants/proposal.md) — DONE; 262 tests/subtests PASS, прежний lint принят 2026-11-13, новых замечаний нет. Поставляет реестр вариантов и контракт исполнения для sl-87.
 
 | Порядок | Задача | Статус | Содержание и зависимости |
@@ -211,6 +213,8 @@ T-84 добавлена как независимая ветка проекти�
 
 ```mermaid
 flowchart TD
+    T89["T-89 · DONE<br/>Пакеты фьючерсных бэктестов"]
+    class T89 done
     FSVariants["sl-88 · DONE<br/>Реестр вариантов"]
     SL87["sl-87 · P3 предложен<br/>Композиция торговых правил"]
     SL85["sl-85 · DONE<br/>FuturesSimple · SMA/EMA реверс"]

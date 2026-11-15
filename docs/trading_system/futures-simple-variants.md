@@ -51,12 +51,19 @@ go run -mod=readonly ./cmd/app/trading_system/futures/futures_simple \
 Остальные торговые особенности Classic, включая замену позиции новым сигналом и
 правила конца ряда, сохранены; этот вариант не является исправленной торговой стратегией.
 
+## Расположение реализации
+
+- `internal/trading_system/backtests/futures/simple/`: FuturesSimple и реестр MA/daily вариантов.
+- `internal/trading_system/backtests/futures/universal_classic/`: Classic и общий дневной алгоритм `ExecutePrices`.
+- `internal/trading_system/backtests/futures/internal/execution/`: общий исполнитель сделки и изменение капитала.
+- Общие конфиги и интерфейсы остаются в `internal/trading_system`; нормализация и identity не меняются.
+
 ## Добавление реализации
 
 1. Добавить реализацию `futuresSimpleLogic` и зарегистрировать новую пару в
    `newFuturesSimpleLogic`. Состояние — только в рамках одного запуска.
 2. Задать валидацию и канонические параметры варианта, выбрать политику потока цен.
-3. Решения передавать общему `futuresDealExecution`; не выполнять запись в БД из логики.
+3. Решения передавать общему `execution.Execution` из `backtests/futures/internal/execution`; не выполнять запись в БД из логики.
 4. Добавить ручные oracle входов/выходов и отказов, проверки Clone/сценариев/identity,
    обновить этот каталог и пример конфигурации.
 

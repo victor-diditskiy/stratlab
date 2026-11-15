@@ -6,6 +6,8 @@
 
 ## Оглавление
 
+- [T-89 — пакеты фьючерсных бэктестов](#t-89-packages)
+
 - [sl-88 — переключаемые реализации FuturesSimple](#sl-88-variants)
 
 - [sl-87 — перспектива композиции правил FuturesSimple](#sl-87-proposal)
@@ -742,6 +744,14 @@
 
 
 ---
+
+<a id="t-89-packages"></a>
+## [t-89] Пакеты фьючерсных бэктестов
+
+Реализации и тесты Simple/Classic перенесены в backtests/futures/simple и universal_classic;
+общий исполнитель сделки выделен в private internal/execution. Обновлены DI, CLI и consumers.
+100 tests/subtests с race и сборка PASS; 249 прежних lint-замечаний, новых нет.
+Общий lint блокируют прежние typecheck; исключение для T-89 принято 2026-11-15.
 
 <a id="sl-88-variants"></a>
 ## [sl-88] Переключаемые реализации FuturesSimple

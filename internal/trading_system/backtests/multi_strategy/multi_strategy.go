@@ -4,13 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/pkg/errors"
-	"github.com/samber/lo"
 	"sort"
 	"time"
 
+	"github.com/pkg/errors"
+	"github.com/samber/lo"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/futures/universal_classic"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
 )
 
@@ -95,7 +96,7 @@ func NewMultiStrategyTS(
 	executionStore *store.ExecutionStore,
 	dealFactory deals.DealFactory,
 	dealStore *store.DealStore,
-	futuresUniversalClassicTS *trading_system.FuturesUniversalClassicTS,
+	futuresUniversalClassicTS *universal_classic.FuturesUniversalClassicTS,
 ) (*MultiStrategyTS, error) {
 	config, err := loadMultiStrategyConfig(configPath)
 	if err != nil {
