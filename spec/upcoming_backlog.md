@@ -57,6 +57,8 @@
 
 ## P2 — развитие и технические улучшения
 
+[T-90 — основные метрики прогона в консоли](t-90.%20execution-console-summary/task.md) — DONE; построчный вывод обеих фьючерсных CLI, прежний lint baseline принят при поставке.
+
 [T-89 — пакеты фьючерсных бэктестов](t-89.%20futures-backtest-packages/task.md) — DONE / принято исключение lint baseline; перенос Simple/Classic без изменения торговой логики, 100 tests/subtests PASS, P2 предложен. Независимая структурная задача.
 
 [sl-88 — переключаемые реализации FuturesSimple](sl-88.%20futures-simple-logic-variants/proposal.md) — DONE; 262 tests/subtests PASS, прежний lint принят 2026-11-13, новых замечаний нет. Поставляет реестр вариантов и контракт исполнения для sl-87.
@@ -214,6 +216,8 @@ T-84 добавлена как независимая ветка проекти�
 
 ```mermaid
 flowchart TD
+    T90["T-90 · DONE<br/>Метрики прогона в консоли"]
+    class T90 done
     T89["T-89 · DONE<br/>Пакеты фьючерсных бэктестов"]
     class T89 done
     SL86["sl-86 · DONE<br/>Matador · загрузка по instrument_type"]

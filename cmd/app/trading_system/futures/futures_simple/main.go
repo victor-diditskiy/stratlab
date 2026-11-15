@@ -86,7 +86,7 @@ func main() {
 	log.Println("GluedPriceCachePool создан и передан в FuturesSimpleTS")
 
 	// Получение Executor и запуск
-	executor := c.TSExecutor()
+	executor := c.TSExecutor().WithReportOutput()
 
 	// Выполнение торговой системы
 	log.Println("Запуск FuturesSimple Trading System...")
@@ -206,6 +206,10 @@ func main() {
 		totalMFE/(config.StartCapital)*100,
 		totalMAE/(config.StartCapital)*100,
 	)
+	if err := trading_system.WriteExecutionSummary(ctx, os.Stdout, result, c.ReportStore()); err != nil {
+		log.Fatalf("Ошибка вывода метрик прогона: %v", err)
+	}
+
 }
 
 // loadConfig проверяет аргументы и конфиг до подключения к БД.
