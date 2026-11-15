@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"os"
 	"time"
 
 	_ "github.com/lib/pq"
@@ -68,7 +69,7 @@ func main() {
 	log.Println("GluedPriceCachePool создан и передан в FuturesUniversalClassicTS")
 
 	// Получение Executor и запуск
-	executor := c.TSExecutor()
+	executor := c.TSExecutor().WithReportOutput()
 
 	// Выполнение торговой системы
 	log.Println("Запуск FuturesUniversalClassic Trading System...")
@@ -188,6 +189,10 @@ func main() {
 		totalMFE/(config.StartCapital)*100,
 		totalMAE/(config.StartCapital)*100,
 	)
+	if err := trading_system.WriteExecutionSummary(ctx, os.Stdout, result, c.ReportStore()); err != nil {
+		log.Fatalf("Ошибка вывода метрик прогона: %v", err)
+	}
+
 }
 
 type DealsGroup struct {

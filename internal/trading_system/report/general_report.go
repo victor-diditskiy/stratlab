@@ -198,3 +198,8 @@ func (g *ReportGenerator) generateGeneralReport(config *GeneralReportConfig) (*s
 		UnavailableReasons:      reasons,
 	}, nil
 }
+
+// CalculateGeneralReport рассчитывает общий отчёт без записи в БД и CSV.
+func CalculateGeneralReport(config *GeneralReportConfig) (*store.GeneralReportData, error) {
+	return (&ReportGenerator{}).generateGeneralReport(config)
+}
