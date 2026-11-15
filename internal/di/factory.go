@@ -7,13 +7,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/futures/trend_check"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/futures/trends"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/multi_strategy"
-
 	_ "github.com/lib/pq"
-	finam "github.com/victor-diditskiy/go-finam-grpc"
-
 	"github.com/victor-diditskiy/finam-downloader/internal/account_stream"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/gluer"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/provider"
@@ -21,10 +15,16 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/order_stream"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/future_rtc"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/futures/simple"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/futures/trend_check"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/futures/trends"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/futures/universal_classic"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/multi_strategy"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/config"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
 	tsfactory "github.com/victor-diditskiy/finam-downloader/internal/trading_system/factory"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/report"
+	finam "github.com/victor-diditskiy/go-finam-grpc"
 )
 
 // BuildContainer создаёт контейнер с зависимостями для DivFarming TS
@@ -139,7 +139,7 @@ func BuildContainer() (*Container, error) {
 	}
 	c.Register("divFarmingMomentumTS", divFarmingMomentumTS)
 
-	futuresUniversalClassicTS, err := trading_system.NewFuturesUniversalClassicTS(
+	futuresUniversalClassicTS, err := universal_classic.NewFuturesUniversalClassicTS(
 		config.FuturesUniversalClassicConfigPath,
 		c.MustResolve("securitiesStore").(*store.SecuritiesStore),
 		dealFactory,
@@ -152,7 +152,7 @@ func BuildContainer() (*Container, error) {
 	}
 	c.Register("futuresUniversalClassicTS", futuresUniversalClassicTS)
 
-	futuresSimpleTS, err := trading_system.NewFuturesSimpleTS(
+	futuresSimpleTS, err := simple.NewFuturesSimpleTS(
 		config.FuturesSimpleConfigPath,
 		c.MustResolve("securitiesStore").(*store.SecuritiesStore),
 		dealFactory,

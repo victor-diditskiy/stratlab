@@ -1,15 +1,17 @@
-package trading_system
+package universal_classic
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
+
 	"github.com/victor-diditskiy/finam-downloader/internal/price/cache"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/gluer"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/report"
-	"time"
 )
 
 const (
@@ -91,7 +93,7 @@ func futuresUniversalClassicSMASampleSize(currentIdx int) int {
 	return min(futuresUniversalClassicSMAPeriod, currentIdx)
 }
 
-func (s futuresUniversalClassicSignal) metadata(config FuturesUniversalClassicConfig) (json.RawMessage, error) {
+func (s futuresUniversalClassicSignal) metadata(config trading_system.FuturesUniversalClassicConfig) (json.RawMessage, error) {
 	metadata, err := json.Marshal(futuresUniversalClassicDealMetadata{
 		SignalAt:        s.SignalAt,
 		StartWindowSMA:  s.StartWindowSMA,
@@ -132,13 +134,13 @@ func (f *FuturesUniversalClassicPosition) IsCompleted() bool {
 
 // FuturesUniversalClassicTS реализует простую торговую систему для фьючерсов
 type FuturesUniversalClassicTS struct {
-	name            TradingSystemName
+	name            trading_system.TradingSystemName
 	securityStore   store.SecuritiesStoreInterface
 	gluedPriceCache *cache.GluedPriceCachePool
 	dealFactory     deals.DealFactory
 	gluer           gluer.Gluer
 	reportGenerator *report.ReportGenerator
-	config          *FuturesUniversalClassicConfig
+	config          *trading_system.FuturesUniversalClassicConfig
 	executions      *store.ExecutionStore
 }
 
@@ -151,7 +153,7 @@ func NewFuturesUniversalClassicTS(
 	reportGenerator *report.ReportGenerator,
 	executions *store.ExecutionStore,
 ) (*FuturesUniversalClassicTS, error) {
-	config, err := LoadFuturesUniversalClassicConfig(configPath)
+	config, err := trading_system.LoadFuturesUniversalClassicConfig(configPath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load futures simple config: %w", err)
 	}
@@ -161,7 +163,7 @@ func NewFuturesUniversalClassicTS(
 	}
 
 	return &FuturesUniversalClassicTS{
-		name:            FuturesUniversalClassicSystemName,
+		name:            trading_system.FuturesUniversalClassicSystemName,
 		securityStore:   securityStore,
 		dealFactory:     dealFactory,
 		gluer:           gluer,
@@ -226,10 +228,10 @@ func (fts *FuturesUniversalClassicTS) Execute(ctx context.Context) ([]*store.Dea
 		return nil, "", fmt.Errorf("gluedPriceCache is not set - fallback removed")
 	}
 
-	return executeClassicPrices(ctx, config, gluedPrices, securityMap, localDealFactory, key, false)
+	return ExecutePrices(ctx, config, gluedPrices, securityMap, localDealFactory, key, false)
 }
 
-func (fts *FuturesUniversalClassicTS) Clone() TradingSystem {
+func (fts *FuturesUniversalClassicTS) Clone() trading_system.TradingSystem {
 	dealFactory := fts.dealFactory.Clone().Reset()
 	config := fts.config.Clone()
 	return &FuturesUniversalClassicTS{
@@ -251,7 +253,7 @@ func (fts *FuturesUniversalClassicTS) GetConfig() interface{} {
 
 // ShouldSaveDeals возвращает значение из конфига
 func (fts *FuturesUniversalClassicTS) ShouldSaveDeals() bool {
-	return getEnableSavingDeals(fts.config)
+	return fts.config != nil && fts.config.EnableSavingDeals
 }
 
 // ShouldSaveExecution возвращает значение из конфига
@@ -264,11 +266,11 @@ func (fts *FuturesUniversalClassicTS) ShouldSaveExecution() bool {
 
 // LoadConfig загружает конфиг из файла
 func (fts *FuturesUniversalClassicTS) LoadConfig(path string) (interface{}, error) {
-	return LoadFuturesUniversalClassicConfig(path)
+	return trading_system.LoadFuturesUniversalClassicConfig(path)
 }
 
 // Name возвращает название торговой системы
-func (fts *FuturesUniversalClassicTS) Name() TradingSystemName {
+func (fts *FuturesUniversalClassicTS) Name() trading_system.TradingSystemName {
 	return fts.name
 }
 
@@ -279,7 +281,7 @@ func (fts *FuturesUniversalClassicTS) SetGluedPriceCache(gluedPriceCache *cache.
 
 // ApplyConfig применяет конфиг к существующей ТС
 func (fts *FuturesUniversalClassicTS) ApplyConfig(config interface{}) error {
-	futuresUniversalClassicConfig, ok := config.(*FuturesUniversalClassicConfig)
+	futuresUniversalClassicConfig, ok := config.(*trading_system.FuturesUniversalClassicConfig)
 	if !ok {
 		return fmt.Errorf("invalid config type: expected *FuturesUniversalClassicConfig, got %T", config)
 	}
@@ -288,7 +290,7 @@ func (fts *FuturesUniversalClassicTS) ApplyConfig(config interface{}) error {
 }
 
 // configureDealFactory настраивает deal factory с настройками комиссии
-func (fts *FuturesUniversalClassicTS) configureDealFactory(dealFactory deals.DealFactory, config *FuturesUniversalClassicConfig) {
+func (fts *FuturesUniversalClassicTS) configureDealFactory(dealFactory deals.DealFactory, config *trading_system.FuturesUniversalClassicConfig) {
 	dealFactory.Reset()
 
 	if config.AbsoluteCommission != 0 {

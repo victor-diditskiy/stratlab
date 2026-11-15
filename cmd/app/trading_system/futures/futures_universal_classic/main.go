@@ -12,6 +12,7 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/price/cache"
 	"github.com/victor-diditskiy/finam-downloader/internal/price/gluer"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/futures/universal_classic"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
 )
 
@@ -56,7 +57,7 @@ func main() {
 	)
 
 	// Downcast к FuturesUniversalClassicTS для вызова SetPriceCache
-	futuresUniversalClassicTSImpl, ok := futuresUniversalClassicTS.(*trading_system.FuturesUniversalClassicTS)
+	futuresUniversalClassicTSImpl, ok := futuresUniversalClassicTS.(*universal_classic.FuturesUniversalClassicTS)
 	if !ok {
 		log.Fatal("Не удалось преобразовать TradingSystem в FuturesUniversalClassicTS")
 	}

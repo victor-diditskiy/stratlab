@@ -1,4 +1,4 @@
-package trading_system
+package universal_classic
 
 import (
 	"context"

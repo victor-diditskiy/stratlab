@@ -61,7 +61,7 @@ func ComputeResultFingerprint(config interface{}, _ map[string]interface{}, metr
 // меток и флаги сохранения не меняют математическую identity.
 func effectiveResultConfig(config interface{}) (map[string]interface{}, error) {
 	if c, ok := config.(*FuturesSimpleConfig); ok {
-		config = c.normalized()
+		config = c.Normalized()
 	}
 	value := reflect.ValueOf(config)
 	for value.IsValid() && value.Kind() == reflect.Ptr {

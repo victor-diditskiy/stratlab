@@ -1,10 +1,11 @@
-package trading_system
+package simple
 
 import (
 	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
 )
 
@@ -18,9 +19,9 @@ func TestFuturesSimpleEmptyExecution(t *testing.T) {
 }
 
 func TestFuturesSimpleConfigAndClone(t *testing.T) {
-	ts, err := NewFuturesSimpleTS("../../config/trading_systems/futures_simple.yaml", nil, deals.NewFactory(), nil, nil, nil)
+	ts, err := NewFuturesSimpleTS("../../../../../config/trading_systems/futures_simple.yaml", nil, deals.NewFactory(), nil, nil, nil)
 	require.NoError(t, err)
-	require.Equal(t, FuturesSimpleSystemName, ts.Name())
+	require.Equal(t, trading_system.FuturesSimpleSystemName, ts.Name())
 	cloned := ts.Clone().(*FuturesSimpleTS)
 	require.Equal(t, ts.Name(), cloned.Name())
 	require.Equal(t, ts.config, cloned.config)
@@ -35,9 +36,9 @@ func TestFuturesSimpleConfigAndClone(t *testing.T) {
 	require.InDelta(t, 0.15, *ts.config.RiskFreeRate, 1e-9)
 	_, _, err = ts.config.GenerateKey()
 	require.NoError(t, err)
-	_, err = AdaptMetricsConfig(ts.config)
+	_, err = trading_system.AdaptMetricsConfig(ts.config)
 	require.NoError(t, err)
-	require.Error(t, ts.ApplyConfig(&FuturesUniversalClassicConfig{}))
+	require.Error(t, ts.ApplyConfig(&trading_system.FuturesUniversalClassicConfig{}))
 	require.NoError(t, cloned.ApplyConfig(cloned.config))
 	_, err = ts.LoadConfig("missing-futures-simple.yaml")
 	require.Error(t, err)

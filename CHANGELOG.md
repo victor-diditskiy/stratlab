@@ -6,6 +6,8 @@
 
 ## Оглавление
 
+- [T-89 — пакеты фьючерсных бэктестов](#t-89-packages)
+
 - [frontend — публичный npm registry](#frontend-public-npm-registry)
 
 - [sl-86 Matador — загрузка по instrument_type](#sl-86)
@@ -752,6 +754,14 @@
 
 
 ---
+
+<a id="t-89-packages"></a>
+## [t-89] Пакеты фьючерсных бэктестов
+
+Реализации и тесты Simple/Classic перенесены в backtests/futures/simple и universal_classic;
+общий исполнитель сделки выделен в private internal/execution. Обновлены DI, CLI и consumers.
+100 tests/subtests с race и сборка PASS; 249 прежних lint-замечаний, новых нет.
+Общий lint блокируют прежние typecheck; исключение для T-89 принято 2026-11-15.
 
 <a id="frontend-public-npm-registry"></a>
 ## [frontend] Публичный npm registry

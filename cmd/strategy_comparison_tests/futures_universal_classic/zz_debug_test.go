@@ -11,6 +11,7 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/price/gluer"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_robot/helper"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/futures/universal_classic"
 )
 
 func TestZZDebugGlue(t *testing.T) {
@@ -24,7 +25,7 @@ func TestZZDebugGlue(t *testing.T) {
 		t.Skipf("нет БД: %v", err)
 	}
 	defer c.DB().Close()
-	ts := c.MustResolve("futuresUniversalClassicTS").(*trading_system.FuturesUniversalClassicTS)
+	ts := c.MustResolve("futuresUniversalClassicTS").(*universal_classic.FuturesUniversalClassicTS)
 	cfg := ts.GetConfig().(*trading_system.FuturesUniversalClassicConfig)
 	from, to := *cfg.DateFrom, *cfg.DateTo
 	cc := cache.NewGluedPriceCachePool(ctx, c.PriceCandleStore(), c.SecuritiesStore(), gluer.New(), from, to)

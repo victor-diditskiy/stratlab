@@ -1,14 +1,17 @@
-package trading_system
+package simple
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/indicators"
 	"math"
 	"time"
+
+	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
+	dealexecution "github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/futures/internal/execution"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/indicators"
 )
 
 // maReversalV1 сохраняет торговую семантику SL-85. Состояние принадлежит одному execute.
@@ -23,13 +26,13 @@ type simplePosition struct {
 	metadata  json.RawMessage
 }
 
-func (maReversalV1) execute(ctx context.Context, cfg *FuturesSimpleConfig, prices []*store.PriceCandle, securities map[string]*store.Security, key string, factory deals.DealFactory) ([]*store.Deal, string, error) {
+func (maReversalV1) execute(ctx context.Context, cfg *trading_system.FuturesSimpleConfig, prices []*store.PriceCandle, securities map[string]*store.Security, key string, factory deals.DealFactory) ([]*store.Deal, string, error) {
 	average, err := indicators.NewMovingAverage(cfg.MovingAverageType, cfg.MovingAveragePeriod)
 	if err != nil {
 		return nil, "", err
 	}
 	msk := time.FixedZone("MSK", 3*60*60)
-	execution := newFuturesDealExecution(factory, cfg.StartCapital)
+	execution := dealexecution.New(factory, cfg.StartCapital)
 	var position *simplePosition
 	var result []*store.Deal
 	lastOpen, lastClose := "", ""
@@ -38,12 +41,12 @@ func (maReversalV1) execute(ctx context.Context, cfg *FuturesSimpleConfig, price
 			return nil
 		}
 		entry, exit := prices[position.index], prices[index]
-		deal, err := execution.apply(futuresDealRequest{
-			ticker: entry.Ticker, direction: position.direction,
-			entry: []*store.PriceCandle{entry}, exit: []*store.PriceCandle{exit},
-			history: prices[position.index+1 : index+1], size: position.size,
-			security: securities[entry.Ticker], metadata: position.metadata,
-			bars: index - position.index, reset: true, commission: cfg.AbsoluteCommission,
+		deal, err := execution.Apply(dealexecution.Request{
+			Ticker: entry.Ticker, Direction: position.direction,
+			Entry: []*store.PriceCandle{entry}, Exit: []*store.PriceCandle{exit},
+			History: prices[position.index+1 : index+1], Size: position.size,
+			Security: securities[entry.Ticker], Metadata: position.metadata,
+			Bars: index - position.index, Reset: true, Commission: cfg.AbsoluteCommission,
 		})
 		if err != nil {
 			return err
@@ -91,7 +94,7 @@ func (maReversalV1) execute(ctx context.Context, cfg *FuturesSimpleConfig, price
 			if openDue {
 				lastOpen = date
 				if ready && direction != "" && position == nil {
-					quantity := math.Floor(execution.capital * cfg.AllocationPerPosition / (p.Close / *securities[p.Ticker].PriceStep))
+					quantity := math.Floor(execution.Capital * cfg.AllocationPerPosition / (p.Close / *securities[p.Ticker].PriceStep))
 					if math.IsNaN(quantity) || math.IsInf(quantity, 0) || quantity >= float64(math.MaxInt64) {
 						return nil, "", fmt.Errorf("position size overflow")
 					}

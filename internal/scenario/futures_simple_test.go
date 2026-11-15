@@ -9,6 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
+	simplebacktest "github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/futures/simple"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/futures/universal_classic"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
 	tsfactory "github.com/victor-diditskiy/finam-downloader/internal/trading_system/factory"
 )
@@ -72,13 +74,13 @@ func TestFuturesSimpleScenario(t *testing.T) {
 		}
 		prices = append(prices, store.PriceCandle{Ticker: "A", Timeframe: store.Timeframe1m, Datetime: start.Add(time.Duration(i) * time.Minute), Open: close, High: close, Low: close, Close: close})
 	}
-	simple, err := trading_system.NewFuturesSimpleTS("../../config/trading_systems/futures_simple.yaml", securities, deals.NewFactory(), nil, nil, nil)
+	simple, err := simplebacktest.NewFuturesSimpleTS("../../config/trading_systems/futures_simple.yaml", securities, deals.NewFactory(), nil, nil, nil)
 	require.NoError(t, err)
 	simpleConfig := simple.GetConfig().(*trading_system.FuturesSimpleConfig).Clone()
 	simpleConfig.EnableSavingExecution = false
 	simpleConfig.EnableSavingDeals = false
 	require.NoError(t, simple.ApplyConfig(simpleConfig))
-	classic, err := trading_system.NewFuturesUniversalClassicTS("../../config/trading_systems/futures_universal_classic.yaml", nil, deals.NewFactory(), nil, nil, nil)
+	classic, err := universal_classic.NewFuturesUniversalClassicTS("../../config/trading_systems/futures_universal_classic.yaml", nil, deals.NewFactory(), nil, nil, nil)
 	require.NoError(t, err)
 	factory := tsfactory.NewFactory(simple, classic)
 	config, err := Load("../../config/scenario/futures_simple.yaml")
@@ -121,7 +123,7 @@ func TestFuturesSimpleDailyScenarioWithoutSaving(t *testing.T) {
 		dt := start.Add(time.Duration(i) * time.Minute)
 		prices = append(prices, store.PriceCandle{Ticker: "A", Timeframe: store.Timeframe1m, Datetime: dt, Date: dt.Format(time.DateOnly), Open: close, High: close, Low: close, Close: close})
 	}
-	simple, err := trading_system.NewFuturesSimpleTS("../../config/trading_systems/futures_simple.yaml", securities, deals.NewFactory(), nil, nil, nil)
+	simple, err := simplebacktest.NewFuturesSimpleTS("../../config/trading_systems/futures_simple.yaml", securities, deals.NewFactory(), nil, nil, nil)
 	require.NoError(t, err)
 	config, err := Load("../../config/scenario/futures_simple_daily_window.yaml")
 	require.NoError(t, err)
