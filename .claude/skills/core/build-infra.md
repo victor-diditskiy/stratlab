@@ -12,7 +12,7 @@ go build ./cmd/api ./cmd/app/matador ./cmd/app/trading_system/...
 
 # Тесты
 go test ./internal/store/... -v        # требует TEST_DATABASE_URL
-go test ./internal/trading_system/indicators ./internal/events/...   # юнит на фейках
+go test ./internal/trading_system/indicators   # юнит на фейках
 go test -race ./internal/trading_system/indicators
 ```
 

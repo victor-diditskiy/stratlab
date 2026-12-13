@@ -1,11 +1,8 @@
 package store
 
 import (
-	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
-	"io"
 	"net/url"
 	"os"
 	"os/exec"
@@ -19,6 +16,15 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/victor-diditskiy/finam-downloader/internal/testdb"
 )
+
+func t63OpenDB(t *testing.T) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("postgres", testdb.URL(t))
+	require.NoError(t, err)
+	require.NoError(t, db.PingContext(t.Context()))
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	return db
+}
 
 func t63MigrationFixtureDB(t *testing.T, initialVersion ...string) (*sql.DB, string) {
 	t.Helper()
@@ -206,75 +212,6 @@ func TestT63_AC_DATA_003_Store(t *testing.T) {
 			})
 		}
 	}
-}
-
-func TestT63_AC_DATA_017_Store(t *testing.T) {
-	db := t63OpenDB(t)
-	accountA, accountB := t63Account(t, "unique-a"), t63Account(t, "unique-b")
-	t63CleanupAccount(t, db, accountA)
-	t63CleanupAccount(t, db, accountB)
-	t63CreateRobot(t, db, accountA, "same")
-	t63CreateRobot(t, db, accountB, "same")
-	_, err := db.Exec(`INSERT INTO robots(account_id,name,strategy_type,symbol,exchange,status) VALUES ($1,'same','t63','X','test','running')`, accountA)
-	require.Error(t, err)
-
-	var constraintCount int
-	require.NoError(t, db.QueryRow(`SELECT count(*) FROM pg_constraint WHERE conrelid='public.robots'::regclass AND contype='u' AND conname='uq_robots_account_name'`).Scan(&constraintCount))
-	require.Equal(t, 1, constraintCount)
-}
-
-func t63GooseDownSQL(t *testing.T, migration string) string {
-	t.Helper()
-	parts := strings.Split(migration, "-- +goose Down")
-	require.Len(t, parts, 2)
-	down := parts[1]
-	begin := strings.Index(down, "-- +goose StatementBegin")
-	end := strings.Index(down, "-- +goose StatementEnd")
-	require.GreaterOrEqual(t, begin, 0)
-	require.Greater(t, end, begin)
-	return strings.TrimSpace(down[begin+len("-- +goose StatementBegin") : end])
-}
-
-func TestT63_AC_COMP_003_Store(t *testing.T) {
-	db := t63OpenDB(t)
-	ctx := context.Background()
-	accountID := t63Account(t, "rollback-refusal")
-	t63CleanupAccount(t, db, accountID)
-	robot := t63CreateRobot(t, db, accountID, "rollback-refusal")
-	positionID := uuid.NewString()
-	_, err := db.Exec(`INSERT INTO finam_positions(id,account_id,robot_id,symbol,side,status,exchange) VALUES ($1,$2,$3,'T63@TEST','BUY','opening','test')`, positionID, accountID, robot.ID)
-	require.NoError(t, err)
-	transactAt := time.Now().UTC()
-	order := &FinamOrder{
-		AccountID: accountID, OrderID: "O-" + uuid.NewString(), ExecID: "E-" + uuid.NewString(),
-		RobotID: &robot.ID, PositionID: positionID, Side: "BUY", Symbol: "T63@TEST",
-		Quantity: decimal.NewFromInt(1), FilledQuantity: decimal.NewFromInt(1), TransactAt: &transactAt,
-	}
-	ref, inserted, err := NewOrderStore(db).CreateOrderRef(ctx, accountID, order)
-	require.NoError(t, err)
-	require.True(t, inserted)
-	require.NotEqual(t, uuid.Nil, ref.IdentityID)
-
-	var beforeOrders, beforeIdentities int
-	require.NoError(t, db.QueryRow(`SELECT count(*) FROM finam_orders WHERE account_id=$1`, accountID).Scan(&beforeOrders))
-	require.NoError(t, db.QueryRow(`SELECT count(*) FROM finam_order_identities WHERE account_id=$1`, accountID).Scan(&beforeIdentities))
-
-	tx, err := db.BeginTx(ctx, nil)
-	require.NoError(t, err)
-	_, downErr := tx.ExecContext(ctx, t63GooseDownSQL(t, t63D3MigrationSQL(t)))
-	require.Error(t, downErr)
-	require.Contains(t, downErr.Error(), "unsafe D3 down migration is forbidden")
-	require.NoError(t, tx.Rollback())
-
-	var afterOrders, afterIdentities int
-	require.NoError(t, db.QueryRow(`SELECT count(*) FROM finam_orders WHERE account_id=$1`, accountID).Scan(&afterOrders))
-	require.NoError(t, db.QueryRow(`SELECT count(*) FROM finam_order_identities WHERE account_id=$1`, accountID).Scan(&afterIdentities))
-	require.Equal(t, beforeOrders, afterOrders)
-	require.Equal(t, beforeIdentities, afterIdentities)
-	known, err := NewOrderIdentityStore(db).ListKnownOrders(ctx, accountID, positionID)
-	require.NoError(t, err)
-	require.Len(t, known, 1)
-	require.Equal(t, ref.IdentityID, known[0].Ref.IdentityID)
 }
 
 func TestT63D3GroupsAllLegacyEvidence(t *testing.T) {
@@ -545,242 +482,9 @@ func TestT63D3SourceMarkerGuards(t *testing.T) {
 	require.Equal(t, "false", def)
 }
 
-// Оркестратор создаёт только свою БД через testdb helper; дочерние suites повторно проходят testdb.URL.
-// Имя намеренно вне ^TestT63, чтобы package regression не вызывала сама себя.
-func TestSourceMarkerRegressionSuite(t *testing.T) {
-	_, dsn := t63MigrationFixtureDB(t)
-	t63RunMigration(t, dsn, "20261002000001")
-	for _, args := range [][]string{
-		{"test", "-v", "-count=1", "./internal/store", "-run", "^TestT63"},
-	} {
-		cmd := exec.Command("go", args...)
-		cmd.Dir = "../.."
-		cmd.Env = append(os.Environ(), "TEST_DATABASE_URL="+dsn)
-		output, err := cmd.CombinedOutput()
-		t.Logf("%s\n%s", strings.Join(args, " "), strings.ReplaceAll(string(output), dsn, "[test DSN]"))
-		require.NoError(t, err)
-		require.NotContains(t, string(output), "--- SKIP:")
-	}
-}
-
-// Реестр сохраняет проверки R11 для хранилища и общих типов после удаления робота.
-// Каждый указанный сценарий должен быть выполнен и успешно завершён.
-type t63R11Target struct{ pkg, function, subtest string }
-type t63R11Case struct {
-	ac, group string
-	targets   []t63R11Target
-}
-
-var t63R11Cases = []t63R11Case{
-	{ac: "AC-STATE-005", group: "G5", targets: []t63R11Target{
-		{pkg: "./internal/store", function: "TestT63R11StoreContracts", subtest: "AC_STATE_005"},
-	}},
-	{ac: "AC-STATE-006", group: "G5", targets: []t63R11Target{
-		{pkg: "./internal/store", function: "TestT63R11StoreContracts", subtest: "AC_STATE_006"},
-	}},
-	{ac: "AC-DATA-001", group: "G5", targets: []t63R11Target{
-		{pkg: "./internal/store", function: "TestT63R11MigrationContracts", subtest: "AC_DATA_001"},
-	}},
-	{ac: "AC-DATA-002", group: "G1", targets: []t63R11Target{
-		{pkg: "./internal/store", function: "TestT63R11MigrationContracts", subtest: "AC_DATA_002"},
-	}},
-	{ac: "AC-DATA-004", group: "G5", targets: []t63R11Target{
-		{pkg: "./internal/store", function: "TestT63R11MigrationContracts", subtest: "AC_DATA_004"},
-	}},
-	{ac: "AC-DATA-005", group: "G5", targets: []t63R11Target{
-		{pkg: "./internal/store", function: "TestT63R11StoreContracts", subtest: "AC_DATA_005"},
-	}},
-	{ac: "AC-DATA-006", group: "G5", targets: []t63R11Target{
-		{pkg: "./internal/store", function: "TestT63R11StoreContracts", subtest: "AC_DATA_006"},
-	}},
-	{ac: "AC-DATA-007", group: "G3", targets: []t63R11Target{
-		{pkg: "./internal/store", function: "TestT63R11RunProvenanceStore", subtest: "AC_DATA_007"},
-	}},
-	{ac: "AC-DATA-008", group: "G5", targets: []t63R11Target{
-		{pkg: "./internal/store", function: "TestT63R11StoreContracts", subtest: "AC_DATA_008"},
-	}},
-	{ac: "AC-DATA-009", group: "G5", targets: []t63R11Target{
-		{pkg: "./internal/store", function: "TestT63R11StoreContracts", subtest: "AC_DATA_009"},
-	}},
-	{ac: "AC-DATA-010", group: "G5", targets: []t63R11Target{
-		{pkg: "./internal/store", function: "TestT63R11StoreContracts", subtest: "AC_DATA_010"},
-	}},
-	{ac: "AC-DATA-011", group: "G5", targets: []t63R11Target{
-		{pkg: "./internal/store", function: "TestT63R11StoreContracts", subtest: "AC_DATA_011"},
-	}},
-	{ac: "AC-DATA-012", group: "G5", targets: []t63R11Target{
-		{pkg: "./internal/store", function: "TestT63R11StoreContracts", subtest: "AC_DATA_012"},
-	}},
-	{ac: "AC-DATA-015", group: "G1", targets: []t63R11Target{
-		{pkg: "./internal/store", function: "TestT63R11LegacyStore", subtest: "AC_DATA_015"},
-	}},
-	{ac: "AC-DATA-016", group: "G5", targets: []t63R11Target{
-		{pkg: "./internal/store", function: "TestT63R11StoreContracts", subtest: "AC_DATA_016"},
-	}},
-	{ac: "AC-EDGE-007", group: "G5", targets: []t63R11Target{
-		{pkg: "./internal/store", function: "TestT63R11StoreContracts", subtest: "AC_EDGE_007"},
-	}},
-	{ac: "AC-CONC-001", group: "G6", targets: []t63R11Target{
-		{pkg: "./internal/store", function: "TestT63R11Concurrency", subtest: "AC_CONC_001"},
-	}},
-	{ac: "AC-CONC-002", group: "G6", targets: []t63R11Target{
-		{pkg: "./internal/store", function: "TestT63R11Concurrency", subtest: "AC_CONC_002"},
-	}},
-	{ac: "AC-CONC-003", group: "G6", targets: []t63R11Target{
-		{pkg: "./internal/store", function: "TestT63R11Concurrency", subtest: "AC_CONC_003"},
-	}},
-	{ac: "AC-CONC-004", group: "G6", targets: []t63R11Target{
-		{pkg: "./internal/store", function: "TestT63R11Concurrency", subtest: "AC_CONC_004"},
-	}},
-	{ac: "AC-CONC-005", group: "G6", targets: []t63R11Target{
-		{pkg: "./internal/store", function: "TestT63R11Concurrency", subtest: "AC_CONC_005"},
-	}},
-	{ac: "AC-CONC-006", group: "G6", targets: []t63R11Target{
-		{pkg: "./internal/store", function: "TestT63R11Concurrency", subtest: "AC_CONC_006"},
-	}},
-	{ac: "AC-CONC-007", group: "G6", targets: []t63R11Target{
-		{pkg: "./internal/store", function: "TestT63R11Concurrency", subtest: "AC_CONC_007"},
-	}},
-	{ac: "AC-CONC-008", group: "G6", targets: []t63R11Target{
-		{pkg: "./internal/store", function: "TestT63R11Concurrency", subtest: "AC_CONC_008"},
-	}},
-	{ac: "AC-CONC-009", group: "G6", targets: []t63R11Target{
-		{pkg: "./internal/store", function: "TestT63R11Concurrency", subtest: "AC_CONC_009"},
-	}},
-	{ac: "AC-CONC-010", group: "G6", targets: []t63R11Target{
-		{pkg: "./internal/store", function: "TestT63R11Concurrency", subtest: "AC_CONC_010"},
-	}},
-	{ac: "AC-REC-007", group: "G1", targets: []t63R11Target{
-		{pkg: "./internal/store", function: "TestT63R11LegacyStore", subtest: "AC_REC_007"},
-	}},
-	{ac: "AC-REC-002", group: "G1", targets: []t63R11Target{
-		{pkg: "./internal/store", function: "TestT63R11LegacyStore", subtest: "AC_REC_002"},
-	}},
-	{ac: "AC-REC-004", group: "G1", targets: []t63R11Target{
-		{pkg: "./internal/store", function: "TestT63R11LegacyStore", subtest: "AC_REC_004"},
-	}},
-	{ac: "AC-REC-005", group: "G1", targets: []t63R11Target{
-		{pkg: "./internal/store", function: "TestT63R11LegacyStore", subtest: "AC_REC_005"},
-	}},
-	{ac: "AC-REC-006", group: "G1", targets: []t63R11Target{
-		{pkg: "./internal/store", function: "TestT63R11LegacyStore", subtest: "AC_REC_006"},
-	}},
-	{ac: "AC-COMP-003", group: "G5", targets: []t63R11Target{
-		{pkg: "./internal/store", function: "TestT63R11MigrationContracts", subtest: "AC_COMP_003"},
-	}},
-	{ac: "AC-COMP-004", group: "G1", targets: []t63R11Target{
-		{pkg: "./internal/store", function: "TestT63R11LegacyStore", subtest: "AC_COMP_004"},
-	}},
-	{ac: "AC-SEC-003", group: "G5", targets: []t63R11Target{
-		{pkg: "./internal/store", function: "TestT63R11StoreContracts", subtest: "AC_SEC_003"},
-	}},
-	{ac: "AC-SEC-004", group: "G5", targets: []t63R11Target{
-		{pkg: "./internal/store", function: "TestT63R11StoreContracts", subtest: "AC_SEC_004"},
-	}},
-}
-
-func t63R11CheckEvents(output []byte, expected []string) error {
-	decoder := json.NewDecoder(strings.NewReader(string(output)))
-	run, passed := map[string]bool{}, map[string]bool{}
-	for {
-		var event struct{ Action, Test string }
-		err := decoder.Decode(&event)
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return fmt.Errorf("invalid go test event: %w", err)
-		}
-		switch event.Action {
-		case "run":
-			run[event.Test] = true
-		case "pass":
-			passed[event.Test] = true
-		case "skip", "fail":
-			return fmt.Errorf("required child result %s: %s", event.Action, event.Test)
-		}
-	}
-	for _, name := range expected {
-		if !run[name] || !passed[name] {
-			return fmt.Errorf("required test did not run and pass: %s", name)
-		}
-	}
-	return nil
-}
-
-func TestCorrectionR11DispatcherEvents(t *testing.T) {
-	good := `{"Action":"run","Test":"T"}
-{"Action":"run","Test":"T/C"}
-{"Action":"pass","Test":"T/C"}
-{"Action":"pass","Test":"T"}`
-	require.NoError(t, t63R11CheckEvents([]byte(good), []string{"T", "T/C"}))
-	for _, tc := range []struct{ name, output string }{
-		{"empty", ""}, {"package success only", `{"Action":"pass"}`},
-		{"missing subcase", `{"Action":"run","Test":"T"}{"Action":"pass","Test":"T"}`},
-		{"skip", good + `{"Action":"skip","Test":"T/C/required"}`},
-		{"failure", good + `{"Action":"fail"}`}, {"invalid event", "not json"},
-	} {
-		t.Run(tc.name, func(t *testing.T) { require.Error(t, t63R11CheckEvents([]byte(tc.output), []string{"T", "T/C"})) })
-	}
-}
-
-func t63R11RunTarget(t *testing.T, dsn string, target t63R11Target, race bool) {
-	t.Helper()
-	args := []string{"test", "-json", "-count=1"}
-	if race {
-		args = append(args, "-race")
-	}
-	args = append(args, target.pkg, "-run", "^"+target.function+"$/^"+target.subtest+"$")
-	cmd := exec.Command("go", args...)
-	cmd.Dir = "../.."
-	cmd.Env = append(os.Environ(), "TEST_DATABASE_URL="+dsn)
-	output, err := cmd.CombinedOutput()
-	redacted := strings.ReplaceAll(string(output), dsn, "[test DSN]")
-	t.Logf("%s\n%s", strings.Join(args, " "), redacted)
-	require.NoError(t, err)
-	require.NoError(t, t63R11CheckEvents(output, []string{target.function, target.function + "/" + target.subtest}))
-}
-
-// Название не входит в ^TestT63: child filters не могут вызвать dispatcher рекурсивно.
-func TestCorrectionR11Suite(t *testing.T) {
-	_, dsn := t63MigrationFixtureDB(t)
-	t63RunMigration(t, dsn, "20261002000001")
-	for _, tc := range t63R11Cases {
-		t.Run(tc.ac, func(t *testing.T) {
-			for _, target := range tc.targets {
-				t63R11RunTarget(t, dsn, target, false)
-			}
-		})
-	}
-	t.Run("Race", func(t *testing.T) {
-		for _, tc := range t63R11Cases {
-			if tc.group != "G2" && tc.group != "G4" && tc.group != "G6" && tc.group != "G8" && tc.group != "G9" {
-				continue
-			}
-			t.Run(tc.ac, func(t *testing.T) {
-				for _, target := range tc.targets {
-					t63R11RunTarget(t, dsn, target, true)
-				}
-			})
-		}
-	})
-	t.Run("Components", func(t *testing.T) {
-		args := []string{"test", "-json", "-count=1", "./internal/types", "-run", "^TestT63"}
-		cmd := exec.Command("go", args...)
-		cmd.Dir = "../.."
-		cmd.Env = append(os.Environ(), "TEST_DATABASE_URL="+dsn)
-		output, err := cmd.CombinedOutput()
-		t.Log(strings.ReplaceAll(string(output), dsn, "[test DSN]"))
-		require.NoError(t, err)
-		require.NoError(t, t63R11CheckEvents(output, []string{"TestT63OrderRef"}))
-	})
-}
-
 // Проверяется conservation всех исходных столбцов, а не только количество строк.
 func TestT63R11MigrationContracts(t *testing.T) {
 	t.Run("AC_DATA_001", t63R14MigrationConservation)
-	t.Run("AC_DATA_004", t63R14MigrationRepeat)
-	t.Run("AC_COMP_003", t63R14DowngradeRefusal)
 	t.Run("AC_DATA_002", func(t *testing.T) {
 		db, dsn := t63MigrationFixtureDB(t)
 		at := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
@@ -814,26 +518,6 @@ func TestT63R11MigrationContracts(t *testing.T) {
 		var wrong int
 		require.NoError(t, db.QueryRow(`SELECT (SELECT count(*) FROM finam_orders WHERE account_id <> '1993176' OR NOT legacy_source)+(SELECT count(*) FROM finam_trades WHERE account_id <> '1993176' OR NOT legacy_source)`).Scan(&wrong))
 		require.Zero(t, wrong)
-		for i := 0; i < 3; i++ {
-			var position string
-			require.NoError(t, db.QueryRow(`SELECT position_id FROM finam_trades WHERE trade_id=$1`, fmt.Sprintf("orphan-T-%d", i)).Scan(&position))
-			got, err := NewTradeStore(db).FindByPositionID(context.Background(), "1993176", position)
-			require.NoError(t, err)
-			require.Len(t, got, 1)
-			foreign, err := NewTradeStore(db).FindByPositionID(context.Background(), "account-B", position)
-			require.NoError(t, err)
-			require.Empty(t, foreign)
-		}
-		for i := 0; i < 2; i++ {
-			oid, eid := fmt.Sprintf("orphan-O-%d", i), fmt.Sprintf("orphan-E-%d", i)
-			got, err := NewOrderStore(db).GetOrderByID(context.Background(), "1993176", oid, eid)
-			require.NoError(t, err)
-			require.NotNil(t, got)
-			require.Equal(t, "1993176", got.AccountID)
-			foreign, err := NewOrderStore(db).GetOrderByID(context.Background(), "account-B", oid, eid)
-			require.NoError(t, err)
-			require.Nil(t, foreign)
-		}
 	})
 }
 
@@ -883,30 +567,4 @@ func t63R14MigrationConservation(t *testing.T) {
 			}
 		})
 	}
-}
-func t63R14MigrationRepeat(t *testing.T) {
-	db, dsn := t63MigrationFixtureDB(t, "20261002000001")
-	t63R14SeedHistory(t, db, "1993176")
-	t63R14SeedHistory(t, db, "B")
-	before := t63R14Snapshot(t, db)
-	var state string
-	require.NoError(t, db.QueryRow(`SELECT jsonb_agg(to_jsonb(v) ORDER BY id)::text FROM goose_db_version v`).Scan(&state))
-	t63RunMigration(t, dsn, "20261002000001")
-	require.Equal(t, before, t63R14Snapshot(t, db))
-	var after string
-	require.NoError(t, db.QueryRow(`SELECT jsonb_agg(to_jsonb(v) ORDER BY id)::text FROM goose_db_version v`).Scan(&after))
-	require.Equal(t, state, after)
-}
-func t63R14DowngradeRefusal(t *testing.T) {
-	db, reader := t63R14ContractDB(t)
-	t63R14SeedHistory(t, db, "A")
-	t63R14SeedHistory(t, db, "B")
-	before := t63R14Snapshot(t, reader)
-	tx, err := db.Begin()
-	require.NoError(t, err)
-	defer tx.Rollback()
-	_, err = tx.Exec(t63GooseDownSQL(t, t63D3MigrationSQL(t)))
-	require.ErrorContains(t, err, "unsafe D3 down migration is forbidden")
-	require.NoError(t, tx.Rollback())
-	require.Equal(t, before, t63R14Snapshot(t, reader))
 }

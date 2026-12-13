@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
 	"github.com/victor-diditskiy/finam-downloader/internal/testdb"
 )
@@ -69,21 +68,6 @@ func TestT71ProcessIsolationHarness(t *testing.T) {
 		}
 	})
 	sentinelBefore := t71ReadSecurity(t, ctx, reader, sentinelTicker)
-	sentinelAccount := t71AccountID(runID, "sentinel", "parent")
-	sentinelPayload := []byte(`{"owner":"sentinel"}`)
-	sentinelEvent := &AccountEvent{AccountID: sentinelAccount, Seq: 7, OccurredAt: time.Now().UTC(), Payload: sentinelPayload}
-	sentinelSnapshot := &AccountSnapshot{Seq: 7, Equity: decimal.NewFromInt(700), UnrealizedProfit: decimal.Zero, Payload: sentinelPayload, CalculatedAt: sentinelEvent.OccurredAt}
-	require.NoError(t, NewAccountEventStore(db).SaveEventAndSnapshot(ctx, sentinelEvent, sentinelSnapshot))
-	sentinelAccountBefore := t71ReadAccountSnapshot(t, ctx, reader, sentinelAccount)
-	t.Cleanup(func() {
-		if _, err := db.Exec(`DELETE FROM account_snapshots WHERE account_id=$1`, sentinelAccount); err != nil {
-			t.Errorf("cleanup T-71 sentinel snapshot: %v", err)
-		}
-		if _, err := db.Exec(`DELETE FROM account_events WHERE account_id=$1`, sentinelAccount); err != nil {
-			t.Errorf("cleanup T-71 sentinel events: %v", err)
-		}
-	})
-
 	readyDir := t.TempDir()
 	releaseKey := t71AdvisoryKey(runID)
 	control, err := db.Conn(ctx)
@@ -135,19 +119,16 @@ func TestT71ProcessIsolationHarness(t *testing.T) {
 			workerErrors[i] = fmt.Sprintf("worker %d: %v; output=%s", i, worker.Wait(), outputs[i].String())
 		}
 		for _, label := range []string{"account", "global"} {
-			t71CleanupWorkerScope(t, ctx, db, t71AccountID(runID, "parallel", label), t71TradeCode(runID, "parallel", label))
+			t71CleanupWorkerScope(t, ctx, db, t71TradeCode(runID, "parallel", label))
 		}
 		t.Fatalf("barrier did not observe both processes: count=%d unlock=%v unlocked=%v; %s",
 			readyCount, unlockErr, unlocked, strings.Join(workerErrors, " | "))
 	}
 
 	for _, label := range []string{"account", "global"} {
-		accountID := t71AccountID(runID, "parallel", label)
-		t71RequireAccountFixture(t, ctx, reader, accountID, label)
 		t71RequireSecurityFixture(t, ctx, reader, t71TradeCode(runID, "parallel", label), label)
 	}
 	require.Equal(t, sentinelBefore, t71ReadSecurity(t, ctx, reader, sentinelTicker))
-	require.Equal(t, sentinelAccountBefore, t71ReadAccountSnapshot(t, ctx, reader, sentinelAccount))
 
 	var unlocked bool
 	require.NoError(t, control.QueryRowContext(ctx, `SELECT pg_advisory_unlock($1)`, releaseKey).Scan(&unlocked))
@@ -164,9 +145,7 @@ func TestT71ProcessIsolationHarness(t *testing.T) {
 		}
 	}
 	require.Equal(t, sentinelBefore, t71ReadSecurity(t, ctx, reader, sentinelTicker))
-	require.Equal(t, sentinelAccountBefore, t71ReadAccountSnapshot(t, ctx, reader, sentinelAccount))
 	for _, label := range []string{"account", "global"} {
-		t71RequireAccountFixtureAbsent(t, ctx, reader, t71AccountID(runID, "parallel", label))
 		t71RequireSecurityFixtureAbsent(t, ctx, reader, t71TradeCode(runID, "parallel", label))
 	}
 
@@ -174,26 +153,15 @@ func TestT71ProcessIsolationHarness(t *testing.T) {
 		worker := t71WorkerCommand(ctx, runID, label, "", 0, false, true)
 		output, err := worker.CombinedOutput()
 		require.NoError(t, err, string(output))
-		t71RequireAccountFixtureAbsent(t, ctx, reader, t71AccountID(runID, "repeat", label))
 		t71RequireSecurityFixtureAbsent(t, ctx, reader, t71TradeCode(runID, "repeat", label))
 		require.Equal(t, sentinelBefore, t71ReadSecurity(t, ctx, reader, sentinelTicker))
-		require.Equal(t, sentinelAccountBefore, t71ReadAccountSnapshot(t, ctx, reader, sentinelAccount))
 	}
 }
 
-func t71CleanupWorkerScope(t *testing.T, ctx context.Context, db *sql.DB, accountID, tradeCode string) {
+func t71CleanupWorkerScope(t *testing.T, ctx context.Context, db *sql.DB, tradeCode string) {
 	t.Helper()
-	for _, statement := range []struct {
-		query string
-		args  []any
-	}{
-		{`DELETE FROM account_snapshots WHERE account_id=$1`, []any{accountID}},
-		{`DELETE FROM account_events WHERE account_id=$1`, []any{accountID}},
-		{`DELETE FROM securities WHERE trade_code=$1`, []any{tradeCode}},
-	} {
-		if _, err := db.ExecContext(ctx, statement.query, statement.args...); err != nil {
-			t.Errorf("fallback cleanup owned T-71 fixture: %v", err)
-		}
+	if _, err := db.ExecContext(ctx, `DELETE FROM securities WHERE trade_code=$1`, tradeCode); err != nil {
+		t.Errorf("fallback cleanup owned T-71 fixture: %v", err)
 	}
 }
 
@@ -217,17 +185,9 @@ func TestT71ProcessIsolationWorker(t *testing.T) {
 	})
 	require.NoError(t, db.Ping())
 	ctx := context.Background()
-	accountID := t71AccountID(runID, phase, label)
 	tradeCode := t71TradeCode(runID, phase, label)
-	accountStore, snapshotStore := NewAccountEventStore(db), NewAccountSnapshotStore(db)
 
 	t.Cleanup(func() {
-		if _, err := db.Exec(`DELETE FROM account_snapshots WHERE account_id=$1`, accountID); err != nil {
-			t.Errorf("cleanup T-71 account snapshot %q: %v", accountID, err)
-		}
-		if _, err := db.Exec(`DELETE FROM account_events WHERE account_id=$1`, accountID); err != nil {
-			t.Errorf("cleanup T-71 account events %q: %v", accountID, err)
-		}
 		if _, err := db.Exec(`DELETE FROM securities WHERE trade_code=$1`, tradeCode); err != nil {
 			t.Errorf("cleanup T-71 security %q: %v", tradeCode, err)
 		}
@@ -236,22 +196,9 @@ func TestT71ProcessIsolationWorker(t *testing.T) {
 	_, err = db.Exec(`INSERT INTO securities (id, trade_code, emitent_full_name, supertype, instrument_type, instrument_category, currency)
 		VALUES (nextval('securities_id_seq'), $1, $2, 'stock', 'share', 'common', 'RUB')`, tradeCode, "T71 "+phase+" "+label)
 	require.NoError(t, err)
-	now := time.Now().UTC()
-	payload := []byte(fmt.Sprintf(`{"owner":%q,"phase":%q}`, label, phase))
-	event := &AccountEvent{AccountID: accountID, Seq: 1, OccurredAt: now, Payload: payload}
-	snapshot := &AccountSnapshot{Seq: 1, Equity: decimal.NewFromInt(100), UnrealizedProfit: decimal.Zero, Payload: payload, CalculatedAt: now}
-	require.NoError(t, accountStore.SaveEventAndSnapshot(ctx, event, snapshot))
-
 	securities, err := NewSecurities(db).FindBy(ctx, SecurityFilter{TradeCode: tradeCode})
 	require.NoError(t, err)
 	require.Len(t, securities, 1)
-	events, err := accountStore.ListEvents(ctx, accountID, 0, 10)
-	require.NoError(t, err)
-	require.Len(t, events, 1)
-	gotSnapshot, err := snapshotStore.GetLatestSnapshot(ctx, accountID)
-	require.NoError(t, err)
-	require.Equal(t, int64(1), gotSnapshot.Seq)
-
 	if os.Getenv(t71NoBarrierEnv) != "1" {
 		t71WaitAtProcessBarrier(t, db, ctx)
 	}
@@ -313,10 +260,6 @@ func t71WorkerCommand(ctx context.Context, runID, label, readyDir string, releas
 	return cmd
 }
 
-func t71AccountID(runID, phase, label string) string {
-	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(runID+"/"+phase+"/"+label)).String()
-}
-
 func t71TradeCode(runID, phase, label string) string {
 	sum := sha256.Sum256([]byte(runID + "/" + phase + "/" + label))
 	return "T71" + strings.ToUpper(hex.EncodeToString(sum[:4]))
@@ -358,44 +301,4 @@ func t71RequireSecurityFixtureAbsent(t *testing.T, ctx context.Context, db *sql.
 	var count int
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM securities WHERE trade_code=$1`, ticker).Scan(&count))
 	require.Zero(t, count)
-}
-
-func t71RequireAccountFixture(t *testing.T, ctx context.Context, db *sql.DB, accountID, owner string) {
-	t.Helper()
-	var seq int64
-	var payload string
-	require.NoError(t, db.QueryRowContext(ctx, `SELECT seq, payload::text FROM account_events WHERE account_id=$1`, accountID).Scan(&seq, &payload))
-	require.Equal(t, int64(1), seq)
-	require.Contains(t, payload, owner)
-	var eventID int64
-	require.NoError(t, db.QueryRowContext(ctx, `SELECT event_id FROM account_snapshots WHERE account_id=$1`, accountID).Scan(&eventID))
-	var storedID int64
-	require.NoError(t, db.QueryRowContext(ctx, `SELECT id FROM account_events WHERE account_id=$1`, accountID).Scan(&storedID))
-	require.Equal(t, storedID, eventID)
-}
-
-func t71RequireAccountFixtureAbsent(t *testing.T, ctx context.Context, db *sql.DB, accountID string) {
-	t.Helper()
-	for _, table := range []string{"account_snapshots", "account_events"} {
-		var count int
-		require.NoError(t, db.QueryRowContext(ctx, `SELECT count(*) FROM `+table+` WHERE account_id=$1`, accountID).Scan(&count))
-		require.Zero(t, count, "leftover T-71 fixture in %s", table)
-	}
-}
-
-type t71AccountSnapshot struct {
-	seq             int64
-	snapshotEventID int64
-	snapshotPayload string
-	eventSeq        int64
-	eventPayload    string
-}
-
-func t71ReadAccountSnapshot(t *testing.T, ctx context.Context, db *sql.DB, accountID string) t71AccountSnapshot {
-	t.Helper()
-	var snapshot t71AccountSnapshot
-	require.NoError(t, db.QueryRowContext(ctx, `SELECT s.seq,s.event_id,s.payload::text,e.seq,e.payload::text
-		FROM account_snapshots s JOIN account_events e ON e.id=s.event_id WHERE s.account_id=$1`, accountID).Scan(
-		&snapshot.seq, &snapshot.snapshotEventID, &snapshot.snapshotPayload, &snapshot.eventSeq, &snapshot.eventPayload))
-	return snapshot
 }

@@ -9,25 +9,19 @@ import (
 	"time"
 )
 
-// Deprecated: Store — устаревший агрегатор сторов. Позиции/ордера/трейды/исполнения вынесены в
-// отдельные сторы, регистрируемые в DI по одному (см. store.PositionStore/OrderStore/TradeStore/
-// ExecutionStore и аксессоры Container.Positions()/Orders()/Trades()/Executions()). Оставшиеся поля
-// (Reports/Deals/Robots/Runs) сохраняются для переходного периода; новые сторы не добавляйте сюда.
+// Deprecated: Store — устаревший агрегатор. Для отчётов и сделок используйте отдельные хранилища.
 type Store struct {
 	db      *sql.DB
 	Reports *ReportStore
 	Deals   *DealStore
-	Robots  *RobotStore    // реестр роботов (R1)
-	Runs    *RobotRunStore // история запусков (R2)
 }
 
 func NewStore(db *sql.DB) *Store {
-	s := &Store{db: db}
-	s.Reports = NewReportStore(db)
-	s.Deals = NewDealStore(db)
-	s.Robots = NewRobotStore(db)
-	s.Runs = NewRobotRunStore(db)
-	return s
+	return &Store{
+		db:      db,
+		Reports: NewReportStore(db),
+		Deals:   NewDealStore(db),
+	}
 }
 
 type MomentumKoefs struct {

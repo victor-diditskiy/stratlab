@@ -24,10 +24,9 @@
 /internal/
   /collector/          — сбор данных (Finam Export HTTP)
   /consts/             — константы и маппинги
-  /finam/              — Finam API: Export HTTP (downloader/exporter/scanner) + gRPC client (services)
+  /finam/              — Finam Export HTTP (downloader/exporter/scanner)
   /moex/               — MOEX API (exporter/parser)
-  /price/              — loader, candle_calculator, gluer, cache, provider (realtime + история)
-  /events/             — async-bus и события торгового пути
+  /price/              — loader, candle_calculator, gluer, cache, provider (исторические цены)
   /di/                 — DI-контейнер API и бэктестов (factory.go)
   /store/              — БД (сущности, repository)
   /trading_system/     — ТС и бектесты (+ report, deals, indicators, strategy)

@@ -80,9 +80,9 @@ swagger-ui: swagger-ui-init
 	@echo "Открой http://localhost:$(SWAGGER_UI_PORT)/?url=../docs/swagger.yaml в браузере"
 	@echo "Или вставь содержимое docs/swagger.yaml вручную через \"Paste swagger spec\""
 
-# Проверки затронутых T-62 пакетов; набор можно расширить через LINT_PACKAGES.
-LINT_PACKAGES ?= ./internal/instruments ./internal/config ./internal/store ./internal/di
-LINT_FILES ?= internal/instruments internal/config/instrument.go internal/config/instrument_test.go internal/store/securities.go internal/store/deal.go internal/store/report_test.go internal/testdb/report_schema.go internal/di/instruments.go
+# Набор проверяемых пакетов можно расширить через LINT_PACKAGES.
+LINT_PACKAGES ?= ./internal/store ./internal/di
+LINT_FILES ?= internal/store/securities.go internal/store/deal.go internal/store/report_test.go internal/testdb/report_schema.go
 .PHONY: lint
 lint:
 	@test -z "$$(gofmt -l $(LINT_FILES))" || (gofmt -l $(LINT_FILES); exit 1)

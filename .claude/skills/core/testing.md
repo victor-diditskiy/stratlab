@@ -29,7 +29,7 @@ _Для AI-агента. Обновлено: 2026-10-02 (t-63: async oracle и o
 
 ```bash
 # Unit/contract tests без БД
-go test ./internal/trading_system/indicators ./internal/events/... ./internal/price/provider/...
+go test ./internal/trading_system/indicators ./internal/price/provider/...
 # Дополнительный race evidence для заявленного package scope
 go test -race ./internal/trading_system/indicators -run 'TestSMA'
 # Store integration; локальная выделенная БД проекта
