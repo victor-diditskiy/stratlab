@@ -164,7 +164,9 @@ func (fts *FilteredTrendV1TS) Execute(ctx context.Context) ([]*store.Deal, strin
 			skipClosingOnEveningDeal := config.SkipClosingOnEveningSession && price.Datetime.Hour() > 19
 			skipClosingDeal := skipClosingOnMorningDeal || skipClosingOnEveningDeal
 			// Обнаружено пересечение MA — закрываем текущую позицию (если есть)
-			if !skipClosingDeal && currentDealDate == nil && position != nil && position.IsOpened() && !position.IsCompleted() {
+
+			exitTime := (price.Datetime.Hour() == 15 && price.Datetime.Minute() == 00)
+			if exitTime && !skipClosingDeal && currentDealDate == nil && position != nil && position.IsOpened() && !position.IsCompleted() {
 
 				// Закрываем позицию по текущей цене
 				endIdx := i + PriceSliceLen
@@ -238,6 +240,10 @@ func (fts *FilteredTrendV1TS) Execute(ctx context.Context) ([]*store.Deal, strin
 			skipOpeningOnMorningDeal := config.SkipOpeningOnMorningSession && price.Datetime.Hour() < 10
 			skipOpeningOnEveningDeal := config.SkipOpeningOnEveningSession && price.Datetime.Hour() > 19
 			if skipOpeningOnMorningDeal || skipOpeningOnEveningDeal {
+				continue
+			}
+
+			if !(price.Datetime.Hour() == 15 && price.Datetime.Minute() == 0) {
 				continue
 			}
 
