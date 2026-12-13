@@ -115,6 +115,7 @@ func main() {
 	fmt.Println("\n=== Сделки ===")
 	inc := int(0)
 
+	hideDeals := true
 	header := "\nNo\tDate\t\tCapital\t\tP/L\tComs\tSlip"
 	println(header)
 	for _, group := range dg {
@@ -122,8 +123,12 @@ func main() {
 		var positionTotal float64
 		var subtotal float64
 		var slippage float64
+		if hideDeals {
+			continue
+		}
+
 		//groupStartCapital := capital
-		for _, deal := range group.deals {
+		for i, deal := range group.deals {
 			inc++
 			capital += deal.Profit
 			positionTotal += deal.InPrice
@@ -131,7 +136,7 @@ func main() {
 			commission += deal.Commission
 			slippage += deal.Slippage
 
-			if inc%10 == 0 {
+			if i%10 == 0 {
 				println(header)
 			}
 

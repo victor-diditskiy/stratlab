@@ -54,6 +54,7 @@ func main() {
 	simpleTrendTS.SetGluedPriceCache(gluedPriceCache)
 	log.Println("GluedPriceCachePool создан и передан в simpleTrendTS")
 
+	// Контекст метрик нужен и при отключённом сохранении execution/deals.
 	executor := c.TSExecutor().WithReportOutput()
 
 	log.Println("Запуск TrendCheck Trading System...")
@@ -79,29 +80,6 @@ func main() {
 
 	capital := *config.StartCapital
 	fmt.Println("\n=== Сделки ===")
-	inc := int(0)
-
-	header := fmt.Sprintf("\nNo\tDate\t\tCapital\t\tP/L\tComs\tSlip")
-	println(header)
-	for _, group := range dg {
-		for _, deal := range group.deals {
-			inc++
-			capital += deal.Profit
-
-			if inc%10 == 0 {
-				println(header)
-			}
-
-			fmt.Printf("%d\t%s\t%.2f\t%.2f\t%.2f\t%.2f\n",
-				inc,
-				deal.InDate.Format("2006-01-02"),
-				capital,
-				deal.Profit/capital*100,
-				deal.Commission/capital*100,
-				deal.Slippage/capital*100,
-			)
-		}
-	}
 
 	var totalProfit float64
 	var totalCommission float64
@@ -123,10 +101,10 @@ func main() {
 	if result.Execution != nil && !result.IsSkipped {
 		log.Printf("\nExecution ID: %s", result.Execution.ID)
 	}
+
 	if err := trading_system.WriteExecutionSummary(ctx, os.Stdout, result, c.ReportStore()); err != nil {
 		log.Fatalf("Ошибка вывода метрик прогона: %v", err)
 	}
-
 }
 
 type DealsGroup struct {

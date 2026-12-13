@@ -88,7 +88,7 @@ func main() {
 			capital += deal.Profit
 
 			if inc%10 == 0 {
-				println(header)
+				//println(header)
 			}
 
 			fmt.Printf("%d\t%s\t%.2f\t%.2f\t%.2f\t%.2f\n",
