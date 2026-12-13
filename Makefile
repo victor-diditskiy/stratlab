@@ -27,10 +27,10 @@ endif
 	(cd ./migrations; goose create $(NAME) sql)
 
 migrate-up:
-	(cd ./migrations; goose postgres "host=localhost port=$(LOCAL_POSTGRESQL_PORT) user=vdiditskiy database=$(LOCAL_POSTGRESQL_DB) sslmode=disable timezone=UTC" up)
+	(cd ./migrations; goose postgres "host=localhost port=$(LOCAL_POSTGRESQL_PORT)  database=$(LOCAL_POSTGRESQL_DB) sslmode=disable timezone=UTC" up)
 
 migrate-down:
-	(cd ./migrations; goose postgres "host=localhost port=$(LOCAL_POSTGRESQL_PORT) user=vdiditskiy database=$(LOCAL_POSTGRESQL_DB) sslmode=disable timezone=UTC" down)
+	(cd ./migrations; goose postgres "host=localhost port=$(LOCAL_POSTGRESQL_PORT)  database=$(LOCAL_POSTGRESQL_DB) sslmode=disable timezone=UTC" down)
 
 # Тестовая БД
 test-db-create:
