@@ -5,18 +5,22 @@ description: "Multi strategy that combines deals from existing executions"
 
 # Капитал для расчёта процентных метрик
 start_capital: 100_000
+# Бюджет сделки = текущий капитал × allocation_per_position / число execution_ids.
+allocation_per_position: 4
 risk_free_rate: 0.15 # Явная годовая ставка для объединённого отчёта
-date_from: "2025-01-01T00:00:00Z"
-date_to: "2026-01-01T00:00:00Z"
+date_from: "2025-11-05T00:00:00Z"
+date_to: "2026-11-06T00:00:00Z"
 absolute_commission: 0.45 # 0.45 RUB per contract
 
 # Список executionIDs для объединения
 execution_ids:
-  - "c5b6e89e-817b-4784-9124-e2eff6243624"
-  - "2fc30c27-5a1f-4d25-9478-38f309b7f416"
-  - "3ab29a5a-9c29-4e13-9d96-69e272717f7e"
-  - "b639071c-89d1-4ade-b885-1b813c1ecd01"
-  - "26128615-b7cd-46a1-b485-8d48d0284422"
-  - "94beece0-be73-42a6-845b-9680b70024f5"
-  - "ff5874dd-85a9-48e4-90fe-6aedac17f0d4"
-  - "6967cec9-7a68-4b1d-b719-76e2ff3a395c"
+  - "88b8f956-a214-497f-a1fa-e14cef9320be"
+  - "89dab7b9-3826-4b2b-89d6-b1ed1a25ab63"
+  - "2dc105dc-e767-45e0-8579-c00bf86d19f3"
+  - "7c0f9a55-f613-46e7-b76f-336fc4012cca"
+  - "94c46bb7-d0fc-4148-97c7-712bfaa1d125"
+  - "2c1020de-8d9a-46ce-9433-88dd8132b872"
+  - "f3de95f8-5172-4195-bea7-8fb5a546bdab"
+  - "642b3361-14e5-44cf-b79f-80252ce26d97"
+  - "7c158acd-11c5-4d79-bb0d-e9d06336774b"
+  - "ca6a1c65-157c-4fec-bba8-cd5c80174665"

@@ -3,7 +3,7 @@ name: "SimpleTrend"
 description: "Simple trend trading system based on MA crossover"
 
 # Common settings
-enable_saving_execution: true
+enable_saving_execution: false
 enable_saving_deals: false
 risk_free_rate: 0.15 # Явная годовая ставка сохраняет прежнее значение executor
 
@@ -24,12 +24,12 @@ version: 1
 instrument_type: "CNY"
 start_capital: 1000000
 absolute_commission: 0.45 # 0.45 RUB per contract
-allocation_per_position: 1
+allocation_per_position: 2
 
 # Period
-date_from: "2022-06-01T00:00:00Z"
-date_to: "2026-07-31T23:59:59Z"
+date_from: "2022-11-01T00:00:00Z"
+date_to: "2026-11-11T00:00:00Z"
 
 # MA Crossover periods (short_ma_period must be less than long_ma_period)
-short_ma_period: 45
-long_ma_period: 450
+short_ma_period: 100
+long_ma_period: 1000

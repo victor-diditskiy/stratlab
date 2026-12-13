@@ -3,13 +3,13 @@ name: "TrendCheck"
 description: "Trading system for futures trend checking"
 
 # Common settings
-enable_saving_execution: true
-enable_saving_deals: true
+enable_saving_execution: false
+enable_saving_deals: false
 risk_free_rate: 0.15 # Явная годовая ставка сохраняет прежнее значение executor
 
 # Period
-date_from: "2022-01-01T00:00:00Z"
-date_to: "2026-08-01T00:00:00Z"
+date_from: "2022-11-01T00:00:00Z"
+date_to: "2026-11-01T00:00:00Z"
 
 idempotencyKey:
   - version
@@ -26,8 +26,8 @@ version: 1
 instrument_type: "CNY"
 start_capital: 1000000
 absolute_commission: 0.45 # 0.45 RUB per contract
-allocation_per_position: 1
+allocation_per_position: 2
 
 # MA Crossover periods (short_ma_period must be less than long_ma_period)
-short_ma_period: 120 # 2h
-long_ma_period: 1200 # 20h
+short_ma_period: 1 # 2h
+long_ma_period: 750 # 20h
