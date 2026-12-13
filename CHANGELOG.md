@@ -6,6 +6,8 @@
 
 ## Оглавление
 
+- [[sl-85] Исправить порядок минут и добавить CLI -config](#sl-85-cache-order-cli-config)
+
 - [[docs][t-62. instrument-risk-specification][phase-1][checkpoint] Зафиксировать результаты исправлений миграций](#pending-20261213-4)
 
 - [[t-62] Исправить CNY seed и восстановить отсутствующие строки](#t-62-cny-seed-repair)
@@ -764,6 +766,16 @@
 
 
 ---
+
+<a id="sl-85-cache-order-cli-config"></a>
+## [sl-85] Исправить порядок минут и добавить CLI -config
+
+- Календарный cache FuturesSimple явно запрашивает datetime ASC вместо default DESC store;
+  устранён invalid minute order/ticker для CRH6. Дубликаты по-прежнему отвергаются.
+- CLI поддерживает -config с прежним default; проверяет файл до БД и применяет к TS до создания cache.
+- 75 targeted race test/subtest записей PASS. Самостоятельный бинарный прогон на синтетической
+  *_test БД с EMA750, обоими saving=false и read-only дал ожидаемую сделку без persistence tables.
+- Три прежних lint-замечания cache/gluer остаются в принятом исключении; CLI без замечаний.
 
 <a id="pending-20261213-4"></a>
 ## [docs][t-62. instrument-risk-specification][phase-1][checkpoint] Зафиксировать результаты исправлений миграций

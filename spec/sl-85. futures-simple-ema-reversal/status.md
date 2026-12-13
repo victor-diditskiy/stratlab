@@ -223,3 +223,65 @@ Knowledge update: новых знаний для skills нет; правило �
 в AGENTS отдельным поручением, task-local SMA/EMA/rollover не дублируются в skills.
 Backlog и граф переведены в DONE; новых задач и зависимостей не создано.
 Коммит/push не выполняются.
+
+
+## COR-001 — сортировка и CLI -config, 2026-11-08
+
+Task-1.4/1.5 COMPLETE; FIX-001/002 VERIFIED; scope/решение пользователя — fixes-and-updates.md.
+Наблюдавшийся сбой CRH6 объясняется контрактом: PriceCandleStore.buildFindQuery без OrderBy
+выдаёт datetime DESC, CalendarRollover.ValidateGroups принимает только строго возрастающие минуты.
+Изменён только OrderBy календарной политики: datetime ASC; прочие gluer и общий default store сохранены.
+Затем по отдельному поручению пользователя добавлен -config; без него используется прежний путь
+config/trading_systems/futures_simple.yaml. Файл проверяется до BuildContainer/подключения к БД,
+применяется к выбранной TS до чтения её дат и создания cache; сохранения берутся из этого файла.
+
+Code baseline: futures-simple HEAD 114093e; целевой master при начале — 9831748.
+Проверенный код/логи/fixture: `/var/folders/tz/wqqn_xbj10j10rmspzv04ptw0000gn/T/sl85-ascending-ng5m8wi1/`.
+`glued_cache-before.go`, `main-before.go` — исходники; `checked-code.tar`/`checked-code.json` —
+точный WIP четырёх Go-файлов с хешами. Перед исходящим переносом проверена неизменность кода.
+Spec baseline: spec-sync-ht7ya71c / spec-sync-dur6wl8u; входящая spec-дельта отсутствует.
+
+- **E85-ORDER-01 / VAL-CACHE-ORDER: PASS после воспроизведения FAIL.**
+  Новый TestGluedCalendarCacheRequestsAscendingMinutes на исходном cache воспроизводил
+  `invalid minute order/ticker for CRH6`; после явного ASC обе ветки PASS.
+  Fake моделирует настоящий default DESC и учитывает явный ASC, не сортирует результат за production code.
+  Правильный порядок и cache hit проверены; duplicate-minute остаётся ошибкой без partial result.
+  Полные suites cache/gluer: `go test -mod=readonly -race ./internal/price/cache ./internal/price/gluer -count=1` — PASS.
+- **E85-CLI-CONFIG-01 / VAL-CLI-CONFIG: PASS.**
+  `go test -mod=readonly -race ./cmd/app/trading_system/futures/futures_simple -count=1`.
+  Custom/default, значения MA/капитала/времён/false flags; missing/bad YAML/неизвестные/лишние
+  аргументы и -h. CLI binary -h также exit 0 без подключения к БД.
+- **E85-TARGET-04 / фазовая и итоговая регрессия: PASS.**
+  `go test -mod=readonly -race -json ./internal/trading_system ./internal/trading_system/indicators
+  ./internal/scenario ./internal/price/gluer ./internal/price/cache
+  ./cmd/app/trading_system/futures/futures_simple
+  -run 'TestMovingAverage|TestFuturesSimple|TestGlued|TestGluer|TestLoadConfig' -count=1`.
+  Шесть пакетов, 75 successful test/subtest записей, 0 FAIL/SKIP; sl85-ascending-target.jsonl.
+  Это актуальная замена E85-TARGET-03 по изменившемуся cache/CLI, прежние алгоритмические AC сохраняются.
+- **E85-CLI-SMOKE-01 / реальный standalone CLI: PASS на отдельной тестовой БД.**
+  `go build -mod=readonly -o /tmp/sl85-ascending-ng5m8wi1-futures-simple ./cmd/app/trading_system/futures/futures_simple`.
+  Binary запущен с `-config <fixture>/cli-no-save.yaml` и DATABASE_URL исключительно
+  `futures_simple_cli_test` на новом временном PostgreSQL 127.0.0.1:56385.
+  Две таблицы securities/price_candles, 752 синтетические минуты CRH6, MA ema/750,
+  open/close=900, allocation=2. Оба enable_saving_execution/deals=false, FINAM_API_KEY пустой;
+  PGOPTIONS default_transaction_read_only=on для всех соединений приложения.
+  Получена одна ожидаемая сделка, итоговый капитал 117991.90; таблиц публикации в БД нет.
+  cli-smoke.log и cli-smoke-result.json; runner run-cli-smoke.py. Временный сервер остановлен.
+  Основная shares_analyzer, её данные и broker при этой проверке не использовались.
+- **E85-LINT-04: CLI PASS; общий scope FAIL по прежним замечаниям.**
+  `golangci-lint run --modules-download-mode=readonly --timeout=5m ./internal/price/cache
+  ./internal/price/gluer ./cmd/app/trading_system/futures/futures_simple`.
+  Три замечания: cache/cache_test.go errorlint, cache/glued_cache_test.go S1009,
+  gluer/gluer.go unused overlapDays. Все три входят в принятый старый E85-LINT-03, новых нет;
+  исключение F85-LINT-001 сохраняется. До правки CLI было ещё три замечания в его main.go:
+  Close error, вложенный Sprintf и лишний Sprintf; они исправлены, CLI теперь чистый.
+  sl85-cli-final-lint.log / sl85-cli-baseline-lint.log.
+  Все go test/build/lint используют GOCACHE=/tmp/sl85-sandbox-cache/go-build;
+  lint дополнительно GOLANGCI_LINT_CACHE=/tmp/sl85-sandbox-cache/golangci-lint.
+- **E85-GOPLS-04: ERROR.** go_file_context использован до edits; go_diagnostics по четырём
+  изменённым файлам не получил metadata для нового glued_cache_order_test.go.
+  Это не PASS; актуальные тесты, компиляция и линтер выполнены независимо.
+- **E85-DIFF-04: PASS.** gofmt, git diff --check по собственной дельте; go.mod/go.sum/vendor не менялись.
+
+COR-001 CLOSED, итог 06 ГОТОВО К ПРИЁМКЕ с прежним согласованным lint FAIL, новых blockers нет.
+Коммит в текущем поручении не запрашивался и не выполняется. Пользовательский основной YAML не меняется.

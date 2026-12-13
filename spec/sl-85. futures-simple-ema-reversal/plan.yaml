@@ -2,7 +2,7 @@ plan:
   name: FuturesSimple — минутная скользящая и суточный реверс
   task_id: sl-85
   status: COMPLETE
-  revision: 1
+  revision: 2
   based_on: verification.md#SPEC-002
   validation:
     VAL-INDICATORS:
@@ -17,9 +17,17 @@ plan:
       level: phase
       ac_coverage: [AC-HAPPY-005, AC-EDGE-004, AC-ERR-002]
       check: CLI/scenario, Execute/executor, identity, Clone, конфиги; regression SMA/стандартного gluer.
+    VAL-CACHE-ORDER:
+      level: task
+      ac_coverage: [AC-HAPPY-002, AC-EDGE-003, AC-ERR-001]
+      check: "Regression реального контракта store DESC по умолчанию: календарный cache явно запрашивает datetime ASC, кэширует результат; duplicate minute остаётся ошибкой."
+    VAL-CLI-CONFIG:
+      level: task
+      ac_coverage: [AC-HAPPY-005, AC-ERR-002]
+      check: "Unit loadConfig/default/custom/errors/help до БД; CLI -config на синтетической истории отдельной *_test БД, enable_saving_execution=false и enable_saving_deals=false, read-only соединения, ожидаемые сделки без persistence tables."
     VAL-FINAL:
       level: final
-      requires: [VAL-INDICATORS, VAL-STRATEGY, VAL-WIRING]
+      requires: [VAL-INDICATORS, VAL-STRATEGY, VAL-WIRING, VAL-CACHE-ORDER, VAL-CLI-CONFIG]
       accepted_exception: "2026-11-05: пользователь принял прежний lint FAIL для SL-85; E85-LINT-03 остаётся FAIL, новых замечаний нет."
       check: Целевая race-проверка, golangci-lint затронутых пакетов, diff/контракты; замечания baseline отдельно от новой дельты.
   phases:
@@ -44,5 +52,17 @@ plan:
           depends_on: [task-1.2]
           ac_coverage: [AC-HAPPY-005, AC-EDGE-004, AC-ERR-002]
           validation: []
+        - id: task-1.4
+          name: Явно упорядочить минуты календарного кэша
+          artifact: [internal/price/cache/glued_cache.go, internal/price/cache/glued_cache_order_test.go]
+          depends_on: [task-1.2]
+          ac_coverage: [AC-HAPPY-002, AC-EDGE-003, AC-ERR-001]
+          validation: [VAL-CACHE-ORDER]
+        - id: task-1.5
+          name: Добавить CLI -config и безопасный самостоятельный прогон
+          artifact: [cmd/app/trading_system/futures/futures_simple/main.go, cmd/app/trading_system/futures/futures_simple/main_test.go]
+          depends_on: [task-1.3, task-1.4]
+          ac_coverage: [AC-HAPPY-005, AC-ERR-002]
+          validation: [VAL-CLI-CONFIG]
       validation: [VAL-WIRING]
   final_validation: [VAL-FINAL]
