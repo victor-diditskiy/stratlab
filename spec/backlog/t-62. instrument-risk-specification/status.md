@@ -1,7 +1,7 @@
 # Текущий execution T-62
 
 Статус исходного исполнения: **COMPLETE**, 2026-10-12. Этап 06: [ГОТОВО К ПРИЁМКЕ](final-verification.md).
-Correction cycle COR-001 активен; проверка обновлённой миграции ещё не выполнена.
+Correction cycle COR-001 CLOSED: переносимый выбор инструмента проверен 2026-11-05; см. раздел ниже.
 Входы: REQ r7 / AC r6 / CON r5, source-contract.md; plan r2, SPEC-003.
 Авторизация: «продолжай задачу», затем «выполняй без доп апрува».
 Baseline реализации: b6cecce439f127894cab243e1c6f4942446ee539 и
@@ -223,3 +223,97 @@ Baseline документов: /private/tmp/t62-before-rub-review.zip. Пров�
 REQ r7 / AC r6: группировка по instrument_type, внутри last_day_of_appeal ASC.
 Plan revision 2 включает дополнение manifest и проверку порядка. SPEC-002 относится к предыдущим
 входам; по новой дельте PASS не заявлен. CON без изменений. Baseline: /private/tmp/t62-before-migration-order.zip.
+
+
+## Коррекция устойчивого ключа миграции — 2026-11-05
+
+Исправление: task-1.2.2 / FIX-002, разрешение и закрытие COR-001 — в fixes-and-updates.md.
+Исходное исполнение T-62 и его evidence не переоцениваются целиком: текущая дельта касается
+только выбора строк data migration, его генератора, тестов и документации.
+REQ-014 уже требует устойчивый уникальный ключ, AC-18 — те же контракты/отказы/транзакции;
+CON-008 и пояснение AC-18 уточнены под согласованный механизм, без изменения нормативного oracle.
+
+Baseline code checkout: `futures-simple`, HEAD `114093e`; в начале текущего исправления чистый.
+Источник: Robotarium commit `dfa0d9057d9a36624c18dd040b2386cae7de5e02`;
+перенесены пять файлов его дельты, без чужого source-scope отчёта и без иных изменений Robotarium.
+Исходники/срез и логи:
+`/var/folders/tz/wqqn_xbj10j10rmspzv04ptw0000gn/T/t62-identity-fix-_o9ik_35/`.
+`baseline/` хранит исходные версии; `checked-files.tar`/`checked-state.json` — проверенный код
+и manifest с base HEAD. Spec baseline: spec-sync-sz9o8hdl (main), spec-sync-8_f0shs3 (worktree).
+Manifest и schema migration не менялись. История id исходного среза сохранена;
+SQL больше не использует эти id как ключ строки целевой БД.
+
+- **T62-ID-PY-01 / VAL-MIGRATION-IDENTITY: PASS.**
+  `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p test_generate_instrument_step_price.py -v`:
+  четыре теста. Проверены точный SQL всех 160 UPDATE, группировка/ties/NULL,
+  экранирование, timezone-aware expiration, дубликаты пары с эквивалентными instant,
+  отсутствие WHERE id, сохранность class/value/cardinality guards.
+- **T62-ID-DB-01 / VAL-MIGRATION-IDENTITY: PASS.**
+  `go test -mod=readonly -race -json ./internal/instruments -run '^TestInstrumentMigration' -count=1`:
+  семь успешных test/subtest записей, без FAIL/SKIP. Лог `integration.jsonl`.
+  Отдельный временный PostgreSQL 13.10 и БД `t62_instrument_migration_test` с trust только
+  на выделенном временном сервере 127.0.0.1:56362; изоляция каждого теста — своя schema.
+  URL проходит internal/testdb.URL; рабочая БД не использовалась и не читалась.
+  Проверены все 160 строк при id=1000000+i, посторонний контракт со старым manifest id,
+  сбой на K, сохранность K прежних commit, resume, повтор data SQL, неизменность price_step,
+  decimal-чтение step_price, отказ Down, неверные ticker/expiration/NULL/class/value и duplicate pair.
+  Временный кластер остановлен после тестов. Первая попытка внутри sandbox не подключилась;
+  успешный запуск потребовал только разрешения доступа к отдельному тестовому серверу.
+- **T62-ID-LINT-01: PASS.**
+  `GOCACHE=/tmp/sl85-sandbox-cache/go-build GOLANGCI_LINT_CACHE=/tmp/sl85-sandbox-cache/golangci-lint
+  golangci-lint run --modules-download-mode=readonly --timeout=5m ./internal/instruments`:
+  0 issues, exit 0 (`lint.log`), включая изменённый Go-тест.
+  В этом файле устранены три прежних замечания errcheck/testifylint; oracle не ослаблен.
+- **T62-ID-GOPLS-01: ERROR, не PASS.** go_file_context подтвердил пакет и связи;
+  go_diagnostics по изменённому Go-тесту вернул прежнюю ошибку workspace dependency load
+  `import lookup disabled by -mod=vendor`. Тесты и lint выполнены отдельно с readonly modules.
+- **T62-ID-DIFF-01: PASS.** gofmt, git diff --check; состав 160 контрактов, step_price=1,
+  NO TRANSACTION и guard ровно одной строки сохранены; ID не используется для UPDATE.
+
+Task-1.2.2 и correction delta COMPLETE. FIX-002 VERIFIED; прежний FIX-001 заменён, не объявлен VERIFIED.
+Итог проверки исполнителем — ГОТОВО К ПРИЁМКЕ для этого исправления.
+Новых правил для skills нет: причина и выбор устойчивого ключа описаны у владельца instrument-spec/CON-008.
+Коммит и применение к рабочей БД не разрешались текущим поручением и не выполнялись.
+
+
+## COR-002 — восстановление CNY, 2026-11-05
+
+Task-1.2.3 COMPLETE, FIX-003 VERIFIED. Новый scope явно поручен пользователем после диагностики:
+исправить seed-миграцию и добавить строки отдельными запросами вне миграций.
+Обычная read-only диагностика не расширялась на запись автоматически: отдельно подготовлены
+ровно 20 INSERT, и их выполнение в shares_analyzer подтверждено инструментом по прямому поручению.
+Все остальные действия с основной БД остались read-only; migration runner не запускался.
+
+Причина подтверждена данными и кодом: 20251108205057 отмечена applied, но CNY/CRM2 отсутствуют,
+остальных futures 140. В goose v3.10.0 cleanupStatement отбрасывает SQL после последней ;:
+seed INSERT без завершающей ; был удалён после CREATE INDEX. Исправлена только граница Up INSERT.
+Down в этом поручении не менялся и не запускался.
+
+- **CNY-SEED-PY-01 / VAL-CNY-SEED: PASS.**
+  `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p test_cny_futures_seed.py -v`:
+  четыре теста. Семиколон до StatementEnd, тот же перечень 20 контрактов,
+  отдельные INSERT без иных write-команд и явные database/absence/completeness guards.
+- **CNY-SEED-PARSER-01: PASS.** Офлайн запуск точного parser.go из установленного goose v3.10.0:
+  исходник до правки возвращает только 4 DDL, contains_insert=false/CNY_values=0;
+  исправленный файл — contains_insert=true/CNY_values=20, transaction=true.
+  БД при этой проверке не используется; probe вне repository: `cny-goose-parser-pa1bdjv2`.
+- **CNY-REPAIR-01: выполненное разовое действие, не тест.**
+  `scripts/sql/add_missing_cny_futures.sql`: 20 отдельных INSERT в одном BEGIN READ WRITE/COMMIT,
+  отказ до вставок при существующих CNY/совпадении ticker, таймауты 15s/2s, новые id через
+  существующую public.securities_id_seq. Значения price_step=0.001 и step_price=1 соответствуют
+  уже принятым правилам CNY/step_price. Другие строки не обновляются; goose_db_version не меняется.
+  Подключение psql -X -w, localhost:5432, shares_analyzer, без --username, как поручил пользователь.
+  Добавлены 20 строк с id 30143..30162; фактический COMMIT подтверждён.
+  Независимая последующая BEGIN READ ONLY проверка: database=shares_analyzer,
+  transaction_read_only=on, CNY=20, futures=160, expected_values=true.
+  Goose 20261012000002 по-прежнему отсутствует среди applied — миграции не запускались.
+- **CNY-SEED-DIFF-01: PASS.** diff --check по собственной дельте; migration/sql/test перенесены
+  в основной master без Git-коммита; пользовательские Makefile/config и посторонние файлы сохранены.
+
+Срезы и receipt: `/var/folders/tz/wqqn_xbj10j10rmspzv04ptw0000gn/T/cny-seed-repair-zwjov8mf/`:
+`work-before.sql`/`main-before.sql`, `prepared/`, `production-repair.log`,
+`production-repair-success.json` (20 INSERT, SQL hash), `verify.sql`.
+Spec baseline: spec-sync-z634b_tn / spec-sync-i36z7u6b; текущий repair не меняет Go-код,
+поэтому новый запуск Go lint не требуется. Предыдущее T62-ID-LINT-01 остаётся отдельным PASS.
+Исправление COMPLETE; COR-002 CLOSED. Новых знаний для skills нет: дефект версии Goose и его
+локальная защита описаны в instrument-spec и regression test, общая политика не меняется.

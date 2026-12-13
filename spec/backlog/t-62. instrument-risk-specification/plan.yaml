@@ -1,8 +1,8 @@
 plan:
   name: "Instrument provider и step_price для рублёвых фьючерсов"
   task_id: t-62
-  status: "CORRECTION_ACTIVE"
-  revision: 3
+  status: "COMPLETE"
+  revision: 5
   based_on: "verification.md#SPEC-003"
   validation:
     VAL-SOURCE:
@@ -13,6 +13,14 @@ plan:
       level: task
       ac_coverage: [AC-17, AC-18]
       check: "На изолированной *_test БД через internal/testdb.URL: nullable NUMERIC, точное decimal-чтение step_price и явное преобразование legacy float8 price_step без изменения колонки, 160 адресных UPDATE literal 1 с отдельными транзакциями, группировка instrument_type ASC NULLS LAST и внутри last_day_of_appeal ASC NULLS LAST, id ASC; fail на K, restart/idempotency, missing/mismatched identity/conflict, отсутствие изменения price_step/посторонних строк; безопасная rollback-политика."
+    VAL-MIGRATION-IDENTITY:
+      level: task
+      ac_coverage: [AC-18]
+      check: "Офлайн generator tests и точное воспроизведение 160 UPDATE; на отдельной временной *_test БД go test -mod=readonly -race ./internal/instruments -run '^TestInstrumentMigration' -count=1: другие id, занятый старый id, restart/repeat и identity guards. golangci-lint ./internal/instruments."
+    VAL-CNY-SEED:
+      level: task
+      ac_coverage: [AC-18]
+      check: "Четыре Python regression tests seed/repair SQL; фактический parser установленного goose 3.10 должен сохранять 20 CNY INSERT после исправления ;. Отдельное разовое восстановление в рабочей БД выполняется только по прямому поручению пользователя, не является тестом или запуском миграций."
     VAL-CONTRACT:
       level: task
       ac_coverage: [AC-01, AC-02, AC-03, AC-04, AC-05, AC-06, AC-07, AC-08, AC-09, AC-14, AC-16, AC-17]
@@ -61,6 +69,18 @@ plan:
           skills_to_load: [domain/store, core/testing]
           ac_coverage: [AC-18]
           validation: [VAL-MIGRATION]
+        - id: task-1.2.2
+          name: "Устранить зависимость миграции от локальных id по исправлению Robotarium"
+          artifact: [migrations/20261012000002_fill_instrument_step_price.sql, scripts/generate_instrument_step_price.py, scripts/test_generate_instrument_step_price.py, internal/instruments/migration_integration_test.go, docs/robot/instrument-spec.md]
+          depends_on: [task-1.2]
+          ac_coverage: [AC-18]
+          validation: [VAL-MIGRATION-IDENTITY]
+        - id: task-1.2.3
+          name: "Исправить CNY seed и восстановить отсутствующие строки вне Goose"
+          artifact: [migrations/20251108205057_add_futures_to_securities.sql, scripts/sql/add_missing_cny_futures.sql, scripts/test_cny_futures_seed.py]
+          depends_on: [task-1.2.2]
+          ac_coverage: [AC-18]
+          validation: [VAL-CNY-SEED]
         - id: task-1.3
           name: "Типизированный контракт, validators и конфигурация TTL"
           artifact: ["новый пакет reference-data/instrument spec", internal/config, "unit tests"]
