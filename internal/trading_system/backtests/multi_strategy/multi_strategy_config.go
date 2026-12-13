@@ -3,6 +3,7 @@ package multi_strategy
 import (
 	"fmt"
 	"gopkg.in/yaml.v3"
+	"math"
 	"os"
 	"time"
 
@@ -10,14 +11,15 @@ import (
 )
 
 // MultiStrategyConfig конфигурация MultiStrategyTS.
-// Содержит только капитал и список executionIDs для объединения.
+// Задаёт капитал, распределение бюджета и список executionIDs для объединения.
 type MultiStrategyConfig struct {
-	StartCapital       float64    `yaml:"start_capital"`
-	RiskFreeRate       *float64   `yaml:"risk_free_rate" scenario:"name=risk_free_rate,type=float64"`
-	DateFrom           *time.Time `yaml:"date_from" scenario:"name=date_from,type=time.Time"`
-	DateTo             *time.Time `yaml:"date_to" scenario:"name=date_to,type=time.Time"`
-	AbsoluteCommission *float64   `yaml:"absolute_commission"` // абсолютная комиссия за контракт
-	ExecutionIDs       []string   `yaml:"execution_ids"`
+	StartCapital          float64    `yaml:"start_capital"`
+	AllocationPerPosition float64    `yaml:"allocation_per_position"`
+	RiskFreeRate          *float64   `yaml:"risk_free_rate" scenario:"name=risk_free_rate,type=float64"`
+	DateFrom              *time.Time `yaml:"date_from" scenario:"name=date_from,type=time.Time"`
+	DateTo                *time.Time `yaml:"date_to" scenario:"name=date_to,type=time.Time"`
+	AbsoluteCommission    *float64   `yaml:"absolute_commission"` // абсолютная комиссия за контракт
+	ExecutionIDs          []string   `yaml:"execution_ids"`
 }
 
 func (c *MultiStrategyConfig) ReportMetricsConfig() trading_system.MetricsConfigValues {
@@ -36,6 +38,9 @@ func (c *MultiStrategyConfig) Validate() error {
 	if len(c.ExecutionIDs) == 0 {
 		return fmt.Errorf("execution_ids must not be empty")
 	}
+	if c.AllocationPerPosition <= 0 || math.IsNaN(c.AllocationPerPosition) || math.IsInf(c.AllocationPerPosition, 0) {
+		return fmt.Errorf("allocation_per_position must be finite and > 0")
+	}
 	return nil
 }
 
@@ -50,7 +55,7 @@ func loadMultiStrategyConfig(path string) (*MultiStrategyConfig, error) {
 		return nil, fmt.Errorf("failed to read multi_strategy config: %w", err)
 	}
 
-	var config MultiStrategyConfig
+	config := MultiStrategyConfig{AllocationPerPosition: 1}
 	if err := yaml.Unmarshal(data, &config); err != nil {
 		return nil, fmt.Errorf("failed to parse multi_strategy config: %w", err)
 	}

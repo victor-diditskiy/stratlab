@@ -9,7 +9,6 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/price/gluer"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/multi_strategy"
 	"log"
-	"time"
 
 	"github.com/victor-diditskiy/finam-downloader/internal/store"
 )
@@ -25,8 +24,11 @@ func main() {
 	// Прогреваем кэш для всех instrument_types
 	types := []string{"CNY"}
 
-	from := time.Date(2022, 6, 1, 0, 0, 0, 0, time.UTC)
-	to := time.Date(2026, 8, 5, 0, 0, 0, 0, time.UTC)
+	config := container.MultiStrategyTS().GetConfig().(*multi_strategy.MultiStrategyConfig)
+	if config.DateFrom == nil || config.DateTo == nil || !config.DateFrom.Before(*config.DateTo) {
+		log.Fatal("Укажите корректные date_from и date_to в конфигурации MultiStrategy")
+	}
+	from, to := *config.DateFrom, *config.DateTo
 	securitiesStore := container.SecuritiesStore()
 	priceCandleStore := container.PriceCandleStore()
 	gluedPriceCache := cache.NewGluedPriceCachePool(

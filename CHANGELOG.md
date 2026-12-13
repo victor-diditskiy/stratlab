@@ -6,6 +6,8 @@
 
 ## Оглавление
 
+- [[trading_system] Распределять бюджет MultiStrategy между исходными прогонами](#pending-20261213-15)
+
 - [[cmd][t-94. simple-trend-report-context] Формировать контекст метрик несохраняющего прогона](#pending-20261213-14)
 
 - [[trading_system] Добавить side_hold относительно контрольной MA](#pending-20261213-13)
@@ -784,6 +786,11 @@
 
 
 ---
+
+<a id="pending-20261213-15"></a>
+## [trading_system] Распределять бюджет MultiStrategy между исходными прогонами
+
+Бюджет сделки = capital × allocation_per_position / число execution_ids. Диапазон кэша берётся из конфигурации.
 
 <a id="pending-20261213-14"></a>
 ## [cmd][t-94. simple-trend-report-context] Формировать контекст метрик несохраняющего прогона

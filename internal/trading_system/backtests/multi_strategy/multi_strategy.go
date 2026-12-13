@@ -215,10 +215,8 @@ func (m *MultiStrategyTS) Execute(ctx context.Context) ([]*store.Deal, string, e
 	capitalPerPosition := m.config.StartCapital
 	var newDeals []*deals.Deal
 	for i, deal := range allDeals {
-		size := int64(capitalPerPosition / (deal.InPrice / 0.001))
-		if size != deal.Size {
-			//println(fmt.Sprintf("different size on %s deal", deal.InDate.Format(time.DateOnly)))
-		}
+		positionBudget := capitalPerPosition * m.config.AllocationPerPosition / float64(len(executionIDs))
+		size := int64(positionBudget / (deal.InPrice / 0.001))
 
 		// make deal
 		// Создаем сделку

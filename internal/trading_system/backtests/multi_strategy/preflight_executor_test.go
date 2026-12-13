@@ -76,7 +76,7 @@ func TestMultiStrategyExecutorPreflightBeforeCacheAndNested(t *testing.T) {
 	rate, commission := 0.0, 0.0
 	newMulti := func(reader *preflightExecutionReader) *MultiStrategyTS {
 		return &MultiStrategyTS{name: trading_system.MultiStrategySystemName, executionStore: reader,
-			config:      &MultiStrategyConfig{StartCapital: 100000, RiskFreeRate: &rate, AbsoluteCommission: &commission, DateFrom: &from, DateTo: &to, ExecutionIDs: []string{"one", "two"}},
+			config:      &MultiStrategyConfig{StartCapital: 100000, AllocationPerPosition: 1, RiskFreeRate: &rate, AbsoluteCommission: &commission, DateFrom: &from, DateTo: &to, ExecutionIDs: []string{"one", "two"}},
 			dealFactory: deals.NewFactory()}
 	}
 	newReader := func() *preflightExecutionReader {
