@@ -59,3 +59,16 @@ NULL совпадает только с NULL. Локальный id не уча�
 
 Агент не исполняет миграции на основной БД. Integration tests используют `testdb.URL(t)`, только
 `*_test` БД и отдельные временные схемы; goose получает statement/lock timeout в connection options.
+
+
+### CNY seed и Goose 3.10
+
+В `20251108205057_add_futures_to_securities.sql` завершающая `;` после INSERT обязательна:
+Goose 3.10 обрезает StatementBegin-блок после последней `;`, иначе оставляет только DDL.
+Уже отмеченная applied версия автоматически не повторяется после исправления файла.
+Для отдельного явно порученного восстановления отсутствующих CNY подготовлен
+`scripts/sql/add_missing_cny_futures.sql` вне каталога миграций: 20 INSERT в одной транзакции,
+явный expected_database и отказ при существующих CNY/совпадении ticker.
+Это разовый repair, не автоматический startup/backfill. Он не запускает Goose и не меняет
+историю миграций; строки получают price_step=0.001 и step_price=1 по действующим правилам.
+Факт исполнения 2026-11-05 и независимое read-only подтверждение — в status T-62, CNY-REPAIR-01.

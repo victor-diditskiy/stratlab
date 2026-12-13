@@ -40,7 +40,7 @@ INSERT INTO public.securities (id, list_section,npp,supertype,instrument_type,in
     (nextval('securities_id_seq'), '?',0,'Фьючерсы','CNY','Фьючерсный контракт на курс китайский юань – российский рубль','CRZ6','CRZ6', '2026-12-17 23:59:00 +0300'),
 
     -- 2027
-    (nextval('securities_id_seq'), '?',0,'Фьючерсы','CNY','Фьючерсный контракт на курс китайский юань – российский рубль','CRH7','CRH7', '2027-03-18 23:59:00 +0300')
+    (nextval('securities_id_seq'), '?',0,'Фьючерсы','CNY','Фьючерсный контракт на курс китайский юань – российский рубль','CRH7','CRH7', '2027-03-18 23:59:00 +0300');
 -- +goose StatementEnd
 -- +goose Down
 -- +goose StatementBegin

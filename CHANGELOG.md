@@ -6,6 +6,8 @@
 
 ## Оглавление
 
+- [[t-62] Исправить CNY seed и восстановить отсутствующие строки](#t-62-cny-seed-repair)
+
 - [[t-62] Переносимый ключ миграции step_price](#t-62-migration-stable-key)
 
 - [[infra] Разрешить порученные штатные cmd с сохранением результатов в БД](#pending-20261213-1)
@@ -760,6 +762,15 @@
 
 
 ---
+
+<a id="t-62-cny-seed-repair"></a>
+## [t-62] Исправить CNY seed и восстановить отсутствующие строки
+
+- Добавлена ; после INSERT в 20251108205057: goose 3.10 больше не отбрасывает 20 CNY-контрактов.
+- Отдельный SQL вне миграций добавляет 20 отсутствующих записей с database/absence/completeness guards;
+  по прямому поручению пользователя исполнен в shares_analyzer одним commit транзакции, без Goose.
+- Read-only проверка подтвердила CNY=20, futures=160; price_step=0.001, step_price=1.
+- Четыре Python regression tests и проверка фактическим Goose parser — PASS; Go-код не менялся.
 
 <a id="t-62-migration-stable-key"></a>
 ## [t-62] Переносимый ключ миграции step_price
