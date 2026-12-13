@@ -6,6 +6,8 @@
 
 ## Оглавление
 
+- [Finam — удаление устаревших команд экспорта](#finam-remove-legacy-export-commands)
+
 - [Удаление торгового робота из share_analyzer](#remove-trading-robot)
 
 - [Finam — устранение дубликата ConvertData](#finam-daily-price-duplicate)
@@ -806,6 +808,11 @@
 
 
 ---
+
+<a id="finam-remove-legacy-export-commands"></a>
+## Finam — удаление устаревших команд экспорта
+
+Удалены четыре команды `cmd/finam/export_*` для выгрузки и обработки файлов. Проверка кодов `check_shares_for_finam_code` сохранена.
 
 <a id="remove-trading-robot"></a>
 ## Удаление торгового робота из share_analyzer

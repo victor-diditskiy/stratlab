@@ -45,11 +45,8 @@ func DownloadData(ticker string, from, to time.Time) ([]byte, error) {
 - Константы: internal/consts/consts.go
 - Экспортёр: internal/finam/exporter/exporter.go
 - Scanner: internal/finam/scanner/
-- Клиент (gRPC, потоковые свечи, latest_candles_provider): internal/finam/client/ (services.go, latest_candles_provider.go)
-- Точки входа: cmd/finam/export_* (export_target_ticker, export_daily_prices_for_target_ticker,
-  export_daily_prices_for_list_tickers, export_list_tickers) + check_shares_for_finam_code
-- Потребители вне finam: internal/collector/collector.go (Collect через downloader),
-  internal/price/provider/adapter.go и latest_candles_provider.go (транспорт робота)
+- Проверка наличия кодов Finam: `cmd/finam/check_shares_for_finam_code`
+- Исторические свечи через Finam Trade API: `internal/price/provider/provider.go`
 
 ## Грабли
 - Токен и EM-коды — хардкод в consts.go

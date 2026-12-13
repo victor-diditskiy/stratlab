@@ -9,8 +9,6 @@ _Для AI-агента. Обновлено: 2026-09-12_
 | Команда | Назначение |
 |---------|------------|
 | finam/export_target_ticker | Экспорт цен целевого тикера с Finam |
-| finam/export_daily_prices_for_target_ticker | Дневные цены целевого тикера |
-| finam/export_daily_prices_for_list_tickers | Дневные цены списка тикеров |
 | finam/export_list_tickers | Экспорт списка тикеров |
 | finam/check_shares_for_finam_code | Проверка соответствия тикеров EM-кодам Finam |
 | moex/candles_counter | Подсчёт свечей |
