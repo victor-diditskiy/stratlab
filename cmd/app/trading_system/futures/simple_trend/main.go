@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"os"
 
 	_ "github.com/lib/pq"
 	"github.com/victor-diditskiy/finam-downloader/internal/di"
@@ -53,7 +54,7 @@ func main() {
 	simpleTrendTS.SetGluedPriceCache(gluedPriceCache)
 	log.Println("GluedPriceCachePool создан и передан в simpleTrendTS")
 
-	executor := c.TSExecutor()
+	executor := c.TSExecutor().WithReportOutput()
 
 	log.Println("Запуск TrendCheck Trading System...")
 	result, err := executor.Execute(ctx, simpleTrendTS)
@@ -122,6 +123,10 @@ func main() {
 	if result.Execution != nil && !result.IsSkipped {
 		log.Printf("\nExecution ID: %s", result.Execution.ID)
 	}
+	if err := trading_system.WriteExecutionSummary(ctx, os.Stdout, result, c.ReportStore()); err != nil {
+		log.Fatalf("Ошибка вывода метрик прогона: %v", err)
+	}
+
 }
 
 type DealsGroup struct {
