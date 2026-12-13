@@ -7,11 +7,18 @@ import (
 	"strings"
 	"time"
 
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/filters"
 	"gopkg.in/yaml.v3"
 )
 
 // FuturesSimpleConfig хранит настройки для FuturesSimpleTS
 type FuturesSimpleConfig struct {
+	// FilterMA — независимый тип MA фильтра; период общий с сигнальной MA.
+	FilterMA string `yaml:"filter_ma,omitempty" json:"filter_ma,omitempty" scenario:"name=filter_ma,type=string"`
+	// OpenFilter выбирает проверку входа ma_reversal; пустое имя отключает фильтрацию.
+	OpenFilter   string `yaml:"open_filter,omitempty" json:"open_filter,omitempty" scenario:"name=open_filter,type=string"`
+	FilterWindow int    `yaml:"filter_window,omitempty" json:"filter_window,omitempty" scenario:"name=filter_window,type=int"`
+
 	LogicVariant           string `yaml:"logic_variant" json:"logic_variant" scenario:"name=logic_variant,type=string"`
 	LogicRevision          int    `yaml:"logic_revision" json:"logic_revision" scenario:"name=logic_revision,type=int"`
 	ClassicStrategyVersion string `yaml:"classic_strategy_version" json:"classic_strategy_version" scenario:"name=classic_strategy_version,type=string"`
@@ -97,6 +104,15 @@ func (c *FuturesSimpleConfig) Validate() error {
 
 	c = c.Normalized()
 	if err := ValidateFuturesSimpleLogic(c.LogicVariant, c.LogicRevision); err != nil {
+		return err
+	}
+	if c.OpenFilter != "" && c.LogicVariant != "ma_reversal" {
+		return fmt.Errorf("open_filter is supported only by ma_reversal")
+	}
+	if c.OpenFilter != "" && c.FilterMA != "sma" && c.FilterMA != "ema" {
+		return fmt.Errorf("filter_ma must be sma or ema when open_filter is enabled")
+	}
+	if _, err := filters.New(c.OpenFilter, c.FilterWindow); err != nil {
 		return err
 	}
 	if c.InstrumentType == "" {
@@ -189,7 +205,13 @@ func (c *FuturesSimpleConfig) GenerateKey() (string, map[string]interface{}, err
 		params["label"] = *c.Label
 	}
 	parts = append(parts, fmt.Sprintf("logic_variant=%s", c.LogicVariant), fmt.Sprintf("logic_revision=%d", c.LogicRevision))
+	if c.OpenFilter != "" {
+		parts = append(parts, "open_filter="+c.OpenFilter, fmt.Sprintf("filter_window=%d", c.FilterWindow), "filter_ma="+c.FilterMA)
+	}
 	for _, key := range c.IdempotencyKey {
+		if key == "open_filter" || key == "filter_window" || key == "filter_ma" {
+			continue
+		}
 		if c.LogicVariant == "reverse_classic" && (key == "open_deal_time" || key == "close_deal_time") {
 			continue
 		}
@@ -244,6 +266,10 @@ func (c *FuturesSimpleConfig) Normalized() *FuturesSimpleConfig {
 		n.ClassicStrategyVersion = "1"
 	}
 	// При отсутствии фильтра окно не влияет на торговлю и identity.
+	if n.OpenFilter == "" {
+		n.FilterWindow = 0
+		n.FilterMA = ""
+	}
 	// Эти поля не участвуют ни в торговле, ни в identity reverse_classic.
 	if n.LogicVariant == "reverse_classic" {
 		n.OpenDealTime, n.CloseDealTime = 0, 0

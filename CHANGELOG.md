@@ -6,6 +6,8 @@
 
 ## Оглавление
 
+- [[trading_system][t-95. ma-reversal-open-filter] Добавить фильтр открытия ma_hold](#pending-20261213-12)
+
 - [[trading_system][t-93. futures-simple-readable-variants] Разделить состояние и обработку вариантов FuturesSimple](#pending-20261213-11)
 
 - [[trading_system][t-92. futures-simple-reverse-classic] Добавить реверс по противоположному сигналу MA](#pending-20261213-10)
@@ -778,6 +780,11 @@
 
 
 ---
+
+<a id="pending-20261213-12"></a>
+## [trading_system][t-95. ma-reversal-open-filter] Добавить фильтр открытия ma_hold
+
+Добавлены независимая MA фильтра, окно предыдущих минут и совместимость identity при отключении фильтра.
 
 <a id="pending-20261213-11"></a>
 ## [trading_system][t-93. futures-simple-readable-variants] Разделить состояние и обработку вариантов FuturesSimple

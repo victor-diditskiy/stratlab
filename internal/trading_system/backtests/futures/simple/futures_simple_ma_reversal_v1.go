@@ -11,6 +11,7 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
 	dealexecution "github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/futures/internal/execution"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
+	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/filters"
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/indicators"
 )
 
@@ -33,6 +34,10 @@ type simplePosition struct {
 
 // maReversalRun хранит позицию и расписание одного запуска, независимо от других вариантов.
 type maReversalRun struct {
+	openFilter     filters.OpenFilter
+	averageHistory []filters.MovingAveragePoint
+	contractStart  int
+
 	config        *trading_system.FuturesSimpleConfig
 	prices        []*store.PriceCandle
 	securities    map[string]*store.Security
@@ -55,12 +60,18 @@ func (maReversalV1) execute(
 	if err != nil {
 		return nil, "", err
 	}
+	openFilter, err := filters.New(cfg.OpenFilter, cfg.FilterWindow)
+	if err != nil {
+		return nil, "", err
+	}
 	run := maReversalRun{
 		config:     cfg,
+		openFilter: openFilter,
 		prices:     prices,
 		securities: securities,
 		execution:  dealexecution.New(factory, cfg.StartCapital),
 	}
+	var filterAverage *indicators.MovingAverage
 	msk := time.FixedZone("MSK", 3*60*60)
 	for index, price := range prices {
 		if err := ctx.Err(); err != nil {
@@ -68,6 +79,14 @@ func (maReversalV1) execute(
 		}
 		// Новый контракт не наследует MA и историю фильтра предыдущего.
 		if index == 0 || prices[index-1].Ticker != price.Ticker {
+			run.contractStart = index
+			run.averageHistory = nil
+			if run.openFilter != nil {
+				filterAverage, err = indicators.NewMovingAverage(cfg.FilterMA, cfg.MovingAveragePeriod)
+				if err != nil {
+					return nil, "", err
+				}
+			}
 			average, err = indicators.NewMovingAverage(cfg.MovingAverageType, cfg.MovingAveragePeriod)
 			if err != nil {
 				return nil, "", err
@@ -86,6 +105,14 @@ func (maReversalV1) execute(
 		// Решение использует MA предыдущих завершённых свечей, без текущего Close.
 		if err := average.Add(price.Close); err != nil {
 			return nil, "", err
+		}
+		if run.openFilter != nil {
+			// Сохраняем MA, доступную ДО этой свечи; в фильтр запись попадёт только на следующем шаге.
+			filterValue, filterReady := filterAverage.Value()
+			if err := filterAverage.Add(price.Close); err != nil {
+				return nil, "", err
+			}
+			run.averageHistory = append(run.averageHistory, filters.MovingAveragePoint{Value: filterValue, Ready: filterReady})
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -140,6 +167,17 @@ func (r *maReversalRun) signal(index int, average float64, ready bool) deals.Dea
 
 func (r *maReversalRun) openPosition(index int, direction deals.DealType, average float64) error {
 	price := r.prices[index]
+	if r.openFilter != nil {
+
+		// Текущая свеча исключена. История и MA принадлежат только текущему контракту.
+		allowed, err := r.openFilter.Allow(direction, price.Datetime, r.prices[r.contractStart:index], r.averageHistory)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return nil
+		}
+	}
 	security := r.securities[price.Ticker]
 	quantity := math.Floor(r.execution.Capital * r.config.AllocationPerPosition / (price.Close / *security.PriceStep))
 	if math.IsNaN(quantity) || math.IsInf(quantity, 0) || quantity >= float64(math.MaxInt64) {

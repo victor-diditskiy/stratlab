@@ -99,6 +99,13 @@ func effectiveResultConfig(config interface{}) (map[string]interface{}, error) {
 		}
 		result[name] = item
 	}
+	// Старые конфиги без фильтра сохраняют прежний набор расчётных параметров и fingerprint.
+	if cfg, ok := config.(*FuturesSimpleConfig); ok && cfg.OpenFilter == "" {
+		delete(result, "open_filter")
+		delete(result, "filter_window")
+		delete(result, "filter_ma")
+	}
+
 	return result, nil
 }
 

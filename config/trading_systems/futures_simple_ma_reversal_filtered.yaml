@@ -1,0 +1,52 @@
+name: FuturesSimple
+description: Суточный реверс по минутной скользящей
+
+version: "2"
+enable_saving_execution: false
+enable_saving_deals: false
+
+# last_day_reverse - переворотная страта с сдвигом позиции внутри дня при перевороте скользящий. Чисто математическая симуляция, торги такого невозможны.
+# ma_reversal - переворотная стратегия с входом и выходом в конкретную дату
+# daily - universal_classic
+logic_variant: ma_reversal
+logic_revision: 1
+
+# Проверяет предыдущие 30 минут, без текущей свечи. Период MA — moving_average_period.
+open_filter: ma_hold
+filter_window: 30
+filter_ma: ema
+
+idempotencyKey:
+  - version
+  - logic_variant
+  - open_filter
+  - filter_window
+  - filter_ma
+  - date_from
+  - date_to
+  - label
+  - instrument_type
+  - start_capital
+  - absolute_commission
+  - allocation_per_position
+  - moving_average_type
+  - moving_average_period
+  - open_deal_time
+  - close_deal_time
+
+risk_free_rate: 0.15
+label: futures-simple. v1
+instrument_type: CNY
+start_capital: 100000
+absolute_commission: 0.45
+allocation_per_position: 2
+
+date_from: "2022-11-01T00:00:00Z"
+date_to: "2026-11-01T00:00:00Z"
+
+moving_average_type: sma # sma, ema
+moving_average_period: 1500
+
+# Минуты от полуночи МСК; при совпадении — удержание либо реверс.
+open_deal_time: 900
+close_deal_time: 601
