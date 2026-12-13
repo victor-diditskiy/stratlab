@@ -55,3 +55,21 @@ func TestMovingAverageFullWindow(t *testing.T) {
 		require.Error(t, m.Add(v))
 	}
 }
+
+func TestMAPeriod(t *testing.T) {
+	for _, kind := range []string{"sma"} {
+		t.Run(kind, func(t *testing.T) {
+			m, err := NewMovingAverage(kind, 3)
+			require.NoError(t, err)
+			expected := []float64{0, 0, 4, 6, 8}
+			for i, value := range []float64{2, 4, 6, 8, 10} {
+				require.NoError(t, m.Add(value))
+				got, ready := m.Value()
+				if ready {
+					require.InDelta(t, expected[i], got, 1e-12)
+					println(got)
+				}
+			}
+		})
+	}
+}
