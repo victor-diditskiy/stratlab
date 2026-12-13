@@ -170,7 +170,8 @@ func (r *maReversalRun) openPosition(index int, direction deals.DealType, averag
 	if r.openFilter != nil {
 
 		// Текущая свеча исключена. История и MA принадлежат только текущему контракту.
-		allowed, err := r.openFilter.Allow(direction, price.Datetime, r.prices[r.contractStart:index], r.averageHistory)
+		//allowed, err := r.openFilter.Allow(direction, price.Datetime, r.prices[r.contractStart:index], r.averageHistory)
+		allowed, err := r.openFilter.Allow(direction, price.Datetime, r.prices[r.contractStart:index], []filters.MovingAveragePoint{{Value: average}})
 		if err != nil {
 			return err
 		}

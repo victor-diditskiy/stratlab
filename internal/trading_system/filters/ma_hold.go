@@ -36,6 +36,13 @@ func New(name string, windowMinutes int) (OpenFilter, error) {
 		return maHold{window: time.Duration(windowMinutes) * time.Minute}, nil
 	}
 
+	if name == SideHold {
+		if windowMinutes <= 0 || int64(windowMinutes) > math.MaxInt64/int64(time.Minute) {
+			return nil, fmt.Errorf("filter_window must be positive and fit a time duration")
+		}
+		return sideHold{window: time.Duration(windowMinutes) * time.Minute}, nil
+	}
+
 	return nil, fmt.Errorf("unknown open filter %q", name)
 }
 

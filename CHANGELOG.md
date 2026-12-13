@@ -6,6 +6,8 @@
 
 ## Оглавление
 
+- [[trading_system] Добавить side_hold относительно контрольной MA](#pending-20261213-13)
+
 - [[trading_system][t-95. ma-reversal-open-filter] Добавить фильтр открытия ma_hold](#pending-20261213-12)
 
 - [[trading_system][t-93. futures-simple-readable-variants] Разделить состояние и обработку вариантов FuturesSimple](#pending-20261213-11)
@@ -780,6 +782,11 @@
 
 
 ---
+
+<a id="pending-20261213-13"></a>
+## [trading_system] Добавить side_hold относительно контрольной MA
+
+Сохранена текущая интеграция side_hold. Тесты filters проходят, но тесты ma_reversal с ma_hold на текущем срезе падают: передаётся одна контрольная MA вместо исторического ряда. Это известное ограничение поставленного среза, не PASS.
 
 <a id="pending-20261213-12"></a>
 ## [trading_system][t-95. ma-reversal-open-filter] Добавить фильтр открытия ma_hold
