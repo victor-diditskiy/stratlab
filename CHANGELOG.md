@@ -6,6 +6,8 @@
 
 ## Оглавление
 
+- [[t-62] Переносимый ключ миграции step_price](#t-62-migration-stable-key)
+
 - [[infra] Разрешить порученные штатные cmd с сохранением результатов в БД](#pending-20261213-1)
 
 - [T-90 — метрики прогона в консоли](#t-90-summary)
@@ -758,6 +760,16 @@
 
 
 ---
+
+<a id="t-62-migration-stable-key"></a>
+## [t-62] Переносимый ключ миграции step_price
+
+- Перенесено исправление Robotarium dfa0d90: все 160 UPDATE выбирают контракт по
+  trade_code + last_day_of_appeal + supertype, сохраняя проверку прежнего NULL/1 и ровно одной строки.
+- Генератор воспроизводит SQL без WHERE id; сохранены сортировка и manifest исходного среза.
+- Тесты проверяют другие id, занятый посторонней строкой старый id, resume/repeat и identity guards.
+  Четыре generator tests и семь DB test/subtest записей с race — PASS; lint instruments — 0 issues.
+- На рабочей БД миграция не запускалась; проверка выполнена на отдельном временном PostgreSQL.
 
 <a id="pending-20261213-1"></a>
 ## [infra] Разрешить порученные штатные cmd с сохранением результатов в БД

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -86,7 +87,7 @@ func instrumentRows(t *testing.T) [][]string {
 	t.Helper()
 	f, err := os.Open("../../spec/backlog/t-62. instrument-risk-specification/futures-step-price-manifest.csv")
 	require.NoError(t, err)
-	defer f.Close()
+	t.Cleanup(func() { require.NoError(t, f.Close()) })
 	rows, err := csv.NewReader(f).ReadAll()
 	require.NoError(t, err)
 	require.Len(t, rows, 161)
@@ -106,6 +107,11 @@ func TestInstrumentMigrationResumeAndStore(t *testing.T) {
 	out, err := instrumentGoose(t, dsn, dir, "up-to", "20261012000001")
 	require.NoError(t, err, out)
 	rows := instrumentRows(t)
+	legacyID := rows[0][0]
+	// Идентификаторы локальной БД не должны совпадать с manifest.
+	for i := range rows {
+		rows[i][0] = strconv.Itoa(1000000 + i)
+	}
 	const missing = 70
 	for i, row := range rows {
 		if i != missing {
@@ -118,7 +124,8 @@ func TestInstrumentMigrationResumeAndStore(t *testing.T) {
 	require.Nil(t, initial[0].StepPrice)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	_, err = db.ExecContext(ctx, `INSERT INTO securities (id,trade_code,supertype,instrument_type,instrument_category,price_step) VALUES (99999,'OUTSIDE','Акции','share','share',0.01)`)
+	// Старый manifest id может принадлежать посторонней строке: её менять нельзя.
+	_, err = db.ExecContext(ctx, `INSERT INTO securities (id,trade_code,supertype,instrument_type,instrument_category,price_step) VALUES ($1,'OUTSIDE','Акции','share','share',0.01)`, legacyID)
 	require.NoError(t, err)
 	out, err = instrumentGoose(t, dsn, dir, "up")
 	require.Error(t, err, out)
@@ -134,7 +141,7 @@ func TestInstrumentMigrationResumeAndStore(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, outside, 1)
 	require.Nil(t, outside[0].StepPrice)
-	require.Equal(t, 0.01, *outside[0].PriceStep)
+	require.InDelta(t, 0.01, *outside[0].PriceStep, 1e-15)
 	// Повтор самого data SQL, а не только goose version skip, доказывает идемпотентность.
 	raw, err := os.ReadFile(filepath.Join(dir, "20261012000002_fill_instrument_step_price.sql"))
 	require.NoError(t, err)
@@ -151,7 +158,7 @@ func TestInstrumentMigrationResumeAndStore(t *testing.T) {
 	require.Len(t, found, 1)
 	require.NotNil(t, found[0].StepPrice)
 	require.Equal(t, "1", found[0].StepPrice.String())
-	require.Equal(t, 0.001, *found[0].PriceStep)
+	require.InDelta(t, 0.001, *found[0].PriceStep, 1e-15)
 	all, err := repo.GetSecurities(ctx, "Фьючерсы")
 	require.NoError(t, err)
 	require.Len(t, all, 160)
@@ -189,4 +196,34 @@ func TestInstrumentMigrationWrongIdentityAndConflict(t *testing.T) {
 	var value string
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT step_price::text FROM securities WHERE id=$1`, rows[0][0]).Scan(&value))
 	require.Equal(t, "2", value)
+}
+
+func TestInstrumentMigrationIdentityGuards(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change string
+	}{
+		{"wrong_expiration", "UPDATE securities SET last_day_of_appeal=last_day_of_appeal + interval '1 day' WHERE id=$1"},
+		{"null_expiration", "UPDATE securities SET last_day_of_appeal=NULL WHERE id=$1"},
+		{"wrong_class", "UPDATE securities SET supertype='Акции' WHERE id=$1"},
+		{"duplicate_pair", "INSERT INTO securities (id, trade_code, last_day_of_appeal, supertype) SELECT 9999999, trade_code, last_day_of_appeal, supertype FROM securities WHERE id=$1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, dsn := instrumentDB(t)
+			dir := instrumentMigrations(t)
+			out, err := instrumentGoose(t, dsn, dir, "up-to", "20261012000001")
+			require.NoError(t, err, out)
+			rows := instrumentRows(t)
+			for _, row := range rows {
+				insertInstrument(t, db, row)
+			}
+			_, err = db.ExecContext(t.Context(), tc.change, rows[0][0])
+			require.NoError(t, err)
+			out, err = instrumentGoose(t, dsn, dir, "up")
+			require.Error(t, err, out)
+			var count int
+			require.NoError(t, db.QueryRowContext(t.Context(), "SELECT count(step_price) FROM securities").Scan(&count))
+			require.Zero(t, count)
+		})
+	}
 }

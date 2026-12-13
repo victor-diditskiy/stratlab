@@ -9,19 +9,21 @@ from pathlib import Path
 
 def render(rows):
     """NULL — последними; при одинаковой дате tie-break по id."""
-    ids, tickers = set(), set()
+    ids, identities = set(), set()
     for row in rows:
         ident = int(row['id'])
-        if ident in ids or row['trade_code'] in tickers or not row['trade_code']:
+        expiration = None
+        if row['last_day_of_appeal']:
+            expiration = datetime.fromisoformat(row['last_day_of_appeal'])
+            if expiration.tzinfo is None:
+                raise ValueError('expiration must have timezone')
+        identity = (row['trade_code'], expiration)
+        if ident in ids or identity in identities or not row['trade_code']:
             raise ValueError('duplicate or empty identity')
         ids.add(ident)
-        tickers.add(row['trade_code'])
+        identities.add(identity)
         if Decimal(row['step_price']) != 1:
             raise ValueError('expected step_price=1')
-        if row['last_day_of_appeal']:
-            value = datetime.fromisoformat(row['last_day_of_appeal'])
-            if value.tzinfo is None:
-                raise ValueError('expiration must have timezone')
 
     def key(row):
         group, date = row['instrument_type'], row['last_day_of_appeal']
@@ -41,10 +43,15 @@ def render(rows):
         ticker = row['trade_code'].replace("'", "''")
         if any(c in row['trade_code'] + group for c in '\r\n'):
             raise ValueError('newlines in identity are not supported')
-        sql += f'''-- {ticker}: last_day_of_appeal={row['last_day_of_appeal']}
+        expiration = (datetime.fromisoformat(row['last_day_of_appeal']).isoformat()
+                      if row['last_day_of_appeal'] else None)
+        expiration_sql = f"TIMESTAMPTZ '{expiration}'" if expiration else 'NULL::timestamptz'
+        sql += f'''-- {ticker}: last_day_of_appeal={expiration or 'NULL'}
 WITH updated AS (
     UPDATE securities SET step_price = 1
-    WHERE id = {int(row['id'])} AND trade_code = '{ticker}' AND supertype = 'Фьючерсы'
+    WHERE trade_code = '{ticker}'
+      AND last_day_of_appeal IS NOT DISTINCT FROM {expiration_sql}
+      AND supertype = 'Фьючерсы'
       AND (step_price IS NULL OR step_price = 1)
     RETURNING id
 )
