@@ -16,12 +16,11 @@ import (
 )
 
 // MultiStrategyTS объединяет сделки из нескольких прогонов (executionIDs).
-// Для каждого executionID извлекает execution.Parameters, клонирует переданный
-// FuturesUniversalClassicTS, применяет параметры и выполняет.
+// Использует сохранённые сделки; при их отсутствии повторяет FuturesUniversalClassicTS.
 type MultiStrategyTS struct {
 	name                      trading_system.TradingSystemName
 	executionStore            executionReader
-	dealStore                 *store.DealStore
+	dealStore                 dealReader
 	dealFactory               deals.DealFactory
 	futuresUniversalClassicTS trading_system.TradingSystem
 	config                    *MultiStrategyConfig
@@ -29,6 +28,10 @@ type MultiStrategyTS struct {
 
 type executionReader interface {
 	GetExecutionByID(context.Context, string) (*store.TradingSystemExecution, error)
+}
+
+type dealReader interface {
+	FindBy(context.Context, store.DealFilter) ([]*store.Deal, error)
 }
 
 type executionSnapshotContextKey struct{}
@@ -150,6 +153,7 @@ func (m *MultiStrategyTS) Execute(ctx context.Context) ([]*store.Deal, string, e
 	}
 
 	var allDeals []*deals.Deal
+	savedDeals := make(map[*store.Deal]bool)
 
 	for i, execution := range snapshots {
 		execID := executionIDs[i]
@@ -158,6 +162,24 @@ func (m *MultiStrategyTS) Execute(ctx context.Context) ([]*store.Deal, string, e
 		fmt.Printf("  TS: %s, даты: %s - %s\n", execution.TSName,
 			execution.FromDate.Format("2006-01-02"),
 			execution.ToDate.Format("2006-01-02"))
+
+		if m.dealStore != nil {
+			stored, err := m.dealStore.FindBy(ctx, store.DealFilter{ExecutionID: execID})
+			if err != nil {
+				return nil, "", fmt.Errorf("failed to read deals for execution %s: %w", execID, err)
+			}
+			if len(stored) > 0 {
+				for _, deal := range stored {
+					if deal == nil || deal.Size <= 0 || deal.ExecutionID != execID {
+						return nil, "", fmt.Errorf("invalid saved deal for execution %s", execID)
+					}
+					savedDeals[deal] = true
+				}
+				allDeals = append(allDeals, stored...)
+				fmt.Printf("  Использованы сохранённые сделки: %d\n", len(stored))
+				continue
+			}
+		}
 
 		// 2. Клонируем FuturesUniversalClassicTS (вместе с конфигом)
 		if m.futuresUniversalClassicTS == nil {
@@ -217,13 +239,19 @@ func (m *MultiStrategyTS) Execute(ctx context.Context) ([]*store.Deal, string, e
 	for i, deal := range allDeals {
 		positionBudget := capitalPerPosition * m.config.AllocationPerPosition / float64(len(executionIDs))
 		size := int64(positionBudget / (deal.InPrice / 0.001))
+		entry, exit := deal.InPrices, deal.OutPrices
+		if savedDeals[deal] {
+			// В БД сохранены факты исполнения, но не массивы свечей.
+			entry = []*store.PriceCandle{{Ticker: deal.Ticker, Datetime: deal.InDate, Close: deal.InPrice}}
+			exit = []*store.PriceCandle{{Ticker: deal.Ticker, Datetime: deal.OutDate, Close: deal.OutPrice}}
+		}
 
 		// make deal
 		// Создаем сделку
 		// Convert MFE/MAE to total (for all contracts)
 		newDeal, err := m.dealFactory.
-			WithInPrice(deal.InPrices).
-			WithOutPrice(deal.OutPrices).
+			WithInPrice(entry).
+			WithOutPrice(exit).
 			WithSize(size).
 			WithPositionPrices(deal.History).
 			WithMAEMFE(deal.MFE, deal.MFEDate, deal.MFE, deal.MFEDate).
@@ -231,9 +259,25 @@ func (m *MultiStrategyTS) Execute(ctx context.Context) ([]*store.Deal, string, e
 				Supertype: "Фьючерсы",
 				PriceStep: lo.ToPtr(float64(0.001)),
 			}).
-			MakeDeal(deal.Ticker, deal.Type)
+			MakeDeal(deal.Ticker, deal.DealTypeValue())
 		if err != nil {
 			return nil, "", errors.Wrapf(err, "can't recalculate deal %d", i)
+		}
+		if savedDeals[deal] {
+			// Сохраняем факты, для которых у загруженной сделки нет ценовой истории.
+			ratio := float64(size) / float64(deal.Size)
+			newDeal.Metadata = append(json.RawMessage(nil), deal.Metadata...)
+			newDeal.MFE, newDeal.MAE = deal.MFE*ratio, deal.MAE*ratio
+			newDeal.MFESingle, newDeal.MAESingle = deal.MFESingle, deal.MAESingle
+			newDeal.MFERel, newDeal.MAERel = deal.MFERel, deal.MAERel
+			newDeal.MFEDate, newDeal.MAEDate = deal.MFEDate, deal.MAEDate
+			newDeal.DailyMFE = append([]float64(nil), deal.DailyMFE...)
+			newDeal.DailyMAE = append([]float64(nil), deal.DailyMAE...)
+			newDeal.Slippage, newDeal.SlippageIn, newDeal.SlippageOut = deal.Slippage*ratio, deal.SlippageIn*ratio, deal.SlippageOut*ratio
+			newDeal.SlippageRel, newDeal.SlippageInRel, newDeal.SlippageOutRel = deal.SlippageRel, deal.SlippageInRel, deal.SlippageOutRel
+			newDeal.Profit -= newDeal.Slippage
+			newDeal.ProfitSingle -= newDeal.Slippage / float64(size)
+			newDeal.ProfitRel = newDeal.Profit / (deal.InPrice / 0.001 * float64(size))
 		}
 
 		capitalPerPosition += deal.Profit

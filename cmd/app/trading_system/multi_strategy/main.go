@@ -21,9 +21,6 @@ func main() {
 		log.Fatal(err)
 	}
 
-	// Прогреваем кэш для всех instrument_types
-	types := []string{"CNY"}
-
 	config := container.MultiStrategyTS().GetConfig().(*multi_strategy.MultiStrategyConfig)
 	if config.DateFrom == nil || config.DateTo == nil || !config.DateFrom.Before(*config.DateTo) {
 		log.Fatal("Укажите корректные date_from и date_to в конфигурации MultiStrategy")
@@ -40,15 +37,9 @@ func main() {
 		to,
 	)
 
-	log.Printf("Prewarming glued price cache for %d instrument types: %v", len(types), types)
-
-	if err := gluedPriceCache.Prewarm(ctx, types); err != nil {
-		log.Fatal("failed to prewarm glued price cache: %w", err)
-	}
-
 	futuresUniversalClassicTS := container.FuturesUniversalClassicTS()
 	ts := container.MultiStrategyTS()
-	log.Printf("Glued price cache prewarming completed")
+	// Цены читаются лениво: только при отсутствии сохранённых сделок.
 	if tsWithGluedCache, ok := futuresUniversalClassicTS.(interface {
 		SetGluedPriceCache(*cache.GluedPriceCachePool)
 	}); ok {
