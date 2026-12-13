@@ -1,0 +1,40 @@
+name: FuturesSimple
+description: Дневная сделка с заменой входа при пересечении MA
+
+version: "2"
+logic_variant: last_day_reverse
+logic_revision: 1
+enable_saving_execution: false
+enable_saving_deals: false
+
+idempotencyKey:
+  - version
+  - logic_variant
+  - date_from
+  - date_to
+  - label
+  - instrument_type
+  - start_capital
+  - absolute_commission
+  - allocation_per_position
+  - moving_average_type
+  - moving_average_period
+  - open_deal_time
+  - close_deal_time
+
+risk_free_rate: 0.15
+label: futures-simple. v1
+instrument_type: CNY
+start_capital: 100000
+absolute_commission: 0.45
+allocation_per_position: 2
+
+date_from: "2025-11-01T00:00:00Z"
+date_to: "2026-11-01T00:00:00Z"
+
+moving_average_type: sma # sma, ema
+moving_average_period: 750
+
+# Минуты от полуночи МСК; при совпадении — граница суточных сделок.
+open_deal_time: 900
+close_deal_time: 601

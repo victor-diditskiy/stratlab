@@ -1,3 +1,4 @@
+// Проверки самостоятельной стратегии ma_reversal/1; simpleFixture также используется тестами других вариантов.
 package simple
 
 import (
@@ -535,4 +536,22 @@ func TestFuturesSimpleCalendarBoundaryAndNearestContract(t *testing.T) {
 			require.InDelta(t, 90.0, ds[0].Profit, 1e-9)
 		})
 	}
+}
+
+// ma_reversal сохраняет запланированный вход, несмотря на внутридневные пересечения.
+func TestMAReversalIgnoresIntradayCrossing(t *testing.T) {
+	prices := []store.PriceCandle{simpleCandle(1, 9, 58, 100), simpleCandle(1, 9, 59, 100), simpleCandle(1, 10, 0, 110), simpleCandle(1, 10, 5, 90), simpleCandle(1, 11, 0, 80), simpleCandle(1, 11, 1, 80)}
+	ts, cfg := simpleFixture(t, prices)
+	cfg.MovingAverageType = "sma"
+	cfg.OpenDealTime = 600
+	cfg.CloseDealTime = 660
+	cfg.AbsoluteCommission = 1
+	require.NoError(t, ts.ApplyConfig(cfg))
+	ds, _, err := ts.Execute(context.Background())
+	require.NoError(t, err)
+	require.Len(t, ds, 1)
+	require.Equal(t, store.DealTypeLong, ds[0].Type)
+	require.Equal(t, prices[2].Datetime, ds[0].InDate)
+	require.Equal(t, prices[4].Datetime, ds[0].OutDate)
+	require.InDelta(t, -279, ds[0].Profit, 1e-9)
 }

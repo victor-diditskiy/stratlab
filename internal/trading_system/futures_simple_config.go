@@ -111,7 +111,7 @@ func (c *FuturesSimpleConfig) Validate() error {
 	if c.DateFrom == nil || c.DateTo == nil || c.DateFrom.IsZero() || c.DateTo.IsZero() || !c.DateFrom.Before(*c.DateTo) {
 		return fmt.Errorf("invalid date_from/date_to interval")
 	}
-	if c.LogicVariant == "ma_reversal" {
+	if c.LogicVariant == "ma_reversal" || c.LogicVariant == "last_day_reverse" {
 		if c.MovingAverageType != "sma" && c.MovingAverageType != "ema" {
 			return fmt.Errorf("moving_average_type must be sma or ema")
 		}
@@ -254,7 +254,7 @@ func (c *FuturesSimpleConfig) ClassicConfig() FuturesUniversalClassicConfig {
 
 // ValidateFuturesSimpleLogic проверяет поддерживаемую пару варианта и ревизии.
 func ValidateFuturesSimpleLogic(variant string, revision int) error {
-	if revision == 1 && (variant == "ma_reversal" || variant == "daily_window") {
+	if revision == 1 && (variant == "ma_reversal" || variant == "last_day_reverse" || variant == "daily_window") {
 		return nil
 	}
 	return fmt.Errorf("unknown FuturesSimple logic %q revision %d", variant, revision)

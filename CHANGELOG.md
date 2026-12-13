@@ -6,6 +6,8 @@
 
 ## Оглавление
 
+- [[trading_system][t-91. futures-simple-ma-traversal] Добавить самостоятельный last_day_reverse](#pending-20261213-9)
+
 - [[test] Покрыть EMA табличными сценариями и экспоненциальными весами](#pending-20261213-8)
 
 - [[test] Покрыть SMA табличными сценариями для разных окон](#pending-20261213-7)
@@ -772,6 +774,11 @@
 
 
 ---
+
+<a id="pending-20261213-9"></a>
+## [trading_system][t-91. futures-simple-ma-traversal] Добавить самостоятельный last_day_reverse
+
+Добавлен last_day_reverse/1; прежние ma_reversal и тесты перенесены в отдельные файлы. Registry и конфиг расширены только для этого варианта.
 
 <a id="pending-20261213-8"></a>
 ## [test] Покрыть EMA табличными сценариями и экспоненциальными весами
