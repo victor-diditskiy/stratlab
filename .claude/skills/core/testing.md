@@ -10,7 +10,7 @@ _Для AI-агента. Обновлено: 2026-10-02 (t-63: async oracle и o
 ## Инструменты и уровни
 
 - Go `testing`, `stretchr/testify`, `gomock`.
-- `unit` — основной уровень для trading robot: fakes/mocks, без БД и внешней сети.
+- `unit` — основной уровень для бэктестов: fakes/mocks, без БД и внешней сети.
 - `store-integration` — реальный PostgreSQL, только test DB и только test code.
 - `contract/component` — несколько production-компонентов через контролируемые seams.
 - `race` — дополнительная проверка гонок; не заменяет deterministic concurrency test.
@@ -29,9 +29,9 @@ _Для AI-агента. Обновлено: 2026-10-02 (t-63: async oracle и o
 
 ```bash
 # Unit/contract tests без БД
-go test ./internal/trading_robot/... ./internal/events/... ./internal/price/provider/...
+go test ./internal/trading_system/indicators ./internal/events/... ./internal/price/provider/...
 # Дополнительный race evidence для заявленного package scope
-go test -race ./internal/trading_robot/position/... -run 'TestSpecificBehavior'
+go test -race ./internal/trading_system/indicators -run 'TestSMA'
 # Store integration; локальная выделенная БД проекта
 TEST_DATABASE_URL="postgresql://localhost:5432/shares_analyzer_test?sslmode=disable" \
   go test ./internal/store/... -run 'TestDB_|TestPositionStore_'

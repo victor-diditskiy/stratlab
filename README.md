@@ -81,13 +81,6 @@ ENABLE_DEBUG=true ./price_loader
 host=localhost port=5432 user=vdiditskiy database=shares_analyzer sslmode=disable
 ```
 
-## Торговый робот
-
-Промышленная платформа мультироботов `cmd/trading_robot` (несколько роботов на один счёт, супервизор,
-реконсиляция, lease-владение). Начальная страница — [карта документации](docs/robot/README.md); отдельно
-доступны [высокоуровневая архитектура](docs/robot/architecture.md) и
-[архитектурное ревью](ARCHTECTURE_REVIEW.md).
-
 ## Команды Makefile
 
 ```bash

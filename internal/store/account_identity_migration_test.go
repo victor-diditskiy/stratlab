@@ -552,7 +552,6 @@ func TestSourceMarkerRegressionSuite(t *testing.T) {
 	t63RunMigration(t, dsn, "20261002000001")
 	for _, args := range [][]string{
 		{"test", "-v", "-count=1", "./internal/store", "-run", "^TestT63"},
-		{"test", "-v", "-count=1", "./internal/trading_robot/position", "./internal/trading_robot/executor"},
 	} {
 		cmd := exec.Command("go", args...)
 		cmd.Dir = "../.."
@@ -564,8 +563,8 @@ func TestSourceMarkerRegressionSuite(t *testing.T) {
 	}
 }
 
-// Registry фиксирует named cases approved r11. Будущие группы запускаются только
-// своим task filter; отсутствующий subcase не считается успешной validation.
+// Реестр сохраняет проверки R11 для хранилища и общих типов после удаления робота.
+// Каждый указанный сценарий должен быть выполнен и успешно завершён.
 type t63R11Target struct{ pkg, function, subtest string }
 type t63R11Case struct {
 	ac, group string
@@ -573,21 +572,6 @@ type t63R11Case struct {
 }
 
 var t63R11Cases = []t63R11Case{
-	{ac: "AC-HAPPY-002", group: "G7", targets: []t63R11Target{
-		{pkg: "./internal/di", function: "TestT63R11Bootstrap", subtest: "AC_HAPPY_002"},
-	}},
-	{ac: "AC-HAPPY-003", group: "G4", targets: []t63R11Target{
-		{pkg: "./internal/trading_robot/position", function: "TestT63R11Attribution", subtest: "AC_HAPPY_003"},
-	}},
-	{ac: "AC-HAPPY-004", group: "G4", targets: []t63R11Target{
-		{pkg: "./internal/trading_robot/position", function: "TestT63R11Attribution", subtest: "AC_HAPPY_004"},
-	}},
-	{ac: "AC-STATE-001", group: "G7", targets: []t63R11Target{
-		{pkg: "./internal/di", function: "TestT63R11Bootstrap", subtest: "AC_STATE_001"},
-	}},
-	{ac: "AC-STATE-002", group: "G7", targets: []t63R11Target{
-		{pkg: "./internal/di", function: "TestT63R11Bootstrap", subtest: "AC_STATE_002"},
-	}},
 	{ac: "AC-STATE-005", group: "G5", targets: []t63R11Target{
 		{pkg: "./internal/store", function: "TestT63R11StoreContracts", subtest: "AC_STATE_005"},
 	}},
@@ -611,7 +595,6 @@ var t63R11Cases = []t63R11Case{
 	}},
 	{ac: "AC-DATA-007", group: "G3", targets: []t63R11Target{
 		{pkg: "./internal/store", function: "TestT63R11RunProvenanceStore", subtest: "AC_DATA_007"},
-		{pkg: "./internal/trading_robot/position", function: "TestT63R11RunProvenance", subtest: "AC_DATA_007"},
 	}},
 	{ac: "AC-DATA-008", group: "G5", targets: []t63R11Target{
 		{pkg: "./internal/store", function: "TestT63R11StoreContracts", subtest: "AC_DATA_008"},
@@ -628,28 +611,11 @@ var t63R11Cases = []t63R11Case{
 	{ac: "AC-DATA-012", group: "G5", targets: []t63R11Target{
 		{pkg: "./internal/store", function: "TestT63R11StoreContracts", subtest: "AC_DATA_012"},
 	}},
-	{ac: "AC-DATA-013", group: "G4", targets: []t63R11Target{
-		{pkg: "./internal/trading_robot/position", function: "TestT63R11Attribution", subtest: "AC_DATA_013"},
-	}},
-	{ac: "AC-DATA-014", group: "G4", targets: []t63R11Target{
-		{pkg: "./internal/trading_robot/position", function: "TestT63R11Attribution", subtest: "AC_DATA_014"},
-	}},
 	{ac: "AC-DATA-015", group: "G1", targets: []t63R11Target{
 		{pkg: "./internal/store", function: "TestT63R11LegacyStore", subtest: "AC_DATA_015"},
-		{pkg: "./internal/trading_robot/position", function: "TestT63R11LegacyRecovery", subtest: "AC_DATA_015"},
-		{pkg: "./internal/trading_robot/executor", function: "TestT63R11TypedPlacement", subtest: "AC_DATA_015"},
 	}},
 	{ac: "AC-DATA-016", group: "G5", targets: []t63R11Target{
 		{pkg: "./internal/store", function: "TestT63R11StoreContracts", subtest: "AC_DATA_016"},
-	}},
-	{ac: "AC-EDGE-001", group: "G7", targets: []t63R11Target{
-		{pkg: "./internal/di", function: "TestT63R11Bootstrap", subtest: "AC_EDGE_001"},
-	}},
-	{ac: "AC-EDGE-002", group: "G7", targets: []t63R11Target{
-		{pkg: "./internal/di", function: "TestT63R11Bootstrap", subtest: "AC_EDGE_002"},
-	}},
-	{ac: "AC-EDGE-005", group: "G4", targets: []t63R11Target{
-		{pkg: "./internal/trading_robot/position", function: "TestT63R11Attribution", subtest: "AC_EDGE_005"},
 	}},
 	{ac: "AC-EDGE-007", group: "G5", targets: []t63R11Target{
 		{pkg: "./internal/store", function: "TestT63R11StoreContracts", subtest: "AC_EDGE_007"},
@@ -686,138 +652,30 @@ var t63R11Cases = []t63R11Case{
 	}},
 	{ac: "AC-REC-007", group: "G1", targets: []t63R11Target{
 		{pkg: "./internal/store", function: "TestT63R11LegacyStore", subtest: "AC_REC_007"},
-		{pkg: "./internal/trading_robot/position", function: "TestT63R11LegacyRecovery", subtest: "AC_REC_007"},
 	}},
 	{ac: "AC-REC-002", group: "G1", targets: []t63R11Target{
 		{pkg: "./internal/store", function: "TestT63R11LegacyStore", subtest: "AC_REC_002"},
-		{pkg: "./internal/trading_robot/position", function: "TestT63R11LegacyRecovery", subtest: "AC_REC_002"},
-	}},
-	{ac: "AC-REC-003", group: "G4", targets: []t63R11Target{
-		{pkg: "./internal/trading_robot/position", function: "TestT63R11Attribution", subtest: "AC_REC_003"},
 	}},
 	{ac: "AC-REC-004", group: "G1", targets: []t63R11Target{
 		{pkg: "./internal/store", function: "TestT63R11LegacyStore", subtest: "AC_REC_004"},
-		{pkg: "./internal/trading_robot/position", function: "TestT63R11LegacyRecovery", subtest: "AC_REC_004"},
 	}},
 	{ac: "AC-REC-005", group: "G1", targets: []t63R11Target{
 		{pkg: "./internal/store", function: "TestT63R11LegacyStore", subtest: "AC_REC_005"},
-		{pkg: "./internal/trading_robot/position", function: "TestT63R11LegacyRecovery", subtest: "AC_REC_005"},
 	}},
 	{ac: "AC-REC-006", group: "G1", targets: []t63R11Target{
 		{pkg: "./internal/store", function: "TestT63R11LegacyStore", subtest: "AC_REC_006"},
-		{pkg: "./internal/trading_robot/position", function: "TestT63R11LegacyRecovery", subtest: "AC_REC_006"},
-	}},
-	{ac: "AC-REC-008", group: "G2", targets: []t63R11Target{
-		{pkg: "./internal/trading_robot/position", function: "TestT63R11Completeness", subtest: "AC_REC_008"},
-	}},
-	{ac: "AC-ERR-001", group: "G7", targets: []t63R11Target{
-		{pkg: "./cmd/trading_robot", function: "TestT63R11MainBootstrap", subtest: "AC_ERR_001"},
-	}},
-	{ac: "AC-ERR-002", group: "G7", targets: []t63R11Target{
-		{pkg: "./cmd/trading_robot", function: "TestT63R11MainBootstrap", subtest: "AC_ERR_002"},
-	}},
-	{ac: "AC-ERR-003", group: "G7", targets: []t63R11Target{
-		{pkg: "./cmd/trading_robot", function: "TestT63R11MainBootstrap", subtest: "AC_ERR_003"},
-	}},
-	{ac: "AC-ERR-004", group: "G7", targets: []t63R11Target{
-		{pkg: "./cmd/trading_robot", function: "TestT63R11MainBootstrap", subtest: "AC_ERR_004"},
-	}},
-	{ac: "AC-ERR-006", group: "G4", targets: []t63R11Target{
-		{pkg: "./internal/trading_robot/position", function: "TestT63R11Attribution", subtest: "AC_ERR_006"},
-	}},
-	{ac: "AC-ERR-007", group: "G4", targets: []t63R11Target{
-		{pkg: "./internal/trading_robot/position", function: "TestT63R11Attribution", subtest: "AC_ERR_007"},
-	}},
-	{ac: "AC-ERR-008", group: "G4", targets: []t63R11Target{
-		{pkg: "./internal/trading_robot/position", function: "TestT63R11Attribution", subtest: "AC_ERR_008"},
-	}},
-	{ac: "AC-ERR-009", group: "G8", targets: []t63R11Target{
-		{pkg: "./internal/di", function: "TestT63R11RetryLifecycle", subtest: "AC_ERR_009"},
-	}},
-	{ac: "AC-ERR-010", group: "G8", targets: []t63R11Target{
-		{pkg: "./internal/trading_robot/position", function: "TestT63R11RetryWait", subtest: "AC_ERR_010"},
-		{pkg: "./internal/di", function: "TestT63R11RetryLifecycle", subtest: "AC_ERR_010"},
-	}},
-	{ac: "AC-ERR-011", group: "G8", targets: []t63R11Target{
-		{pkg: "./internal/trading_robot/position", function: "TestT63R11RetryWait", subtest: "AC_ERR_011"},
-		{pkg: "./internal/di", function: "TestT63R11RetryLifecycle", subtest: "AC_ERR_011"},
-	}},
-	{ac: "AC-ERR-012", group: "G8", targets: []t63R11Target{
-		{pkg: "./internal/trading_robot/position", function: "TestT63R11RetryWait", subtest: "AC_ERR_012"},
-		{pkg: "./internal/di", function: "TestT63R11RetryLifecycle", subtest: "AC_ERR_012"},
-	}},
-	{ac: "AC-ERR-013", group: "G7", targets: []t63R11Target{
-		{pkg: "./internal/di", function: "TestT63R11Bootstrap", subtest: "AC_ERR_013"},
-	}},
-	{ac: "AC-ERR-014", group: "G2", targets: []t63R11Target{
-		{pkg: "./internal/trading_robot/position", function: "TestT63R11Completeness", subtest: "AC_ERR_014"},
-	}},
-	{ac: "AC-ERR-015", group: "G2", targets: []t63R11Target{
-		{pkg: "./internal/trading_robot/executor", function: "TestT63R11LegacyPreRPC", subtest: "AC_ERR_015"},
-	}},
-	{ac: "AC-CONF-001", group: "G7", targets: []t63R11Target{
-		{pkg: "./internal/di", function: "TestT63R11Bootstrap", subtest: "AC_CONF_001"},
-		{pkg: "./cmd/trading_robot", function: "TestT63R11MainBootstrap", subtest: "AC_CONF_001"},
-	}},
-	{ac: "AC-CONF-002", group: "G7", targets: []t63R11Target{
-		{pkg: "./internal/di", function: "TestT63R11Bootstrap", subtest: "AC_CONF_002"},
-	}},
-	{ac: "AC-CONF-003", group: "G7", targets: []t63R11Target{
-		{pkg: "./internal/di", function: "TestT63R11Bootstrap", subtest: "AC_CONF_003"},
-	}},
-	{ac: "AC-CONF-005", group: "G7", targets: []t63R11Target{
-		{pkg: "./internal/di", function: "TestT63R11Bootstrap", subtest: "AC_CONF_005"},
-	}},
-	{ac: "AC-OBS-001", group: "G9", targets: []t63R11Target{
-		{pkg: "./internal/monitoring", function: "TestT63R11ScopedMetrics", subtest: "AC_OBS_001"},
-	}},
-	{ac: "AC-OBS-002", group: "G9", targets: []t63R11Target{
-		{pkg: "./internal/monitoring", function: "TestT63R11ScopedMetrics", subtest: "AC_OBS_002"},
-	}},
-	{ac: "AC-OBS-004", group: "G7", targets: []t63R11Target{
-		{pkg: "./internal/di", function: "TestT63R11Bootstrap", subtest: "AC_OBS_004"},
-		{pkg: "./cmd/trading_robot", function: "TestT63R11MainBootstrap", subtest: "AC_OBS_004"},
-		{pkg: "./internal/trading_robot/position", function: "TestT63R11TradeDiagnostics", subtest: "AC_OBS_004"},
-		{pkg: "./internal/trading_robot/supervisor", function: "TestT63R11SupervisorDiagnostics", subtest: "AC_OBS_004"},
-	}},
-	{ac: "AC-OBS-005", group: "G9", targets: []t63R11Target{
-		{pkg: "./internal/monitoring", function: "TestT63R11ScopedMetrics", subtest: "AC_OBS_005"},
-		{pkg: "./internal/di", function: "TestT63R11ProcessLifecycle", subtest: "AC_OBS_005"},
-	}},
-	{ac: "AC-COMP-001", group: "G9", targets: []t63R11Target{
-		{pkg: "./internal/di", function: "TestT63R11ProcessLifecycle", subtest: "AC_COMP_001"},
 	}},
 	{ac: "AC-COMP-003", group: "G5", targets: []t63R11Target{
 		{pkg: "./internal/store", function: "TestT63R11MigrationContracts", subtest: "AC_COMP_003"},
 	}},
 	{ac: "AC-COMP-004", group: "G1", targets: []t63R11Target{
 		{pkg: "./internal/store", function: "TestT63R11LegacyStore", subtest: "AC_COMP_004"},
-		{pkg: "./internal/trading_robot/position", function: "TestT63R11LegacyRecovery", subtest: "AC_COMP_004"},
-	}},
-	{ac: "AC-COMP-005", group: "G9", targets: []t63R11Target{
-		{pkg: "./internal/di", function: "TestT63R11ProcessLifecycle", subtest: "AC_COMP_005"},
-	}},
-	{ac: "AC-SEC-001", group: "G4", targets: []t63R11Target{
-		{pkg: "./internal/di", function: "TestT63R11StreamScope", subtest: "AC_SEC_001"},
-		{pkg: "./internal/trading_robot/order_stream", function: "TestT63R11LiveOrderScope", subtest: "AC_SEC_001"},
-		{pkg: "./internal/trading_robot/order_stream", function: "TestT63R11LiveTradeScope", subtest: "AC_SEC_001"},
-	}},
-	{ac: "AC-SEC-002", group: "G4", targets: []t63R11Target{
-		{pkg: "./internal/di", function: "TestT63R11StreamScope", subtest: "AC_SEC_002"},
-		{pkg: "./internal/trading_robot/order_stream", function: "TestT63R11AccountlessGeneration", subtest: "AC_SEC_002"},
 	}},
 	{ac: "AC-SEC-003", group: "G5", targets: []t63R11Target{
 		{pkg: "./internal/store", function: "TestT63R11StoreContracts", subtest: "AC_SEC_003"},
-		{pkg: "./internal/trading_robot/supervisor", function: "TestT63R11RunnerScope", subtest: "AC_SEC_003"},
 	}},
 	{ac: "AC-SEC-004", group: "G5", targets: []t63R11Target{
 		{pkg: "./internal/store", function: "TestT63R11StoreContracts", subtest: "AC_SEC_004"},
-	}},
-	{ac: "AC-SEC-005", group: "G4", targets: []t63R11Target{
-		{pkg: "./internal/trading_robot/executor", function: "TestT63R11ExecutorScope", subtest: "AC_SEC_005"},
-	}},
-	{ac: "AC-SEC-006", group: "G4", targets: []t63R11Target{
-		{pkg: "./internal/trading_robot/position", function: "TestT63R11Attribution", subtest: "AC_SEC_006"},
 	}},
 }
 
@@ -907,7 +765,7 @@ func TestCorrectionR11Suite(t *testing.T) {
 		}
 	})
 	t.Run("Components", func(t *testing.T) {
-		args := []string{"test", "-json", "-count=1", "./internal/trading_robot", "./internal/trading_robot/supervisor", "./internal/types", "./internal/trading_robot/order_stream", "./internal/monitoring", "-run", "^TestT63"}
+		args := []string{"test", "-json", "-count=1", "./internal/types", "-run", "^TestT63"}
 		cmd := exec.Command("go", args...)
 		cmd.Dir = "../.."
 		cmd.Env = append(os.Environ(), "TEST_DATABASE_URL="+dsn)

@@ -147,7 +147,7 @@ func buildSnapshot(req Request, ticker, mic string, local *store.Security, asset
 		return Snapshot{}, refuse("unsupported_class")
 	}
 	// Локальный справочник не хранит MIC: используем только явно поддержанные профили.
-	// Фьючерсный RTSX подтверждён действующими config/robot/futures_universal_*.yaml.
+	// Фьючерсный RTSX подтверждён историческими конфигурациями фьючерсных роботов.
 	if (class == "Фьючерсы" && mic != "RTSX") || (class == "Акции" && mic != "MISX") {
 		return Snapshot{}, refuse("unsupported_venue")
 	}

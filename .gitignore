@@ -13,8 +13,6 @@ matador
 
 # ---- Build artifacts / local binaries ----
 /main
-/bin/trading_robot
-/bin/trading_robot_deprecated
 /futures_simple
 /filtered_trend_v1
 bin/

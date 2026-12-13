@@ -8,12 +8,12 @@ go build ./...
 # или по группам
 go build ./cmd/finam/...
 go build ./cmd/moex/... ./cmd/momentum/...
-go build ./cmd/trading_robot/... ./internal/trading_robot/...
+go build ./cmd/api ./cmd/app/matador ./cmd/app/trading_system/...
 
 # Тесты
 go test ./internal/store/... -v        # требует TEST_DATABASE_URL
-go test ./internal/trading_robot/... ./internal/events/...   # юнит на фейках
-go test -race ./internal/trading_robot/...
+go test ./internal/trading_system/indicators ./internal/events/...   # юнит на фейках
+go test -race ./internal/trading_system/indicators
 ```
 
 ## Кодогенерация
@@ -29,7 +29,6 @@ make create-migration NAME=...   # новая goose-миграция
 make migrate-up / migrate-down
 make test-db-create / test-db-drop / test-db-migrate-up / test-db-reset
 make swagger / swagger-ui        # генерация swagger-документации и UI (cmd/api)
-make observability-up / -down / -logs   # локальный observability-стек (deploy/observability)
 ```
 
 ## Конфигурация
@@ -48,7 +47,6 @@ make migrate-up
 
 # Запустить команду (примеры)
 go run cmd/app/matador/main.go
-go run cmd/trading_robot/main.go
 ```
 
 ## Миграции БД
@@ -64,12 +62,8 @@ make migrate-down
 ```
 Инструмент: goose. Миграции в ./migrations/
 
-## Наблюдаемость (deploy/observability)
-- `deploy/observability/` — локальный стэк (метрики/алерты поверх `internal/monitoring`).
-- Запуск: `make observability-up`, остановка `make observability-down`, логи `make observability-logs`.
-
 ## CI/CD
-Не настроен — нет GitHub Actions, GitLab CI (в репо только Makefile-таргеты и deploy/).
+Не настроен — нет GitHub Actions, GitLab CI (в репо только Makefile-таргеты).
 
 ## Что НЕЛЬЗЯ делать
 - Менять connstring не меняя переменные в cmd/* — при next pull сломается

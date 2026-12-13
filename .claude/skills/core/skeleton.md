@@ -21,9 +21,6 @@ _Для AI-агента. Обновлено: 2026-09-12_
 | app/trading_system/{momentum,futures/*, fund_index, div_farming*}| Запуск отдельных ТС |
 | app/feature_importance/{malaschitz,wlattner} | Анализ важности признаков |
 | api | HTTP API |
-| trading_robot | Мульти-робот с супервизором (реальная торговля) |
-| trading_robot_deprecated | Устаревший односимвольный вариант |
-| strategy_comparison_tests/* | Сверка бектестов со стратегией робота |
 
 ## Типичный паттерн cmd/*
 ```go
@@ -57,7 +54,6 @@ func (s *Store) SaveSomething(ctx context.Context, ...) error
 ## Запуск локально
 ```bash
 go run cmd/app/matador/main.go        # консольное TUI-приложение
-go run cmd/trading_robot/main.go      # торговый робот
 go run cmd/api/main.go                # HTTP API
 ```
 

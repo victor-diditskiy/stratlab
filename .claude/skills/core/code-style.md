@@ -42,7 +42,7 @@ Identity/scope/content/legacy refusal из `internal/types/account_identity.go` 
 
 ## Интерфейсы
 Узкие интерфейсы определяются у потребителя; store реализует их методами конкретных структур.
-Пример: `orderStore` в `internal/trading_robot/executor/executor.go`; tests используют fakes/gomock.
+Пример: `dealReader` в `internal/trading_system/backtests/multi_strategy/multi_strategy.go`; тесты используют fakes/gomock.
 
 ## Context
 Контекст передаётся первым параметром во всех методах store и collector:
