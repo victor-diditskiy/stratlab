@@ -77,6 +77,7 @@ func TestFuturesSimpleScenario(t *testing.T) {
 	simple, err := simplebacktest.NewFuturesSimpleTS("../../config/trading_systems/futures_simple.yaml", securities, deals.NewFactory(), nil, nil, nil)
 	require.NoError(t, err)
 	simpleConfig := simple.GetConfig().(*trading_system.FuturesSimpleConfig).Clone()
+	originalPeriod := simpleConfig.MovingAveragePeriod
 	simpleConfig.EnableSavingExecution = false
 	simpleConfig.EnableSavingDeals = false
 	require.NoError(t, simple.ApplyConfig(simpleConfig))
@@ -103,7 +104,7 @@ func TestFuturesSimpleScenario(t *testing.T) {
 	clone := simple.Clone()
 	require.NoError(t, ApplyParams(clone.GetConfig(), map[string]interface{}{"moving_average_period": 3}))
 	require.Equal(t, 3, clone.GetConfig().(*trading_system.FuturesSimpleConfig).MovingAveragePeriod)
-	require.Equal(t, 750, simple.GetConfig().(*trading_system.FuturesSimpleConfig).MovingAveragePeriod)
+	require.Equal(t, originalPeriod, simple.GetConfig().(*trading_system.FuturesSimpleConfig).MovingAveragePeriod)
 }
 
 // Реальный executor возвращает вычисленный результат без сохранённого Execution.

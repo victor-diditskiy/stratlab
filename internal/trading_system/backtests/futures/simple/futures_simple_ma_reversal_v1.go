@@ -14,7 +14,12 @@ import (
 	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/indicators"
 )
 
-// maReversalV1 сохраняет торговую семантику SL-85. Состояние принадлежит одному execute.
+// maReversalV1 открывает позицию в open_deal_time МСК по стороне Close относительно MA.
+// При разных временах позиция закрывается в close_deal_time. При совпадении времён
+// позиция удерживается до смены сигнала; тогда закрывается и открывается обратная.
+// Пересечения MA между этими моментами не меняют вход. MA использует предыдущие
+// завершённые свечи и прогревается заново на каждом контракте. Конец контракта/ряда
+// закрывает позицию принудительно. Состояние принадлежит одному запуску.
 type maReversalV1 struct{}
 
 func (maReversalV1) calendar() bool { return true }
@@ -26,94 +31,152 @@ type simplePosition struct {
 	metadata  json.RawMessage
 }
 
-func (maReversalV1) execute(ctx context.Context, cfg *trading_system.FuturesSimpleConfig, prices []*store.PriceCandle, securities map[string]*store.Security, key string, factory deals.DealFactory) ([]*store.Deal, string, error) {
+// maReversalRun хранит позицию и расписание одного запуска, независимо от других вариантов.
+type maReversalRun struct {
+	config        *trading_system.FuturesSimpleConfig
+	prices        []*store.PriceCandle
+	securities    map[string]*store.Security
+	execution     *dealexecution.Execution
+	position      *simplePosition
+	results       []*store.Deal
+	lastOpenDate  string
+	lastCloseDate string
+}
+
+func (maReversalV1) execute(
+	ctx context.Context,
+	cfg *trading_system.FuturesSimpleConfig,
+	prices []*store.PriceCandle,
+	securities map[string]*store.Security,
+	key string,
+	factory deals.DealFactory,
+) ([]*store.Deal, string, error) {
 	average, err := indicators.NewMovingAverage(cfg.MovingAverageType, cfg.MovingAveragePeriod)
 	if err != nil {
 		return nil, "", err
 	}
-	msk := time.FixedZone("MSK", 3*60*60)
-	execution := dealexecution.New(factory, cfg.StartCapital)
-	var position *simplePosition
-	var result []*store.Deal
-	lastOpen, lastClose := "", ""
-	closePosition := func(index int) error {
-		if position == nil {
-			return nil
-		}
-		entry, exit := prices[position.index], prices[index]
-		deal, err := execution.Apply(dealexecution.Request{
-			Ticker: entry.Ticker, Direction: position.direction,
-			Entry: []*store.PriceCandle{entry}, Exit: []*store.PriceCandle{exit},
-			History: prices[position.index+1 : index+1], Size: position.size,
-			Security: securities[entry.Ticker], Metadata: position.metadata,
-			Bars: index - position.index, Reset: true, Commission: cfg.AbsoluteCommission,
-		})
-		if err != nil {
-			return err
-		}
-		result = append(result, deal)
-		position = nil
-		return nil
+	run := maReversalRun{
+		config:     cfg,
+		prices:     prices,
+		securities: securities,
+		execution:  dealexecution.New(factory, cfg.StartCapital),
 	}
-	for i, p := range prices {
+	msk := time.FixedZone("MSK", 3*60*60)
+	for index, price := range prices {
 		if err := ctx.Err(); err != nil {
 			return nil, "", err
 		}
-		if i == 0 || prices[i-1].Ticker != p.Ticker {
+		// Новый контракт не наследует MA и историю фильтра предыдущего.
+		if index == 0 || prices[index-1].Ticker != price.Ticker {
 			average, err = indicators.NewMovingAverage(cfg.MovingAverageType, cfg.MovingAveragePeriod)
 			if err != nil {
 				return nil, "", err
 			}
 		}
 		value, ready := average.Value()
-		local := p.Datetime.In(msk)
-		date, minute := local.Format("2006-01-02"), local.Hour()*60+local.Minute()
-		terminal := i == len(prices)-1 || prices[i+1].Ticker != p.Ticker
+		terminal := index == len(prices)-1 || prices[index+1].Ticker != price.Ticker
 		if terminal {
-			if err := closePosition(i); err != nil {
+			// Последняя свеча предназначена только для завершения открытой позиции.
+			if err := run.closePosition(index); err != nil {
 				return nil, "", err
 			}
-		} else {
-			var direction deals.DealType
-			if ready && p.Close > value {
-				direction = deals.LongType
-			}
-			if ready && p.Close < value {
-				direction = deals.ShortType
-			}
-			openDue := minute == cfg.OpenDealTime && lastOpen != date
-			closeDue := minute == cfg.CloseDealTime && lastClose != date
-			if closeDue {
-				lastClose = date
-				if cfg.OpenDealTime != cfg.CloseDealTime || (ready && direction != "" && position != nil && direction != position.direction) {
-					if err := closePosition(i); err != nil {
-						return nil, "", err
-					}
-				}
-			}
-			if openDue {
-				lastOpen = date
-				if ready && direction != "" && position == nil {
-					quantity := math.Floor(execution.Capital * cfg.AllocationPerPosition / (p.Close / *securities[p.Ticker].PriceStep))
-					if math.IsNaN(quantity) || math.IsInf(quantity, 0) || quantity >= float64(math.MaxInt64) {
-						return nil, "", fmt.Errorf("position size overflow")
-					}
-					if quantity >= 1 {
-						metadata, err := json.Marshal(map[string]any{"moving_average_type": cfg.MovingAverageType, "moving_average_period": cfg.MovingAveragePeriod, "moving_average_value": value})
-						if err != nil {
-							return nil, "", err
-						}
-						position = &simplePosition{index: i, size: int64(quantity), direction: direction, metadata: metadata}
-					}
-				}
-			}
+		} else if err := run.applySchedule(index, price.Datetime.In(msk), value, ready); err != nil {
+			return nil, "", err
 		}
-		if err := average.Add(p.Close); err != nil {
+		// Решение использует MA предыдущих завершённых свечей, без текущего Close.
+		if err := average.Add(price.Close); err != nil {
 			return nil, "", err
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, "", err
 	}
-	return result, key, nil
+	return run.results, key, nil
+}
+
+func (r *maReversalRun) applySchedule(index int, local time.Time, average float64, ready bool) error {
+	date := local.Format(time.DateOnly)
+	minute := local.Hour()*60 + local.Minute()
+	direction := r.signal(index, average, ready)
+	openDue := minute == r.config.OpenDealTime && r.lastOpenDate != date
+	closeDue := minute == r.config.CloseDealTime && r.lastCloseDate != date
+
+	if closeDue {
+		r.lastCloseDate = date
+		// При разных временах закрытие безусловное. При совпадении времён удерживаем
+		// позицию до противоположного сигнала; равенство/непрогретая MA не закрывают её.
+		separateTimes := r.config.OpenDealTime != r.config.CloseDealTime
+		oppositeSignal := direction != "" && r.position != nil && direction != r.position.direction
+		if separateTimes || oppositeSignal {
+			if err := r.closePosition(index); err != nil {
+				return err
+			}
+		}
+	}
+	if !openDue {
+		return nil
+	}
+	// Момент открытия считается использованным даже без сигнала: позднего входа здесь нет.
+	r.lastOpenDate = date
+	if direction == "" || r.position != nil {
+		return nil
+	}
+	return r.openPosition(index, direction, average)
+}
+
+func (r *maReversalRun) signal(index int, average float64, ready bool) deals.DealType {
+	if !ready {
+		return ""
+	}
+	switch close := r.prices[index].Close; {
+	case close > average:
+		return deals.LongType
+	case close < average:
+		return deals.ShortType
+	default:
+		return ""
+	}
+}
+
+func (r *maReversalRun) openPosition(index int, direction deals.DealType, average float64) error {
+	price := r.prices[index]
+	security := r.securities[price.Ticker]
+	quantity := math.Floor(r.execution.Capital * r.config.AllocationPerPosition / (price.Close / *security.PriceStep))
+	if math.IsNaN(quantity) || math.IsInf(quantity, 0) || quantity >= float64(math.MaxInt64) {
+		return fmt.Errorf("position size overflow")
+	}
+	if quantity < 1 {
+		return nil
+	}
+	metadata, err := json.Marshal(map[string]any{
+		"moving_average_type":   r.config.MovingAverageType,
+		"moving_average_period": r.config.MovingAveragePeriod,
+		"moving_average_value":  average,
+	})
+	if err != nil {
+		return err
+	}
+	r.position = &simplePosition{index: index, size: int64(quantity), direction: direction, metadata: metadata}
+	return nil
+}
+
+func (r *maReversalRun) closePosition(index int) error {
+	if r.position == nil {
+		return nil
+	}
+	position := r.position
+	entry, exit := r.prices[position.index], r.prices[index]
+	deal, err := r.execution.Apply(dealexecution.Request{
+		Ticker: entry.Ticker, Direction: position.direction,
+		Entry: []*store.PriceCandle{entry}, Exit: []*store.PriceCandle{exit},
+		History: r.prices[position.index+1 : index+1], Size: position.size,
+		Security: r.securities[entry.Ticker], Metadata: position.metadata,
+		Bars: index - position.index, Reset: true, Commission: r.config.AbsoluteCommission,
+	})
+	if err != nil {
+		return err
+	}
+	r.results = append(r.results, deal)
+	r.position = nil
+	return nil
 }

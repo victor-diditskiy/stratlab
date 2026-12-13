@@ -6,6 +6,8 @@
 
 ## Оглавление
 
+- [[trading_system][t-93. futures-simple-readable-variants] Разделить состояние и обработку вариантов FuturesSimple](#pending-20261213-11)
+
 - [[trading_system][t-92. futures-simple-reverse-classic] Добавить реверс по противоположному сигналу MA](#pending-20261213-10)
 
 - [[trading_system][t-91. futures-simple-ma-traversal] Добавить самостоятельный last_day_reverse](#pending-20261213-9)
@@ -776,6 +778,11 @@
 
 
 ---
+
+<a id="pending-20261213-11"></a>
+## [trading_system][t-93. futures-simple-readable-variants] Разделить состояние и обработку вариантов FuturesSimple
+
+ma_reversal разделён на методы run/schedule/open/close; уточнены адаптер Classic и сценарная проверка неизменности исходного конфига.
 
 <a id="pending-20261213-10"></a>
 ## [trading_system][t-92. futures-simple-reverse-classic] Добавить реверс по противоположному сигналу MA
