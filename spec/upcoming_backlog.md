@@ -27,7 +27,7 @@
 | 3 | [t-69 — durable placement attempts и safe retry](backlog/t-69.%20durable-placement-attempts/proposal.md) | BACKLOG / P0 · REVISION 2 / READY FOR INDEPENDENT SPEC-03 | Durable intent/attempt, typed outcome, targeted resolver и safe retry open/close с account identity t-63. Requirements/AC/constraints r2 готовы к независимой SPEC-03-проверке; собственный blocker VER-001 и upstream gates T-41/T-65 остаются открытыми. T-76 блокирует только интегрированный close-size путь, не независимую проработку open-placement/retry. Полный результат нужен T-48/T-59. |
 | 4 | [t-48 — обязательное закрытие по deadline](backlog/t-48.%20independent-close-deadline-guard/proposal.md) | BACKLOG / P0 | Persisted CloseDeadline, свечной и wall-clock триггеры, replay/stale-price аудит и overdue alerts. Safe retry — t-69, account identity — t-63. Полная t-41 не блокирует guard; совместный recovery → close проверяется при интеграции. |
 | 5 | [t-84 — автономная robot-платформа на отдельной ноде](t-84.%20reliable-robot-node/proposal.md) | CURRENT / PROPOSAL + ANALYSIS · P0 предложен | Supervisor/live robots и их operational storage выносятся из локальной среды; цены и offline executions остаются локально. Охватывает изменения кода и схемы БД, изоляцию прав/DSN, CI, логи, автоматизируемое развёртывание, cutover/recovery и эксплуатационный runbook. [Анализ семи направлений](t-84.%20reliable-robot-node/proposal_analyze.md) подготовлен по коду; задана нода Ubuntu 24.04, 1 vCPU / 1 ГБ RAM / 15 ГБ диска с общей robot-БД; сбор/хранение логов и метрик и Grafana также на этой ноде; 20–50 роботов, логи — год, метрики — бессрочно, пока без оповещений; ёмкость для этих сроков и RPO/RTO уточняются. P0 предложен из-за инцидентов очистки/удаления БД и потери связи в локальном контуре; уточнить приоритет и инфраструктурные предпосылки на требованиях. Связи с T-41/T-63/T-69 требуют эксплуатационной координации, пока не являются доказанными блокерами старта. |
-| — | [t-62 — instrument identity и quantity units](backlog/t-62.%20instrument-risk-specification/final-verification.md) | DONE / NOT INTEGRATED | Provider и DI, раздельные net/sizing, TTL 1h; nullable step_price и 160 поконтрактных UPDATE. Этап 06 повторно подтверждён в worktree 689f; код в master не включён. Потребители T-72/T-73 отдельно. |
+| — | [t-62 — instrument identity и quantity units](backlog/t-62.%20instrument-risk-specification/final-verification.md) | DONE / NOT INTEGRATED | Provider и DI, раздельные net/sizing, TTL 1h; nullable step_price и 160 поконтрактных UPDATE. Этап 06 исходной поставки подтверждён в worktree 689f; её прежний NOT INTEGRATED сохранён. Коррекция 2026-11-05: guard по trade_code/expiry вместо локального id, SQL/generator и интеграционные тесты PASS; текущая дельта без коммита. Потребители T-72/T-73 отдельно. |
 | 6 | [t-72 — instrument valuation и margin evaluator](backlog/t-72.%20instrument-risk-valuation-evaluator/proposal.md) | BACKLOG / P0 | Основная часть бывшей t-62: risk-price, FX, notional/margin evaluation, freshness/versioning, decimal sizing и fail-closed refusal. Потребляет контракт t-62 и policy t-36; результат нужен t-36 admission. |
 | 7 | [t-59 — store и бухгалтерия risk-reservations](backlog/t-59.%20partial-fill-reservation-accounting/proposal.md) | BACKLOG / P0 | Schema/store, account lock, идемпотентная первичная запись, partial-fill/release/recovery. Использует identity t-63, decimal quantities t-58, outcome t-69 и watermark t-73; сохраняет valuation evidence t-72. Поставляет механизм до t-36 и не ждёт готового admission; разрешение и формула размера остаются t-36. |
 | 8 | [t-36 — риск-политика и атомарный допуск открытия](t-36.%20aggregate-risk-limits/proposal.md) | CURRENT / PROPOSAL | Policy, равные бюджеты, gross valuation, лимиты, настраиваемый запрет по дням недели (включая пятницу) и запрет открытия в последнюю торговую сессию перед неторговым периодом, плюс CheckAndReserve через механизм t-59. Календарные правила используют свежий timezone-aware session calendar и блокируют только open. После t-63, net/watermark t-73, placement safety t-69, accounting t-59, quantity contract t-62 и evaluator t-72; затем общий account lock, все writers и сквозная приёмка. |
@@ -53,9 +53,19 @@
 |---|---|---|
 | [sl-86 — Matador: загрузка по instrument_type](sl-86.%20matador-instrument-type-loading/final-verification.md) | DONE / INTEGRATED | Отдельный SQL reader с обработкой NULL, фоновый выбор одной группы внутри supertype, сброс и защита от поздних ответов; прежний loader и пути сохранены. SQL integration и component/race PASS, build/vet PASS; lint delta PASS, полный lint содержит 100 подтверждённых прежних замечаний. Реализация включена в локальный master; межзадачных блокеров нет. |
 | [T-82 — устойчивое восстановление истории](backlog/t-82.%20durable-trade-history-recovery/proposal.md) | PROPOSAL / P1 предложен | По решению пользователя выделена из T-41. Durable progress, bounded pagination, restart и доказательство source coverage. Приёмка зависит от DONE T-50 и raw intake T-53; контрактная связь с ограниченным recovery T-41 (окно 168ч, без durable progress). Не блокирует T-41. |
-| [sl-85 — суточный реверс FuturesSimple по скользящей](sl-85.%20futures-simple-ema-reversal/task.md) | DONE | SMA/EMA по минуткам, тип и период в конфиге (ema/750), независимые времена входа/выхода (15:00 МСК), удержание при совпадении и реверс; смена контракта за день до LastDayOfAppeal. Реализация и целевые race-проверки готовы; пользователь принял полный lint FAIL (173 прежних замечания, новых нет). Межзадачные блокирующие зависимости не подтверждены. Приоритет предложен как развитие бектестов, порядок P0/P1 не меняется. |
+| [sl-85 — суточный реверс FuturesSimple по скользящей](sl-85.%20futures-simple-ema-reversal/task.md) | DONE | SMA/EMA по минуткам, тип и период в конфиге (ema/750), независимые времена входа/выхода (15:00 МСК), удержание при совпадении и реверс; смена контракта за день до LastDayOfAppeal. Реализация и целевые race-проверки готовы; пользователь принял прежний lint FAIL. COR-001 от 2026-11-08: явный ASC календарного cache и CLI -config; 75 targeted race test/subtest и отдельный CLI smoke PASS с saving=false/false, новых lint-замечаний нет. Межзадачные блокирующие зависимости не подтверждены. Приоритет предложен как развитие бектестов, порядок P0/P1 не меняется. |
 
 ## P2 — развитие и технические улучшения
+
+[T-95 — фильтр открытия MA](t-95.%20ma-reversal-open-filter/task.md) — IMPLEMENTATION_COMPLETE / прежний lint baseline; ma_hold с окном минут и независимым filter_ma, P2 предложен.
+
+[T-94 — контекст метрик SimpleTrend](t-94.%20simple-trend-report-context/task.md) — IMPLEMENTATION_COMPLETE / прежний lint baseline; WithReportOutput для несохраняющего запуска, P2 предложен.
+
+[T-93 — читаемые варианты FuturesSimple](t-93.%20futures-simple-readable-variants/task.md) — IMPLEMENTATION_COMPLETE / прежний lint scenario; разбиение методов и комментарии без изменения торговли, lint вариантов PASS.
+
+[T-92 — reverse_classic](t-92.%20futures-simple-reverse-classic/task.md) — IMPLEMENTATION_COMPLETE / прежний lint baseline; самостоятельная стратегия с фиксированным первым входом, P2 предложен.
+
+[T-91 — last_day_reverse](t-91.%20futures-simple-ma-traversal/task.md) — IMPLEMENTATION_COMPLETE / прежний lint baseline; дневная сделка с заменой входа на пересечениях Close/MA. P2 предложен. Использует поставленный реестр SL-88.
 
 [T-90 — основные метрики прогона в консоли](t-90.%20execution-console-summary/task.md) — DONE; построчный вывод обеих фьючерсных CLI, прежний lint baseline принят при поставке.
 
@@ -216,6 +226,16 @@ T-84 добавлена как независимая ветка проекти�
 
 ```mermaid
 flowchart TD
+    T95["T-95 · P2 предложен<br/>Фильтр открытия MA"]
+    class T95 p2
+    T94["T-94 · P2 предложен<br/>Контекст метрик SimpleTrend"]
+    class T94 p2
+    T93["T-93 · P2 предложен<br/>Читаемые варианты · lint scenario"]
+    class T93 p2
+    T92["T-92 · P2 предложен<br/>reverse_classic · lint baseline"]
+    class T92 p2
+    T91["T-91 · P2 предложен<br/>last_day_reverse · lint baseline"]
+    class T91 p2
     T90["T-90 · DONE<br/>Метрики прогона в консоли"]
     class T90 done
     T89["T-89 · DONE<br/>Пакеты фьючерсных бэктестов"]
@@ -347,11 +367,20 @@ flowchart TD
     T41 -.-|"Account freshness evidence и policy"| T36
 
     FSVariants -->|"реестр, контракт исполнения и контрольные сценарии"| SL87
+    FSVariants -->|"реестр вариантов и изолированный MA executor"| T91
+    FSVariants -->|"реестр самостоятельных вариантов"| T92
+    FSVariants -->|"варианты и каноническая identity"| T95
     %% Ребро 71 — выполненная предпосылка композиции; прежние индексы сохранены.
     linkStyle 71 stroke:#15803d,stroke-width:2px,color:#ffffff
     classDef p3 fill:#f3e8ff,stroke:#7e22ce,color:#111827
     class FSVariants done
     class SL87 p3
+    %% Ребро 72 — поставленный реестр SL-88 для T-91.
+    linkStyle 72 stroke:#15803d,stroke-width:2px,color:#ffffff
+    %% Ребро 73 — поставленный реестр SL-88 для T-92.
+    linkStyle 73 stroke:#15803d,stroke-width:2px,color:#ffffff
+    %% Ребро 74 — поставленный реестр SL-88 для T-95.
+    linkStyle 74 stroke:#15803d,stroke-width:2px,color:#ffffff
 
     %% Рёбра 64–65 — блокирующие из DONE; 66–70 — контрактная координация.
     linkStyle 64 stroke:#15803d,stroke-width:2px,color:#ffffff
