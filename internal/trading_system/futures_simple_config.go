@@ -111,7 +111,7 @@ func (c *FuturesSimpleConfig) Validate() error {
 	if c.DateFrom == nil || c.DateTo == nil || c.DateFrom.IsZero() || c.DateTo.IsZero() || !c.DateFrom.Before(*c.DateTo) {
 		return fmt.Errorf("invalid date_from/date_to interval")
 	}
-	if c.LogicVariant == "ma_reversal" || c.LogicVariant == "last_day_reverse" {
+	if c.LogicVariant == "ma_reversal" || c.LogicVariant == "last_day_reverse" || c.LogicVariant == "reverse_classic" {
 		if c.MovingAverageType != "sma" && c.MovingAverageType != "ema" {
 			return fmt.Errorf("moving_average_type must be sma or ema")
 		}
@@ -181,11 +181,18 @@ func (c *FuturesSimpleConfig) GenerateKey() (string, map[string]interface{}, err
 	if err != nil {
 		return "", nil, err
 	}
+	if c.LogicVariant == "reverse_classic" {
+		delete(params, "open_deal_time")
+		delete(params, "close_deal_time")
+	}
 	if c.Label != nil {
 		params["label"] = *c.Label
 	}
 	parts = append(parts, fmt.Sprintf("logic_variant=%s", c.LogicVariant), fmt.Sprintf("logic_revision=%d", c.LogicRevision))
 	for _, key := range c.IdempotencyKey {
+		if c.LogicVariant == "reverse_classic" && (key == "open_deal_time" || key == "close_deal_time") {
+			continue
+		}
 		if key == "logic_variant" || key == "logic_revision" {
 			continue
 		}
@@ -236,6 +243,11 @@ func (c *FuturesSimpleConfig) Normalized() *FuturesSimpleConfig {
 	if n.LogicVariant == "daily_window" && n.ClassicStrategyVersion == "" {
 		n.ClassicStrategyVersion = "1"
 	}
+	// При отсутствии фильтра окно не влияет на торговлю и identity.
+	// Эти поля не участвуют ни в торговле, ни в identity reverse_classic.
+	if n.LogicVariant == "reverse_classic" {
+		n.OpenDealTime, n.CloseDealTime = 0, 0
+	}
 	return n
 }
 
@@ -254,7 +266,7 @@ func (c *FuturesSimpleConfig) ClassicConfig() FuturesUniversalClassicConfig {
 
 // ValidateFuturesSimpleLogic проверяет поддерживаемую пару варианта и ревизии.
 func ValidateFuturesSimpleLogic(variant string, revision int) error {
-	if revision == 1 && (variant == "ma_reversal" || variant == "last_day_reverse" || variant == "daily_window") {
+	if revision == 1 && (variant == "ma_reversal" || variant == "last_day_reverse" || variant == "reverse_classic" || variant == "daily_window") {
 		return nil
 	}
 	return fmt.Errorf("unknown FuturesSimple logic %q revision %d", variant, revision)

@@ -26,6 +26,8 @@ func newFuturesSimpleLogic(variant string, revision int) (futuresSimpleLogic, er
 			return maReversalV1{}, nil
 		case "last_day_reverse":
 			return lastDayReverseV1{}, nil
+		case "reverse_classic":
+			return reverseClassicV1{}, nil
 		case "daily_window":
 			return dailyWindowV1{}, nil
 		}

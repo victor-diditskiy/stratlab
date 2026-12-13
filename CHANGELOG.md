@@ -6,6 +6,8 @@
 
 ## Оглавление
 
+- [[trading_system][t-92. futures-simple-reverse-classic] Добавить реверс по противоположному сигналу MA](#pending-20261213-10)
+
 - [[trading_system][t-91. futures-simple-ma-traversal] Добавить самостоятельный last_day_reverse](#pending-20261213-9)
 
 - [[test] Покрыть EMA табличными сценариями и экспоненциальными весами](#pending-20261213-8)
@@ -774,6 +776,11 @@
 
 
 ---
+
+<a id="pending-20261213-10"></a>
+## [trading_system][t-92. futures-simple-reverse-classic] Добавить реверс по противоположному сигналу MA
+
+reverse_classic/1 удерживает исходный вход до противоположного сигнала. Времена открытия/закрытия исключены из его нормализованной identity.
 
 <a id="pending-20261213-9"></a>
 ## [trading_system][t-91. futures-simple-ma-traversal] Добавить самостоятельный last_day_reverse
