@@ -4,7 +4,7 @@
 Файлы, комментарии, отчёты — русский. Код (переменные, функции, пакеты) — английский.
 
 ## Сервис
-Название: finam-downloader
+Название: stratlab
 Один микросервис. Задачи в рамках этого репо.
 
 ## Стек
@@ -71,7 +71,7 @@
 ```bash
 go build ./...                                  # сборка
 go test ./internal/trading_system/... ./internal/price/provider/...  # юнит (фейки)
-export TEST_DATABASE_URL="postgresql://localhost:5432/shares_analyzer_test?sslmode=disable"  # ⚠️ ТОЛЬКО тестовая БД, НИКОГДА shares_analyzer (данные бектестов!)
+export TEST_DATABASE_URL="postgresql://localhost:5432/stratlab_test?sslmode=disable"  # ⚠️ ТОЛЬКО тестовая БД, НИКОГДА stratlab (данные бектестов!)
 go test ./internal/store/...                    # интеграционные (реальная БД)
 make mock                                       # генерация gomock-моков
 make migrate-up / make create-migration NAME=...   # миграции (goose)

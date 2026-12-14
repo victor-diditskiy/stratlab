@@ -4,9 +4,9 @@ import (
 	"sort"
 	"time"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/moex/exporter"
-	"github.com/victor-diditskiy/finam-downloader/internal/moex/parser"
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/moex/exporter"
+	"github.com/victor-diditskiy/stratlab/internal/moex/parser"
+	"github.com/victor-diditskiy/stratlab/internal/store"
 	"github.com/pkg/errors"
 )
 

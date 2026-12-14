@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/store"
 )
 
 // Тестирует обработку ошибок и граничные случаи:

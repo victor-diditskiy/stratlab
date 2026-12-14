@@ -9,8 +9,8 @@ import (
 	gomock "github.com/golang/mock/gomock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
-	mock_store "github.com/victor-diditskiy/finam-downloader/internal/store/mocks"
+	"github.com/victor-diditskiy/stratlab/internal/store"
+	mock_store "github.com/victor-diditskiy/stratlab/internal/store/mocks"
 )
 
 // createDivFarmingTestConfigFile creates a temporary config file for testing

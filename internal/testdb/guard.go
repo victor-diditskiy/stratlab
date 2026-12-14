@@ -1,9 +1,9 @@
 // Package testdb — страховка интеграционных тестов от запуска на ОСНОВНОЙ БД.
 //
 // Интеграционные store/робот-тесты выполняют реальные INSERT/DELETE (cleanup пишет `DELETE FROM robots`
-// и т.п.). Запуск их на рабочей БД `shares_analyzer` (данные бектестов: deals/reports/position_events)
+// и т.п.). Запуск их на рабочей БД `stratlab` (данные бектестов: deals/reports/position_events)
 // уничтожил бы данные. URL(t) — единственный допустимый способ получить TEST_DATABASE_URL в
-// интеграционном хелпере: пустая переменная → t.Skip, имя БД `shares_analyzer` или не *_test → t.Fatal
+// интеграционном хелпере: пустая переменная → t.Skip, имя БД `stratlab` или не *_test → t.Fatal
 // (fail-fast ДО первого обращения к БД).
 package testdb
 
@@ -23,7 +23,7 @@ func URL(t testing.TB) string {
 		t.Skip("TEST_DATABASE_URL environment variable is not set")
 	}
 	dbname := dbNameOf(dsn)
-	if dbname == "shares_analyzer" {
+	if dbname == "stratlab" {
 		t.Fatalf("КРИТИЧНО: интеграционные тесты ЗАПРЕЩЕНО запускать на основной БД %q (данные бектестов удаляются через cleanup)", dbname)
 	}
 	if dbname == "" {

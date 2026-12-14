@@ -11,12 +11,12 @@ import (
 
 	"github.com/golang/mock/gomock"
 	"github.com/stretchr/testify/require"
-	"github.com/victor-diditskiy/finam-downloader/internal/price/cache"
-	"github.com/victor-diditskiy/finam-downloader/internal/price/gluer"
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
-	dealmocks "github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals/mocks"
+	"github.com/victor-diditskiy/stratlab/internal/price/cache"
+	"github.com/victor-diditskiy/stratlab/internal/price/gluer"
+	"github.com/victor-diditskiy/stratlab/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/deals"
+	dealmocks "github.com/victor-diditskiy/stratlab/internal/trading_system/deals/mocks"
 )
 
 type simpleSecurities struct {

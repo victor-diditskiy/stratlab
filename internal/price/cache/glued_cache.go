@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/price/gluer"
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/price/gluer"
+	"github.com/victor-diditskiy/stratlab/internal/store"
 )
 
 // GluedPriceCachePool кэш склеенных цен для фьючерсов

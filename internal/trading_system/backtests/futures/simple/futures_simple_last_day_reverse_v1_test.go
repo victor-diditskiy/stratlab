@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/store"
 )
 
 func lastDayReverseFixture(t *testing.T, prices []store.PriceCandle) *FuturesSimpleTS {

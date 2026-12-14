@@ -2,14 +2,14 @@ package collector
 
 import (
 	"fmt"
-	"github.com/victor-diditskiy/finam-downloader/internal/finam"
-	"github.com/victor-diditskiy/finam-downloader/internal/finam/downloader"
-	"github.com/victor-diditskiy/finam-downloader/internal/finam/scanner"
+	"github.com/victor-diditskiy/stratlab/internal/finam"
+	"github.com/victor-diditskiy/stratlab/internal/finam/downloader"
+	"github.com/victor-diditskiy/stratlab/internal/finam/scanner"
 	"strings"
 	"time"
 
 	"github.com/pkg/errors"
-	"github.com/victor-diditskiy/finam-downloader/internal/consts"
+	"github.com/victor-diditskiy/stratlab/internal/consts"
 )
 
 func Collect(ticker string, from, to time.Time) ([][]string, error) {

@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/pkg/errors"
-	"github.com/victor-diditskiy/finam-downloader/internal/finam"
+	"github.com/victor-diditskiy/stratlab/internal/finam"
 )
 
 var (

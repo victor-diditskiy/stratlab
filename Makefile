@@ -1,6 +1,6 @@
 
-LOCAL_POSTGRESQL_DB?=shares_analyzer
-LOCAL_POSTGRESQL_TEST_DB?=shares_analyzer_test
+LOCAL_POSTGRESQL_DB?=stratlab
+LOCAL_POSTGRESQL_TEST_DB?=stratlab_test
 LOCAL_POSTGRESQL_PORT?=5432
 GOPATH:=$(shell go env GOPATH)
 
@@ -34,16 +34,16 @@ migrate-down:
 
 # Тестовая БД
 test-db-create:
-	PGPASSWORD=vdiditskiy createdb -h localhost -p $(LOCAL_POSTGRESQL_PORT) -U vdiditskiy $(LOCAL_POSTGRESQL_TEST_DB) || true
+	createdb -h localhost -p $(LOCAL_POSTGRESQL_PORT) $(LOCAL_POSTGRESQL_TEST_DB) || true
 
 test-db-drop:
-	PGPASSWORD=vdiditskiy dropdb -h localhost -p $(LOCAL_POSTGRESQL_PORT) -U vdiditskiy $(LOCAL_POSTGRESQL_TEST_DB) || true
+	dropdb -h localhost -p $(LOCAL_POSTGRESQL_PORT) $(LOCAL_POSTGRESQL_TEST_DB) || true
 
 test-db-migrate-up:
-	(cd ./migrations; goose postgres "host=localhost port=$(LOCAL_POSTGRESQL_PORT) user=vdiditskiy database=$(LOCAL_POSTGRESQL_TEST_DB) sslmode=disable timezone=UTC" up)
+	(cd ./migrations; goose postgres "host=localhost port=$(LOCAL_POSTGRESQL_PORT) database=$(LOCAL_POSTGRESQL_TEST_DB) sslmode=disable timezone=UTC" up)
 
 test-db-migrate-down:
-	(cd ./migrations; goose postgres "host=localhost port=$(LOCAL_POSTGRESQL_PORT) user=vdiditskiy database=$(LOCAL_POSTGRESQL_TEST_DB) sslmode=disable timezone=UTC" down)
+	(cd ./migrations; goose postgres "host=localhost port=$(LOCAL_POSTGRESQL_PORT) database=$(LOCAL_POSTGRESQL_TEST_DB) sslmode=disable timezone=UTC" down)
 
 test-db-reset: test-db-drop test-db-create test-db-migrate-up
 

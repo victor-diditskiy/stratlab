@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/filters"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/filters"
 	"gopkg.in/yaml.v3"
 )
 

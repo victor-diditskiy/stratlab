@@ -10,7 +10,7 @@ import (
 	_ "github.com/lib/pq"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/victor-diditskiy/finam-downloader/internal/testdb"
+	"github.com/victor-diditskiy/stratlab/internal/testdb"
 )
 
 func openMetricsTestDB(t *testing.T) *sql.DB {

@@ -6,7 +6,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/deals"
 )
 
 // DealMetricResults хранит определённые counts/sums и nullable средние/коэффициенты.

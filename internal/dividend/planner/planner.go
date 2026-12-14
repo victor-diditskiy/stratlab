@@ -7,7 +7,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/store"
 )
 
 // LoaderInterface интерфейс для загрузки HTML

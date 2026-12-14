@@ -9,7 +9,7 @@ import (
 	_ "github.com/lib/pq"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/victor-diditskiy/finam-downloader/internal/testdb"
+	"github.com/victor-diditskiy/stratlab/internal/testdb"
 )
 
 func setupExecutionTestDB(t *testing.T) (*sql.DB, func()) {
@@ -17,7 +17,7 @@ func setupExecutionTestDB(t *testing.T) (*sql.DB, func()) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	dsn := testdb.URL(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
+	dsn := testdb.URL(t) // fail-fast: основной БД stratlab / не *_test — тест падает
 
 	db, err := sql.Open("postgres", dsn)
 	require.NoError(t, err, "Failed to connect to test database")

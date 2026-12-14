@@ -10,9 +10,9 @@ import (
 	time "time"
 
 	gomock "github.com/golang/mock/gomock"
-	exporter "github.com/victor-diditskiy/finam-downloader/internal/moex/exporter"
-	provider "github.com/victor-diditskiy/finam-downloader/internal/price/provider"
-	store "github.com/victor-diditskiy/finam-downloader/internal/store"
+	exporter "github.com/victor-diditskiy/stratlab/internal/moex/exporter"
+	provider "github.com/victor-diditskiy/stratlab/internal/price/provider"
+	store "github.com/victor-diditskiy/stratlab/internal/store"
 )
 
 // MockMoexProviderInterface is a mock of MoexProviderInterface interface.

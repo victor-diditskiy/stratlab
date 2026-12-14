@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/stretchr/testify/require"
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/store"
 	"strings"
 	"testing"
 	"time"

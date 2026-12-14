@@ -10,8 +10,8 @@ import (
 	time "time"
 
 	gomock "github.com/golang/mock/gomock"
-	store "github.com/victor-diditskiy/finam-downloader/internal/store"
-	deals "github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
+	store "github.com/victor-diditskiy/stratlab/internal/store"
+	deals "github.com/victor-diditskiy/stratlab/internal/trading_system/deals"
 )
 
 // MockDealFactory is a mock of DealFactory interface.

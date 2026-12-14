@@ -13,7 +13,7 @@ import (
 	io "io"
 	reflect "reflect"
 
-	planner "github.com/victor-diditskiy/finam-downloader/internal/dividend/planner"
+	planner "github.com/victor-diditskiy/stratlab/internal/dividend/planner"
 	gomock "github.com/golang/mock/gomock"
 )
 

@@ -2,7 +2,7 @@ package deals
 
 import (
 	"encoding/json"
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/store"
 	"testing"
 	"time"
 )

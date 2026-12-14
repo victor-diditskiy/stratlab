@@ -7,7 +7,7 @@ import (
 	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/victor-diditskiy/finam-downloader/internal/console/common"
+	"github.com/victor-diditskiy/stratlab/internal/console/common"
 )
 
 // ManualDatesScreen экран ручного ввода дат

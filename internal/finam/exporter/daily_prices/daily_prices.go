@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/finam"
+	"github.com/victor-diditskiy/stratlab/internal/finam"
 )
 
 const dateLayout = "2006-01-02"

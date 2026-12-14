@@ -9,7 +9,7 @@ import (
 	reflect "reflect"
 
 	gomock "github.com/golang/mock/gomock"
-	trading_system "github.com/victor-diditskiy/finam-downloader/internal/trading_system"
+	trading_system "github.com/victor-diditskiy/stratlab/internal/trading_system"
 )
 
 // MockTSExecutorInterface is a mock of TSExecutorInterface interface.

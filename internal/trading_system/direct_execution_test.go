@@ -14,10 +14,10 @@ import (
 	"github.com/google/uuid"
 	_ "github.com/lib/pq"
 	"github.com/stretchr/testify/require"
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
-	"github.com/victor-diditskiy/finam-downloader/internal/testdb"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/report"
+	"github.com/victor-diditskiy/stratlab/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/testdb"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/deals"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/report"
 )
 
 type t67DirectConfig struct {

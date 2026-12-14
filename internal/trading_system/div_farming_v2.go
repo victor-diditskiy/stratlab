@@ -3,11 +3,11 @@ package trading_system
 import (
 	"context"
 	"fmt"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/report"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/report"
 	"time"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
+	"github.com/victor-diditskiy/stratlab/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/deals"
 )
 
 // DivFarmingV2TS реализует интерфейс TradingSystem для стратегии дивидендного фарминга

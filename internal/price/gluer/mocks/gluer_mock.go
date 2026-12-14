@@ -12,8 +12,8 @@ package mocks
 import (
 	reflect "reflect"
 
-	gluer "github.com/victor-diditskiy/finam-downloader/internal/price/gluer"
-	store "github.com/victor-diditskiy/finam-downloader/internal/store"
+	gluer "github.com/victor-diditskiy/stratlab/internal/price/gluer"
+	store "github.com/victor-diditskiy/stratlab/internal/store"
 	gomock "go.uber.org/mock/gomock"
 )
 

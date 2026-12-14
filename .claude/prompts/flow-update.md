@@ -1,7 +1,7 @@
 # Обновление specification → implementation flow
 
 Дата: 2026-10-01
-Сервис: `finam-downloader`
+Сервис: `stratlab`
 Область: установочные документы этапов 00–07, orchestrator и supporting workflow docs
 
 ## Назначение документа

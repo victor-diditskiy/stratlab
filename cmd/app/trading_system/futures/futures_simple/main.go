@@ -11,13 +11,13 @@ import (
 	"time"
 
 	_ "github.com/lib/pq"
-	"github.com/victor-diditskiy/finam-downloader/internal/di"
-	"github.com/victor-diditskiy/finam-downloader/internal/price/cache"
-	"github.com/victor-diditskiy/finam-downloader/internal/price/gluer"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/futures/simple"
-	tsconfig "github.com/victor-diditskiy/finam-downloader/internal/trading_system/config"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
+	"github.com/victor-diditskiy/stratlab/internal/di"
+	"github.com/victor-diditskiy/stratlab/internal/price/cache"
+	"github.com/victor-diditskiy/stratlab/internal/price/gluer"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/backtests/futures/simple"
+	tsconfig "github.com/victor-diditskiy/stratlab/internal/trading_system/config"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/deals"
 )
 
 func main() {

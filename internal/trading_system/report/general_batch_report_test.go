@@ -1,12 +1,12 @@
 package report
 
 import (
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/store"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/deals"
 )
 
 func TestGenerateBatchReport_Values(t *testing.T) {

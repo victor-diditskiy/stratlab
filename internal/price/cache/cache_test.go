@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/golang/mock/gomock"
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
-	mock_store "github.com/victor-diditskiy/finam-downloader/internal/store/mocks"
+	"github.com/victor-diditskiy/stratlab/internal/store"
+	mock_store "github.com/victor-diditskiy/stratlab/internal/store/mocks"
 )
 
 func TestNewPool(t *testing.T) {

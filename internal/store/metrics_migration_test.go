@@ -11,7 +11,7 @@ import (
 	"github.com/google/uuid"
 	_ "github.com/lib/pq"
 	"github.com/stretchr/testify/require"
-	"github.com/victor-diditskiy/finam-downloader/internal/testdb"
+	"github.com/victor-diditskiy/stratlab/internal/testdb"
 )
 
 func t67MigrationDB(t *testing.T) (*sql.DB, string) {

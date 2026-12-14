@@ -13,7 +13,7 @@ import (
 	context "context"
 	reflect "reflect"
 
-	momentum "github.com/victor-diditskiy/finam-downloader/internal/momentum"
+	momentum "github.com/victor-diditskiy/stratlab/internal/momentum"
 	gomock "go.uber.org/mock/gomock"
 )
 

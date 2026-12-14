@@ -5,16 +5,16 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/report"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/deals"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/report"
 	"log"
 	"os"
 	"time"
 
 	_ "github.com/lib/pq"
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
-	tsfactory "github.com/victor-diditskiy/finam-downloader/internal/trading_system/factory"
+	"github.com/victor-diditskiy/stratlab/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system"
+	tsfactory "github.com/victor-diditskiy/stratlab/internal/trading_system/factory"
 )
 
 // Date constants - can be changed as needed
@@ -31,7 +31,7 @@ func main() {
 	// Подключение к БД
 	dbURL := os.Getenv("DATABASE_URL")
 	if dbURL == "" {
-		dbURL = "postgresql://localhost:5432/shares_analyzer?sslmode=disable"
+		dbURL = "postgresql://localhost:5432/stratlab?sslmode=disable"
 	}
 
 	db, err := sql.Open("postgres", dbURL)

@@ -6,7 +6,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system"
 )
 
 // TradingSystemsConfig is the root config structure

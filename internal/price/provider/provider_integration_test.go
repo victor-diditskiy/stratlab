@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/moex/exporter"
+	"github.com/victor-diditskiy/stratlab/internal/moex/exporter"
 )
 
 // Интеграционные тесты требуют реального подключения к MOEX API

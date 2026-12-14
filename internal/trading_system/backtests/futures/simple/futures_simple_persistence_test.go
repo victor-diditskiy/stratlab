@@ -13,10 +13,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
-	"github.com/victor-diditskiy/finam-downloader/internal/testdb"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/report"
+	"github.com/victor-diditskiy/stratlab/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/testdb"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/report"
 )
 
 func TestFuturesSimpleVariantsPersistence(t *testing.T) {

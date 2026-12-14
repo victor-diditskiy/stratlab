@@ -7,12 +7,12 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
-	simplebacktest "github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/futures/simple"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/futures/universal_classic"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
-	tsfactory "github.com/victor-diditskiy/finam-downloader/internal/trading_system/factory"
+	"github.com/victor-diditskiy/stratlab/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system"
+	simplebacktest "github.com/victor-diditskiy/stratlab/internal/trading_system/backtests/futures/simple"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/backtests/futures/universal_classic"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/deals"
+	tsfactory "github.com/victor-diditskiy/stratlab/internal/trading_system/factory"
 )
 
 type futuresSimpleScenarioExecutor struct {

@@ -6,8 +6,8 @@ import (
 	"fmt"
 	_ "github.com/lib/pq"
 	"github.com/pkg/errors"
-	finamExporter "github.com/victor-diditskiy/finam-downloader/internal/finam/exporter"
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	finamExporter "github.com/victor-diditskiy/stratlab/internal/finam/exporter"
+	"github.com/victor-diditskiy/stratlab/internal/store"
 	"log"
 	"sort"
 	"time"
@@ -21,7 +21,7 @@ const (
 func main() {
 	ctx := context.Background()
 
-	db, err := sql.Open("postgres", "postgresql://localhost:5432/shares_analyzer?sslmode=disable")
+	db, err := sql.Open("postgres", "postgresql://localhost:5432/stratlab?sslmode=disable")
 	if err != nil {
 		log.Fatal(err)
 	}

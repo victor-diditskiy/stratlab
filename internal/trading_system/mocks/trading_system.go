@@ -9,8 +9,8 @@ import (
 	reflect "reflect"
 
 	gomock "github.com/golang/mock/gomock"
-	store "github.com/victor-diditskiy/finam-downloader/internal/store"
-	trading_system "github.com/victor-diditskiy/finam-downloader/internal/trading_system"
+	store "github.com/victor-diditskiy/stratlab/internal/store"
+	trading_system "github.com/victor-diditskiy/stratlab/internal/trading_system"
 )
 
 // MockPriceCacheProvider is a mock of PriceCacheProvider interface.

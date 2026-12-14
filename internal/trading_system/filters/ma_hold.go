@@ -5,7 +5,7 @@ import (
 	"math"
 	"time"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/store"
 )
 
 // MAHold — имя фильтра удержания Close с разрешённой стороны MA.

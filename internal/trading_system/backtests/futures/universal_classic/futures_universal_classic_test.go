@@ -13,13 +13,13 @@ import (
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/victor-diditskiy/finam-downloader/internal/price/cache"
-	"github.com/victor-diditskiy/finam-downloader/internal/price/gluer"
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
-	mock_store "github.com/victor-diditskiy/finam-downloader/internal/store/mocks"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
-	mock_deals "github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals/mocks"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/indicators"
+	"github.com/victor-diditskiy/stratlab/internal/price/cache"
+	"github.com/victor-diditskiy/stratlab/internal/price/gluer"
+	"github.com/victor-diditskiy/stratlab/internal/store"
+	mock_store "github.com/victor-diditskiy/stratlab/internal/store/mocks"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/deals"
+	mock_deals "github.com/victor-diditskiy/stratlab/internal/trading_system/deals/mocks"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/indicators"
 )
 
 // TestFuturesUniversalClassicTS_Execute_FiveConsecutiveDeals проверяет, что 5 сделок создаются последовательно день за днём

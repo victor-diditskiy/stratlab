@@ -28,7 +28,7 @@ func TestT58QuantitySchemaResearch(t *testing.T) {
 	var database, readOnly string
 	require.NoError(t, tx.QueryRowContext(ctx, `SELECT current_database(),current_setting('transaction_read_only')`).Scan(&database, &readOnly))
 	require.True(t, strings.HasSuffix(database, "_test"))
-	require.NotEqual(t, "shares_analyzer", database)
+	require.NotEqual(t, "stratlab", database)
 	require.Equal(t, "on", readOnly)
 	t.Logf("database=%s read_only=%s", database, readOnly)
 	rows, err := tx.QueryContext(ctx, `SELECT c.relname,a.attname,format_type(a.atttypid,a.atttypmod) FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname IN ('finam_orders','finam_order_identities') AND a.attname IN ('quantity','filled_quantity','observed_filled_quantity') ORDER BY c.relname,a.attname`)

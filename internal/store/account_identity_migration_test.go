@@ -14,7 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
-	"github.com/victor-diditskiy/finam-downloader/internal/testdb"
+	"github.com/victor-diditskiy/stratlab/internal/testdb"
 )
 
 func t63OpenDB(t *testing.T) *sql.DB {

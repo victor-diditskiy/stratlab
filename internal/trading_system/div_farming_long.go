@@ -8,10 +8,10 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/price/cache"
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/report"
+	"github.com/victor-diditskiy/stratlab/internal/price/cache"
+	"github.com/victor-diditskiy/stratlab/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/deals"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/report"
 )
 
 // DivFarmingLongTS реализует интерфейс TradingSystem для стратегии дивидендного фарминга (long)

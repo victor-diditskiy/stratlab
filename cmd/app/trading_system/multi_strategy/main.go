@@ -4,13 +4,13 @@ import (
 	"context"
 	"fmt"
 	_ "github.com/lib/pq"
-	"github.com/victor-diditskiy/finam-downloader/internal/di"
-	"github.com/victor-diditskiy/finam-downloader/internal/price/cache"
-	"github.com/victor-diditskiy/finam-downloader/internal/price/gluer"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/multi_strategy"
+	"github.com/victor-diditskiy/stratlab/internal/di"
+	"github.com/victor-diditskiy/stratlab/internal/price/cache"
+	"github.com/victor-diditskiy/stratlab/internal/price/gluer"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/backtests/multi_strategy"
 	"log"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/store"
 )
 
 func main() {

@@ -3,7 +3,7 @@ package statistic
 import (
 	"testing"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/deals"
 )
 
 func TestMaxConsecutive_Empty(t *testing.T) {

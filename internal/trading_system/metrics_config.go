@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/store"
 )
 
 // ComputeResultFingerprint вычисляет identity из конфига, входного контекста и

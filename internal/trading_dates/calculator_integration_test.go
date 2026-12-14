@@ -8,13 +8,13 @@ import (
 
 	_ "github.com/lib/pq"
 	"github.com/stretchr/testify/require"
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
-	"github.com/victor-diditskiy/finam-downloader/internal/testdb"
+	"github.com/victor-diditskiy/stratlab/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/testdb"
 )
 
 // setupCalculatorIntegrationTestDB creates a test database connection
 func setupCalculatorIntegrationTestDB(t *testing.T) *sql.DB {
-	dsn := testdb.URL(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
+	dsn := testdb.URL(t) // fail-fast: основной БД stratlab / не *_test — тест падает
 
 	db, err := sql.Open("postgres", dsn)
 	require.NoError(t, err, "Failed to connect to test database")

@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/store"
 )
 
 // GetMetricDistributionRequest defines query parameters for metric distribution

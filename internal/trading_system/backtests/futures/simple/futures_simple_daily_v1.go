@@ -3,10 +3,10 @@ package simple
 import (
 	"context"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/futures/universal_classic"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
+	"github.com/victor-diditskiy/stratlab/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/backtests/futures/universal_classic"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/deals"
 )
 
 // dailyWindowV1 — адаптер дневной логики UniversalClassic в реестре FuturesSimple.

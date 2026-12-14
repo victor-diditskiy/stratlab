@@ -29,7 +29,7 @@ func ReportDB(t *testing.T) *sql.DB {
 	var database string
 	require.NoError(t, admin.QueryRowContext(ctx, `SELECT current_database()`).Scan(&database))
 	require.True(t, strings.HasSuffix(database, "_test"))
-	require.NotEqual(t, "shares_analyzer", database)
+	require.NotEqual(t, "stratlab", database)
 	schema := "report_test_" + strings.ReplaceAll(uuid.NewString(), "-", "")
 	_, err = admin.ExecContext(ctx, `CREATE SCHEMA `+schema)
 	require.NoError(t, err)

@@ -34,13 +34,13 @@ make swagger / swagger-ui        # генерация swagger-документа
 ## Конфигурация
 Подключение к БД хардкодится в cmd:
 ```go
-sql.Open("postgres", "postgresql://localhost:5432/shares_analyzer?sslmode=disable")
+sql.Open("postgres", "postgresql://localhost:5432/stratlab?sslmode=disable")
 ```
 
 ## Локальный запуск
 ```bash
 # Поднять PostgreSQL
-docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=shares_analyzer postgres:15
+docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=stratlab postgres:15
 
 # Применить миграции
 make migrate-up

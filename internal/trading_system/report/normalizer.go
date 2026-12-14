@@ -10,7 +10,7 @@ import (
 
 	"github.com/pkg/errors"
 	"github.com/shopspring/decimal"
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/store"
 )
 
 // LegacyFieldEvidence подтверждает единицы И формулу конкретного поля конкретной строки.

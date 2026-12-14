@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/pkg/errors"
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
-	sstore "github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/store"
+	sstore "github.com/victor-diditskiy/stratlab/internal/store"
 )
 
 // Period represents SMA period

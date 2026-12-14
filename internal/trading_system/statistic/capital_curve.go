@@ -5,7 +5,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/deals"
 )
 
 // CanonicalTradingDays нормализует полный календарь источника в уникальные UTC дни.

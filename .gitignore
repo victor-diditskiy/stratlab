@@ -1,4 +1,5 @@
-.idea
+/.idea/*
+!/.idea/stratlab.iml
 .DS_Store
 daily_prices
 shares/

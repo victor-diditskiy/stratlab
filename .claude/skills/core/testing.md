@@ -33,7 +33,7 @@ go test ./internal/trading_system/indicators ./internal/price/provider/...
 # Дополнительный race evidence для заявленного package scope
 go test -race ./internal/trading_system/indicators -run 'TestSMA'
 # Store integration; локальная выделенная БД проекта
-TEST_DATABASE_URL="postgresql://localhost:5432/shares_analyzer_test?sslmode=disable" \
+TEST_DATABASE_URL="postgresql://localhost:5432/stratlab_test?sslmode=disable" \
   go test ./internal/store/... -run 'TestDB_|TestPositionStore_'
 ```
 
@@ -43,12 +43,12 @@ TEST_DATABASE_URL="postgresql://localhost:5432/shares_analyzer_test?sslmode=disa
 
 ## Критическая безопасность БД
 
-**Никогда не запускай integration tests на `shares_analyzer` или другой рабочей/data DB.**
+**Никогда не запускай integration tests на `stratlab` или другой рабочей/data DB.**
 
 Integration helper обязан получать DSN только через `internal/testdb.URL(t)`:
 
 - пустая переменная → `t.Skip`;
-- `shares_analyzer` → `t.Fatal` до подключения;
+- `stratlab` → `t.Fatal` до подключения;
 - имя без суффикса `_test` → `t.Fatal` до подключения.
 
 Не используй в новых тестах прямой `os.Getenv("TEST_DATABASE_URL")`, hardcoded DSN или fallback на локальную
@@ -125,7 +125,7 @@ Failure можно считать pre-existing только с evidence baseline
 
 ## Антипаттерны
 
-- Прямой `os.Getenv`/hardcoded DSN в helper; store test на `shares_analyzer`.
+- Прямой `os.Getenv`/hardcoded DSN в helper; store test на `stratlab`.
 - `SKIP`, непроверенный manual scenario или одна компиляция вместо доказательства поведения.
 - `-race` вместо deterministic oracle; `time.Sleep` как единственная синхронизация.
 - Пустая fixture или непроверенные mock expectations; broad `go test ./...` при узком scope.

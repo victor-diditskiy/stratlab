@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/report"
+	"github.com/victor-diditskiy/stratlab/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/report"
 )
 
 // PublicationDependencies нужны прямым legacy entry points для того же пути,

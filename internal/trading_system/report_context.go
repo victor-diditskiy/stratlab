@@ -1,6 +1,6 @@
 package trading_system
 
-import "github.com/victor-diditskiy/finam-downloader/internal/store"
+import "github.com/victor-diditskiy/stratlab/internal/store"
 
 // ReportMetricContext is the shared execution/report input snapshot.
 type ReportMetricContext = store.MetricsContext

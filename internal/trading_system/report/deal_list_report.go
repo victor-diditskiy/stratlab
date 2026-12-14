@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/deals"
 )
 
 // sortedDeals сортирует копию списка по дате входа (ASC).

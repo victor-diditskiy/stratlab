@@ -5,10 +5,10 @@ import (
 	"log"
 	"net/http"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/api"
-	"github.com/victor-diditskiy/finam-downloader/internal/di"
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
-	tsFactory "github.com/victor-diditskiy/finam-downloader/internal/trading_system/factory"
+	"github.com/victor-diditskiy/stratlab/internal/api"
+	"github.com/victor-diditskiy/stratlab/internal/di"
+	"github.com/victor-diditskiy/stratlab/internal/store"
+	tsFactory "github.com/victor-diditskiy/stratlab/internal/trading_system/factory"
 )
 
 func main() {

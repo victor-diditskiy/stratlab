@@ -7,9 +7,9 @@ import (
 	gomock "github.com/golang/mock/gomock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
-	mocks "github.com/victor-diditskiy/finam-downloader/internal/trading_system/mocks"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/deals"
+	mocks "github.com/victor-diditskiy/stratlab/internal/trading_system/mocks"
 )
 
 // TestFactory_WithTradingSystem tests the WithTradingSystem method

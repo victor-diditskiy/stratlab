@@ -9,7 +9,7 @@ import (
 	reflect "reflect"
 
 	gomock "github.com/golang/mock/gomock"
-	store "github.com/victor-diditskiy/finam-downloader/internal/store"
+	store "github.com/victor-diditskiy/stratlab/internal/store"
 )
 
 // MockDividendStore is a mock of DividendStore interface.

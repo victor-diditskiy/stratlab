@@ -1,6 +1,6 @@
 package candle_num_calculator
 
-import "github.com/victor-diditskiy/finam-downloader/internal/store"
+import "github.com/victor-diditskiy/stratlab/internal/store"
 
 // CandleNumCalculator рассчитывает номера свечей внутри дня
 type CandleNumCalculator interface {

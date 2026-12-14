@@ -5,10 +5,10 @@ import (
 	"sync"
 
 	"github.com/pkg/errors"
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
-	trading "github.com/victor-diditskiy/finam-downloader/internal/trading_system/factory"
-	tsreport "github.com/victor-diditskiy/finam-downloader/internal/trading_system/report"
+	"github.com/victor-diditskiy/stratlab/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system"
+	trading "github.com/victor-diditskiy/stratlab/internal/trading_system/factory"
+	tsreport "github.com/victor-diditskiy/stratlab/internal/trading_system/report"
 )
 
 // Container DI-контейнер для управления зависимостями

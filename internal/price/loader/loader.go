@@ -6,13 +6,13 @@ import (
 	"time"
 
 	"github.com/pkg/errors"
-	"github.com/victor-diditskiy/finam-downloader/internal/debug"
-	"github.com/victor-diditskiy/finam-downloader/internal/price/candle_calculator"
-	"github.com/victor-diditskiy/finam-downloader/internal/price/candle_num_calculator"
-	"github.com/victor-diditskiy/finam-downloader/internal/price/provider"
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/debug"
+	"github.com/victor-diditskiy/stratlab/internal/price/candle_calculator"
+	"github.com/victor-diditskiy/stratlab/internal/price/candle_num_calculator"
+	"github.com/victor-diditskiy/stratlab/internal/price/provider"
+	"github.com/victor-diditskiy/stratlab/internal/store"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/moex/exporter"
+	"github.com/victor-diditskiy/stratlab/internal/moex/exporter"
 )
 
 // PriceProvider интерфейс для получения 1m цен

@@ -7,11 +7,11 @@ import (
 	"math"
 	"time"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
-	dealexecution "github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/futures/internal/execution"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/indicators"
+	"github.com/victor-diditskiy/stratlab/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system"
+	dealexecution "github.com/victor-diditskiy/stratlab/internal/trading_system/backtests/futures/internal/execution"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/deals"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/indicators"
 )
 
 // lastDayReverseV1 выбирает последний вход одной дневной сделки по пересечениям Close/MA.

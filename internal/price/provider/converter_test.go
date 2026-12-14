@@ -5,8 +5,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/victor-diditskiy/finam-downloader/internal/moex/exporter"
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/moex/exporter"
+	"github.com/victor-diditskiy/stratlab/internal/store"
 )
 
 func TestFilterDuplicates(t *testing.T) {

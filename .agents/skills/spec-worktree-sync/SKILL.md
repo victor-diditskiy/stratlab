@@ -10,8 +10,8 @@ description: Синхронизировать spec/ между основным 
 
 ## Определение checkout
 
-Используй `git worktree list --porcelain` и проверь общий Git repository. Для finam-downloader
-закреплён основной путь `/Users/vdiditskiy/go/src/github.com/victor-diditskiy/finam-downloader`.
+Используй `git worktree list --porcelain` и проверь общий Git repository. Для stratlab
+закреплён основной путь `/Users/victordiditskiy/go/src/github.com/victor-diditskiy/stratlab`.
 Не определяй основной checkout только по ветке master. Если путь отсутствует или принадлежит
 другому repository, уточни его. В основном checkout обратный перенос не нужен.
 

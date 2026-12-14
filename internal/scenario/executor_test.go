@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
-	tsfactory "github.com/victor-diditskiy/finam-downloader/internal/trading_system/factory"
+	"github.com/victor-diditskiy/stratlab/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/deals"
+	tsfactory "github.com/victor-diditskiy/stratlab/internal/trading_system/factory"
 )
 
 func TestExecutor_Execute_NoEnabledScenarios(t *testing.T) {

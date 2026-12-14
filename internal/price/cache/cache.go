@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/store"
 )
 
 // PriceCachePool пул кэшей — отдельный кэш для каждого тикера

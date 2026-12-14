@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
-	dealexecution "github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/futures/internal/execution"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/indicators"
+	"github.com/victor-diditskiy/stratlab/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system"
+	dealexecution "github.com/victor-diditskiy/stratlab/internal/trading_system/backtests/futures/internal/execution"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/deals"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/indicators"
 )
 
 // ExecutePrices — общий алгоритм старого входа Classic и daily_window/1.

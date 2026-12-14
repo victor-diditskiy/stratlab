@@ -7,8 +7,8 @@ import (
 
 	gomock "github.com/golang/mock/gomock"
 	"github.com/stretchr/testify/assert"
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
-	mock_store "github.com/victor-diditskiy/finam-downloader/internal/store/mocks"
+	"github.com/victor-diditskiy/stratlab/internal/store"
+	mock_store "github.com/victor-diditskiy/stratlab/internal/store/mocks"
 )
 
 // AC-HAPPY.1: Добавление торговых дат из price_candles

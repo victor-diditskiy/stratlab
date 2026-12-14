@@ -6,19 +6,19 @@ import (
 	"os"
 
 	_ "github.com/lib/pq"
-	"github.com/victor-diditskiy/finam-downloader/internal/price/gluer"
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/future_rtc"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/futures/simple"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/futures/trend_check"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/futures/trends"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/futures/universal_classic"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/backtests/multi_strategy"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/config"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
-	tsfactory "github.com/victor-diditskiy/finam-downloader/internal/trading_system/factory"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/report"
+	"github.com/victor-diditskiy/stratlab/internal/price/gluer"
+	"github.com/victor-diditskiy/stratlab/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/backtests/future_rtc"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/backtests/futures/simple"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/backtests/futures/trend_check"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/backtests/futures/trends"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/backtests/futures/universal_classic"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/backtests/multi_strategy"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/config"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/deals"
+	tsfactory "github.com/victor-diditskiy/stratlab/internal/trading_system/factory"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/report"
 )
 
 // BuildContainer создаёт контейнер с зависимостями для DivFarming TS
@@ -234,7 +234,7 @@ func BuildContainer() (*Container, error) {
 func initDB() (*sql.DB, error) {
 	dbURL := os.Getenv("DATABASE_URL")
 	if dbURL == "" {
-		dbURL = "postgresql://localhost:5432/shares_analyzer?sslmode=disable"
+		dbURL = "postgresql://localhost:5432/stratlab?sslmode=disable"
 	}
 
 	db, err := sql.Open("postgres", dbURL)

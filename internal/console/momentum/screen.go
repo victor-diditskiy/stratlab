@@ -8,8 +8,8 @@ import (
 	"github.com/charmbracelet/bubbles/key"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/victor-diditskiy/finam-downloader/internal/console/common"
-	momentumapp "github.com/victor-diditskiy/finam-downloader/internal/momentum"
+	"github.com/victor-diditskiy/stratlab/internal/console/common"
+	momentumapp "github.com/victor-diditskiy/stratlab/internal/momentum"
 )
 
 // Model модель экрана Momentum (реализует tea.Model)

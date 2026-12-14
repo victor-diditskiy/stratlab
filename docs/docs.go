@@ -120,7 +120,7 @@ const docTemplate = `{
         }
     },
     "definitions": {
-        "github_com_victor-diditskiy_finam-downloader_internal_store.TradingSystemExecution": {
+        "github_com_victor-diditskiy_stratlab_internal_store.TradingSystemExecution": {
             "type": "object",
             "properties": {
                 "created_at": {
@@ -176,7 +176,7 @@ const docTemplate = `{
                 "executions": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/github_com_victor-diditskiy_finam-downloader_internal_store.TradingSystemExecution"
+                        "$ref": "#/definitions/github_com_victor-diditskiy_stratlab_internal_store.TradingSystemExecution"
                     }
                 }
             }

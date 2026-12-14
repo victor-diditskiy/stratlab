@@ -15,17 +15,17 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	_ "github.com/lib/pq"
-	"github.com/victor-diditskiy/finam-downloader/internal/console/matador"
-	"github.com/victor-diditskiy/finam-downloader/internal/debug"
-	"github.com/victor-diditskiy/finam-downloader/internal/moex/exporter"
-	"github.com/victor-diditskiy/finam-downloader/internal/momentum"
-	"github.com/victor-diditskiy/finam-downloader/internal/price/loader"
-	"github.com/victor-diditskiy/finam-downloader/internal/price/provider"
-	"github.com/victor-diditskiy/finam-downloader/internal/sma"
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_dates"
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system"
-	tsfactory "github.com/victor-diditskiy/finam-downloader/internal/trading_system/factory"
+	"github.com/victor-diditskiy/stratlab/internal/console/matador"
+	"github.com/victor-diditskiy/stratlab/internal/debug"
+	"github.com/victor-diditskiy/stratlab/internal/moex/exporter"
+	"github.com/victor-diditskiy/stratlab/internal/momentum"
+	"github.com/victor-diditskiy/stratlab/internal/price/loader"
+	"github.com/victor-diditskiy/stratlab/internal/price/provider"
+	"github.com/victor-diditskiy/stratlab/internal/sma"
+	"github.com/victor-diditskiy/stratlab/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/trading_dates"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system"
+	tsfactory "github.com/victor-diditskiy/stratlab/internal/trading_system/factory"
 )
 
 func main() {
@@ -59,7 +59,7 @@ func main() {
 	// Подключение к БД
 	dbURL := os.Getenv("DATABASE_URL")
 	if dbURL == "" {
-		dbURL = "postgresql://localhost:5432/shares_analyzer?sslmode=disable"
+		dbURL = "postgresql://localhost:5432/stratlab?sslmode=disable"
 	}
 
 	db, err := sql.Open("postgres", dbURL)

@@ -9,8 +9,8 @@ import (
 	reflect "reflect"
 	time "time"
 
-	finam "github.com/victor-diditskiy/finam-downloader/internal/finam"
-	store "github.com/victor-diditskiy/finam-downloader/internal/store"
+	finam "github.com/victor-diditskiy/stratlab/internal/finam"
+	store "github.com/victor-diditskiy/stratlab/internal/store"
 	gomock "go.uber.org/mock/gomock"
 )
 

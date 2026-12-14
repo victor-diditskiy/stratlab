@@ -1,7 +1,7 @@
 package statistic
 
 import (
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/deals"
 )
 
 // SumProfit возвращает сумму всех прибылей

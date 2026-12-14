@@ -6,8 +6,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/victor-diditskiy/finam-downloader/internal/moex/exporter"
-	"github.com/victor-diditskiy/finam-downloader/internal/moex/exporter/mock"
+	"github.com/victor-diditskiy/stratlab/internal/moex/exporter"
+	"github.com/victor-diditskiy/stratlab/internal/moex/exporter/mock"
 	gomock "github.com/golang/mock/gomock"
 )
 

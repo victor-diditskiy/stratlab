@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
-	"github.com/victor-diditskiy/finam-downloader/internal/tariff/margin"
+	"github.com/victor-diditskiy/stratlab/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/tariff/margin"
 )
 
 // DealFactory defines the interface for creating deals with builder pattern

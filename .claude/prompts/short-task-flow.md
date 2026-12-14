@@ -129,7 +129,7 @@
 `.claude/skills/core/git-commit.md`.
 
 Безопасность сохраняется: не теряй чужие изменения, не читай секреты, не проверяй через live broker/robot.
-DB tests — через `internal/testdb.URL(t)` на подготовленной БД `*_test`; `shares_analyzer` запрещена.
+DB tests — через `internal/testdb.URL(t)` на подготовленной БД `*_test`; `stratlab` запрещена.
 Не выполняй `make generate`; применение миграций, deployment и push требуют соответствующего разрешения.
 
 ## Единственный рабочий документ

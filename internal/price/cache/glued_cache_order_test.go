@@ -7,9 +7,9 @@ import (
 
 	"github.com/golang/mock/gomock"
 	"github.com/stretchr/testify/require"
-	"github.com/victor-diditskiy/finam-downloader/internal/price/gluer"
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
-	mockstore "github.com/victor-diditskiy/finam-downloader/internal/store/mocks"
+	"github.com/victor-diditskiy/stratlab/internal/price/gluer"
+	"github.com/victor-diditskiy/stratlab/internal/store"
+	mockstore "github.com/victor-diditskiy/stratlab/internal/store/mocks"
 )
 
 func TestGluedCalendarCacheRequestsAscendingMinutes(t *testing.T) {

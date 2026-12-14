@@ -3,8 +3,8 @@ package api
 import (
 	"net/http"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
-	trading "github.com/victor-diditskiy/finam-downloader/internal/trading_system/factory"
+	"github.com/victor-diditskiy/stratlab/internal/store"
+	trading "github.com/victor-diditskiy/stratlab/internal/trading_system/factory"
 )
 
 type Server struct {

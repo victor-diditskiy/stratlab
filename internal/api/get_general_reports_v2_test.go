@@ -11,7 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/store"
 )
 
 // TestGetGeneralReportsV2_Functional тестирует API v2 с фильтрацией по parameters
@@ -20,7 +20,7 @@ func TestGetGeneralReportsV2_Functional(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	dsn := apiTestDB(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
+	dsn := apiTestDB(t) // fail-fast: основной БД stratlab / не *_test — тест падает
 
 	// Подготовка БД
 	db, err := sql.Open("postgres", dsn)
@@ -237,7 +237,7 @@ func TestGetGeneralReportsV2_ParametersFilter(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	dsn := apiTestDB(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
+	dsn := apiTestDB(t) // fail-fast: основной БД stratlab / не *_test — тест падает
 
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
@@ -422,7 +422,7 @@ func TestGetGeneralReportsV2_DateFilter(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	dsn := apiTestDB(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
+	dsn := apiTestDB(t) // fail-fast: основной БД stratlab / не *_test — тест падает
 
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
@@ -588,7 +588,7 @@ func TestGetGeneralReportsV2_ResponseFormat(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	dsn := apiTestDB(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
+	dsn := apiTestDB(t) // fail-fast: основной БД stratlab / не *_test — тест падает
 
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {

@@ -1,7 +1,7 @@
 package deals
 
 import (
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/store"
 	"math"
 	"testing"
 	"time"

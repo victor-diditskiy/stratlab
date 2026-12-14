@@ -8,7 +8,7 @@ import (
 	context "context"
 	reflect "reflect"
 
-	store "github.com/victor-diditskiy/finam-downloader/internal/store"
+	store "github.com/victor-diditskiy/stratlab/internal/store"
 	gomock "go.uber.org/mock/gomock"
 )
 

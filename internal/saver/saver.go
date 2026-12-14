@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"github.com/pkg/errors"
-	"github.com/victor-diditskiy/finam-downloader/internal/consts"
+	"github.com/victor-diditskiy/stratlab/internal/consts"
 )
 
 func SaveToFile(filename string, dir string, title string, dataset [][]string) error {

@@ -8,7 +8,7 @@ import (
 	reflect "reflect"
 
 	gomock "github.com/golang/mock/gomock"
-	exporter "github.com/victor-diditskiy/finam-downloader/internal/moex/exporter"
+	exporter "github.com/victor-diditskiy/stratlab/internal/moex/exporter"
 )
 
 // MockMoexClient is a mock of MoexClient interface.

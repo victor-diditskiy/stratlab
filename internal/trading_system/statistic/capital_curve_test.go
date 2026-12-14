@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/deals"
 )
 
 func TestBuildCapitalCurve_EmptyTradingDates(t *testing.T) {

@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/store"
 	"github.com/stretchr/testify/assert"
 )
 

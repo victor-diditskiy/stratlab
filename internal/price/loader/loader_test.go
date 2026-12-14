@@ -5,10 +5,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/victor-diditskiy/finam-downloader/internal/moex/exporter"
-	"github.com/victor-diditskiy/finam-downloader/internal/price/provider/mock"
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
-	mock_store "github.com/victor-diditskiy/finam-downloader/internal/store/mocks"
+	"github.com/victor-diditskiy/stratlab/internal/moex/exporter"
+	"github.com/victor-diditskiy/stratlab/internal/price/provider/mock"
+	"github.com/victor-diditskiy/stratlab/internal/store"
+	mock_store "github.com/victor-diditskiy/stratlab/internal/store/mocks"
 	gomock "github.com/golang/mock/gomock"
 )
 

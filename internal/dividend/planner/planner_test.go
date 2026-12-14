@@ -11,11 +11,11 @@ import (
 	"github.com/stretchr/testify/require"
 	gomock "github.com/golang/mock/gomock"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/dividend/planner"
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
-	mock_store "github.com/victor-diditskiy/finam-downloader/internal/store/mocks"
+	"github.com/victor-diditskiy/stratlab/internal/dividend/planner"
+	"github.com/victor-diditskiy/stratlab/internal/store"
+	mock_store "github.com/victor-diditskiy/stratlab/internal/store/mocks"
 
-	mock_planner "github.com/victor-diditskiy/finam-downloader/internal/dividend/planner/mocks"
+	mock_planner "github.com/victor-diditskiy/stratlab/internal/dividend/planner/mocks"
 )
 
 func TestPlanner_Run_HappyPath(t *testing.T) {

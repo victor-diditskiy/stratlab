@@ -5,7 +5,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/store"
 )
 
 const overlapDays = 90

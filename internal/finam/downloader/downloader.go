@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/pkg/errors"
-	"github.com/victor-diditskiy/finam-downloader/internal/consts"
+	"github.com/victor-diditskiy/stratlab/internal/consts"
 )
 
 var UndefinedTicker = errors.New("undefined ticker")

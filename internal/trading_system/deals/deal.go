@@ -1,6 +1,6 @@
 package deals
 
-import "github.com/victor-diditskiy/finam-downloader/internal/store"
+import "github.com/victor-diditskiy/stratlab/internal/store"
 
 // Re-export Deal and DealType from store
 type Deal = store.Deal

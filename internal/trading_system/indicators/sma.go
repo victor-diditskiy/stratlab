@@ -1,6 +1,6 @@
 package indicators
 
-import "github.com/victor-diditskiy/finam-downloader/internal/store"
+import "github.com/victor-diditskiy/stratlab/internal/store"
 
 // CalculateSMA вычисляет простое скользящее среднее для period баров назад от currentIdx (не включая currentIdx)
 // Если i-period < 0, то берём от 0 до i (не включая i)

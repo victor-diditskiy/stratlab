@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/store"
 )
 
 // SideHold — имя фильтра удержания Close с разрешённой стороны MA времени открытия сделки.

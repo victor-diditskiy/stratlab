@@ -11,7 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/store"
 )
 
 func TestGetReports_Functional(t *testing.T) {
@@ -19,7 +19,7 @@ func TestGetReports_Functional(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	dsn := apiTestDB(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
+	dsn := apiTestDB(t) // fail-fast: основной БД stratlab / не *_test — тест падает
 
 	// Подготовка БД
 	db, err := sql.Open("postgres", dsn)
@@ -208,7 +208,7 @@ func TestGetReports_ByTSName(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	dsn := apiTestDB(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
+	dsn := apiTestDB(t) // fail-fast: основной БД stratlab / не *_test — тест падает
 
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
@@ -322,7 +322,7 @@ func TestGetReports_LabelsANDLogic(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	dsn := apiTestDB(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
+	dsn := apiTestDB(t) // fail-fast: основной БД stratlab / не *_test — тест падает
 
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
@@ -448,7 +448,7 @@ func TestGetReports_LabelValuesORLogic(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	dsn := apiTestDB(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
+	dsn := apiTestDB(t) // fail-fast: основной БД stratlab / не *_test — тест падает
 
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
@@ -567,7 +567,7 @@ func TestGetReports_CombinedFilters(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	dsn := apiTestDB(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
+	dsn := apiTestDB(t) // fail-fast: основной БД stratlab / не *_test — тест падает
 
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
@@ -698,7 +698,7 @@ func TestGetReports_MultipleLabelValuesDifferentLabels(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	dsn := apiTestDB(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
+	dsn := apiTestDB(t) // fail-fast: основной БД stratlab / не *_test — тест падает
 
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
@@ -783,7 +783,7 @@ func TestGetReports_NoLabelsAtAll(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	dsn := apiTestDB(t) // fail-fast: основной БД shares_analyzer / не *_test — тест падает
+	dsn := apiTestDB(t) // fail-fast: основной БД stratlab / не *_test — тест падает
 
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {

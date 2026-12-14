@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/lipgloss"
-	"github.com/victor-diditskiy/finam-downloader/internal/price/loader"
+	"github.com/victor-diditskiy/stratlab/internal/price/loader"
 )
 
 // ResultScreen отображает экран результатов загрузки

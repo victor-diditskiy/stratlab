@@ -7,7 +7,7 @@ import (
 	_ "github.com/lib/pq"
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/store"
 	"log"
 	"time"
 )
@@ -71,7 +71,7 @@ var (
 func main() {
 	ctx := context.Background()
 
-	db, err := sql.Open("postgres", "postgresql://localhost:5432/shares_analyzer?sslmode=disable")
+	db, err := sql.Open("postgres", "postgresql://localhost:5432/stratlab?sslmode=disable")
 	if err != nil {
 		log.Fatal(err)
 	}

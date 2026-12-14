@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/scenario"
+	"github.com/victor-diditskiy/stratlab/internal/scenario"
 )
 
 // ScenarioFiltersResponse describes the API response for scenario filters

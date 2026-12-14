@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/store"
 )
 
 // GetReportsRequest defines request parameters for getting reports

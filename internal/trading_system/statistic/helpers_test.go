@@ -3,7 +3,7 @@ package statistic
 import (
 	"time"
 
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/deals"
 )
 
 // tradingDatesForRange генерирует список торговых дат от from до to включительно

@@ -1,5 +1,5 @@
 definitions:
-  github_com_victor-diditskiy_finam-downloader_internal_store.TradingSystemExecution:
+  github_com_victor-diditskiy_stratlab_internal_store.TradingSystemExecution:
     properties:
       created_at:
         type: string
@@ -44,7 +44,7 @@ definitions:
     properties:
       executions:
         items:
-          $ref: '#/definitions/github_com_victor-diditskiy_finam-downloader_internal_store.TradingSystemExecution'
+          $ref: '#/definitions/github_com_victor-diditskiy_stratlab_internal_store.TradingSystemExecution'
         type: array
     type: object
   internal_api.HealthResponse:

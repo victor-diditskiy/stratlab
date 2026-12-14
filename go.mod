@@ -1,4 +1,4 @@
-module github.com/victor-diditskiy/finam-downloader
+module github.com/victor-diditskiy/stratlab
 
 go 1.26.2
 

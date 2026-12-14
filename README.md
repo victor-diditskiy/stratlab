@@ -1,4 +1,4 @@
-# finam-downloader
+# stratlab
 
 Консольное приложение для загрузки исторических цен акций с MOEX через Finam Export API.
 
@@ -75,10 +75,11 @@ ENABLE_DEBUG=true ./price_loader
 
 ### База данных
 
-Приложение использует PostgreSQL. Настройка подключения в коде:
+Приложение использует PostgreSQL. По умолчанию основная БД — `stratlab`, тестовая — `stratlab_test`.
+Для подключения под другой ролью укажите `PGUSER`.
 
 ```go
-host=localhost port=5432 user=vdiditskiy database=shares_analyzer sslmode=disable
+host=localhost port=5432 dbname=stratlab sslmode=disable
 ```
 
 ## Команды Makefile

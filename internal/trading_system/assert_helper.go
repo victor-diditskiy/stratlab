@@ -1,7 +1,7 @@
 package trading_system
 
 import (
-	"github.com/victor-diditskiy/finam-downloader/internal/trading_system/deals"
+	"github.com/victor-diditskiy/stratlab/internal/trading_system/deals"
 	"testing"
 
 	"github.com/stretchr/testify/assert"

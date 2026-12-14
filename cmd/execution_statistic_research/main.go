@@ -3,8 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
-	"github.com/victor-diditskiy/finam-downloader/internal/di"
-	"github.com/victor-diditskiy/finam-downloader/internal/store"
+	"github.com/victor-diditskiy/stratlab/internal/di"
+	"github.com/victor-diditskiy/stratlab/internal/store"
 	"math"
 )
 
